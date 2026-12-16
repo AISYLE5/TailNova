@@ -75,8 +75,8 @@ fi
 jq --arg v "$NEW_VERSION" --arg vc "$NEW_VERSION_CODE" \
   '.version = $v
    | .versionCode = $vc
-   | .zipUrl = "https://github.com/paras-moharle/tailscaled-reborn/releases/download/\($v)/Tailscaled-Reborn-\($v)-full.zip"
-   | .changelog = "https://raw.githubusercontent.com/paras-moharle/tailscaled-reborn/main/CHANGELOG.md"' \
+   | .zipUrl = "https://github.com/AISYLE5/tailscaled-reborn/releases/download/\($v)/Tailscaled-Reborn-\($v)-full.zip"
+   | .changelog = "https://raw.githubusercontent.com/AISYLE5/tailscaled-reborn/main/CHANGELOG.md"' \
   update.json > update.json.tmp
 mv update.json.tmp update.json
 

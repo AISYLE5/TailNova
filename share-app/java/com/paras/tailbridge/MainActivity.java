@@ -52,7 +52,7 @@ public class MainActivity extends Activity {
 	private static final String TAG = "TailBridge";
 
 	private static final String CONSOLE_URL = "https://login.tailscale.com/admin/machines";
-	private static final String GITHUB_URL = "https://github.com/paras-moharle/tailscaled-reborn";
+	private static final String GITHUB_URL = "https://github.com/AISYLE5/tailscaled-reborn";
 	private static final int REQ_PICK = 1001;
 	/** SAF tree picker for the Taildrop receive folder. */
 	private static final int REQ_TREE = 1002;
@@ -691,7 +691,7 @@ public class MainActivity extends Activity {
 						+ " /data/adb/tailscale/scripts/tailscaled.receive run"
 						+ " </dev/null >>/data/adb/tailscale/run/runs.log 2>&1 & )");
 			} catch (Exception e) {
-				fail = e.getMessage();
+				fail = errorText(e);
 			}
 			final String why = fail;
 			ui.post(() -> {
@@ -2136,7 +2136,7 @@ public class MainActivity extends Activity {
 							failed++;
 							if (problems.length() < 320) {
 								problems.append(label).append(": ")
-										.append(e.getMessage()).append('\n');
+										.append(errorText(e)).append('\n');
 							}
 						}
 					}
@@ -2176,7 +2176,7 @@ public class MainActivity extends Activity {
 				Log.w(TAG, "send run failed", t);
 				ui.post(() -> progress.failure(
 						getString(R.string.send_fail_title),
-						String.valueOf(t.getMessage()), null, null));
+						errorText(t), null, null));
 			}
 		}).start();
 	}
@@ -2515,6 +2515,8 @@ public class MainActivity extends Activity {
 			b.setTypeface(null, on ? android.graphics.Typeface.BOLD
 					: android.graphics.Typeface.NORMAL);
 			b.setGravity(Gravity.CENTER);
+			b.setMaxLines(1);
+			b.setAutoSizeTextTypeUniformWithConfiguration(10, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
 			b.setBackground(on
 					? Ui.ripple(this, Ui.rounded(this, Theme.secondaryContainer, 999f),
 							Theme.withAlpha(Theme.onSecondaryContainer, 0x33), null)
@@ -2590,7 +2592,7 @@ public class MainActivity extends Activity {
 				ui.post(() -> toast(getString(R.string.need_root_short)));
 			} catch (Exception e) {
 				ui.post(() -> {
-					toast(getString(R.string.failed, String.valueOf(e.getMessage())));
+					toast(getString(R.string.failed, errorText(e)));
 					// Rebuild from the last state the daemon confirmed. The
 					// old path detached the listener and flipped the switch by
 					// hand, which left that row dead for the rest of the
@@ -2801,7 +2803,7 @@ public class MainActivity extends Activity {
 						System.currentTimeMillis());
 			} catch (Exception e) {
 				next = new DnsData(new ArrayList<>(), new ArrayList<>(), false,
-						cloudMessage(e), System.currentTimeMillis());
+						errorText(e), System.currentTimeMillis());
 			}
 			final DnsData done = next;
 			ui.post(() -> {
@@ -2818,9 +2820,48 @@ public class MainActivity extends Activity {
 		}).start();
 	}
 
-	private static String cloudMessage(Exception e) {
+	private String backendLabel(String state) {
+		switch (state) {
+			case "Starting": return getString(R.string.backend_start);
+			case "NeedsLogin": return getString(R.string.backend_login);
+			case "NeedsMachineAuth": return getString(R.string.backend_auth);
+			case "Running": return getString(R.string.backend_run);
+			case "Stopped": return getString(R.string.backend_stop);
+			case "NoState": return getString(R.string.backend_none);
+			case "InUseOtherUser": return getString(R.string.backend_use);
+			default: return state;
+		}
+	}
+
+	// Keep raw daemon and server diagnostics in the underlying exceptions, outside the translated UI.
+	private String errorText(Throwable e) {
 		String m = e.getMessage();
-		return m == null || m.isEmpty() ? "unknown error" : m;
+		int id = 0;
+		if (e instanceof CloudApi.CloudError) {
+			int status = ((CloudApi.CloudError) e).status;
+			switch (status) {
+				case 0: id = R.string.err_net; break;
+				case 401: id = "no tailnet key stored".equals(m)
+						? R.string.dns_not_linked : R.string.err_401; break;
+				case 403: id = R.string.err_403; break;
+				case 404: id = R.string.err_404; break;
+				case 429: id = R.string.err_limit; break;
+				default: id = status >= 500 ? R.string.err_server : R.string.err_api;
+			}
+		} else if (e instanceof Root.Denied) id = R.string.err_root;
+		else if (e instanceof Root.Timeout || e instanceof Api.Slow) id = R.string.err_timeout;
+		else if (e instanceof Api.ApiBroken) id = R.string.module_broken_short;
+		else if (m == null || m.isEmpty() || m.equals("unknown error")) id = R.string.unknown_error;
+		else if (m.startsWith("rate limited by GitHub")) id = R.string.err_limit;
+		else if (m.startsWith("no auth URL")) id = R.string.no_login_url;
+		else if (m.startsWith("set: invalid hostname")) id = R.string.err_name;
+		else if (m.startsWith("set: invalid routes")) id = R.string.routes_invalid;
+		else if (m.startsWith("invalid peer:")) id = R.string.err_peer;
+		else if (m.startsWith("send: no such file:")) id = R.string.err_file;
+		else if (m.equals("logout failed")) id = R.string.err_logout;
+		else if (m.startsWith("the updater did not report")) id = R.string.err_update;
+		if (id == 0) return m;
+		return getString(id);
 	}
 
 	private void dnsErrorCard(String why) {
@@ -3185,13 +3226,13 @@ public class MainActivity extends Activity {
 			try {
 				CloudApi.save(this, token);
 			} catch (Exception e) {
-				why = "secure storage: " + cloudMessage(e);
+				why = getString(R.string.storage_error, errorText(e));
 			}
 			if (why == null) {
 				try {
 					CloudApi.verify(this);
 				} catch (Exception e) {
-					why = cloudMessage(e);
+					why = errorText(e);
 				}
 			}
 			final String fail = why;
@@ -3229,7 +3270,7 @@ public class MainActivity extends Activity {
 					refreshDnsPage();
 				});
 			} catch (Exception e) {
-				final String why = cloudMessage(e);
+				final String why = errorText(e);
 				ui.post(() -> {
 					toast(getString(R.string.dns_save_failed, why));
 					dnsData = null;
@@ -3259,7 +3300,7 @@ public class MainActivity extends Activity {
 					maybeLoadDns(true);
 				});
 			} catch (Exception e) {
-				final String why = cloudMessage(e);
+				final String why = errorText(e);
 				ui.post(() -> toast(getString(R.string.dns_save_failed, why)));
 			}
 		}).start();
@@ -3277,7 +3318,7 @@ public class MainActivity extends Activity {
 					maybeLoadDns(true);
 				});
 			} catch (Exception e) {
-				final String why = cloudMessage(e);
+				final String why = errorText(e);
 				ui.post(() -> toast(getString(R.string.dns_save_failed, why)));
 			}
 		}).start();
@@ -3663,7 +3704,7 @@ public class MainActivity extends Activity {
 
 		LinearLayout c = group(pSystem, getString(R.string.this_device));
 		value(c, R.drawable.ic_chip, getString(R.string.backend),
-				st.optString("backend", "?"));
+				backendLabel(st.optString("backend", "?")));
 		JSONObject self = st.optJSONObject("self");
 		if (self != null) {
 			TextView nv = value(c, R.drawable.ic_device, getString(R.string.device_name),
@@ -3940,7 +3981,7 @@ public class MainActivity extends Activity {
 				});
 			} catch (Exception e) {
 				ui.post(() -> {
-					toast(getString(R.string.failed, String.valueOf(e.getMessage())));
+					toast(getString(R.string.failed, errorText(e)));
 					refresh();
 				});
 			}
@@ -3983,7 +4024,7 @@ public class MainActivity extends Activity {
 					refresh();
 				});
 			} catch (Exception e) {
-				ui.post(() -> toast(getString(R.string.failed, String.valueOf(e.getMessage()))));
+				ui.post(() -> toast(getString(R.string.failed, errorText(e))));
 			}
 		}).start();
 	}
@@ -3999,7 +4040,7 @@ public class MainActivity extends Activity {
 							ui.post(() -> refresh());
 						} catch (Exception e) {
 							ui.post(() -> toast(getString(R.string.failed,
-									String.valueOf(e.getMessage()))));
+									errorText(e))));
 						}
 					}).start();
 				});
@@ -4011,7 +4052,7 @@ public class MainActivity extends Activity {
 				final String log = Api.logs(400);
 				ui.post(() -> logDialog(log));
 			} catch (Exception e) {
-				ui.post(() -> toast(getString(R.string.failed, String.valueOf(e.getMessage()))));
+				ui.post(() -> toast(getString(R.string.failed, errorText(e))));
 			}
 		}).start();
 	}
@@ -4188,7 +4229,7 @@ public class MainActivity extends Activity {
 					toast(getString(R.string.sign_in_opened));
 				});
 			} catch (Exception e) {
-				ui.post(() -> toast(getString(R.string.failed, String.valueOf(e.getMessage()))));
+				ui.post(() -> toast(getString(R.string.failed, errorText(e))));
 			}
 		}).start();
 	}
@@ -4222,7 +4263,7 @@ public class MainActivity extends Activity {
 				});
 			} catch (Exception e) {
 				ui.post(() -> {
-					toast(getString(R.string.failed, String.valueOf(e.getMessage())));
+					toast(getString(R.string.failed, errorText(e)));
 					if (status != null) {
 						render(status);
 					}
@@ -4262,7 +4303,7 @@ public class MainActivity extends Activity {
 							});
 						} catch (Exception e) {
 							ui.post(() -> toast(getString(R.string.failed,
-									String.valueOf(e.getMessage()))));
+									errorText(e))));
 						}
 					}).start();
 				});
@@ -4367,10 +4408,11 @@ public class MainActivity extends Activity {
 		}
 
 		TextView l = Ui.label(this, label, 15f, Theme.text);
-		l.setSingleLine(true);
+		l.setMaxLines(2);
 		row.addView(l, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
 		TextView val = Ui.label(this, v, 13.5f, Theme.text2);
+		val.setMaxWidth(getResources().getDisplayMetrics().widthPixels * 2 / 5);
 		val.setMaxLines(2);
 		val.setGravity(Gravity.END);
 		val.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -4400,10 +4442,11 @@ public class MainActivity extends Activity {
 		}
 
 		TextView l = Ui.label(this, label, 15f, Theme.text);
-		l.setSingleLine(true);
+		l.setMaxLines(2);
 		row.addView(l, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
 		TextView val = Ui.label(this, v, 13.5f, Theme.text2);
+		val.setMaxWidth(getResources().getDisplayMetrics().widthPixels * 2 / 5);
 		val.setSingleLine(true);
 		val.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
 		row.addView(val);
@@ -4435,7 +4478,7 @@ public class MainActivity extends Activity {
 		TextView t = Ui.label(this, title, 15.5f, Theme.text);
 		t.setId(R.id.rowTitle);
 		t.setTypeface(null, android.graphics.Typeface.BOLD);
-		t.setSingleLine(true);
+		t.setMaxLines(2);
 		t.setEllipsize(android.text.TextUtils.TruncateAt.END);
 		col.addView(t);
 

@@ -59,7 +59,7 @@ final class Store {
 			String rest = path.substring("/storage/".length());
 			int slash = rest.indexOf('/');
 			if (slash > 0) {
-				return "SD card/" + rest.substring(slash + 1);
+				return c.getString(R.string.sd_card) + "/" + rest.substring(slash + 1);
 			}
 		}
 		return path;

@@ -144,16 +144,39 @@ export TS_TAILDROP_DIR
 #   stopped                 -> "[ ✘ tailscaled stopped ]"
 TS_MODULE_STATE_FILE="${TS_RUN_DIR}/module.state"
 
+ts_language() {
+	_ts_locale="$(getprop persist.sys.locale 2>/dev/null || true)"
+	[ -n "$_ts_locale" ] || _ts_locale="$(getprop ro.product.locale 2>/dev/null || true)"
+	TS_ZH=0
+	case "$(printf '%s' "${_ts_locale%%,*}" | tr '[:upper:]_' '[:lower:]-')" in
+		zh|zh-hans|zh-hans-*|zh-cn|zh-cn-*|zh-sg|zh-sg-*|zh-my|zh-my-*) TS_ZH=1 ;;
+	esac
+}
+ts_language
+
+ts_text() {
+	if [ "$TS_ZH" = 1 ]; then printf '%s' "$2"; else printf '%s' "$1"; fi
+}
+
+# Both format strings are literals. Dynamic values are separate arguments.
+ts_printf() {
+	_fmt="$1"
+	[ "$TS_ZH" = 0 ] || _fmt="$2"
+	shift 2
+	# shellcheck disable=SC2059
+	printf "$_fmt" "$@"
+}
+
 ts_module_desc() {
 	case "$1" in
 	running)
 		if busybox pgrep -f '/tailscale/scripts/tailscaled.receive' >/dev/null 2>&1; then
-			printf '[ ✔ tailscaled running · Taildrop ready ] '
+			ts_text '[ ✔ tailscaled running · Taildrop ready ] ' '[ ✔ tailscaled 运行中 · Taildrop 已就绪 ] '
 		else
-			printf '[ ✔ tailscaled running · receiver down ] '
+			ts_text '[ ✔ tailscaled running · receiver down ] ' '[ ✔ tailscaled 运行中 · 接收服务已停止 ] '
 		fi
 		;;
-	stopped) printf '[ ✘ tailscaled stopped ] ' ;;
+	stopped) ts_text '[ ✘ tailscaled stopped ] ' '[ ✘ tailscaled 已停止 ] ' ;;
 	*) return 1 ;;
 	esac
 }
@@ -164,10 +187,12 @@ ts_module_desc() {
 # changes. A missing or unreadable module.prop is not fatal: the module
 # still works, it just does not advertise itself in the manager.
 ts_module_status() {
+	ts_language
 	_want="$1"
 	_desc="$(ts_module_desc "$_want")" || return 0
+	_desc="$_desc$(ts_text 'Runs the Tailscale daemon on a rooted phone, with an app for sending files and a desktop integration.' '在已获取 Root 权限的手机上运行 Tailscale 守护进程，支持通过应用发送文件和桌面集成。')"
 
-	# The description's bracketed prefix, as the file actually has it now.
+	# The full description, as the file actually has it now.
 	#
 	# Not what we last wrote: after a reboot the file and our memory of it
 	# can both be stale -- the description says "running" from yesterday,
@@ -175,7 +200,7 @@ ts_module_status() {
 	# agree with a lie. The file is the only thing the root manager reads.
 	_have=""
 	if [ -f "$TS_MOD_PROP" ]; then
-		_have="$(sed -n 's/^description=\(\[[^]]*\] \).*/\1/p' "$TS_MOD_PROP" 2>/dev/null | head -1)"
+		_have="$(sed -n 's/^description=//p' "$TS_MOD_PROP" 2>/dev/null | head -1)"
 	fi
 	[ "$_have" = "$_desc" ] && return 0
 
@@ -183,15 +208,9 @@ ts_module_status() {
 	echo "$_want" > "$TS_MODULE_STATE_FILE" 2>/dev/null || true
 
 	[ -f "$TS_MOD_PROP" ] || return 0
-	# The description carries a sentence of its own after the status, so the
-	# status is replaced rather than the whole line.
+	# The status and module summary change together on a locale switch.
 	_tmp="$TS_MOD_PROP.ts.$$"
-	# The status prefix is optional: a freshly installed module.prop has a
-	# plain description and no prefix at all, and the first write has to put
-	# one there. The delimiter is @ and the match stops at the first ], since
-	# the description text itself contains a "|" and a "]", either of which
-	# would break a naive substitution.
-	if sed -E "s@^description=(\[[^]]*\][[:space:]]*)?@description=${_desc}@" \
+	if sed "s@^description=.*@description=${_desc}@" \
 		"$TS_MOD_PROP" > "$_tmp" 2>/dev/null; then
 		mv -f "$_tmp" "$TS_MOD_PROP" 2>/dev/null || rm -f "$_tmp" 2>/dev/null
 	else
@@ -337,7 +356,11 @@ log() {
   fi
   if [ -t 1 ]; then
     # Prints messages to the console
-    echo "${color}${message}${normal}" || true
+    if [ "$TS_ZH" = 1 ] && [ -n "${3:-}" ]; then
+      echo "${color}${CURRENT_TIME} [$1]: $3${normal}" || true
+    else
+      echo "${color}${message}${normal}" || true
+    fi
     echo "${message}" >>${TS_RUN_LOG_FILE} 2>&1 || true
   else
     # Print messages to a log file

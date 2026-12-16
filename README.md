@@ -1,5 +1,7 @@
 # Tailscaled Reborn
 
+English | [简体中文](README.zh-CN.md)
+
 Tailscale on a rooted Android phone: the daemon built from upstream, kept up to
 date on its own, a companion app that only drives the daemon and moves files,
 and a desktop integration for the other direction.
@@ -39,7 +41,7 @@ control for the daemon or a way to move a file.
 ## Install
 
 1. Download **`Tailscaled-Reborn-v1.0.39-full.zip`** from
-   [the releases page](https://github.com/paras-moharle/tailscaled-reborn/releases).
+   [the releases page](https://github.com/AISYLE5/tailscaled-reborn/releases).
 2. **Magisk / KernelSU → Modules → Install from storage.**
 3. Reboot.
 4. Open **TailBridge** → **System → Sign in**.

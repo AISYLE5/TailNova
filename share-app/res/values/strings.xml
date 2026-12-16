@@ -349,4 +349,29 @@
 	<string name="dns_magic_group">Name resolution</string>
 	<string name="dns_account_group">Tailnet connection</string>
 	<string name="dns_console_group">Admin console</string>
+
+	<string name="sd_card">SD card</string>
+	<string name="backend_start">Starting</string>
+	<string name="backend_login">NeedsLogin</string>
+	<string name="backend_auth">NeedsMachineAuth</string>
+	<string name="backend_run">Running</string>
+	<string name="backend_stop">Stopped</string>
+	<string name="backend_none">NoState</string>
+	<string name="backend_use">InUseOtherUser</string>
+	<string name="unknown_error">Unknown error</string>
+	<string name="storage_error">Secure storage: %1$s</string>
+	<string name="err_401">Invalid or expired API token (401)</string>
+	<string name="err_403">DNS write permission required (403)</string>
+	<string name="err_404">Check the tailnet for this token (404)</string>
+	<string name="err_limit">Rate limited, try again later</string>
+	<string name="err_server">Tailscale service unavailable</string>
+	<string name="err_net">Cannot reach api.tailscale.com</string>
+	<string name="err_api">API request failed</string>
+	<string name="err_timeout">Command timed out</string>
+	<string name="err_logout">Sign out failed</string>
+	<string name="err_update">Updater returned no result</string>
+	<string name="err_file">File unavailable</string>
+	<string name="err_peer">Invalid peer</string>
+	<string name="err_root">Root access denied</string>
+	<string name="err_name">Invalid device name</string>
 </resources>

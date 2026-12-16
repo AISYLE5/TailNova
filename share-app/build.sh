@@ -125,7 +125,7 @@ find "$HERE/java" "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
 # --release rather than -source/-target/-bootclasspath: JDK 12+ rejects the
 # old bootclasspath form. android.jar still supplies every android.* and
 # org.json.* class the app uses.
-javac -nowarn \
+javac -nowarn -parameters -encoding UTF-8 \
 	--release 11 \
 	-classpath "$JAR" \
 	-d "$OUT/classes" \

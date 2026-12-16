@@ -1,0 +1,376 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="app_name">TailBridge</string>
+	<string name="loading">正在启动…</string>
+	<string name="refresh">刷新</string>
+	<string name="copy">复制</string>
+	<string name="checking">正在检查…</string>
+	<string name="working">正在处理…</string>
+	<string name="done">完成</string>
+	<string name="failed">操作失败：%1$s</string>
+	<string name="copied">已复制%1$s</string>
+
+	<string name="nav_send">发送</string>
+	<string name="nav_settings">设置</string>
+	<string name="nav_system">系统</string>
+
+	<string name="connected">已连接</string>
+	<string name="stopped">已停止</string>
+	<string name="connecting">正在连接…</string>
+	<string name="sign_in_card_body">登录后即可查看设备并向其发送文件。</string>
+	<string name="sign_in_needs_daemon">请先在下方的“守护进程”中启动 tailscaled。</string>
+
+	<!-- send -->
+	<string name="send_files">发送文件</string>
+	<string name="send_to">发送到 %1$s</string>
+	<string name="send_to_n">发送到 %1$d 台设备</string>
+	<string name="send">发送</string>
+	<string name="choose_devices">发送到</string>
+	<string name="pick_a_device">请先选择设备</string>
+	<string name="nothing_picked">未选择文件</string>
+	<string name="select_all">全选</string>
+	<string name="select_none">取消全选</string>
+	<string name="pending_ready">已准备好 %1$d 个文件</string>
+	<string name="pending_hint">选择设备后即可发送。</string>
+	<string name="clear">清空</string>
+	<string name="no_peers_short">没有在线设备</string>
+	<string name="send_progress_title">正在发送</string>
+	<string name="send_done">已发送</string>
+	<string name="send_progress_staging">正在准备…</string>
+	<string name="send_progress_current">%1$d / %2$d  ·  %3$s → %4$s</string>
+	<string name="sent_summary">已向 %2$d 台设备发送 %1$d 个文件</string>
+	<string name="send_fail_title">发送失败</string>
+	<string name="send_fail_sub">已送达 %1$d 个文件，共 %2$d 个</string>
+	<string name="send_no_files">无法读取文件，请重新选择。</string>
+	<string name="no_picker">找不到文件选择器</string>
+
+	<!-- home -->
+	<string name="this_device">本机</string>
+	<string name="device_name">设备名称</string>
+	<string name="relay">中继</string>
+	<string name="ipv4">IPv4 地址</string>
+	<string name="ipv6">IPv6 地址</string>
+	<string name="direct">直连</string>
+	<string name="console">打开管理控制台</string>
+	<string name="no_browser">找不到浏览器</string>
+
+	<!-- devices -->
+
+	<!-- settings -->
+	<string name="connectivity">连接</string>
+	<string name="backend">后端状态</string>
+	<string name="tailnet">Tailscale 网络</string>
+	<string name="services">服务</string>
+	<string name="t_accept_dns">接受 DNS 设置</string>
+	<string name="t_accept_routes">接受路由</string>
+	<string name="t_shields_up">阻止入站连接</string>
+	<string name="t_ssh">Tailscale SSH</string>
+	<string name="hostname">设备名称</string>
+	<string name="hostname_hint">设备名称</string>
+	<string name="apply">应用</string>
+	<string name="daemon_stopped_note">请先在“系统”页启动守护进程，再修改这些设置。</string>
+	<string name="footnote">Tailscale 在 Magisk/KernelSU 模块内以用户空间模式运行，不占用 Android 的 VPN 通道，可与其他 VPN 应用同时使用。</string>
+
+	<!-- system -->
+	<string name="daemon">守护进程</string>
+	<string name="restart">重启守护进程</string>
+	<string name="service">运行 tailscaled</string>
+	<string name="service_sub">启动或停止 Tailscale 守护进程</string>
+	<string name="sign_in">登录</string>
+	<string name="already_signed_in">已登录</string>
+	<string name="account">账号</string>
+	<string name="not_signed_in">未登录</string>
+	<string name="daemon_stopped_card">守护进程已停止</string>
+	<string name="daemon_stopped_card_body">守护进程停止时无法访问 Tailscale 网络。请先启动守护进程再登录。</string>
+	<string name="start_daemon">启动守护进程</string>
+	<string name="sign_out">退出登录</string>
+	<string name="sign_out_confirm">确定要退出此 Tailscale 网络吗？再次登录需要使用浏览器。</string>
+	<string name="signed_out">已退出登录</string>
+	<string name="sign_in_opened">请在浏览器中完成登录，然后返回此处。</string>
+	<string name="no_login_url">无法获取登录链接</string>
+
+	<string name="software">软件</string>
+	<string name="tailscaled_version">tailscaled</string>
+	<string name="module_version">模块</string>
+	<string name="check_updates">检查更新</string>
+	<string name="install_update">更新至 %1$s</string>
+	<string name="update_available">发现新版本 %1$s</string>
+	<string name="update_check_hint">检查 tailscaled 是否有新版本</string>
+	<string name="supervisor">进程监控</string>
+	<string name="supervisor_running">运行中，守护进程异常退出后会自动重启</string>
+	<string name="supervisor_stopped">未运行</string>
+	<string name="link_direct">直连</string>
+	<string name="link_relay">中继 %1$s</string>
+	<string name="link_none">未连接</string>
+	<string name="up_to_date">已是最新版本（%1$s）</string>
+	<string name="installing_update">正在安装 tailscaled %1$s…</string>
+	<string name="update_done">已从 %1$s 更新至 %2$s</string>
+	<string name="update_unchanged">当前已是 %1$s，无需更新。</string>
+	<string name="rollback">回滚至上一版本</string>
+	<string name="rollback_confirm">恢复上一版本的 tailscaled 吗？</string>
+	<string name="logs">守护进程日志</string>
+	<string name="no_logs">暂无日志。</string>
+	<string name="log_lines">%1$d 行</string>
+	<string name="log_copied">已复制日志</string>
+	<string name="close">关闭</string>
+	<string name="filter_all">全部</string>
+	<string name="filter_problems">异常</string>
+
+	<string name="about">关于</string>
+	<string name="credits_body">paras-moharle 基于 Tailscale 上游源码和 kxxt 的 Android 移植构建了此守护进程。\n\n模块：Magisk-Tailscaled，原作者为 anasfanani。\n守护进程接口：Tailscale, Inc.\n\nTailscale 是 Tailscale Inc. 的商标。本应用与该公司无关联。</string>
+	<string name="github_link">GitHub 项目主页</string>
+
+	<!-- root -->
+	<string name="need_root_short">需要 Root 权限</string>
+	<string name="grant_root">授予 Root 权限</string>
+	<string name="grant_root_title">授予 Root 权限</string>
+	<string name="grant_root_body">TailBridge 需要与 tailscaled 守护进程通信，其所在目录仅限 Root 用户访问。请在 Root 管理器中授权本应用。</string>
+	<string name="grant_root_back">授权后请返回此处，TailBridge 会自动重新检查。</string>
+	<string name="open_root_manager">打开 Root 管理器</string>
+	<string name="taildrop_channel">Taildrop</string>
+	<string name="taildrop_channel_desc">从 Tailscale 网络收到的文件</string>
+	<string name="taildrop_open_folder">打开文件夹</string>
+	<plurals name="taildrop_title">
+		<item quantity="other">收到 %d 个文件</item>
+	</plurals>
+	<string name="taildrop_open_file">打开</string>
+	<string name="peer_online">在线</string>
+	<string name="peer_offline">离线</string>
+	<string name="peer_offline_label">离线</string>
+	<string name="peer_offline_toast">该设备已离线，暂时无法接收文件。</string>
+	<string name="state_no_internet">无互联网连接</string>
+	<string name="state_daemon_stopped">已停止</string>
+	<string name="send_no_online">没有在线设备</string>
+	<string name="send_need_signin">登录后发送</string>
+	<string name="time_now">刚刚</string>
+	<string name="time_min">分钟前</string>
+	<string name="time_hour">小时前</string>
+	<string name="time_day">天前</string>
+	<string name="module_broken_short">模块异常</string>
+	<string name="module_broken_hint">已获得 Root 权限，但模块无响应。请重新刷入模块 ZIP 包。</string>
+	<string name="module_broken_title">模块无响应</string>
+	<string name="module_broken_body">已获得 Root 权限，但 Tailscale 模块无响应。模块可能仍在启动，或缺少必要文件。如果问题持续出现，请重新刷入模块 ZIP 包。</string>
+	<string name="daemon_slow_short">守护进程响应较慢</string>
+	<string name="daemon_slow_hint">模块已安装，Root 权限正常。守护进程未及时响应，请重试。</string>
+	<string name="daemon_slow_title">守护进程响应较慢</string>
+	<string name="daemon_slow_body">命令已发送，但守护进程未能及时完成操作。启动或传输文件时可能需要较长时间。请点按“重试”。</string>
+	<string name="retry">重试</string>
+	<string name="received_files_row">已接收的文件（%d）</string>
+	<string name="received_files_row_none">已接收的文件</string>
+	<string name="taildrop_folder_sub">来自 Tailscale 网络的文件</string>
+	<string name="taildrop_group">Taildrop</string>
+	<string name="receive_folder">接收文件夹</string>
+	<string name="receive_folder_sub">%1$s · 点按更改</string>
+	<string name="receive_folder_default">Download/Tailscale</string>
+	<string name="receive_folder_title">将文件保存到哪里？</string>
+	<string name="receive_folder_body">Taildrop 会将收到的文件保存在这里。若文件夹不存在，系统将自动创建。重启后设置仍然生效。</string>
+	<string name="receive_folder_choose">选择文件夹</string>
+	<string name="receive_folder_reset">使用 Download/Tailscale</string>
+	<string name="receive_folder_changed">收到的文件将保存到 %1$s</string>
+	<string name="receive_folder_reset_done">已恢复保存到 Download/Tailscale</string>
+	<string name="receive_folder_bad">该文件夹不在本机存储空间内</string>
+	<string name="receive_folder_failed">已保存文件夹，但接收服务重启失败：%1$s</string>
+	<string name="receive_open">打开接收文件夹</string>
+	<string name="logs_sub">出现问题时可在此排查</string>
+	<string name="wireless_adb_group">无线调试</string>
+	<string name="wireless_adb_switch">通过网络使用 ADB</string>
+	<string name="wireless_adb_sub">通过本机的 Tailscale 地址连接 ADB</string>
+	<string name="wireless_adb_address">地址</string>
+	<string name="wireless_adb_confirm">此操作会向 Tailscale 网络开放 5555 端口，允许通过 ADB 无线连接本机。\n\n持有你的 ADB 密钥的人可以完全控制本机，包括读取所有文件和更改任何设置。端口会持续开放，直到你手动关闭。\n\n确定开启吗？</string>
+	<string name="wireless_adb_copy">复制地址</string>
+	<string name="wireless_adb_copy_command">复制命令</string>
+	<string name="adb_off_title">端口 5555 已关闭</string>
+	<string name="adb_off_body">仅在需要无线 ADB 调试时开启。此操作会向整个 Tailscale 网络开放端口。</string>
+	<string name="adb_risk_title">本机将向 Tailscale 网络开放调试端口</string>
+	<string name="adb_risk_body">持有你的 ADB 密钥的人可以完全控制本机，包括读取所有文件、安装应用和更改任何设置。请在用完后关闭。</string>
+	<string name="adb_address_eyebrow">ADB 地址</string>
+	<string name="adb_command_eyebrow">在电脑上执行</string>
+	<string name="adb_turn_off_hint">断开连接后请立即关闭。</string>
+	<string name="wireless_adb_turn_on">开启</string>
+	<string name="wireless_adb_on_toast">已开启无线调试</string>
+	<string name="wireless_adb_off_toast">已关闭无线调试</string>
+
+	<!-- ── appearance ──────────────────────────────────────────── -->
+	<string name="appearance">外观</string>
+	<string name="theme_mode">主题</string>
+	<string name="theme_system">跟随系统</string>
+	<string name="theme_light">浅色</string>
+	<string name="theme_dark">深色</string>
+	<string name="dynamic_color">动态配色</string>
+	<string name="dynamic_color_sub">根据壁纸自动配色</string>
+	<string name="dynamic_color_unavailable">需要 Android 12 或更高版本</string>
+	<string name="amoled">纯黑模式</string>
+	<string name="amoled_sub">在 OLED 屏幕上使用纯黑背景</string>
+	<string name="amoled_needs_dark">仅在深色主题下可用</string>
+
+	<!-- ── send ────────────────────────────────────────────────── -->
+	<string name="send_hero_title">发送文件</string>
+	<string name="send_hero_body">选择设备后，Taildrop 会在 Tailscale 网络内点对点传输文件，无需上传到服务器。</string>
+	<string name="send_online">%1$d 台在线</string>
+	<string name="send_selected">已选 %1$d 台</string>
+	<string name="no_peers_body">请将其他设备加入此 Tailscale 网络，或检查设备是否处于唤醒状态。只有在线设备才能接收文件。</string>
+	<string name="forget_targets">忘记发送目标</string>
+	<string name="forget_targets_sub">清除本页自动选中的设备</string>
+	<string name="forget_targets_done">已清除保存的发送目标</string>
+
+	<string name="t_accept_dns_sub">在本机使用 Tailscale 网络的 DNS 设置</string>
+	<string name="t_accept_routes_sub">访问其他设备发布的子网</string>
+	<string name="t_shields_up_sub">阻止所有传入连接</string>
+	<string name="t_ssh_sub">允许通过 Tailscale SSH 连接本机</string>
+	<string name="daemon_running">守护进程运行中</string>
+	<string name="daemon_off">守护进程已停止</string>
+
+	<!-- ── expressive chrome ─────────────────────────────────────── -->
+	<string name="page_send">Taildrop</string>
+	<string name="page_settings">偏好设置</string>
+	<string name="page_system">本机</string>
+	<string name="send_eyebrow">Taildrop</string>
+	<string name="stat_online">在线</string>
+	<string name="stat_selected">已选</string>
+	<string name="needs_daemon">请先启动守护进程</string>
+
+	<string name="theme_system_sub">跟随手机的浅色或深色设置</string>
+	<string name="theme_light_sub">始终使用浅色主题</string>
+	<string name="theme_dark_sub">始终使用深色主题</string>
+	<string name="hostname_saved">已保存设备名称</string>
+	<string name="turned_on">已开启%1$s</string>
+	<string name="turned_off">已关闭%1$s</string>
+
+	<string name="settings_hero_title">个性化设置</string>
+	<string name="settings_hero_body">这些开关直接控制 tailscaled。更改后立即生效，重启后仍然保留。</string>
+
+	<!-- ── DNS ─────────────────────────────────────────────────── -->
+	<string name="nav_dns">DNS</string>
+	<string name="page_dns">Tailscale 网络 DNS</string>
+	<string name="dns_hero_fallback_title">网络 DNS</string>
+	<string name="dns_hero_body">DNS 服务器、搜索域和 MagicDNS 的设置适用于整个 Tailscale 网络，修改一次即可同步到所有设备。</string>
+	<string name="dns_magic_on">MagicDNS 已开启</string>
+	<string name="dns_magic_off">MagicDNS 已关闭</string>
+	<string name="dns_ns_one">1 台 DNS 服务器</string>
+	<string name="dns_ns_many">%1$d 台 DNS 服务器</string>
+	<string name="dns_ns_none">未设置全局 DNS 服务器</string>
+
+	<string name="dns_connect_title">连接 Tailscale 网络</string>
+	<string name="dns_connect_body">MagicDNS、全局 DNS 服务器和搜索域由 Tailscale 控制平面管理，本机守护进程无法直接修改。请提供 API 访问令牌以解锁设置。</string>
+	<string name="dns_step_1">登录管理控制台。</string>
+	<string name="dns_step_2">依次选择 Settings → Keys → Generate access token。</string>
+	<string name="dns_step_3">将令牌粘贴到下方。令牌使用本机密钥库中的密钥加密，其他应用无法读取。</string>
+	<string name="dns_token_note">API 访问令牌具有与你的账号相同的权限，权限范围不限于 DNS。建议设置较短的有效期，用完后在控制台撤销。</string>
+	<string name="dns_create_token">打开密钥设置</string>
+	<string name="dns_token_label">API 访问令牌</string>
+	<string name="dns_token_hint">tskey-api-…</string>
+	<string name="dns_token_apply">连接</string>
+	<string name="dns_token_ok">已连接 Tailscale 网络</string>
+	<string name="dns_token_bad">连接失败：%1$s</string>
+	<string name="dns_token_empty">请先粘贴 API 访问令牌</string>
+	<string name="dns_connected_as">已连接到 %1$s</string>
+	<string name="dns_connected_named">令牌已使用本机密钥库中的密钥加密，可随时在控制台撤销。</string>
+	<string name="dns_disconnect">断开管理连接</string>
+	<string name="dns_disconnect_sub">清除本机保存的 API 访问令牌，保留当前 DNS 设置。</string>
+	<string name="dns_disconnect_done">已断开管理连接</string>
+	<string name="dns_disconnect_title">断开管理连接吗？</string>
+	<string name="dns_disconnect_body">本机会清除令牌并重新锁定 DNS 设置。Tailscale 网络配置保持不变。</string>
+
+	<string name="dns_nameservers_group">全局 DNS 服务器</string>
+	<string name="dns_nameservers_sub">网络中的设备会优先向这些服务器发送 DNS 查询。</string>
+	<string name="dns_nameservers_empty">尚未设置。设备将使用所在网络提供的 DNS。</string>
+	<string name="dns_search_group">搜索域</string>
+	<string name="dns_search_sub">无需输入完整域名即可解析主机名。</string>
+	<string name="dns_search_empty">尚未设置自定义搜索域。</string>
+	<string name="dns_add_nameserver">添加 DNS 服务器</string>
+	<string name="dns_add_nameserver_sub">地址、主机名或 DNS-over-HTTPS 网址</string>
+	<string name="dns_add_search">添加搜索域</string>
+	<string name="dns_add_search_sub">例如 corp.example.com</string>
+	<string name="dns_magic_row">MagicDNS</string>
+	<string name="dns_magic_row_sub">为网络中的每台设备分配名称，方便你通过设备名称代替 IP 地址进行访问。</string>
+	<string name="dns_local_row">本机使用 Tailscale 网络 DNS</string>
+	<string name="dns_local_row_sub">仅影响本机。关闭后使用当前网络提供的 DNS。</string>
+	<string name="dns_tailnet_name">Tailscale 网络域名</string>
+	<string name="dns_tailnet_name_sub">用于设备命名、共享和 HTTPS 证书。</string>
+	<string name="dns_rename_hint">重命名网络和签发 HTTPS 证书只能在管理控制台中操作。</string>
+	<string name="dns_open_console">打开控制台的 DNS 设置</string>
+	<string name="dns_console_row_sub">HTTPS 证书、分流 DNS 和网络名称</string>
+	<string name="dns_loading">正在读取 DNS 设置…</string>
+	<string name="dns_error">读取 DNS 失败：%1$s</string>
+	<string name="dns_retry">重试</string>
+	<string name="dns_saved">已更新 DNS</string>
+	<string name="dns_save_failed">更新 DNS 失败：%1$s</string>
+	<string name="dns_remove_ns_title">移除 DNS 服务器吗？</string>
+	<string name="dns_remove_ns_body">此网络将不再使用 %1$s 解析域名。</string>
+	<string name="dns_remove_sp_title">移除搜索域吗？</string>
+	<string name="dns_remove_sp_body">将不再搜索 %1$s。</string>
+	<string name="dns_remove_done">已移除</string>
+	<string name="dns_remove">移除</string>
+	<string name="dns_preset_label">快速添加</string>
+	<string name="dns_preset_hint">填写后点按“添加”</string>
+	<string name="dns_field_ns">1.1.1.1 或 https://dns.example/dns-query</string>
+	<string name="dns_field_search">corp.example.com</string>
+	<string name="dns_add">添加</string>
+	<string name="dns_invalid_ns">请输入有效的 IP 地址、主机名或 DoH 网址</string>
+	<string name="dns_invalid_domain">请输入有效的域名</string>
+	<string name="dns_nextdns_sub">请在斜杠后填入 NextDNS 配置 ID。</string>
+	<string name="dns_nextdns_title">NextDNS</string>
+	<string name="dns_nextdns_intro">每个 NextDNS 配置都有专属地址，因此还需要填写配置 ID。</string>
+	<string name="dns_nextdns_field">配置 ID</string>
+	<string name="dns_nextdns_hint">f9d57b</string>
+	<string name="dns_nextdns_preview">本机将使用</string>
+	<string name="dns_nextdns_where">在 NextDNS 的 Setup → Endpoints 中查看。也可以粘贴完整的 DoH 网址，应用只会保留 ID。</string>
+	<string name="dns_nextdns_invalid">请输入 NextDNS 配置中的 6 位字母数字 ID。</string>
+	<string name="dns_nextdns_add">添加 NextDNS</string>
+	<string name="dns_nextdns_open">打开 NextDNS 控制面板</string>
+	<string name="dns_provider_nextdns_id">NextDNS · %1$s</string>
+	<string name="dns_provider_cloudflare">Cloudflare</string>
+	<string name="dns_provider_google">Google</string>
+	<string name="dns_provider_quad9">Quad9</string>
+	<string name="dns_provider_adguard">AdGuard</string>
+	<string name="dns_provider_nextdns">NextDNS</string>
+	<string name="dns_provider_custom">自定义</string>
+	<string name="dns_provider_label">由 %1$s 提供</string>
+	<string name="dns_added">已添加 %1$s</string>
+	<string name="dns_not_linked">未设置 API 访问令牌</string>
+	<string name="dns_token_link_sub">打开 login.tailscale.com → Keys</string>
+	<string name="dns_dup">列表中已存在此项</string>
+	<string name="dns_dns_row">DNS 与 MagicDNS</string>
+	<string name="dns_dns_row_sub">DNS 服务器、搜索域和本机设置</string>
+	<string name="dns_magic_needs_ns">请先添加 DNS 服务器，以便 MagicDNS 应答查询。</string>
+
+	<!-- ── subnet router &amp; services ───────────────────────────── -->
+	<string name="routing">子网路由器</string>
+	<string name="t_snat">子网路由源地址转换（SNAT）</string>
+	<string name="t_snat_sub">重写源地址，使其他设备能够访问你发布的子网</string>
+	<string name="t_webclient">Web 客户端</string>
+	<string name="t_webclient_sub">通过本机的 5252 端口提供 Web 界面</string>
+	<string name="advertise_routes">发布的子网路由</string>
+	<string name="advertise_routes_sub">其他设备可以通过本机访问的网段</string>
+	<string name="routes_hint">192.168.1.0/24, 10.0.0.0/16</string>
+	<string name="routes_saved">已保存子网路由</string>
+	<string name="routes_invalid">请输入 CIDR 网段，多个网段用英文逗号分隔</string>
+	<string name="dns_magic_group">名称解析</string>
+	<string name="dns_account_group">Tailscale 网络连接</string>
+	<string name="dns_console_group">管理控制台</string>
+
+	<string name="sd_card">SD 卡</string>
+	<string name="backend_start">启动中</string>
+	<string name="backend_login">需要登录</string>
+	<string name="backend_auth">等待设备授权</string>
+	<string name="backend_run">运行中</string>
+	<string name="backend_stop">已停止</string>
+	<string name="backend_none">暂无状态</string>
+	<string name="backend_use">其他用户正在使用</string>
+	<string name="unknown_error">未知错误</string>
+	<string name="storage_error">安全存储异常：%1$s</string>
+	<string name="err_401">API 令牌无效或已过期（401），请重新生成</string>
+	<string name="err_403">需要 DNS 写入权限（403）</string>
+	<string name="err_404">请检查令牌所属的 Tailscale 网络（404）</string>
+	<string name="err_limit">请求过于频繁，请稍后重试</string>
+	<string name="err_server">Tailscale 服务暂时不可用</string>
+	<string name="err_net">无法连接到 api.tailscale.com</string>
+	<string name="err_api">API 请求失败</string>
+	<string name="err_timeout">命令执行超时，请重试</string>
+	<string name="err_logout">退出登录失败</string>
+	<string name="err_update">更新程序未返回结果</string>
+	<string name="err_file">文件不存在或无法读取</string>
+	<string name="err_peer">对端设备无效</string>
+	<string name="err_root">未获得 Root 权限</string>
+	<string name="err_name">设备名称无效</string>
+</resources>

@@ -58,15 +58,15 @@ program(){
   pid_file="${logdir}/${program_name}.pid"
   is_running(){
     if PID=$(busybox pgrep -x "${program_name}"); then
-      log Info "✔ ${program_name} service is running with PID: ${PID}."
+      log Info "✔ ${program_name} service is running with PID: ${PID}." "✔ ${program_name} 运行中，PID 为 ${PID}。"
       return 0
     fi
     return 1
   }
   start(){
-    log Info "Starting ${program_name} service."
+    log Info "Starting ${program_name} service." "正在启动 ${program_name} 服务。"
     if is_running; then return 0; fi 
-    if ! command -v "$program_name" > /dev/null 2>&1; then log Error "program not found: ${program_name}"; return 1; fi
+    if ! command -v "$program_name" > /dev/null 2>&1; then log Error "program not found: ${program_name}" "找不到程序 ${program_name}"; return 1; fi
     # Not `test && mv`: on a fresh boot the log file does not exist yet, the
     # test fails, and under `set -e` that aborted this script -- so the
     # daemon was never started, with nothing to say why.
@@ -83,17 +83,17 @@ program(){
       set -- $PID_INFO
       pid=$1
       stime=$2
-      log Info "✔ ${program_name} service success running with PID: ${pid}, Start time: $stime."
+      log Info "✔ ${program_name} service success running with PID: ${pid}, Start time: $stime." "✔ ${program_name} 已启动，PID 为 ${pid}，启动时间为 $stime。"
       echo "$pid" > "${pid_file}"
       if [ ! -z "${post_up}" ];then ${post_up} 2>&1; fi
       return 0
     else
-      log Error "No process with PID $PID found."
+      log Error "No process with PID $PID found." "找不到 PID 为 $PID 的进程。"
       return 1
     fi
   }
   stop(){
-    log Info "Stopping ${program_name} service."
+    log Info "Stopping ${program_name} service." "正在停止 ${program_name} 服务。"
     if PID=$(busybox pgrep -x "${program_name}"); then
       if [ ! -z "${pre_down}" ];then $pre_down  2>&1; fi
       # Use `busybox pkill` to kill the binary with signal 15, otherwise use `killall`.
@@ -103,21 +103,21 @@ program(){
         busybox killall "${program_name}" >/dev/null 2>&1 || busybox kill -15 "$PID" >/dev/null 2>&1
       fi
     else
-      log Info "✘ ${program_name} service is not running."
+      log Info "✘ ${program_name} service is not running." "✘ ${program_name} 未运行。"
       [ -t 1 ] && echo "${yellow}--------------------------------------------${normal}"
       return 0
     fi
     sleep 3 # wait the binary has stopped properly
     if ! busybox pgrep -x "${program_name}" >/dev/null 2>&1; then
-      log Info "✘ ${program_name} shutting down, service is stopped."
-      log Info "✘ ${program_name} disconnected."
+      log Info "✘ ${program_name} shutting down, service is stopped." "✘ ${program_name} 已停止。"
+      log Info "✘ ${program_name} disconnected." "✘ ${program_name} 已断开。"
       if [ ! -z "${post_down}" ];then $post_down  2>&1; fi
       [ -t 1 ] && echo "${yellow}--------------------------------------------${normal}"
       return 0
     else
-      log Warning "⚠️ ${program_name} Not stopped; may still be shutting down or failed to shut down."
+      log Warning "⚠️ ${program_name} Not stopped; may still be shutting down or failed to shut down." "⚠️ ${program_name} 尚未停止，可能正在关闭或关闭失败。"
       # try forcing it to shut down.
-      log Warning "⚠️ try forcing it to shut down."
+      log Warning "⚠️ try forcing it to shut down." "⚠️ 正在尝试强制停止。"
       # Use `busybox pkill` to kill the binary with signal 9, otherwise use `killall`.
       if busybox pkill -9 "${command}"; then
         : # Do nothing if busybox pkill is successful
@@ -130,7 +130,7 @@ program(){
       fi
       sleep 2
       if ! busybox pgrep -x "${program_name}" >/dev/null 2>&1; then
-        log Info "✔ done, you can sleep peacefully."
+        log Info "✔ done, you can sleep peacefully." "✔ 已停止。"
         if [ ! -z "${post_down}" ];then post_down  2>&1; fi
         [ -t 1 ] && echo "${yellow}--------------------------------------------${normal}"
         return 0
@@ -138,7 +138,7 @@ program(){
     fi
   }
   restart(){
-    log Info "Restarting ${program_name} service."
+    log Info "Restarting ${program_name} service." "正在重启 ${program_name} 服务。"
     program stop 
     sleep 0.5
     program start
@@ -158,7 +158,7 @@ _tailscaled(){
     # The daemon's own log simply stops mid-line when it dies, with nothing
     # to say whether it crashed or was killed. Write the ending down where a
     # person will look for it.
-    log Warning "tailscaled stopped. If this was not deliberate, the supervisor will start it again."
+    log Warning "tailscaled stopped. If this was not deliberate, the supervisor will start it again." "tailscaled 已停止。若为意外退出，进程监控将自动重启服务。"
   }
   pre_up=""
   pre_down=""
@@ -194,25 +194,25 @@ _tailscaled(){
     start)
       record_wanted running
       if ! program is_running && ! program start; then
-        log Warning "Got unfriendly response after start tailscaled !"
+        log Warning "Got unfriendly response after start tailscaled !" "tailscaled 启动后响应异常！"
         return 1
       fi
       announce_state
       return 0
     ;;
     restart)
-      log Info "Stopping !"
+      log Info "Stopping !" "正在停止…"
       _tailscaled stop
-      log Info "Stop success !"
+      log Info "Stop success !" "已停止！"
       sleep 1
-      log Info "Restarting !"
+      log Info "Restarting !" "正在重启…"
       _tailscaled start
-      log Info "Restart success !"
+      log Info "Restart success !" "重启成功！"
     ;;
     stop)
       record_wanted stopped
       if ! program stop; then
-        log Error "Got unfriendly response after stop tailscaled !"
+        log Error "Got unfriendly response after stop tailscaled !" "tailscaled 停止后响应异常！"
         return 1
       fi
       announce_state
@@ -230,17 +230,29 @@ status_tailscaled(){
       else printf "%.2fGB", bytes/1073741824
     }'
   }
-  echo "${blue}Service Status Info${normal}"
+  echo "${blue}$(ts_text 'Service Status Info' '服务状态')${normal}"
   echo ""
   if _tailscaled status >/dev/null 2>&1; then
-      printf "  ${blue}Daemon: ${green}%s${normal}" "running"
+      ts_printf "  ${blue}Daemon: ${green}%s${normal}" "  ${blue}守护进程： ${green}%s${normal}" "$(ts_text 'running' '运行中')"
       ts_status=$(timeout 10 tailscale status --json 2>/dev/null || echo '{}')
       ts_status_backend="$(echo "$ts_status" | jq -r .BackendState)"
+      backend_label="$ts_status_backend"
+      if [ "$TS_ZH" = 1 ]; then
+        case "$ts_status_backend" in
+          Running) backend_label=运行中 ;;
+          Starting) backend_label=启动中 ;;
+          NeedsLogin) backend_label=需要登录 ;;
+          NeedsMachineAuth) backend_label=等待设备授权 ;;
+          Stopped) backend_label=已停止 ;;
+          NoState) backend_label=暂无状态 ;;
+          InUseOtherUser) backend_label=其他用户正在使用 ;;
+        esac
+      fi
       if [ "$ts_status_backend" != "Running" ]; then
-        printf " | ${blue}Backend: ${yellow}%s${normal}\n" "$ts_status_backend"
+        ts_printf " | ${blue}Backend: ${yellow}%s${normal}\n" " | ${blue}后端状态： ${yellow}%s${normal}\n" "$backend_label"
         return 1
       fi
-      printf " | ${blue}Backend: ${green}%s${normal}\n" "$ts_status_backend"
+      ts_printf " | ${blue}Backend: ${green}%s${normal}\n" " | ${blue}后端状态： ${green}%s${normal}\n" "$backend_label"
       echo ""
       
       # Show Self section for summary and all modes only
@@ -256,21 +268,21 @@ status_tailscaled(){
           ipv4=$(echo "$ts_status" | jq -r '.Self.TailscaleIPs[0]')
           ipv6=$(echo "$ts_status" | jq -r '.Self.TailscaleIPs[1]')
           
-          printf "  ${blue}Self:${normal} ${yellow}%s${normal} ${orange}(%s)${normal}\n" "$self_hostname" "$self_os"
-          printf "    ↳ Relay: ${yellow}%s${normal}\n" "$self_relay"
-          printf "    ↳ Tailscale IPs: ${yellow}%s${normal}, ${yellow}%s${normal}\n" "$ipv4" "$ipv6"
+          ts_printf "  ${blue}Self:${normal} ${yellow}%s${normal} ${orange}(%s)${normal}\n" "  ${blue}本机：${normal} ${yellow}%s${normal} ${orange}(%s)${normal}\n" "$self_hostname" "$self_os"
+          ts_printf "    ↳ Relay: ${yellow}%s${normal}\n" "    ↳ 中继： ${yellow}%s${normal}\n" "$self_relay"
+          ts_printf "    ↳ Tailscale IPs: ${yellow}%s${normal}, ${yellow}%s${normal}\n" "    ↳ Tailscale 地址： ${yellow}%s${normal}, ${yellow}%s${normal}\n" "$ipv4" "$ipv6"
           
           magic_dns=$(echo "$ts_status" | jq -r '.CurrentTailnet.MagicDNSEnabled')
           magic_dns_suffix=$(echo "$ts_status" | jq -r '.MagicDNSSuffix')
           printf "    ↳ DNS: "
           if [ "$magic_dns" = "true" ]; then
-            printf "${green}%s${normal} (${yellow}%s${normal})\n" "Enabled" "$magic_dns_suffix"
+            printf "${green}%s${normal} (${yellow}%s${normal})\n" "$(ts_text 'Enabled' '已启用')" "$magic_dns_suffix"
           else
-            printf "${red}%s${normal}\n" "Disabled"
+            printf "${red}%s${normal}\n" "$(ts_text 'Disabled' '已禁用')"
           fi
           
           addr_count=$(echo "$ts_status" | jq -r '.Self.Addrs | length')
-          printf "    ↳ Endpoints ${orange}(%s)${normal}:\n" "$addr_count"
+          ts_printf "    ↳ Endpoints ${orange}(%s)${normal}:\n" "    ↳ 端点 ${orange}(%s)${normal}:\n" "$addr_count"
           echo "$ts_status" | jq -r '.Self.Addrs[]' | while read -r addr; do
             ip_addr=$(echo "$addr" | sed 's/\[//g;s/\].*//g;s/:.*//g')
             iface=$(ip -o addr show | grep "$ip_addr" | awk '{print $2}' | head -1)
@@ -278,9 +290,9 @@ status_tailscaled(){
             if echo "$addr" | grep -q '^\['; then
               addr_type="IPv6"
             elif echo "$ip_addr" | grep -qE '^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)'; then
-              addr_type="Private"
+              addr_type="$(ts_text 'Private' '私网')"
             else
-              addr_type="Public"
+              addr_type="$(ts_text 'Public' '公网')"
             fi
             
             if [ -n "$iface" ]; then
@@ -300,12 +312,12 @@ status_tailscaled(){
             exit_node_rx=$(echo "$ts_status" | jq -r --arg id "$exit_node_id" '.Peer | to_entries[] | select(.value.ID == $id) | .value.RxBytes')
             exit_node_tx=$(echo "$ts_status" | jq -r --arg id "$exit_node_id" '.Peer | to_entries[] | select(.value.ID == $id) | .value.TxBytes')
             if [ "$exit_node_online" = "true" ]; then
-              printf "  ${blue}Exit Node: ${green}Connected${normal} to ${yellow}%s${normal}\n" "$exit_node_hostname"
+              ts_printf "  ${blue}Exit Node: ${green}Connected${normal} to ${yellow}%s${normal}\n" "  ${blue}出口节点： ${green}已连接${normal} 至 ${yellow}%s${normal}\n" "$exit_node_hostname"
             else
-              printf "  ${blue}Exit Node: ${red}Offline${normal} ${yellow}%s${normal}\n" "$exit_node_hostname"
+              ts_printf "  ${blue}Exit Node: ${red}Offline${normal} ${yellow}%s${normal}\n" "  ${blue}出口节点： ${red}离线${normal} ${yellow}%s${normal}\n" "$exit_node_hostname"
             fi
             printf "    ↳ IP: ${yellow}%s${normal}\n" "$exit_node_ip"
-            printf "    ↳ Traffic: ${green}↓${normal} ${yellow}%s${normal} | ${red}↑${normal} ${yellow}%s${normal}\n" "$(humanize_bytes "$exit_node_rx")" "$(humanize_bytes "$exit_node_tx")"
+            ts_printf "    ↳ Traffic: ${green}↓${normal} ${yellow}%s${normal} | ${red}↑${normal} ${yellow}%s${normal}\n" "    ↳ 流量： ${green}↓${normal} ${yellow}%s${normal} | ${red}↑${normal} ${yellow}%s${normal}\n" "$(humanize_bytes "$exit_node_rx")" "$(humanize_bytes "$exit_node_tx")"
             echo ""
           fi
         ;;
@@ -318,8 +330,8 @@ status_tailscaled(){
       
       case "$mode" in
         summary)
-          printf "  ${blue}Peers:${normal} ${green}%s online${normal}, ${red}%s offline${normal}\n" "$online_count" "$offline_count"
-          printf "    ↳ By OS: "
+          ts_printf "  ${blue}Peers:${normal} ${green}%s online${normal}, ${red}%s offline${normal}\n" "  ${blue}对端设备：${normal} ${green}%s 台在线${normal}, ${red}%s 台离线${normal}\n" "$online_count" "$offline_count"
+          ts_printf "    ↳ By OS: " "    ↳ 按操作系统： "
           first=true
           echo "$ts_status" | jq -r '
             [.Peer | to_entries | .[] | {os: .value.OS, online: .value.Online}] |
@@ -339,7 +351,7 @@ status_tailscaled(){
             printf "%s (${green}%s${normal}|${red}%s${normal})" "$os" "$online" "$offline"
           done
           printf "\n"
-          printf "    ↳ By Relay:\n"
+          ts_printf "    ↳ By Relay:\n" "    ↳ 按中继：\n"
           if [ -f "${TS_DIR}/derpmap.cached.json" ]; then
             echo "$ts_status" | jq -r --slurpfile derp "${TS_DIR}/derpmap.cached.json" '
               [.Peer | to_entries | .[].value.Relay] | group_by(.) | map(. as $group | {
@@ -355,14 +367,15 @@ status_tailscaled(){
               printf "      ↳ %s: ${yellow}%s${normal}\n" "$region" "$count"
             done
           fi
-          printf "    ↳ Exit Nodes: ${green}%s online${normal}, ${red}%s offline${normal}\n" "$exit_online" "$exit_offline"
+          ts_printf "    ↳ Exit Nodes: ${green}%s online${normal}, ${red}%s offline${normal}\n" "    ↳ 出口节点： ${green}%s 台在线${normal}, ${red}%s 台离线${normal}\n" "$exit_online" "$exit_offline"
         ;;
         peer|all)
-          printf "  ${blue}Peers:${normal} ${green}%s online${normal}, ${red}%s offline${normal}\n" "$online_count" "$offline_count"
-          echo "$ts_status" | jq -r --arg green "$green" --arg red "$red" --arg orange "$orange" --arg yellow "$yellow" --arg normal "$normal" '
-            (.Peer | to_entries | map(select(.value.Online == true)) | "    ↳ Online (\($green)\(length)\($normal))"),
+          ts_printf "  ${blue}Peers:${normal} ${green}%s online${normal}, ${red}%s offline${normal}\n" "  ${blue}对端设备：${normal} ${green}%s 台在线${normal}, ${red}%s 台离线${normal}\n" "$online_count" "$offline_count"
+          echo "$ts_status" | jq -r --arg online "$(ts_text Online 在线)" --arg offline "$(ts_text Offline 离线)" \
+            --arg green "$green" --arg red "$red" --arg orange "$orange" --arg yellow "$yellow" --arg normal "$normal" '
+            (.Peer | to_entries | map(select(.value.Online == true)) | "    ↳ \($online) (\($green)\(length)\($normal))"),
             (.Peer | to_entries | map(select(.value.Online == true)) | .[] | "      ↳ \($green)\(.value.HostName)\($normal)\t\($orange)\(.value.Relay)\($normal) \($yellow)\(.value.TailscaleIPs[0])\($normal) \($orange)\(.value.OS)\($normal)"),
-            (.Peer | to_entries | map(select(.value.Online == false)) | "    ↳ Offline (\($red)\(length)\($normal))"),
+            (.Peer | to_entries | map(select(.value.Online == false)) | "    ↳ \($offline) (\($red)\(length)\($normal))"),
             (.Peer | to_entries | map(select(.value.Online == false)) | .[] | "      ↳ \($red)\(.value.HostName)\($normal)\t\($orange)\(.value.Relay)\($normal) \($yellow)\(.value.TailscaleIPs[0])\($normal) \($orange)\(.value.OS)\($normal)")
           ' | while IFS= read -r line; do echo "$line"; done
           [ "$mode" = "all" ] && echo ""
@@ -371,12 +384,12 @@ status_tailscaled(){
       
       case "$mode" in
         exit-node|all)
-          printf "  ${blue}Exit Nodes:${normal} ${green}%s online${normal}, ${red}%s offline${normal}\n" "$exit_online" "$exit_offline"
+          ts_printf "  ${blue}Exit Nodes:${normal} ${green}%s online${normal}, ${red}%s offline${normal}\n" "  ${blue}出口节点：${normal} ${green}%s 台在线${normal}, ${red}%s 台离线${normal}\n" "$exit_online" "$exit_offline"
           echo "$ts_status" | jq -r --arg green "$green" --arg red "$red" --arg orange "$orange" --arg yellow "$yellow" --arg normal "$normal" '.Peer | to_entries | map(select(.value.ExitNodeOption == true)) | .[] | if .value.Online then "    ↳ \($green)\(.value.HostName)\($normal)\t\($orange)\(.value.Relay)\($normal) \($yellow)\(.value.TailscaleIPs[0])\($normal) \($orange)\(.value.OS)\($normal)" else "    ↳ \($red)\(.value.HostName)\($normal)\t\($orange)\(.value.Relay)\($normal) \($yellow)\(.value.TailscaleIPs[0])\($normal) \($orange)\(.value.OS)\($normal)" end' | while IFS= read -r line; do echo "$line"; done
         ;;
       esac
   else
-      printf "  ${blue}Daemon: ${red}%s${normal}\n" "stopped"
+      ts_printf "  ${blue}Daemon: ${red}%s${normal}\n" "  ${blue}守护进程： ${red}%s${normal}\n" "$(ts_text 'stopped' '已停止')"
   fi
 }
 _log(){
@@ -394,12 +407,12 @@ _log(){
   
 }
 _troubleshoot(){
-  echo "${red}Not yet ready!${normal}";
-  echo "${orange}Solution: ${yellow}Read the log and fix the reported error:${normal}";
-  echo "  ${green}tailscaled.service log daemon${normal}  # follow the daemon log";
-  echo "  ${green}tailscaled.service status${normal}      # backend, login state, installed version";
-  echo "  ${green}tailscaled.update check${normal}        # whether an update is available";
-  echo "${orange}Then start the daemon again: ${yellow}tailscaled.service start${normal}";
+  echo "${red}$(ts_text 'Not yet ready!' '尚未就绪！')${normal}";
+  echo "${orange}$(ts_text 'Solution:' '解决方法：') ${yellow}$(ts_text 'Read the log and fix the reported error:' '查看日志并修复报告的错误：')${normal}";
+  echo "  ${green}tailscaled.service log daemon${normal}  # $(ts_text 'follow the daemon log' '跟踪守护进程日志')";
+  echo "  ${green}tailscaled.service status${normal}      # $(ts_text 'backend, login state, installed version' '后端、登录状态和当前版本')";
+  echo "  ${green}tailscaled.update check${normal}        # $(ts_text 'whether an update is available' '检查更新')";
+  echo "${orange}$(ts_text 'Then start the daemon again:' '然后重新启动守护进程：') ${yellow}tailscaled.service start${normal}";
 }
 usage(){
     cmd="$1"
@@ -435,13 +448,36 @@ usage(){
     done < "$0"
     
     if [ -z "$cmd" ]; then
-        echo "${yellow}usage${normal}: ${green}${scripts_name}${normal} {${orange}$cmds${normal}}"
+        echo "${yellow}$(ts_text 'usage' '用法')${normal}: ${green}${scripts_name}${normal} {${orange}$cmds${normal}}"
     else
-        echo "${yellow}usage${normal}: ${green}${scripts_name}${normal} ${yellow}$cmd${normal} {${orange}$opts${normal}}"
+        echo "${yellow}$(ts_text 'usage' '用法')${normal}: ${green}${scripts_name}${normal} ${yellow}$cmd${normal} {${orange}$opts${normal}}"
     fi
 }
 
 help(){
+    if [ "$TS_ZH" = 1 ]; then
+        echo "Tailscaled 服务管理器"
+        echo "管理本机的 tailscaled 服务"
+        echo "可用命令"
+        echo "  start           启动服务"
+        echo "  stop            停止服务"
+        echo "  restart         重启服务"
+        echo "  status          查看状态"
+        echo "    summary       本机信息及设备数量（默认）"
+        echo "    peer          所有对端设备及在线状态"
+        echo "    exit-node     所有出口节点"
+        echo "    all           全部状态"
+        echo "  log             查看日志"
+        echo "    daemon        实时查看守护进程日志"
+        echo "    service       服务操作日志"
+        echo "  help [all]      显示帮助或详细说明"
+        if [ "$1" = all ]; then
+            echo "启动时读取 $TS_DIR 下的配置，将日志写入 $TS_LOG_FILE，在 $TS_RUN_DIR 保存 PID。"
+            echo "停止时先发送 SIGTERM，超时后强制停止。重启时保留上次运行的 .bak 日志。"
+            echo "status 从守护进程读取实时状态，log 用于排查运行和服务管理问题。"
+        fi
+        return 0
+    fi
     show_all="${1}"
     
     # Parse and display title/header
@@ -526,7 +562,7 @@ case "$1" in
     ;;
   *)
     if [ -n "$1" ]; then
-      echo "${yellow}${scripts_name} ${orange}$1 ${red}not found${normal}, run ${yellow}${scripts_name} help${normal} for all commands"
+      echo "${yellow}${scripts_name} ${orange}$1 ${red}$(ts_text 'not found' '未找到')${normal}, $(ts_text 'run ' '请运行 ')${yellow}${scripts_name} help${normal}$(ts_text ' for all commands' ' 查看全部命令')"
       exit 0
     fi
     usage
