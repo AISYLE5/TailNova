@@ -3,7 +3,7 @@ using Microsoft.Win32;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
+using System.Runtime.Serialization.Json;
 using System.Net;
 
 internal static class Program
@@ -16,7 +16,7 @@ internal static class Program
         @"Software\Classes\Directory\Background\shell\TailBridgeClip2",
         @"Software\Classes\DesktopBackground\Shell\TailBridgeClip2"
     };
-    static readonly string Exe = Environment.ProcessPath!;
+    static readonly string Exe = Application.ExecutablePath;
     static readonly string Cli = Path.Combine(Environment.GetFolderPath(
         Environment.SpecialFolder.ProgramFiles), @"Tailscale\tailscale.exe");
     static RegistryKey Settings => Registry.CurrentUser.CreateSubKey(Data);
@@ -27,7 +27,8 @@ internal static class Program
     [STAThread]
     static void Main(string[] args)
     {
-        ApplicationConfiguration.Initialize();
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
         string mode = args.FirstOrDefault() ?? "--menu";
         try
         {
@@ -35,14 +36,9 @@ internal static class Program
             {
                 case "--check":
                     // No UI, registration, data transfer or access to clipboard contents.
-                    using (var status = JsonDocument.Parse(Call(null, "status", "--json")))
-                    {
-                        if (Ip(status.RootElement.GetProperty("Self")) == "" || !Directory.Exists(Receiver.Downloads()))
-                            throw new InvalidOperationException();
-                        foreach (var item in status.RootElement.GetProperty("Peer").EnumerateObject())
-                            _ = Ip(item.Value);
-                    }
-                    byte[] probe = RandomNumberGenerator.GetBytes(32);
+                    if (Status().Self.Ip == "" || !Directory.Exists(Receiver.Downloads()))
+                        throw new InvalidOperationException();
+                    byte[] probe = Wire.RandomBytes(32);
                     var wrapped = ProtectedData.Protect(probe, null, DataProtectionScope.CurrentUser);
                     if (!probe.SequenceEqual(ProtectedData.Unprotect(wrapped, null, DataProtectionScope.CurrentUser)))
                         throw new CryptographicException();
@@ -131,27 +127,60 @@ internal static class Program
             RedirectStandardInput = input != null, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
             RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8
         };
-        foreach (string arg in args) info.ArgumentList.Add(arg);
+        // Only fixed CLI switches, a generated file name and a canonical IPv4 target.
+        info.Arguments = string.Join(" ", args);
         using var proc = Process.Start(info)!;
         var output = proc.StandardOutput.ReadToEndAsync();
         var error = proc.StandardError.ReadToEndAsync();
         async Task Feed()
         {
             if (input == null) return;
-            await using var stdin = proc.StandardInput.BaseStream;
-            await stdin.WriteAsync(Encoding.ASCII.GetBytes(input)).ConfigureAwait(false);
+            using var stdin = proc.StandardInput.BaseStream;
+            byte[] bytes = Encoding.ASCII.GetBytes(input);
+            await stdin.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
         }
         var feed = Feed();
         if (!proc.WaitForExit(30000)) { proc.Kill(); throw new TimeoutException(); }
         feed.GetAwaiter().GetResult();
-        if (proc.ExitCode != 0 || error.Result.Contains("failed", StringComparison.OrdinalIgnoreCase))
+        if (proc.ExitCode != 0 || error.Result.IndexOf("failed", StringComparison.OrdinalIgnoreCase) >= 0)
             throw new IOException();
         return output.Result;
     }
 
-    static string Ip(JsonElement node) => node.GetProperty("TailscaleIPs").EnumerateArray()
-        .Select(e => e.GetString()).FirstOrDefault(ip => IPAddress.TryParse(ip, out var parsed)
-            && parsed.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) ?? "";
+    [System.Runtime.Serialization.DataContract]
+    sealed class Node
+    {
+        [System.Runtime.Serialization.DataMember] public string[]? TailscaleIPs { get; set; }
+        [System.Runtime.Serialization.DataMember] public string? HostName { get; set; }
+        [System.Runtime.Serialization.DataMember] public bool Online { get; set; }
+
+        public string Ip
+        {
+            get
+            {
+                foreach (string addr in TailscaleIPs ?? Array.Empty<string>())
+                    if (IPAddress.TryParse(addr, out var ip) &&
+                        ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                        return ip.ToString();
+                return "";
+            }
+        }
+    }
+
+    [System.Runtime.Serialization.DataContract]
+    sealed class Network
+    {
+        [System.Runtime.Serialization.DataMember] public Node Self { get; set; } = null!;
+        [System.Runtime.Serialization.DataMember] public Dictionary<string, Node>? Peer { get; set; }
+    }
+
+    static Network Status()
+    {
+        var serializer = new DataContractJsonSerializer(typeof(Network),
+            new DataContractJsonSerializerSettings { UseSimpleDictionaryFormat = true });
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes(Call(null, "status", "--json")));
+        return (Network)serializer.ReadObject(input)!;
+    }
 
     internal static byte[] Key(string phone, string pc)
     {
@@ -163,27 +192,24 @@ internal static class Program
 
     static void Choose(string? text)
     {
-        using var json = JsonDocument.Parse(Call(null, "status", "--json"));
-        var root = json.RootElement;
-        var self = root.GetProperty("Self");
-        string pc = Ip(self);
+        var network = Status();
+        string pc = network.Self.Ip;
         if (pc == "") throw new InvalidDataException();
         using var settings = Settings;
         using var f = new Form { Text = Name + " — " + pc, ClientSize = new(490, 325),
             StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog };
         var list = new ListBox { Left = 12, Top = 42, Width = 466, Height = 220 };
         var peers = new List<string>();
-        foreach (var item in root.GetProperty("Peer").EnumerateObject())
+        foreach (var peer in (network.Peer ?? new()).Values)
         {
-            var peer = item.Value;
-            string ip = Ip(peer);
+            string ip = peer.Ip;
             if (ip.Length == 0) continue;
-            bool online = peer.TryGetProperty("Online", out var state) && state.GetBoolean();
+            bool online = peer.Online;
             bool paired = settings.GetValue(ip) != null;
             if (!online && (text != null || !paired)) continue;
             if (text != null && !paired) continue;
             peers.Add(ip);
-            list.Items.Add($"{peer.GetProperty("HostName").GetString()}   {ip}" + (paired ? "   ✓" : "") + (online ? "" : T(" 离线", " Offline")));
+            list.Items.Add($"{peer.HostName}   {ip}" + (paired ? "   ✓" : "") + (online ? "" : T(" 离线", " Offline")));
         }
         var hint = new Label { Left = 12, Top = 13, Width = 466, Text = text == null ?
             T("选择在线手机生成新密钥。重新配对会替换旧密钥。", "Choose a phone to create or replace its key.") :
@@ -200,7 +226,7 @@ internal static class Program
         if (result == DialogResult.No) { settings.DeleteValue(phone, false); return; }
         if (text == null)
         {
-            byte[] key = RandomNumberGenerator.GetBytes(32);
+            byte[] key = Wire.RandomBytes(32);
             string code = Convert.ToBase64String(key).TrimEnd('=').Replace('+', '-').Replace('/', '_');
             using var dialog = new Form { Text = Name, ClientSize = new(530, 158), StartPosition = FormStartPosition.CenterScreen };
             dialog.Controls.Add(new Label { Left = 14, Top = 12, Width = 500, Height = 44,

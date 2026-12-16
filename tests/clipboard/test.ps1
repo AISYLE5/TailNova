@@ -5,6 +5,6 @@ $out = Join-Path $root ("build/interop-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $out | Out-Null
 dotnet build "$PSScriptRoot/Interop.csproj" --artifacts-path "$out/artifacts" -o "$out/bin"
 javac -encoding UTF-8 -d $out "$root/share-app/java/com/paras/tailbridge/ClipWire.java" "$PSScriptRoot/Interop.java"
-dotnet "$out/bin/Interop.dll" $out write
+& "$out/bin/Interop.exe" $out write
 java -cp $out com.paras.tailbridge.Interop $out
-dotnet "$out/bin/Interop.dll" $out check
+& "$out/bin/Interop.exe" $out check

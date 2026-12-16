@@ -78,7 +78,13 @@ internal sealed class Receiver : ApplicationContext
         {
             if (stream.Length is < 80 or > 350000) return;
             byte[] bytes = new byte[stream.Length];
-            stream.ReadExactly(bytes);
+            int offset = 0;
+            while (offset < bytes.Length)
+            {
+                int count = stream.Read(bytes, offset, bytes.Length - offset);
+                if (count == 0) return;
+                offset += count;
+            }
             var clip = Wire.Open(Wire.Utf8.GetString(bytes), match.Groups[1].Value, Key);
             long now = Wire.Now;
             if (clip.Time > now + 15000) return;

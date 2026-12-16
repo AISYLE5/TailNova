@@ -5,7 +5,7 @@
 ## 安装和配对
 
 1. 手机用 Magisk 或 KernelSU 覆盖刷入带剪贴板功能的完整模块，重启并打开 TailBridge，授予 Root 和通知权限。只更新 APK 无法更新后台接收脚本。本版支持 Android 主用户，手机和电脑需登录同一 Tailscale 账号，启用 Taildrop，使用未加标签的个人设备。
-2. Windows x64 保留官方 Tailscale，先确认普通文件能送达。将独立版 `TailBridge.Clipboard.exe` 放在固定位置后打开，点“安装并启动接收”。精简版需要 .NET 10 Desktop Runtime，两版任选其一。不要启用旧的 `Install-TailsBridge.ps1 -InstallReceiveWatcher` 拉取任务。
+2. Windows x64 保留官方 Tailscale，先确认普通文件能送达。将 `TailBridge.Clipboard.exe` 放在固定位置后打开，点“安装并启动接收”。程序使用 Windows 的 .NET Framework 4.8 或 4.8.1。更换程序路径时请直接在新版本中注册，保留配对，注销并重新登录 Windows 后后台接收器会切换到新版本。不要启用旧的 `Install-TailsBridge.ps1 -InstallReceiveWatcher` 拉取任务。
 3. 在电脑点“配对管理”，选择在线手机，点“生成密钥”。手机“发送”页仅勾选该电脑，向下滚动到“剪贴板”，点“配对设备”，核对电脑 IP 后输入屏幕上的 43 位密钥。注意区分大小写。手机提示配对成功后，在电脑点“确认配对”。每对设备单独配对。不要截图或把密钥发到聊天中。
 4. 手机向电脑发送时，勾选已配对电脑，输入或粘贴多行文本，点“发送文本”。电脑向手机发送时，先复制纯文本，再右击桌面或文件夹空白处，选择“通过 TailBridge 发送剪贴板”，选择已配对的在线手机。Windows 11 可能需先点“显示更多选项”。
 
@@ -25,7 +25,9 @@
 在仓库根目录使用 .NET 10 SDK、JDK 17 及 PowerShell 7 执行以下命令。Android 沿用项目原有构建流程。
 
 ```powershell
-dotnet publish desktop/windows/Clipboard -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None --artifacts-path build/artifacts -o build/winclip
+dotnet build desktop/windows/Clipboard -p:DebugType=None -c Release --artifacts-path build/clipboard -o build/winclip
+New-Item -ItemType Directory -Force dist | Out-Null
+Copy-Item build/winclip/TailBridge.Clipboard.exe dist/
 ./tests/clipboard/test.ps1
 sh tests/clipboard/receive.sh
 ```
@@ -42,7 +44,7 @@ sh tests/clipboard/receive.sh
 
 ## English
 
-Keep the Windows x64 executable in a permanent location and choose **Install and start**. Use the standalone build or install the .NET 10 Desktop Runtime for the smaller build. Keep the official Tailscale client running. Install the matching full Android module and grant TailBridge root and notification permissions.
+Keep the Windows x64 executable in a permanent location and choose **Install and start**. Use TailBridge.Clipboard.exe with .NET Framework 4.8 or 4.8.1. Keep the official Tailscale client running. Install the matching full Android module and grant TailBridge root and notification permissions.
 
 Choose **Manage pairing** on Windows, select the phone and generate a key. Select only that PC on the Android Send screen, open **Pair device**, enter the private key, then confirm on Windows. Pairing lets the peer replace your clipboard automatically. Use **Send text** on Android or **Send clipboard via TailBridge** on the desktop or folder background. Send only plain UTF-8 text up to 256 KiB. Keep clocks synchronized. Messages expire after two minutes.
 

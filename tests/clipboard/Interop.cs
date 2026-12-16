@@ -5,7 +5,7 @@ string FileAt(string name) => Path.Combine(dir, name);
 string phone = "100.64.0.1", pc = "100.64.0.2";
 if (args[1] == "write")
 {
-    byte[] key = RandomNumberGenerator.GetBytes(32);
+    byte[] key = Wire.RandomBytes(32);
     File.WriteAllText(FileAt("key"), Convert.ToBase64String(key));
     string[] samples = ["  中文😺\r\n\t$HOME \"' \\ && <>&|% \n ", "https://example.com/?q=你好", new string('x', 262144)];
     for (int i = 0; i < samples.Length; ++i)
