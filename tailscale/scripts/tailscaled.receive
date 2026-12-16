@@ -86,6 +86,25 @@ notify() {
 	fi
 }
 
+# A single drain owns this slot until the ordered broadcast returns.
+# Only ciphertext is staged. No external file path or plaintext crosses Binder.
+receive_clip() {
+	[ ! -L "$1" ] || return 1
+	[ "$2" -le 350000 ] || return 1
+	printf '%s\n' "$base" | grep -Eq '^TBCLIP2-[0-9a-f]{32}\.tbclip$' || return 1
+	[ "$(head -c 8 "$1")" = 'TBCLIP2|' ] || return 1
+	slot="$TS_RUN_DIR/clip2.pending"
+	head -c 350001 "$1" > "$slot" || return 0
+	reply="$(timeout 12 am broadcast --user 0 -f 0x10000000 \
+		-n com.paras.tailbridge/.ClipReceiver -a com.paras.tailbridge.CLIP2 2>/dev/null)"
+	case "$reply" in
+		*"result=71"*|*"result=72"*) busybox cmp -s "$1" "$slot" && rm -f "$1" ;;
+		*"result=73"*) : > "$slot"; return 1 ;;
+	esac
+	: > "$slot"
+	return 0
+}
+
 copy_out() {
 	# $1 = received file. Move it out of where it was delivered and into DEST.
 	#
@@ -232,6 +251,9 @@ drain() {
 			# The size is read before the file is moved out of the
 			# directory it is in.
 			_size="$(wc -c < "$f" 2>/dev/null || echo 0)"
+			case "$base" in
+				TBCLIP2-*.tbclip) receive_clip "$f" "$_size" && continue ;;
+			esac
 			out="$(copy_out "$f")"
 			if [ -z "$out" ]; then
 				# Could not move it out. Leave it and say so once, rather

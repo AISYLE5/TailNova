@@ -23,7 +23,7 @@ and a desktop integration for the other direction.
   `[ ✔ tailscaled running · Taildrop ready ]`, `[ ✔ tailscaled running ·
   receiver down ]`, or `[ ✘ tailscaled stopped ]`.
 - **TailBridge**, a small app with no dependencies. It talks to the daemon
-  over `su` and does four things: shows your devices, sends files, edits the
+  over `su` and does four things: shows your devices, sends files and text, edits the
   tailnet's DNS, and controls the daemon. Its one outbound connection is the
   optional DNS screen, which talks to Tailscale's API with a token you paste
   in; nothing else in the app uses the network.
@@ -105,7 +105,10 @@ with the system folder picker, or open it in any file manager), wireless
 debugging, and how many files arrived while the app was closed. The daemon log
 moved to About; long-press the version line in the header for it too.
 
-Notifications are for files only. Nothing else in the app raises one.
+**Clipboard** — Pair a Windows PC from Send, then explicitly send text over
+Taildrop. Receiving a valid message from a paired device replaces the local
+clipboard automatically. File and clipboard arrivals have separate notifications.
+See the [setup and privacy notes](desktop/windows/Clipboard/README.md).
 
 ---
 

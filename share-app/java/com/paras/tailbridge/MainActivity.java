@@ -1447,6 +1447,7 @@ public class MainActivity extends Activity {
 				ViewGroup.LayoutParams.MATCH_PARENT, dp(58));
 		slp.topMargin = dp(20);
 		pSend.addView(sendBtn, slp);
+		if (signedIn(status)) addClipboard();
 
 		updateSendButton();
 	}
@@ -1951,6 +1952,114 @@ public class MainActivity extends Activity {
 			cm.setPrimaryClip(android.content.ClipData.newPlainText("tailscale", ip));
 			toast(getString(R.string.copied, ip));
 		}
+	}
+
+	private EditText clipInput;
+	private boolean clipSending;
+
+	private void addClipboard() {
+		LinearLayout panel = group(pSend, getString(R.string.clip_title));
+		if (clipInput == null) {
+			clipInput = new EditText(this);
+			clipInput.setSaveEnabled(false);
+			clipInput.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+			clipInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+			clipInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+					| android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+					| android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+			clipInput.setMinLines(3);
+			clipInput.setMaxLines(7);
+			clipInput.setGravity(Gravity.TOP | Gravity.START);
+			clipInput.setPadding(dp(16), dp(12), dp(16), dp(12));
+			clipInput.setHint(R.string.clip_hint);
+		}
+		if (clipInput.getParent() != null) ((ViewGroup) clipInput.getParent()).removeView(clipInput);
+		clipInput.setTextColor(Theme.text);
+		clipInput.setHintTextColor(Theme.hint);
+		clipInput.setBackground(Ui.fieldBg(this));
+		panel.setPadding(dp(12), dp(12), dp(12), dp(12));
+		panel.addView(clipInput);
+		LinearLayout buttons = new LinearLayout(this);
+		TextView pair = Ui.tonal(this, getString(R.string.clip_pair));
+		pair.setOnClickListener(v -> pairClipboard());
+		TextView send = Ui.button(this, getString(R.string.clip_send), true);
+		send.setOnClickListener(v -> sendClipboard());
+		for (View button : new View[]{pair, send}) {
+			LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+			lp.setMargins(dp(3), dp(10), dp(3), 0);
+			buttons.addView(button, lp);
+		}
+		panel.addView(buttons);
+	}
+
+	private void pairClipboard() {
+		List<String> targets = currentTargets();
+		String local = tsIpv4(status);
+		if (targets.size() != 1 || local.isEmpty()) {
+			toast(getString(R.string.clip_choose));
+			return;
+		}
+		String peer = targets.get(0);
+		EditText input = new EditText(this);
+		input.setSingleLine(true);
+		input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+				| android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+		input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+		android.app.AlertDialog.Builder dialog = new android.app.AlertDialog.Builder(this)
+				.setTitle(R.string.clip_pair).setMessage(getString(R.string.clip_prompt, peer))
+				.setView(input).setNegativeButton(android.R.string.cancel, null)
+				.setPositiveButton(R.string.clip_pair, (d, w) -> {
+					try {
+						ClipReceiver.pair(this, local, peer, input.getText().toString().trim());
+						toast(getString(R.string.clip_ok));
+					} catch (Exception e) { toast(getString(R.string.clip_failed)); }
+				});
+		if (ClipReceiver.paired(this, local, peer)) {
+			dialog.setNeutralButton(R.string.clip_forget, (d, w) -> {
+				try {
+					ClipReceiver.forget(this, peer);
+					toast(getString(R.string.clip_removed));
+				} catch (Exception e) { toast(getString(R.string.clip_failed)); }
+			});
+		}
+		dialog.show();
+	}
+
+	private void sendClipboard() {
+		if (clipSending) return;
+		List<String> targets = currentTargets();
+		String local = tsIpv4(status);
+		if (targets.isEmpty()) { toast(getString(R.string.pick_a_device)); return; }
+		for (String ip : targets) {
+			if (!ClipReceiver.paired(this, local, ip)) {
+				toast(getString(R.string.clip_missing));
+				return;
+			}
+		}
+		String text = clipInput.getText().toString();
+		if (text.isEmpty() || text.indexOf(0) >= 0
+				|| text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > ClipWire.LIMIT) {
+			toast(getString(R.string.clip_size));
+			return;
+		}
+		clipSending = true;
+		toast(getString(R.string.send_progress_title));
+		new Thread(() -> {
+			int sent = 0;
+			for (String ip : targets) {
+				try {
+					ClipReceiver.send(this, local, ip, text);
+					sent++;
+				} catch (Exception ignored) { /* Count failures without logging clipboard data. */ }
+			}
+			int count = sent;
+			ui.post(() -> {
+				clipSending = false;
+				if (count == targets.size() && text.contentEquals(clipInput.getText()))
+					clipInput.setText("");
+				toast(getString(R.string.clip_result, count, targets.size()));
+			});
+		}).start();
 	}
 
 	private void onSendPressed() {

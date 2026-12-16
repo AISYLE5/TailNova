@@ -374,4 +374,19 @@
 	<string name="err_peer">Invalid peer</string>
 	<string name="err_root">Root access denied</string>
 	<string name="err_name">Invalid device name</string>
+
+	<string name="clip_title">Clipboard</string>
+	<string name="clip_received">Copied text from %1$s</string>
+	<string name="clip_hint">Type or paste text here</string>
+	<string name="clip_send">Send text</string>
+	<string name="clip_pair">Pair device</string>
+	<string name="clip_prompt">Enter the pairing key shown by TailBridge on the selected PC (%1$s). Paired devices can replace your clipboard automatically.</string>
+	<string name="clip_forget">Unpair</string>
+	<string name="clip_choose">Select one online device to pair</string>
+	<string name="clip_missing">Pair each selected device first</string>
+	<string name="clip_size">Enter 1 to 262144 UTF-8 bytes without NUL</string>
+	<string name="clip_result">Text sent to %1$d of %2$d devices</string>
+	<string name="clip_failed">Check the key and try again</string>
+	<string name="clip_ok">Device paired</string>
+	<string name="clip_removed">Device unpaired</string>
 </resources>

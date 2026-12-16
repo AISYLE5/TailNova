@@ -24,6 +24,10 @@ Root 管理器从 [AISYLE5 的更新清单](https://raw.githubusercontent.com/AI
 - **设置**　管理本机 DNS、路由、阻止入站连接、Tailscale SSH、Web 客户端、设备名称和子网路由。发布多个网段时用英文逗号分隔 CIDR。可切换主题、动态配色和纯黑模式。
 - **系统**　查看本机地址、中继、进程监控及版本，控制守护进程，登录或退出，检查更新和回滚。长按顶部版本信息可查看日志。
 
+### 剪贴板互联
+
+请先阅读[配对、安装与隐私说明](desktop/windows/Clipboard/README.md)。在 Windows 上启动剪贴板扩展并生成配对密钥，在手机“发送”页勾选该电脑，向下滚动到“剪贴板”，点按“配对设备”并输入密钥。完成配对后可手动发送纯文本，接收方会自动覆盖剪贴板。只与自己信任的设备配对。
+
 ### DNS
 
 仅设置本机是否接受网络 DNS 时无需令牌。若要管理整个 Tailscale 网络的全局 DNS 服务器、搜索域和 MagicDNS，请进入管理控制台的 Settings → Keys → Generate access token，将 API 访问令牌粘贴到 DNS 页并连接。可快速选择常用服务商，使用 NextDNS 时还需填写配置 ID。
