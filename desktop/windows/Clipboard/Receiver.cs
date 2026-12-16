@@ -69,25 +69,54 @@ internal sealed class Receiver : ApplicationContext
         catch (UnauthorizedAccessException) { }
     }
 
+    // Only a locally issued, single-use challenge can authorize a clipboard write.
+    readonly Dictionary<string, (string Phone, string Pc, string Request, long Time, byte[] Key)> issued = new();
+    long nextRequest;
+
+    internal static string ReadFile(string path, int max)
+    {
+        if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) throw new InvalidDataException();
+        using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        if (stream.Length < 1 || stream.Length > max) throw new InvalidDataException();
+        byte[] bytes = new byte[stream.Length];
+        int offset = 0;
+        while (offset < bytes.Length)
+        {
+            int n = stream.Read(bytes, offset, bytes.Length - offset);
+            if (n == 0) throw new EndOfStreamException();
+            offset += n;
+        }
+        return Wire.Utf8.GetString(bytes);
+    }
+
     void ProcessFile(string path)
     {
         var match = Pattern.Match(Path.GetFileName(path));
-        if (!match.Success || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) return;
-        // Hold a non-shared handle while verifying and writing. Never process partial downloads.
-        using (var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        if (!match.Success) return;
+        string id = match.Groups[1].Value;
+        long now = Wire.Now;
+        foreach (var old in issued.Where(p => !Wire.Fresh(p.Value.Time, 0, now)).ToArray())
+            issued.Remove(old.Key);
+        string raw = ReadFile(path, 350000);
+        if (Wire.Control(raw, id, out var phone, out var pc, out var replyId, out var modulus))
         {
-            if (stream.Length is < 80 or > 350000) return;
-            byte[] bytes = new byte[stream.Length];
-            int offset = 0;
-            while (offset < bytes.Length)
-            {
-                int count = stream.Read(bytes, offset, bytes.Length - offset);
-                if (count == 0) return;
-                offset += count;
-            }
-            var clip = Wire.Open(Wire.Utf8.GetString(bytes), match.Groups[1].Value, Key);
-            long now = Wire.Now;
-            if (clip.Time > now + 15000) return;
+            // Replies are consumed by the interactive --send process only.
+            if (replyId != "" || issued.Count >= 64 || now < nextRequest ||
+                issued.Values.Any(v => v.Request == id)) return;
+            nextRequest = now + 1000;
+            if (!OwnPhone(phone, pc)) return;
+            string dataId = Guid.NewGuid().ToString("N");
+            byte[] key = Wire.RandomBytes(32);
+            issued[dataId] = (phone, pc, id, now, key);
+            try { Transfer(phone, id, Wire.Reply(id, pc, phone, dataId, key, modulus)); }
+            catch { issued.Remove(dataId); throw; }
+        }
+        else
+        {
+            if (!issued.TryGetValue(id, out var entry)) return;
+            var clip = Wire.Open(raw, id, (from, to) =>
+                from == entry.Phone && to == entry.Pc ? entry.Key : throw new InvalidDataException());
+            if (clip.Time > now + 15000 || locked) return;
             if (Wire.Fresh(clip.Time, Last, now))
             {
                 var data = new DataObject();
@@ -98,8 +127,13 @@ internal sealed class Receiver : ApplicationContext
                 icon.ShowBalloonTip(3000, "TailBridge", T($"已复制来自 {clip.Sender} 的文本",
                     $"Copied text from {clip.Sender}"), ToolTipIcon.Info);
             }
+            issued.Remove(id);
         }
-        // Keep user files recoverable. Only authenticated transport files leave Downloads.
+        Archive(path);
+    }
+
+    internal static void Archive(string path)
+    {
         string recovery = Directory.Exists(@"D:\DELETE") ? @"D:\DELETE" :
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "TailBridge", "Consumed");

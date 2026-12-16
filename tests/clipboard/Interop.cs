@@ -6,6 +6,12 @@ string phone = "100.64.0.1", pc = "100.64.0.2";
 if (args[1] == "write")
 {
     byte[] key = Wire.RandomBytes(32);
+    var id = Guid.NewGuid().ToString("N");
+    var dataId = Guid.NewGuid().ToString("N");
+    using var pair = new RSACng(2048);
+    File.WriteAllBytes(FileAt("private"), pair.Key.Export(CngKeyBlobFormat.GenericPrivateBlob));
+    File.WriteAllText(FileAt("ask"), Wire.Request(id, pc, phone, pair));
+
     File.WriteAllText(FileAt("key"), Convert.ToBase64String(key));
     string[] samples = ["  中文😺\r\n\t$HOME \"' \\ && <>&|% \n ", "https://example.com/?q=你好", new string('x', 262144)];
     for (int i = 0; i < samples.Length; ++i)
@@ -32,5 +38,24 @@ else
         }
         catch (CryptographicException) {}
     }
+    var ask = File.ReadAllText(FileAt("ask"));
+    var reply = File.ReadAllText(FileAt("replyJava"));
+    var requestId = ask.Split('|')[1];
+    if (!Wire.Control(ask, requestId, out var from, out var to, out var dataIdAsk, out var empty) ||
+        from != pc || to != phone || empty.Length != 256 || dataIdAsk != "" ||
+        !Wire.Control(reply, requestId, out _, out _, out var dataId, out var challenge) ||
+        challenge.Length != 256 || dataId.Length != 32 ||
+        Wire.Control(reply, dataId, out _, out _, out _, out _) ||
+        Wire.Control(reply + "x", requestId, out _, out _, out _, out _) ||
+        Wire.Control(ask.Replace(ask.Split('|')[2], "1000000000000"), requestId, out _, out _, out _, out _))
+        throw new Exception("invalid control handling");
+    using var privateKey = CngKey.Import(File.ReadAllBytes(FileAt("private")), CngKeyBlobFormat.GenericPrivateBlob);
+    using var pair = new RSACng(privateKey);
+    var unwrapped = pair.Decrypt(challenge, RSAEncryptionPadding.OaepSHA256);
+    var proof = Wire.Open(File.ReadAllText(FileAt("proof")), dataId, (_, _) => unwrapped);
+    string javaAsk = File.ReadAllText(FileAt("askJava"));
+    if (!Wire.Control(javaAsk, javaAsk.Split('|')[1], out _, out _, out _, out var modulus)) throw new Exception();
+    File.WriteAllText(FileAt("reply"), Wire.Reply(javaAsk.Split('|')[1], pc, phone, dataId, key, modulus));
+    if (proof.Text != "test") throw new Exception("wrong proof");
     Console.WriteLine("Windows -> Java -> Windows: PASS");
 }

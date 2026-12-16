@@ -105,9 +105,10 @@ with the system folder picker, or open it in any file manager), wireless
 debugging, and how many files arrived while the app was closed. The daemon log
 moved to About; long-press the version line in the header for it too.
 
-**Clipboard** — Pair a Windows PC from Send, then explicitly send text over
-Taildrop. Receiving a valid message from a paired device replaces the local
-clipboard automatically. File and clipboard arrivals have separate notifications.
+**Clipboard** — Select an online Windows PC in Send, tap **Paste** or type
+your text, then tap **Send text**. On Windows, use **Send clipboard via
+TailBridge** from the desktop context menu. Update both ends together.
+No manual pairing is needed. Verified messages replace the clipboard automatically.
 See the [setup and privacy notes](desktop/windows/Clipboard/README.md).
 
 ---

@@ -22,13 +22,49 @@ internal static class Wire
 
     internal static string Seal(byte[] key, string from, string to, string text, out string id)
     {
+        id = Guid.NewGuid().ToString("N");
+        return Seal(key, from, to, text, id);
+    }
+
+    internal static string Seal(byte[] key, string from, string to, string text, string id)
+    {
         byte[] bytes = Utf8.GetBytes(text);
         if (bytes.Length is 0 or > Limit || text.Contains('\0')) throw new InvalidDataException();
-        id = Guid.NewGuid().ToString("N");
         string header = $"TBCLIP2|{id}|{Now}|{from}|{to}|";
         byte[] body = new byte[bytes.Length + 28];
         WindowsGcm.Transform(true, key, Encoding.ASCII.GetBytes(header), bytes, body);
         return header + Convert.ToBase64String(body);
+    }
+
+    // The request carries only a fresh public modulus (exponent 65537).
+    // Neither download folder needs to contain a plaintext AES key.
+    internal static string Request(string id, string from, string to, RSA pair) =>
+        $"TBCLIP2|{id}|{Now}|{from}|{to}|ASK:{Convert.ToBase64String(pair.ExportParameters(false).Modulus)}";
+
+    internal static string Reply(string id, string from, string to, string dataId, byte[] challenge, byte[] modulus)
+    {
+        if (modulus.Length != 256 || modulus[0] < 128 || (modulus[255] & 1) == 0)
+            throw new InvalidDataException();
+        using var rsa = new RSACng();
+        rsa.ImportParameters(new RSAParameters { Modulus = modulus, Exponent = new byte[] { 1, 0, 1 } });
+        var wrapped = rsa.Encrypt(challenge, RSAEncryptionPadding.OaepSHA256);
+        return $"TBCLIP2|{id}|{Now}|{from}|{to}|KEY:{dataId}:{Convert.ToBase64String(wrapped)}";
+    }
+
+    internal static bool Control(string raw, string id, out string from, out string to,
+        out string dataId, out byte[] key)
+    {
+        from = to = dataId = "";
+        key = Array.Empty<byte>();
+        if (raw.Length > 512) return false;
+        var m = Regex.Match(raw, @"\ATBCLIP2\|([0-9a-f]{32})\|([0-9]{13})\|([0-9.]{7,15})\|([0-9.]{7,15})\|(ASK:|KEY:([0-9a-f]{32}):)([a-zA-Z0-9+/]{342}==)\z");
+        if (!m.Success || m.Groups[1].Value != id || !Fresh(long.Parse(m.Groups[2].Value), 0, Now))
+            return false;
+        from = m.Groups[3].Value;
+        to = m.Groups[4].Value;
+        dataId = m.Groups[6].Value;
+        key = Convert.FromBase64String(m.Groups[7].Value);
+        return key.Length == 256;
     }
 
     internal static (string Sender, long Time, string Text) Open(string wire, string id,

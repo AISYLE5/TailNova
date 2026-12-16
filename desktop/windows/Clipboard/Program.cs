@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using Microsoft.Win32;
-using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Diagnostics;
 using System.Text;
 using System.Runtime.Serialization.Json;
 using System.Net;
@@ -38,10 +38,6 @@ internal static class Program
                     // No UI, registration, data transfer or access to clipboard contents.
                     if (Status().Self.Ip == "" || !Directory.Exists(Receiver.Downloads()))
                         throw new InvalidOperationException();
-                    byte[] probe = Wire.RandomBytes(32);
-                    var wrapped = ProtectedData.Protect(probe, null, DataProtectionScope.CurrentUser);
-                    if (!probe.SequenceEqual(ProtectedData.Unprotect(wrapped, null, DataProtectionScope.CurrentUser)))
-                        throw new CryptographicException();
                     break;
                 case "--receive":
                     using (var guard = new Mutex(true, @"Local\TailBridge.Clipboard2", out bool first))
@@ -54,7 +50,6 @@ internal static class Program
                     break;
                 case "--install": Install(); break;
                 case "--uninstall": Uninstall(); break;
-                case "--pair": Choose(null); break;
                 case "--send":
                     string text = Clipboard.GetText(TextDataFormat.UnicodeText);
                     if (text.Length == 0 || Wire.Utf8.GetByteCount(text) > Wire.Limit || text.Contains('\0'))
@@ -68,18 +63,17 @@ internal static class Program
         {
             Environment.ExitCode = 1;
             if (mode is not ("--receive" or "--check")) MessageBox.Show(T(
-                "操作失败。请检查 Tailscale 登录状态、设备配对及剪贴板内容（纯文本，最多 256 KiB）。",
-                "Check Tailscale, pairing and clipboard contents (plain text, up to 256 KiB)."), Name);
+                "操作失败。请检查 Tailscale 登录状态、对端接收程序及剪贴板内容（纯文本，最多 256 KiB）。",
+                "Check Tailscale, the receiver and clipboard contents (plain text, up to 256 KiB)."), Name);
         }
     }
 
     static void Menu()
     {
-        using var f = new Form { Text = Name, ClientSize = new(350, 212), StartPosition = FormStartPosition.CenterScreen };
+        using var f = new Form { Text = Name, ClientSize = new(350, 164), StartPosition = FormStartPosition.CenterScreen };
         var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new(12) };
         foreach (var (label, mode) in new[] {
             (T("安装并启动接收", "Install and start"), "--install"),
-            (T("配对管理", "Manage pairing"), "--pair"),
             (T("发送剪贴板", "Send clipboard"), "--send"),
             (T("卸载扩展", "Uninstall"), "--uninstall") })
         {
@@ -105,13 +99,13 @@ internal static class Program
             command.SetValue("", $"\"{Exe}\" --send");
         }
         Process.Start(Exe, "--receive");
-        MessageBox.Show(T("已注册当前用户登录启动。请保留此程序的位置，并在配对管理中选择手机。",
-            "Registered for this user. Keep this executable here and pair a phone."), Name);
+        MessageBox.Show(T("已注册当前用户登录启动。请保留此程序的位置，现在可以直接收发文本。",
+            "Registered for this user. Keep this executable here. You can send and receive text now."), Name);
     }
 
     static void Uninstall()
     {
-        if (MessageBox.Show(T("移除菜单、启动项及所有配对？", "Remove menus, startup and pairing keys?"),
+        if (MessageBox.Show(T("移除菜单、启动项及本地设置？", "Remove menus, startup and local settings?"),
                 Name, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
         using var run = Registry.CurrentUser.OpenSubKey(Run, true);
         run?.DeleteValue(Name, false);
@@ -154,6 +148,9 @@ internal static class Program
         [System.Runtime.Serialization.DataMember] public string? HostName { get; set; }
         [System.Runtime.Serialization.DataMember] public bool Online { get; set; }
 
+        [System.Runtime.Serialization.DataMember] public long UserID { get; set; }
+        [System.Runtime.Serialization.DataMember] public string? OS { get; set; }
+
         public string Ip
         {
             get
@@ -182,68 +179,89 @@ internal static class Program
         return (Network)serializer.ReadObject(input)!;
     }
 
-    internal static byte[] Key(string phone, string pc)
+    static bool Eligible(Network network, Node peer) =>
+        network.Self.UserID > 0 && network.Self.UserID == peer.UserID && peer.Online &&
+        peer.OS == "android" && peer.Ip != "";
+
+    internal static bool OwnPhone(string phone, string pc)
     {
-        using var settings = Settings;
-        byte[] sealedKey = settings.GetValue(phone) as byte[] ?? throw new InvalidDataException();
-        return ProtectedData.Unprotect(sealedKey, Encoding.ASCII.GetBytes(phone + "|" + pc),
-            DataProtectionScope.CurrentUser);
+        var network = Status();
+        return pc == network.Self.Ip && (network.Peer ?? new()).Values.Any(p =>
+            p.Ip == phone && Eligible(network, p));
     }
 
-    static void Choose(string? text)
+    internal static void Transfer(string phone, string id, string data) =>
+        Call(data, "file", "cp", "--name", $"TBCLIP2-{id}.tbclip", "-", phone + ":");
+
+    internal static void Send(string phone, string pc, string text)
+    {
+        if (!OwnPhone(phone, pc)) throw new InvalidDataException();
+        string id = Guid.NewGuid().ToString("N");
+        string path = Path.Combine(Receiver.Downloads(), $"TBCLIP2-{id}.tbclip");
+        using var pair = new RSACng(2048);
+        Transfer(phone, id, Wire.Request(id, pc, phone, pair));
+        var timer = Stopwatch.StartNew();
+        while (timer.ElapsedMilliseconds < 30000)
+        {
+            Thread.Sleep(250);
+            if (!File.Exists(path)) continue;
+            string raw;
+            try { raw = Receiver.ReadFile(path, 512); }
+            catch (IOException) { continue; }
+            if (!Wire.Control(raw, id, out var sender, out var recipient, out var dataId, out var wrapped)
+                || sender != phone || recipient != pc || dataId == "") throw new InvalidDataException();
+            byte[] key = pair.Decrypt(wrapped, RSAEncryptionPadding.OaepSHA256);
+            if (key.Length != 32) throw new InvalidDataException();
+            Receiver.Archive(path);
+            Transfer(phone, dataId, Wire.Seal(key, pc, phone, text, dataId));
+            return;
+        }
+        throw new TimeoutException();
+    }
+
+    static void Choose(string text)
     {
         var network = Status();
         string pc = network.Self.Ip;
         if (pc == "") throw new InvalidDataException();
-        using var settings = Settings;
         using var f = new Form { Text = Name + " — " + pc, ClientSize = new(490, 325),
             StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog };
         var list = new ListBox { Left = 12, Top = 42, Width = 466, Height = 220 };
         var peers = new List<string>();
-        foreach (var peer in (network.Peer ?? new()).Values)
+        foreach (var peer in (network.Peer ?? new()).Values.Where(p => Eligible(network, p)))
         {
-            string ip = peer.Ip;
-            if (ip.Length == 0) continue;
-            bool online = peer.Online;
-            bool paired = settings.GetValue(ip) != null;
-            if (!online && (text != null || !paired)) continue;
-            if (text != null && !paired) continue;
-            peers.Add(ip);
-            list.Items.Add($"{peer.HostName}   {ip}" + (paired ? "   ✓" : "") + (online ? "" : T(" 离线", " Offline")));
+            peers.Add(peer.Ip);
+            list.Items.Add($"{peer.HostName}   {peer.Ip}");
         }
-        var hint = new Label { Left = 12, Top = 13, Width = 466, Text = text == null ?
-            T("选择在线手机生成新密钥。重新配对会替换旧密钥。", "Choose a phone to create or replace its key.") :
-            T("选择已配对的在线手机", "Choose a paired online phone") };
-        var ok = new Button { Text = text == null ? T("生成密钥", "Pair") : T("发送", "Send"),
-            DialogResult = DialogResult.OK, Left = 340, Top = 270, Width = 138, Height = 36, Enabled = false };
-        var forget = new Button { Text = T("取消配对", "Unpair"), Left = 12, Top = 270, Width = 138,
-            Height = 36, DialogResult = DialogResult.No, Visible = text == null, Enabled = false };
-        list.SelectedIndexChanged += (_, _) => ok.Enabled = forget.Enabled = list.SelectedIndex >= 0;
-        f.Controls.AddRange([hint, list, ok, forget]);
-        var result = f.ShowDialog();
-        if (list.SelectedIndex < 0 || result == DialogResult.Cancel) return;
-        string phone = peers[list.SelectedIndex];
-        if (result == DialogResult.No) { settings.DeleteValue(phone, false); return; }
-        if (text == null)
-        {
-            byte[] key = Wire.RandomBytes(32);
-            string code = Convert.ToBase64String(key).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-            using var dialog = new Form { Text = Name, ClientSize = new(530, 158), StartPosition = FormStartPosition.CenterScreen };
-            dialog.Controls.Add(new Label { Left = 14, Top = 12, Width = 500, Height = 44,
-                Text = T($"在手机 {phone} 上选择 {pc} 并输入下方密钥。配对后双方可以自动覆盖剪贴板。请勿分享密钥。",
-                    $"Select {pc} on {phone}. Enter this secret to allow clipboard replacement both ways. Keep private.") });
-            dialog.Controls.Add(new TextBox { Left = 14, Top = 60, Width = 500, ReadOnly = true,
-                Text = code, Font = new Font(FontFamily.GenericMonospace, 12) });
-            dialog.Controls.Add(new Button { Text = T("确认配对", "Confirm"), Left = 370, Top = 104,
-                Width = 144, Height = 38, DialogResult = DialogResult.OK });
-            if (dialog.ShowDialog() == DialogResult.OK)
-                settings.SetValue(phone, ProtectedData.Protect(key, Encoding.ASCII.GetBytes(phone + "|" + pc),
-                    DataProtectionScope.CurrentUser));
-            return;
-        }
-        string data = Wire.Seal(Key(phone, pc), pc, phone, text, out var id);
-        Call(data, "file", "cp", "--name", $"TBCLIP2-{id}.tbclip", "-", phone + ":");
-        MessageBox.Show(T("已通过 Taildrop 发送。", "Sent via Taildrop."), Name);
+        var hint = new Label { Left = 12, Top = 13, Width = 466, Text = peers.Count == 0 ?
+            T("未发现同一账号下的在线 Android 手机", "No Android phones online on this account") :
+            T("选择已安装 TailBridge 的在线手机", "Choose an online phone running TailBridge") };
+        var ok = new Button { Text = T("发送", "Send"), Left = 340, Top = 270, Width = 138, Height = 36, Enabled = false };
+        list.SelectedIndexChanged += (_, _) => ok.Enabled = list.SelectedIndex >= 0;
+        bool busy = false;
+        f.FormClosing += (_, e) => e.Cancel = busy && e.CloseReason == CloseReason.UserClosing;
+        ok.Click += async (_, _) => {
+            string phone = peers[list.SelectedIndex];
+            busy = true;
+            list.Enabled = ok.Enabled = false;
+            hint.Text = T("正在等待手机验证，请保持手机解锁…", "Waiting for the phone. Keep it unlocked…");
+            try
+            {
+                await Task.Run(() => Send(phone, pc, text));
+                MessageBox.Show(f, T("已通过 Taildrop 发送。", "Sent via Taildrop."), Name);
+                busy = false;
+                f.Close();
+            }
+            catch (Exception)
+            {
+                busy = false;
+                list.Enabled = ok.Enabled = true;
+                hint.Text = T("发送失败，请检查手机接收服务、后台权限和 Taildrop 后重试。",
+                    "Check the phone receiver, background access and Taildrop. Retry.");
+            }
+        };
+        f.Controls.AddRange([hint, list, ok]);
+        f.ShowDialog();
     }
 
     internal static long Last

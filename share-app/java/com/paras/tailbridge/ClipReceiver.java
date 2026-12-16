@@ -4,54 +4,61 @@ package com.paras.tailbridge;
 import android.app.*;
 import android.content.*;
 import android.os.PersistableBundle;
-import android.security.keystore.KeyProperties;
-import android.security.keystore.KeyProtection;
-
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import org.json.JSONObject;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.security.KeyStore;
-import java.util.Base64;
-import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 
 public final class ClipReceiver extends BroadcastReceiver {
-	private static final String PREFIX = "tailbridge.clip2.";
 	private static final String CHANNEL = "clipboard";
 	private static final String SLOT = "/data/adb/tailscale/run/clip2.pending";
 
-	private static KeyStore store() throws Exception {
-		KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
-		ks.load(null);
-		return ks;
+	// Keys live only for a single exchange. A file in Downloads cannot choose
+	// the key that the receiver will accept for a clipboard write.
+	private static final ConcurrentHashMap<String, CompletableFuture<ClipWire>> waiting = new ConcurrentHashMap<>();
+	private static final class Pending {
+		final ClipWire request;
+		final byte[] key = new byte[32];
+		Pending(ClipWire wire) {
+			request = wire;
+			new java.security.SecureRandom().nextBytes(key);
+		}
 	}
+	private static final java.util.Map<String, Pending> issued = new java.util.HashMap<>();
 
-	static void pair(Context c, String local, String peer, String code) throws Exception {
-		byte[] raw = Base64.getUrlDecoder().decode(code);
-		if (raw.length != 32 || !Base64.getUrlEncoder().withoutPadding().encodeToString(raw).equals(code))
-			throw new IllegalArgumentException();
-		KeyProtection protection = new KeyProtection.Builder(
-				KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-				.setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-				.setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build();
-		store().setEntry(PREFIX + peer, new KeyStore.SecretKeyEntry(
-				new SecretKeySpec(raw, "AES")), protection);
-		c.getSharedPreferences(CHANNEL, 0).edit().putString(peer, local).apply();
-	}
-
-	static void forget(Context c, String peer) throws Exception {
-		store().deleteEntry(PREFIX + peer);
-		c.getSharedPreferences(CHANNEL, 0).edit().remove(peer).apply();
-	}
-
-	static boolean paired(Context c, String local, String peer) {
-		return !local.isEmpty() && local.equals(c.getSharedPreferences(CHANNEL, 0).getString(peer, ""));
+	static boolean windowsPeer(JSONObject status, String local, String ip) {
+		if (status == null || local.isEmpty()) return false;
+		JSONObject self = status.optJSONObject("self");
+		org.json.JSONArray ips = self == null ? null : self.optJSONArray("tailscaleIPs");
+		for (int i = 0; ips != null && i < ips.length(); i++) {
+			if (!local.equals(ips.optString(i))) continue;
+			for (Api.Peer peer : Api.peersFrom(status))
+				if (peer.online && "windows".equalsIgnoreCase(peer.os) && ip.equals(peer.ip)) return true;
+		}
+		return false;
 	}
 
 	static void send(Context c, String local, String peer, String text) throws Exception {
-		if (!paired(c, local, peer)) throw new IllegalStateException();
-		SecretKey key = (SecretKey) store().getKey(PREFIX + peer, null);
-		String wire = ClipWire.encode(key, local, peer, text);
+		String id = ClipWire.newId();
+		java.security.KeyPair pair = ClipWire.ephemeral();
+		CompletableFuture<ClipWire> future = new CompletableFuture<>();
+		waiting.put(id, future);
+		try {
+			transfer(c, peer, ClipWire.request(id, local, peer, pair));
+			ClipWire reply = future.get(30, TimeUnit.SECONDS);
+			if (!reply.sender.equals(peer) || !reply.recipient.equals(local)) throw new IllegalArgumentException();
+			transfer(c, peer, ClipWire.encode(new SecretKeySpec(reply.unwrap(pair), "AES"),
+					local, peer, text, reply.dataId));
+		} finally {
+			waiting.remove(id);
+		}
+	}
+
+	private static void transfer(Context c, String peer, String wire) throws Exception {
 		File f = new File(c.getCacheDir(), "TBCLIP2-" + wire.substring(8, 40) + ".tbclip");
 		try {
 			Files.write(f.toPath(), wire.getBytes(StandardCharsets.US_ASCII));
@@ -98,7 +105,6 @@ public final class ClipReceiver extends BroadcastReceiver {
 	// 71 = consumed, 72 = duplicate/expired, 73 = rejected. No result means retry.
 	private static synchronized int receive(Context c) throws Exception {
 		SharedPreferences prefs = c.getSharedPreferences(CHANNEL, 0);
-		if (prefs.getAll().isEmpty()) return 73;
 		// The root daemon owns this fixed slot. Never take a path from an Intent.
 		String raw = readSlot();
 		if (raw.isEmpty()) return 0;
@@ -108,11 +114,41 @@ public final class ClipReceiver extends BroadcastReceiver {
 		} catch (IllegalArgumentException malformed) {
 			return 73;
 		}
-		String local = prefs.getString(wire.sender, "");
-		if (!wire.recipient.equals(local)) return 73;
-		long last = prefs.getLong("last", 0);
 		long now = System.currentTimeMillis();
-		SecretKey key = (SecretKey) store().getKey(PREFIX + wire.sender, null);
+		if (!wire.fresh(0, now)) return 72;
+		if (wire.dataId != null) {
+			CompletableFuture<ClipWire> future = waiting.get(wire.id);
+			if (future != null) future.complete(wire);
+			return 71;
+		}
+		issued.values().removeIf(reply -> !reply.request.fresh(0, now));
+		String local = wire.recipient;
+		if (wire.control != null) {
+			if (c.getSystemService(KeyguardManager.class).isDeviceLocked()) return 0;
+			if (!windowsPeer(Api.status(), local, wire.sender)) return 73;
+			for (Pending pending : issued.values()) {
+				ClipWire reply = pending.request;
+				if (wire.id.equals(reply.id)) return 72;
+				if (wire.sender.equals(reply.sender) && now - reply.time < 1000) return 0;
+			}
+			if (issued.size() >= 64) return 0;
+			Pending pending = new Pending(wire);
+			String dataId = ClipWire.newId();
+			String response;
+			try {
+				response = wire.reply(dataId, pending.key);
+			} catch (java.security.GeneralSecurityException | IllegalArgumentException invalid) {
+				return 73;
+			}
+			transfer(c, wire.sender, response);
+			issued.put(dataId, pending);
+			return 71;
+		}
+		Pending pending = issued.get(wire.id);
+		if (pending == null || !pending.request.sender.equals(wire.sender)
+				|| !local.equals(pending.request.recipient)) return 73;
+		long last = prefs.getLong("last", 0);
+		SecretKeySpec key = new SecretKeySpec(pending.key, "AES");
 		String text;
 		try {
 			text = wire.open(key, local);
@@ -127,6 +163,7 @@ public final class ClipReceiver extends BroadcastReceiver {
 		flags.putBoolean("android.content.extra.IS_SENSITIVE", true);
 		clip.getDescription().setExtras(flags);
 		c.getSystemService(ClipboardManager.class).setPrimaryClip(clip);
+		issued.remove(wire.id);
 		prefs.edit().putLong("last", wire.time).commit();
 		try {
 			NotificationManager nm = c.getSystemService(NotificationManager.class);

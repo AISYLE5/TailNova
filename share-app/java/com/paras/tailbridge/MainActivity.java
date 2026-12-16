@@ -96,8 +96,6 @@ public class MainActivity extends Activity {
 	private int currentTab = 0;
 
 	private TextView sendBtn;
-	/** the selected count inside the Send hero, patched without a rebuild. */
-	private TextView heroSelected;
 	/** row that offers the software update once a newer build is known. */
 	private View updateRow;
 	private TextView updateTitle;
@@ -1319,16 +1317,10 @@ public class MainActivity extends Activity {
 			}
 		}
 
-		sendHero();
-
 		if (!daemonUp(status)) {
 			stoppedCard();
 		} else if (!signedIn(status)) {
 			signInCard();
-		}
-
-		if (!pendingUris.isEmpty()) {
-			pendingCard();
 		}
 
 		LinearLayout t = group(pSend, getString(R.string.choose_devices),
@@ -1346,113 +1338,28 @@ public class MainActivity extends Activity {
 			}
 		}
 
-		// A filled, full-width action. The selector is the signal that the
-		// page has a primary job, so it gets a button and not a row.
-		sendBtn = Ui.button(this, getString(R.string.send_files), false);
+		LinearLayout content = group(pSend, getString(R.string.send_content));
+		content.setPadding(dp(12), dp(10), dp(12), dp(12));
+		if (!pendingUris.isEmpty()) {
+			pendingCard(content);
+			line(content);
+		}
+
+		// File selection and text transfer share the selected recipients above.
+		sendBtn = Ui.tonal(this, getString(R.string.send_files));
 		sendBtn.setCompoundDrawablePadding(dp(10));
-		android.graphics.drawable.Drawable arrow =
-				getResources().getDrawable(R.drawable.ic_send, getTheme()).mutate();
-		arrow.setBounds(0, 0, dp(19), dp(19));
-		arrow.setTint(Theme.onSurfaceVariant);
-		sendBtn.setCompoundDrawables(arrow, null, null, null);
 		sendBtn.setOnClickListener(v -> onSendPressed());
 		Ui.pressable(sendBtn);
 		LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, dp(58));
-		slp.topMargin = dp(20);
-		pSend.addView(sendBtn, slp);
-		if (signedIn(status)) addClipboard();
+				ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+		slp.topMargin = dp(2);
+		content.addView(sendBtn, slp);
+		if (signedIn(status)) {
+			line(content);
+			addClipboard(content);
+		}
 
 		updateSendButton();
-	}
-
-	/** The page's opening panel: what this screen is for, in one breath. */
-	private void sendHero() {
-		heroSelected = null;
-		LinearLayout hero = Ui.heroCard(this);
-		hero.setPadding(dp(24), dp(24), dp(24), dp(22));
-		LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		hlp.topMargin = dp(4);
-		pSend.addView(hero, hlp);
-
-		LinearLayout top = new LinearLayout(this);
-		top.setOrientation(LinearLayout.HORIZONTAL);
-		top.setGravity(Gravity.CENTER_VERTICAL);
-		hero.addView(top);
-
-		FrameLayout mark = Ui.iconTile(this, R.drawable.ic_send,
-				Theme.accentDim, Theme.accent, 52);
-		LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(52), dp(52));
-		mlp.rightMargin = dp(14);
-		mlp.bottomMargin = dp(2);
-		top.addView(mark, mlp);
-
-		LinearLayout titles = col();
-		titles.addView(Ui.eyebrow(this, getString(R.string.page_send)));
-		TextView title = Ui.label(this, getString(R.string.send_hero_title), 29f, Theme.text);
-		title.setTypeface(null, android.graphics.Typeface.BOLD);
-		title.setLetterSpacing(-0.035f);
-		title.setPadding(0, dp(2), 0, 0);
-		titles.addView(title);
-		top.addView(titles, new LinearLayout.LayoutParams(0,
-				ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-		TextView body = Ui.label(this, getString(R.string.send_hero_body), 13.5f, Theme.text2);
-		body.setLineSpacing(dp(5), 1f);
-		body.setPadding(0, dp(14), 0, 0);
-		hero.addView(body);
-
-		LinearLayout stats = new LinearLayout(this);
-		stats.setOrientation(LinearLayout.HORIZONTAL);
-		stats.setGravity(Gravity.CENTER_VERTICAL);
-		stats.setPadding(0, dp(20), 0, 0);
-
-		boolean anyOnline = !onlinePeers.isEmpty();
-		stats.addView(statTile(String.valueOf(onlinePeers.size()),
-				getString(R.string.stat_online), anyOnline), statParams());
-
-		heroSelected = statTile(String.valueOf(chosen.size()),
-				getString(R.string.stat_selected), !chosen.isEmpty())
-				.findViewById(R.id.statValue);
-		LinearLayout.LayoutParams slp = statParams();
-		slp.leftMargin = dp(10);
-		stats.addView((View) heroSelected.getParent(), slp);
-		hero.addView(stats);
-
-		Ui.stagger(top, body, stats);
-	}
-
-	private LinearLayout.LayoutParams statParams() {
-		return new LinearLayout.LayoutParams(0, dp(70), 1f);
-	}
-
-	/** A small inset block with the number first and its name underneath. */
-	private LinearLayout statTile(String value, String label, boolean lit) {
-		LinearLayout tile = new LinearLayout(this);
-		tile.setOrientation(LinearLayout.VERTICAL);
-		tile.setGravity(Gravity.CENTER_VERTICAL);
-		tile.setPadding(dp(16), dp(12), dp(14), dp(12));
-		tile.setBackground(Ui.outlined(this,
-				lit ? Theme.secondaryContainer : Theme.surfaceContainerHigh,
-				lit ? Theme.withAlpha(Theme.onSecondaryContainer, 0x26) : Theme.hairline,
-				18f, 1f));
-
-		TextView v = Ui.label(this, value, 24f,
-				lit ? Theme.onSecondaryContainer : Theme.text);
-		v.setTypeface(null, android.graphics.Typeface.BOLD);
-		v.setLetterSpacing(-0.03f);
-		v.setId(R.id.statValue);
-		tile.addView(v);
-
-		TextView l = Ui.label(this, label, 10.5f,
-				lit ? Theme.onSecondaryContainer : Theme.text2);
-		l.setTypeface(null, android.graphics.Typeface.BOLD);
-		l.setLetterSpacing(0.1f);
-		l.setAllCaps(true);
-		l.setPadding(0, dp(2), 0, 0);
-		tile.addView(l);
-		return tile;
 	}
 
 	/** The System page's opening panel: who this device is, and whether it is up. */
@@ -1606,15 +1513,14 @@ public class MainActivity extends Activity {
 	}
 
 	/** What is waiting to go: the files that arrived through the share sheet. */
-	private void pendingCard() {
-		LinearLayout card = Ui.card(this);
+	private void pendingCard(LinearLayout parent) {
+		LinearLayout card = new LinearLayout(this);
 		card.setOrientation(LinearLayout.HORIZONTAL);
 		card.setGravity(Gravity.CENTER_VERTICAL);
-		card.setPadding(dp(14), dp(14), dp(12), dp(14));
+		card.setPadding(dp(4), dp(8), dp(4), dp(8));
 		LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
 				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		lp.topMargin = dp(14);
-		pSend.addView(card, lp);
+		parent.addView(card, lp);
 
 		ImageView icon = new ImageView(this);
 		icon.setImageResource(R.drawable.ic_send);
@@ -1871,8 +1777,11 @@ public class MainActivity extends Activity {
 	private EditText clipInput;
 	private boolean clipSending;
 
-	private void addClipboard() {
-		LinearLayout panel = group(pSend, getString(R.string.clip_title));
+	private void addClipboard(LinearLayout panel) {
+		TextView heading = Ui.label(this, getString(R.string.clip_text), 13f, Theme.text2);
+		heading.setTypeface(null, android.graphics.Typeface.BOLD);
+		heading.setPadding(dp(3), dp(10), 0, dp(7));
+		panel.addView(heading);
 		if (clipInput == null) {
 			clipInput = new EditText(this);
 			clipInput.setSaveEnabled(false);
@@ -1881,8 +1790,8 @@ public class MainActivity extends Activity {
 			clipInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT
 					| android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
 					| android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-			clipInput.setMinLines(3);
-			clipInput.setMaxLines(7);
+			clipInput.setMinLines(2);
+			clipInput.setMaxLines(6);
 			clipInput.setGravity(Gravity.TOP | Gravity.START);
 			clipInput.setPadding(dp(16), dp(12), dp(16), dp(12));
 			clipInput.setHint(R.string.clip_hint);
@@ -1891,14 +1800,13 @@ public class MainActivity extends Activity {
 		clipInput.setTextColor(Theme.text);
 		clipInput.setHintTextColor(Theme.hint);
 		clipInput.setBackground(Ui.fieldBg(this));
-		panel.setPadding(dp(12), dp(12), dp(12), dp(12));
 		panel.addView(clipInput);
 		LinearLayout buttons = new LinearLayout(this);
-		TextView pair = Ui.tonal(this, getString(R.string.clip_pair));
-		pair.setOnClickListener(v -> pairClipboard());
+		TextView paste = Ui.tonal(this, getString(R.string.clip_paste));
+		paste.setOnClickListener(v -> pasteClipboard());
 		TextView send = Ui.button(this, getString(R.string.clip_send), true);
 		send.setOnClickListener(v -> sendClipboard());
-		for (View button : new View[]{pair, send}) {
+		for (View button : new View[]{paste, send}) {
 			LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
 			lp.setMargins(dp(3), dp(10), dp(3), 0);
 			buttons.addView(button, lp);
@@ -1906,37 +1814,23 @@ public class MainActivity extends Activity {
 		panel.addView(buttons);
 	}
 
-	private void pairClipboard() {
-		List<String> targets = currentTargets();
-		String local = tsIpv4(status);
-		if (targets.size() != 1 || local.isEmpty()) {
-			toast(getString(R.string.clip_choose));
-			return;
-		}
-		String peer = targets.get(0);
-		EditText input = new EditText(this);
-		input.setSingleLine(true);
-		input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-				| android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-		input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-		android.app.AlertDialog.Builder dialog = new android.app.AlertDialog.Builder(this)
-				.setTitle(R.string.clip_pair).setMessage(getString(R.string.clip_prompt, peer))
-				.setView(input).setNegativeButton(android.R.string.cancel, null)
-				.setPositiveButton(R.string.clip_pair, (d, w) -> {
-					try {
-						ClipReceiver.pair(this, local, peer, input.getText().toString().trim());
-						toast(getString(R.string.clip_ok));
-					} catch (Exception e) { toast(getString(R.string.clip_failed)); }
-				});
-		if (ClipReceiver.paired(this, local, peer)) {
-			dialog.setNeutralButton(R.string.clip_forget, (d, w) -> {
-				try {
-					ClipReceiver.forget(this, peer);
-					toast(getString(R.string.clip_removed));
-				} catch (Exception e) { toast(getString(R.string.clip_failed)); }
-			});
-		}
-		dialog.show();
+	private void pasteClipboard() {
+		try {
+			android.content.ClipboardManager manager = getSystemService(android.content.ClipboardManager.class);
+			android.content.ClipData data = manager.getPrimaryClip();
+			CharSequence value = data == null || data.getItemCount() == 0 ? null : data.getItemAt(0).getText();
+			if (value != null && value.length() > 0) {
+				String text = value.toString();
+				if (text.indexOf(0) >= 0 || text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > ClipWire.LIMIT) {
+					toast(getString(R.string.clip_size));
+					return;
+				}
+				clipInput.setText(text);
+				clipInput.setSelection(text.length());
+				return;
+			}
+		} catch (SecurityException ignored) { }
+		toast(getString(R.string.clip_empty));
 	}
 
 	private void sendClipboard() {
@@ -1945,8 +1839,8 @@ public class MainActivity extends Activity {
 		String local = tsIpv4(status);
 		if (targets.isEmpty()) { toast(getString(R.string.pick_a_device)); return; }
 		for (String ip : targets) {
-			if (!ClipReceiver.paired(this, local, ip)) {
-				toast(getString(R.string.clip_missing));
+			if (!ClipReceiver.windowsPeer(status, local, ip)) {
+				toast(getString(R.string.clip_choose));
 				return;
 			}
 		}
@@ -1971,7 +1865,7 @@ public class MainActivity extends Activity {
 				clipSending = false;
 				if (count == targets.size() && text.contentEquals(clipInput.getText()))
 					clipInput.setText("");
-				toast(getString(R.string.clip_result, count, targets.size()));
+				toast(count == 0 ? getString(R.string.clip_failed) : getString(R.string.clip_result, count, targets.size()));
 			});
 		}).start();
 	}
@@ -2020,24 +1914,27 @@ public class MainActivity extends Activity {
 		chosen.retainAll(onlinePeers);
 		int n = chosen.size();
 		boolean on = signedIn(status) && n > 0;
+		boolean hasFiles = !pendingUris.isEmpty();
 		sendBtn.setEnabled(on);
-		sendBtn.setTextColor(on ? Theme.onPrimary : Theme.onSurfaceVariant);
-		sendBtn.setBackground(Ui.primaryButton(this, on));
-		if (heroSelected != null) {
-			heroSelected.setText(String.valueOf(n));
-		}
-		android.graphics.drawable.Drawable arrow = sendBtn.getCompoundDrawables()[0];
-		if (arrow != null) {
-			arrow.setTint(on ? Theme.onPrimary : Theme.onSurfaceVariant);
-		}
-		if (n == 1) {
+		int foreground = on ? (hasFiles ? Theme.onPrimary : Theme.onSecondaryContainer)
+				: Theme.onSurfaceVariant;
+		sendBtn.setTextColor(foreground);
+		sendBtn.setBackground(hasFiles ? Ui.primaryButton(this, on) : Ui.tonalButton(this));
+		android.graphics.drawable.Drawable action = getResources().getDrawable(
+				hasFiles ? R.drawable.ic_send : R.drawable.ic_folder, getTheme()).mutate();
+		action.setBounds(0, 0, dp(19), dp(19));
+		action.setTint(foreground);
+		sendBtn.setCompoundDrawables(action, null, null, null);
+		if (hasFiles && n == 1) {
 			sendBtn.setText(getString(R.string.send_to, chosen.iterator().next()));
-		} else if (n > 1) {
+		} else if (hasFiles && n > 1) {
 			sendBtn.setText(getString(R.string.send_to_n, n));
 		} else if (!signedIn(status)) {
 			sendBtn.setText(getString(R.string.send_need_signin));
-		} else if (!peers.isEmpty()) {
+		} else if (onlinePeers.isEmpty()) {
 			sendBtn.setText(getString(R.string.send_no_online));
+		} else if (n == 0) {
+			sendBtn.setText(getString(R.string.pick_a_device));
 		} else {
 			sendBtn.setText(getString(R.string.send_files));
 		}

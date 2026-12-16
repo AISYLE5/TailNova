@@ -87,7 +87,7 @@ notify() {
 }
 
 # A single drain owns this slot until the ordered broadcast returns.
-# Only ciphertext is staged. No external file path or plaintext crosses Binder.
+# Stage public requests, wrapped challenges or ciphertext. No text crosses Binder.
 receive_clip() {
 	[ ! -L "$1" ] || return 1
 	[ "$2" -le 350000 ] || return 1

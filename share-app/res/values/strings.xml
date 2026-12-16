@@ -21,10 +21,11 @@
 	<string name="sign_in_needs_daemon">Start tailscaled first, from the Daemon section below.</string>
 
 	<!-- send -->
-	<string name="send_files">Send files</string>
+	<string name="send_files">Choose files</string>
 	<string name="send_to">Send to %1$s</string>
 	<string name="send_to_n">Send to %1$d devices</string>
 	<string name="send">Send</string>
+	<string name="send_content">Send content</string>
 	<string name="choose_devices">Send to</string>
 	<string name="pick_a_device">Pick a device first</string>
 	<string name="nothing_picked">No file was selected</string>
@@ -205,10 +206,7 @@
 	<string name="amoled_needs_dark">Available in the dark theme</string>
 
 	<!-- ── send ────────────────────────────────────────────────── -->
-	<string name="send_hero_title">Send files</string>
-	<string name="send_hero_body">Pick a device and Taildrop hands the file straight over, peer to peer inside your tailnet. Nothing is uploaded to a server.</string>
 	<string name="send_online">%1$d online</string>
-	<string name="send_selected">%1$d selected</string>
 	<string name="no_peers_body">Bring another device onto this tailnet, or check that it is awake. Only devices that are online can receive a file.</string>
 	<string name="forget_targets">Forget saved send targets</string>
 	<string name="forget_targets_sub">Clear the devices this screen selects for you</string>
@@ -225,9 +223,6 @@
 	<string name="page_send">Taildrop</string>
 	<string name="page_settings">Preferences</string>
 	<string name="page_system">This phone</string>
-	<string name="send_eyebrow">Taildrop</string>
-	<string name="stat_online">online</string>
-	<string name="stat_selected">selected</string>
 	<string name="needs_daemon">start the daemon first</string>
 
 	<string name="theme_system_sub">Matches the phone\u2019s light or dark setting</string>
@@ -379,14 +374,11 @@
 	<string name="clip_received">Copied text from %1$s</string>
 	<string name="clip_hint">Type or paste text here</string>
 	<string name="clip_send">Send text</string>
-	<string name="clip_pair">Pair device</string>
-	<string name="clip_prompt">Enter the pairing key shown by TailBridge on the selected PC (%1$s). Paired devices can replace your clipboard automatically.</string>
-	<string name="clip_forget">Unpair</string>
-	<string name="clip_choose">Select one online device to pair</string>
-	<string name="clip_missing">Pair each selected device first</string>
+	<string name="clip_text">Text</string>
+	<string name="clip_paste">Paste</string>
+	<string name="clip_empty">No readable text on the clipboard</string>
+	<string name="clip_choose">Select online Windows PCs with TailBridge running</string>
+	<string name="clip_failed">Could not send. Check Taildrop and the Windows receiver.</string>
 	<string name="clip_size">Enter 1 to 262144 UTF-8 bytes without NUL</string>
 	<string name="clip_result">Text sent to %1$d of %2$d devices</string>
-	<string name="clip_failed">Check the key and try again</string>
-	<string name="clip_ok">Device paired</string>
-	<string name="clip_removed">Device unpaired</string>
 </resources>

@@ -8,6 +8,25 @@ public class Interop {
 	public static void main(String[] args) throws Exception {
 		Path dir = Path.of(args[0]);
 		SecretKeySpec key = new SecretKeySpec(Base64.getDecoder().decode(Files.readString(dir.resolve("key"))), "AES");
+		if (args.length == 2) {
+			java.security.PrivateKey privateKey = java.security.KeyFactory.getInstance("RSA")
+					.generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(Files.readAllBytes(dir.resolve("privateJava"))));
+			ClipWire reply = new ClipWire(Files.readString(dir.resolve("reply")));
+			if (!java.util.Arrays.equals(reply.unwrap(new java.security.KeyPair(null, privateKey)), key.getEncoded()))
+				throw new AssertionError();
+			System.out.println("RSA-OAEP both directions: PASS");
+			return;
+		}
+		ClipWire ask = new ClipWire(Files.readString(dir.resolve("ask")));
+		if (ask.control == null || ask.dataId != null) throw new AssertionError();
+		String id = ClipWire.newId();
+		String from = "100.64.0.1", to = "100.64.0.2";
+		java.security.KeyPair pair = ClipWire.ephemeral();
+		Files.write(dir.resolve("privateJava"), pair.getPrivate().getEncoded());
+		Files.writeString(dir.resolve("askJava"), ClipWire.request(id, from, to, pair));
+		String challenge = ask.reply(id, key.getEncoded());
+		Files.writeString(dir.resolve("replyJava"), challenge);
+		Files.writeString(dir.resolve("proof"), ClipWire.encode(key, from, to, "test", id));
 		for (int i = 0; i < 3; ++i) {
 			String raw = Files.readString(dir.resolve("win" + i));
 			ClipWire clip = new ClipWire(raw);

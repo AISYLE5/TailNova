@@ -8,3 +8,4 @@ javac -encoding UTF-8 -d $out "$root/share-app/java/com/paras/tailbridge/ClipWir
 & "$out/bin/Interop.exe" $out write
 java -cp $out com.paras.tailbridge.Interop $out
 & "$out/bin/Interop.exe" $out check
+java -cp $out com.paras.tailbridge.Interop $out check
