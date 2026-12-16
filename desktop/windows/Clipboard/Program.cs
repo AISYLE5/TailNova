@@ -56,38 +56,47 @@ internal static class Program
                         throw new InvalidDataException();
                     Choose(text);
                     break;
-                default: Menu(); break;
+                case "--menu": Menu(); break;
+                default: Environment.ExitCode = 2; break;
             }
         }
         catch (Exception)
         {
             Environment.ExitCode = 1;
-            if (mode is not ("--receive" or "--check")) MessageBox.Show(T(
-                "操作失败。请检查 Tailscale 登录状态、对端接收程序及剪贴板内容（纯文本，最多 256 KiB）。",
-                "Check Tailscale, the receiver and clipboard contents (plain text, up to 256 KiB)."), Name);
         }
     }
 
     static void Menu()
     {
-        using var f = new Form { Text = Name, ClientSize = new(350, 164), StartPosition = FormStartPosition.CenterScreen };
-        var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new(12) };
-        foreach (var (label, mode) in new[] {
-            (T("安装并启动接收", "Install and start"), "--install"),
-            (T("发送剪贴板", "Send clipboard"), "--send"),
-            (T("卸载扩展", "Uninstall"), "--uninstall") })
+        using var f = new Form { Text = Name, ClientSize = new(390, 172),
+            StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false, MinimizeBox = false };
+        var description = new Label { Left = 16, Top = 16, Width = 358, Height = 42,
+            Text = T("安装后启用后台接收，并可从桌面右键发送剪贴板。",
+                "Install to enable background receiving and desktop context-menu sending.") };
+        var install = new Button { Left = 16, Top = 70, Width = 172, Height = 38,
+            Text = T("安装插件", "Install plugin") };
+        var uninstall = new Button { Left = 202, Top = 70, Width = 172, Height = 38,
+            Text = T("卸载插件", "Uninstall plugin") };
+        var status = new Label { Left = 16, Top = 124, Width = 358, Height = 28 };
+        void UpdateStatus() => status.Text = Installed()
+            ? T("状态：已安装", "Status: Installed")
+            : T("状态：未安装", "Status: Not installed");
+        void RunAction(Action action)
         {
-            var b = new Button { Text = label, Width = 318, Height = 40 };
-            b.Click += (_, _) => Process.Start(Exe, mode);
-            panel.Controls.Add(b);
+            try { action(); UpdateStatus(); }
+            catch { status.Text = T("操作失败，请检查当前用户的注册表权限。", "Operation failed. Check registry permissions for this user."); }
         }
-        f.Controls.Add(panel);
+        install.Click += (_, _) => RunAction(Install);
+        uninstall.Click += (_, _) => RunAction(Uninstall);
+        f.Controls.AddRange([description, install, uninstall, status]);
+        UpdateStatus();
         f.ShowDialog();
     }
 
     static void Install()
     {
-        // Portable registration: never replace an existing client or scheduled task.
+        // Register a quiet receiver and an explicit user-invoked send command.
         using var run = Registry.CurrentUser.CreateSubKey(Run);
         run.SetValue(Name, $"\"{Exe}\" --receive");
         foreach (var path in Menus)
@@ -98,22 +107,32 @@ internal static class Program
             using var command = menu.CreateSubKey("command");
             command.SetValue("", $"\"{Exe}\" --send");
         }
-        Process.Start(Exe, "--receive");
-        MessageBox.Show(T("已注册当前用户登录启动。请保留此程序的位置，现在可以直接收发文本。",
-            "Registered for this user. Keep this executable here. You can send and receive text now."), Name);
+        StartReceiver();
     }
 
     static void Uninstall()
     {
-        if (MessageBox.Show(T("移除菜单、启动项及本地设置？", "Remove menus, startup and local settings?"),
-                Name, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
         using var run = Registry.CurrentUser.OpenSubKey(Run, true);
         run?.DeleteValue(Name, false);
-        foreach (var path in Menus) Registry.CurrentUser.DeleteSubKeyTree(path, false);
+        RemoveMenus();
         if (EventWaitHandle.TryOpenExisting(Stop, out var stop)) { using (stop) stop.Set(); }
         Registry.CurrentUser.DeleteSubKeyTree(Data, false);
-        MessageBox.Show(T("扩展已卸载。", "Extension uninstalled."), Name);
     }
+
+    static bool Installed()
+    {
+        using var run = Registry.CurrentUser.OpenSubKey(Run);
+        return run?.GetValue(Name) is string;
+    }
+
+    static void RemoveMenus()
+    {
+        foreach (var path in Menus) Registry.CurrentUser.DeleteSubKeyTree(path, false);
+    }
+
+    static void StartReceiver() => Process.Start(new ProcessStartInfo(Exe, "--receive") {
+        UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden
+    });
 
     static string Call(string? input, params string[] args)
     {
@@ -223,9 +242,10 @@ internal static class Program
     {
         var network = Status();
         string pc = network.Self.Ip;
-        if (pc == "") throw new InvalidDataException();
+        if (pc == "") return;
         using var f = new Form { Text = Name + " — " + pc, ClientSize = new(490, 325),
-            StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog };
+            StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false };
         var list = new ListBox { Left = 12, Top = 42, Width = 466, Height = 220 };
         var peers = new List<string>();
         foreach (var peer in (network.Peer ?? new()).Values.Where(p => Eligible(network, p)))
@@ -235,32 +255,33 @@ internal static class Program
         }
         var hint = new Label { Left = 12, Top = 13, Width = 466, Text = peers.Count == 0 ?
             T("未发现同一账号下的在线 Android 手机", "No Android phones online on this account") :
-            T("选择已安装 TailBridge 的在线手机", "Choose an online phone running TailBridge") };
-        var ok = new Button { Text = T("发送", "Send"), Left = 340, Top = 270, Width = 138, Height = 36, Enabled = false };
-        list.SelectedIndexChanged += (_, _) => ok.Enabled = list.SelectedIndex >= 0;
+            T("选择要接收剪贴板文本的手机", "Choose a phone to receive the clipboard text") };
+        var send = new Button { Text = T("发送", "Send"), Left = 340, Top = 270,
+            Width = 138, Height = 36, Enabled = false };
+        list.SelectedIndexChanged += (_, _) => send.Enabled = list.SelectedIndex >= 0;
         bool busy = false;
         f.FormClosing += (_, e) => e.Cancel = busy && e.CloseReason == CloseReason.UserClosing;
-        ok.Click += async (_, _) => {
+        send.Click += async (_, _) => {
             string phone = peers[list.SelectedIndex];
             busy = true;
-            list.Enabled = ok.Enabled = false;
-            hint.Text = T("正在等待手机验证，请保持手机解锁…", "Waiting for the phone. Keep it unlocked…");
+            list.Enabled = send.Enabled = false;
+            hint.Text = T("正在发送…", "Sending…");
             try
             {
                 await Task.Run(() => Send(phone, pc, text));
-                MessageBox.Show(f, T("已通过 Taildrop 发送。", "Sent via Taildrop."), Name);
                 busy = false;
                 f.Close();
             }
             catch (Exception)
             {
                 busy = false;
-                list.Enabled = ok.Enabled = true;
-                hint.Text = T("发送失败，请检查手机接收服务、后台权限和 Taildrop 后重试。",
-                    "Check the phone receiver, background access and Taildrop. Retry.");
+                list.Enabled = true;
+                send.Enabled = list.SelectedIndex >= 0;
+                hint.Text = T("发送失败，请检查 Taildrop 和手机接收服务后重试。",
+                    "Send failed. Check Taildrop and the phone receiver, then retry.");
             }
         };
-        f.Controls.AddRange([hint, list, ok]);
+        f.Controls.AddRange([hint, list, send]);
         f.ShowDialog();
     }
 

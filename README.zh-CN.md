@@ -26,7 +26,7 @@ Root 管理器从 [AISYLE5 的更新清单](https://raw.githubusercontent.com/AI
 
 ### 剪贴板互联
 
-在 Windows 端打开剪贴板扩展，点“安装并启动接收”。手机“发送”页选中在线电脑，在“剪贴板”区域点“粘贴”或输入文本，再点“发送文本”。电脑发送时，右击桌面或文件夹空白处，选择“通过 TailBridge 发送剪贴板”。两端无需手动配对，收到验证通过的文本会自动覆盖剪贴板。请同时更新两端，详见[安装与隐私说明](desktop/windows/Clipboard/README.md)。
+Windows 端打开 `TailBridge.Clipboard.exe`，点“安装插件”。EXE 管理窗口只负责安装或卸载；安装后可右击桌面或文件夹空白处，通过 TailBridge 发送剪贴板到选定手机。电脑只在明确发送时读取剪贴板；接收手机文本时静默写入，不弹完成提示或通知。手机也可在“发送”页选中在线电脑，在“剪贴板”区域点“粘贴”或输入文本，再点“发送文本”。请同时更新两端，详见[安装与隐私说明](desktop/windows/Clipboard/README.md)。
 
 ### DNS
 

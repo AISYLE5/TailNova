@@ -106,10 +106,10 @@ debugging, and how many files arrived while the app was closed. The daemon log
 moved to About; long-press the version line in the header for it too.
 
 **Clipboard** — Select an online Windows PC in Send, tap **Paste** or type
-your text, then tap **Send text**. On Windows, use **Send clipboard via
-TailBridge** from the desktop context menu. Update both ends together.
-No manual pairing is needed. Verified messages replace the clipboard automatically.
-See the [setup and privacy notes](desktop/windows/Clipboard/README.md).
+your text, then tap **Send text**. The Windows helper's main window only
+installs or removes the plugin. Its desktop context menu can send copied text
+to a selected phone; incoming text silently replaces the Windows clipboard.
+Update both ends together. See the [setup and privacy notes](desktop/windows/Clipboard/README.md).
 
 ---
 

@@ -10,7 +10,6 @@ internal sealed class Receiver : ApplicationContext
     static extern void SHGetKnownFolderPath(in Guid id, uint flags, IntPtr token,
         [MarshalAs(UnmanagedType.LPWStr)] out string path);
 
-    readonly NotifyIcon icon = new() { Icon = SystemIcons.Information, Text = "TailBridge", Visible = true };
     readonly System.Windows.Forms.Timer timer = new() { Interval = 500 };
     readonly EventWaitHandle stop;
     readonly string directory;
@@ -100,7 +99,7 @@ internal sealed class Receiver : ApplicationContext
         string raw = ReadFile(path, 350000);
         if (Wire.Control(raw, id, out var phone, out var pc, out var replyId, out var modulus))
         {
-            // Replies are consumed by the interactive --send process only.
+            // The PC receiver only handles Android-issued challenges.
             if (replyId != "" || issued.Count >= 64 || now < nextRequest ||
                 issued.Values.Any(v => v.Request == id)) return;
             nextRequest = now + 1000;
@@ -124,8 +123,6 @@ internal sealed class Receiver : ApplicationContext
                 data.SetData("ExcludeClipboardContentFromMonitorProcessing", false, new MemoryStream(new byte[4]));
                 Clipboard.SetDataObject(data, true, 5, 100);
                 Last = clip.Time;
-                icon.ShowBalloonTip(3000, "TailBridge", T($"已复制来自 {clip.Sender} 的文本",
-                    $"Copied text from {clip.Sender}"), ToolTipIcon.Info);
             }
             issued.Remove(id);
         }
@@ -148,7 +145,6 @@ internal sealed class Receiver : ApplicationContext
             SystemEvents.SessionSwitch -= OnSession;
             timer.Dispose();
             watcher?.Dispose();
-            icon.Dispose();
         }
         base.Dispose(disposing);
     }
