@@ -106,9 +106,14 @@ debugging, and how many files arrived while the app was closed. The daemon log
 moved to About; long-press the version line in the header for it too.
 
 **Clipboard** — Select an online Windows PC in Send, tap **Paste** or type
-your text, then tap **Send text**. The Windows helper's main window only
-installs or removes the plugin. Its desktop context menu can send copied text
-to a selected phone; incoming text silently replaces the Windows clipboard.
+your text, then tap **Send text**. Install the plugin in the Windows helper.
+Use the desktop context menu to send copied text to a phone. Incoming text
+silently replaces the Windows clipboard.
+You can also drop files or selected text onto the official Tailscale tray
+icon. Pick a phone and press **Send**, or save a default phone in the
+manager's **Default send device** list so later drag-and-drop and
+context-menu sends go straight to it without a prompt. Files go through
+Taildrop and folders must be archived first.
 Update both ends together. See the [setup and privacy notes](desktop/windows/Clipboard/README.md).
 
 ---
