@@ -7,9 +7,19 @@ sed -n '/^receive_clip() {/,/^}/p' tailscale/scripts/tailscaled.receive > "$work
 cd "$work"
 . ./dispatch.sh
 TS_RUN_DIR=.
+DROP_DIR=.
+_dir=.
+INBOX=inbox
+mkdir "$INBOX"
 busybox() { "$@"; }
 timeout() { printf 'Broadcast completed: result=%s\n' "$ack"; }
-rm() { test "$1" = -f && mv "$2" "consumed-$ack"; }
+rm() {
+    test "$1" = -f
+    case "$2" in
+        inbox/*) mv "$2" duplicate ;;
+        *) mv "$2" "consumed-$ack" ;;
+    esac
+}
 base=TBCLIP2-1234567890abcdef1234567890abcdef.tbclip
 printf 'ordinary file' > "$base"
 if receive_clip "$base" 13; then exit 1; fi
@@ -23,7 +33,9 @@ receive_clip "$base" 15
 test -s "$base"
 for ack in 71 72; do
     printf 'TBCLIP2|fixture' > "$base"
+    if [ "$ack" = 71 ]; then cp "$base" "$INBOX/$base"; else printf 'TBCLIP2|another' > "$INBOX/$base"; fi
     receive_clip "$base" 15
+    if [ "$ack" = 71 ]; then test -s duplicate; else test -s "$INBOX/$base"; fi
     test -s "consumed-$ack"
     test ! -s clip2.pending
 done

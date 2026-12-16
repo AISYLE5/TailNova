@@ -119,6 +119,16 @@ final class ClipWire {
 				ByteBuffer.allocate(12 + body.length).put(aes.getIV()).put(body).array());
 	}
 
+	static final class History {
+		private final java.util.Map<String, Long> last = new java.util.HashMap<>();
+
+		boolean accepts(String node, ClipWire clip, long now) {
+			return clip.fresh(last.getOrDefault(node, 0L), now);
+		}
+
+		void delivered(String node, long time) { last.put(node, time); }
+	}
+
 	boolean fresh(long last, long now) {
 		return time > last && time >= now - 120000 && time <= now + 15000;
 	}

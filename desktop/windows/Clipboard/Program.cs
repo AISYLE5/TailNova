@@ -358,11 +358,10 @@ internal static class Program
         network.Self.UserID > 0 && network.Self.UserID == peer.UserID && peer.Online &&
         peer.OS == "android" && peer.Ip != "";
 
-    internal static bool OwnPhone(string phone, string pc)
+    internal static string? PhoneKey(string phone, string pc)
     {
         var network = Status();
-        return pc == network.Self.Ip && (network.Peer ?? new()).Values.Any(p =>
-            p.Ip == phone && Eligible(network, p));
+        return pc == network.Self.Ip ? network.Phones.FirstOrDefault(p => p.Ip == phone)?.Key : null;
     }
 
     internal static void Transfer(string phone, string id, string data) =>
@@ -451,8 +450,19 @@ internal static class Program
         if (peer == null) return false;
         if (payload.Files is { } files)
         {
-            var args = new[] { "file", "cp", "--update-interval", "0" }.Concat(files).Append(peer.Ip + ":");
-            Call(null, 3600000, args.ToArray());
+            int sent = 0;
+            foreach (var batch in Batches(files))
+            {
+                try
+                {
+                    // Never redirect remaining files to a replacement device.
+                    if (sent > 0) peer = Status().Resolve(key) ?? throw new IOException();
+                    var args = new[] { "file", "cp", "--update-interval", "0" }.Concat(batch).Append(peer.Ip + ":");
+                    Call(null, 3600000, args.ToArray());
+                    sent += batch.Length;
+                }
+                catch (Exception) { throw new BatchFailure(sent, files.Length); }
+            }
         }
         else SendText(peer.Ip, network.Self.Ip, payload.Text!);
         return true;
@@ -479,9 +489,9 @@ internal static class Program
             if (key == "" || !TrySend(payload, key)) LaunchPicker(payload);
             return true;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            ShowMessage(SendError(payload), true);
+            ShowMessage(ex is BatchFailure ? ex.Message : SendError(payload), true);
             return false;
         }
     }
@@ -554,6 +564,13 @@ internal static class Program
                 }
                 hint.Text = T("设备已离线或不可用，请重新选择。", "Phone is offline or unavailable. Choose another.");
             }
+            catch (BatchFailure ex)
+            {
+                busy = false;
+                ShowMessage(ex.Message, true);
+                f.Close();
+                return;
+            }
             catch (Exception) { hint.Text = SendError(payload); }
             busy = false;
             list.Enabled = true;
@@ -563,9 +580,29 @@ internal static class Program
         f.ShowDialog();
     }
 
-    internal static long Last
+    // Allow room for the executable, flags, destination and terminating NUL.
+    internal static IEnumerable<string[]> Batches(string[] files)
     {
-        get { using var s = Settings; return (long)(s.GetValue("last") ?? 0L); }
-        set { using var s = Settings; s.SetValue("last", value, RegistryValueKind.QWord); }
+        const int budget = 30000;
+        var batch = new List<string>();
+        int used = 0;
+        foreach (string path in files)
+        {
+            int size = Quote(path).Length + 1;
+            if (size > budget) throw new PathTooLongException();
+            if (used + size > budget)
+            {
+                yield return batch.ToArray();
+                batch.Clear();
+                used = 0;
+            }
+            batch.Add(path);
+            used += size;
+        }
+        if (batch.Count > 0) yield return batch.ToArray();
     }
+
+    sealed class BatchFailure(int sent, int total) : IOException(
+        T($"已完成 {sent}/{total} 个文件。当前批次可能部分送达，请核对后再发送。",
+          $"Completed {sent}/{total} files. Check the last batch before retrying."));
 }

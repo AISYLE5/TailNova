@@ -27,7 +27,7 @@ internal sealed class DropPayload
 
     // One length-prefixed UTF-8 message on the picker's inherited stdin pipe.
     // Reject truncated writes instead of offering to send a partial selection.
-    const int MaxMessage = Wire.Limit + 2;
+    const int MaxMessage = 8 * 1024 * 1024; // Multi-file selections. Text is capped by FromText.
 
     internal void WriteTo(Stream stream)
     {

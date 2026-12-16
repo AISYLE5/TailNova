@@ -18,6 +18,10 @@ public class Interop {
 			return;
 		}
 		ClipWire ask = new ClipWire(Files.readString(dir.resolve("ask")));
+		ClipWire.History history = new ClipWire.History();
+		history.delivered("A", ask.time + 10000);
+		if (!history.accepts("B", ask, ask.time) || history.accepts("A", ask, ask.time))
+			throw new AssertionError("Per-device ordering");
 		if (ask.control == null || ask.dataId != null) throw new AssertionError();
 		String id = ClipWire.newId();
 		String from = "100.64.0.1", to = "100.64.0.2";

@@ -35,6 +35,11 @@ internal static class WindowsTests
         Reject(() => DropPayload.FromText("x\0y"));
         var files = DropPayload.FromFiles(["one two.txt", "中文.txt"]);
         Check(RoundTrip(files).Files!.SequenceEqual(files.Files!), "Multiple paths");
+        var many = Enumerable.Range(0, 3000).Select(i =>
+            Path.GetFullPath("中文 folder " + new string('x', 90) + i + ".txt")).ToArray();
+        var batches = Program.Batches(RoundTrip(DropPayload.FromFiles(many)).Files!).ToArray();
+        Check(batches.Length > 1 && batches.SelectMany(b => b).SequenceEqual(many), "Lossless ordered batches");
+        Check(batches.All(b => b.Length > 0 && b.Sum(path => path.Length + 3) <= 30000), "Quoted command budget");
         Reject(() => DropPayload.FromFiles([]));
         Reject(() => DropPayload.ReadFrom(new MemoryStream(BitConverter.GetBytes(int.MaxValue))));
         Reject(() => DropPayload.ReadFrom(new MemoryStream([4, 0, 0, 0, (byte)'T', 0, 65])));
@@ -80,6 +85,11 @@ internal static class WindowsTests
                   Math.Abs(badge.Left - slot.Left - (slot.Right - badge.Right)) <= 1, "Centered badge");
         }
         var icon = new Rectangle(-100, 200, 32, 32);
+        Check(TrayDropContext.SameTarget(icon, icon), "Unchanged slot");
+        Check(!TrayDropContext.SameTarget(icon, Rectangle.Empty) &&
+              !TrayDropContext.SameTarget(icon, new Rectangle(-99, 200, 32, 32)), "Moved or missing slot");
+        Check(DropOverlay.MatchesName("Tailscale") && DropOverlay.MatchesName("Tailscale: Connected") &&
+              !DropOverlay.MatchesName("Other Tailscale") && !DropOverlay.MatchesName("Tailscale Helper"), "Icon name");
         var data = new DataObject();
         data.SetText("sample");
         int sta = Environment.CurrentManagedThreadId;

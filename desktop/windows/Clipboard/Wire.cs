@@ -12,6 +12,19 @@ internal static class Wire
     internal static bool Fresh(long time, long last, long now) =>
         time > last && time >= now - 120000 && time <= now + 15000;
 
+    internal sealed class History
+    {
+        readonly Dictionary<string, long> last = new();
+
+        internal bool Accepts(string node, long time, long now)
+        {
+            last.TryGetValue(node, out long previous);
+            return Fresh(time, previous, now);
+        }
+
+        internal void Delivered(string node, long time) => last[node] = time;
+    }
+
     internal static byte[] RandomBytes(int size)
     {
         byte[] result = new byte[size];

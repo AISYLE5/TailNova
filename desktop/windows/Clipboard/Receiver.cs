@@ -69,7 +69,8 @@ internal sealed class Receiver : ApplicationContext
     }
 
     // Only a locally issued, single-use challenge can authorize a clipboard write.
-    readonly Dictionary<string, (string Phone, string Pc, string Request, long Time, byte[] Key)> issued = new();
+    readonly Dictionary<string, (string Phone, string Pc, string Request, long Time, byte[] Key, string Node)> issued = new();
+    readonly Wire.History history = new();
     long nextRequest;
 
     internal static string ReadFile(string path, int max)
@@ -103,10 +104,11 @@ internal sealed class Receiver : ApplicationContext
             if (replyId != "" || issued.Count >= 64 || now < nextRequest ||
                 issued.Values.Any(v => v.Request == id)) return;
             nextRequest = now + 1000;
-            if (!OwnPhone(phone, pc)) return;
+            string? node = PhoneKey(phone, pc);
+            if (node == null) return;
             string dataId = Guid.NewGuid().ToString("N");
             byte[] key = Wire.RandomBytes(32);
-            issued[dataId] = (phone, pc, id, now, key);
+            issued[dataId] = (phone, pc, id, now, key, node);
             try { Transfer(phone, id, Wire.Reply(id, pc, phone, dataId, key, modulus)); }
             catch { issued.Remove(dataId); throw; }
         }
@@ -116,13 +118,13 @@ internal sealed class Receiver : ApplicationContext
             var clip = Wire.Open(raw, id, (from, to) =>
                 from == entry.Phone && to == entry.Pc ? entry.Key : throw new InvalidDataException());
             if (clip.Time > now + 15000 || locked) return;
-            if (Wire.Fresh(clip.Time, Last, now))
+            if (history.Accepts(entry.Node, clip.Time, now))
             {
                 var data = new DataObject();
                 data.SetText(clip.Text, TextDataFormat.UnicodeText);
                 data.SetData("ExcludeClipboardContentFromMonitorProcessing", false, new MemoryStream(new byte[4]));
                 Clipboard.SetDataObject(data, true, 5, 100);
-                Last = clip.Time;
+                history.Delivered(entry.Node, clip.Time);
             }
             issued.Remove(id);
         }

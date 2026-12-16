@@ -98,7 +98,17 @@ receive_clip() {
 	reply="$(timeout 12 am broadcast --user 0 -f 0x10000000 \
 		-n com.paras.tailbridge/.ClipReceiver -a com.paras.tailbridge.CLIP2 2>/dev/null)"
 	case "$reply" in
-		*"result=71"*|*"result=72"*) busybox cmp -s "$1" "$slot" && rm -f "$1" ;;
+		*"result=71"*|*"result=72"*)
+			if busybox cmp -s "$1" "$slot"; then
+				# Only suppress a byte-identical second delivery. An unrelated
+				# file of the same name and size must still be processed.
+				if [ "$_dir" = "$DROP_DIR" ] && [ -f "$INBOX/$base" ] &&
+					busybox cmp -s "$INBOX/$base" "$slot"; then
+					rm -f "$INBOX/$base"
+				fi
+				rm -f "$1"
+			fi
+			;;
 		*"result=73"*) : > "$slot"; return 1 ;;
 	esac
 	: > "$slot"

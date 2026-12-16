@@ -23,26 +23,22 @@ public final class ClipReceiver extends BroadcastReceiver {
 	private static final class Pending {
 		final ClipWire request;
 		final byte[] key = new byte[32];
-		Pending(ClipWire wire) {
+		final String node;
+		Pending(ClipWire wire, String node) {
+			this.node = node;
 			request = wire;
 			new java.security.SecureRandom().nextBytes(key);
 		}
 	}
 	private static final java.util.Map<String, Pending> issued = new java.util.HashMap<>();
 
-	static boolean windowsPeer(JSONObject status, String local, String ip) {
-		if (status == null || local.isEmpty()) return false;
-		JSONObject self = status.optJSONObject("self");
-		org.json.JSONArray ips = self == null ? null : self.optJSONArray("tailscaleIPs");
-		for (int i = 0; ips != null && i < ips.length(); i++) {
-			if (!local.equals(ips.optString(i))) continue;
-			for (Api.Peer peer : Api.peersFrom(status))
-				if (peer.online && "windows".equalsIgnoreCase(peer.os) && ip.equals(peer.ip)) return true;
-		}
-		return false;
-	}
+	// A restart invalidates all issued keys, so replay state has the same lifetime.
+	private static final ClipWire.History history = new ClipWire.History();
+	private static final java.util.concurrent.locks.ReentrantLock processing =
+			new java.util.concurrent.locks.ReentrantLock();
 
-	static void send(Context c, String local, String peer, String text) throws Exception {
+	static void send(Context c, String local, Api.Peer pc, String text) throws Exception {
+		String peer = pc.ip;
 		String id = ClipWire.newId();
 		java.security.KeyPair pair = ClipWire.ephemeral();
 		CompletableFuture<ClipWire> future = new CompletableFuture<>();
@@ -51,6 +47,7 @@ public final class ClipReceiver extends BroadcastReceiver {
 			transfer(c, peer, ClipWire.request(id, local, peer, pair));
 			ClipWire reply = future.get(30, TimeUnit.SECONDS);
 			if (!reply.sender.equals(peer) || !reply.recipient.equals(local)) throw new IllegalArgumentException();
+			if (!peer.equals(Api.resolve(Api.status(), pc.id).ip)) throw new IllegalStateException();
 			transfer(c, peer, ClipWire.encode(new SecretKeySpec(reply.unwrap(pair), "AES"),
 					local, peer, text, reply.dataId));
 		} finally {
@@ -70,44 +67,96 @@ public final class ClipReceiver extends BroadcastReceiver {
 
 	@Override public void onReceive(Context c, Intent intent) {
 		if (!"com.paras.tailbridge.CLIP2".equals(intent.getAction())) return;
+		long deadline = android.os.SystemClock.elapsedRealtime() + 7000;
 		PendingResult result = goAsync();
+		// Also bound synchronous process startup and Binder calls. A late worker
+		// must never finish the same broadcast twice or acknowledge a retry.
+		android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+		java.util.concurrent.atomic.AtomicBoolean finished = new java.util.concurrent.atomic.AtomicBoolean();
+		Runnable expire = () -> {
+			if (finished.compareAndSet(false, true)) result.finish();
+		};
+		handler.postDelayed(expire, 7500);
 		new Thread(() -> {
+			int code = 0;
 			try {
-				result.setResultCode(receive(c));
+				if (!processing.tryLock()) return;
+				try {
+					code = receive(c, deadline);
+				} finally {
+					processing.unlock();
+				}
 			} catch (Exception ignored) {
 				// Never log payloads or throwables from the text decoder.
 			} finally {
-				result.finish();
+				handler.removeCallbacks(expire);
+				if (finished.compareAndSet(false, true)) {
+					result.setResultCode(code);
+					result.finish();
+				}
 			}
 		}).start();
 	}
 
-	// Do not queue behind a long file transfer on the shared root shell.
-	private static String readSlot() throws Exception {
-		Process process = new ProcessBuilder("/system/bin/su", "-c", "head -c 350001 " + SLOT).start();
+	// Never wait for Root.sh's shared lock. All commands share one foreground
+	// broadcast budget, including su startup and reading the output pipe.
+	private static final String CLI = "/data/adb/tailscale/bin/tailscale";
+	private static String run(long deadline, String cmd, String input, int limit) throws Exception {
+		long left = deadline - android.os.SystemClock.elapsedRealtime();
+		if (left < 250) throw new java.util.concurrent.TimeoutException();
+		Process process = new ProcessBuilder("/system/bin/su", "-c",
+				"timeout " + Math.min(4, Math.max(1, left / 1000)) + " " + cmd + " 2>/dev/null").start();
 		java.util.concurrent.FutureTask<String> task = new java.util.concurrent.FutureTask<>(() -> {
+			try (java.io.OutputStream stdin = process.getOutputStream()) {
+				stdin.write(input.getBytes(StandardCharsets.US_ASCII));
+			}
 			try (java.io.InputStream in = process.getInputStream()) {
 				java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
 				byte[] buf = new byte[8192];
 				int n;
-				while ((n = in.read(buf)) > 0 && out.size() <= 350000) out.write(buf, 0, n);
-				return out.toString("US-ASCII");
+				while ((n = in.read(buf)) > 0) {
+					if (out.size() + n > limit) throw new java.io.IOException();
+					out.write(buf, 0, n);
+				}
+				if (process.waitFor() != 0) throw new java.io.IOException();
+				return out.toString("UTF-8");
 			}
 		});
 		new Thread(task).start();
 		try {
-			return task.get(4, java.util.concurrent.TimeUnit.SECONDS);
+			return task.get(deadline - android.os.SystemClock.elapsedRealtime(), TimeUnit.MILLISECONDS);
 		} finally {
 			process.destroy();
+			task.cancel(true);
 		}
 	}
 
+	private static boolean hasIp(JSONObject node, String ip) {
+		org.json.JSONArray ips = node.optJSONArray("TailscaleIPs");
+		for (int i = 0; ips != null && i < ips.length(); i++)
+			if (ip.equals(ips.optString(i))) return true;
+		return false;
+	}
+
+	private static String windowsPeer(long deadline, ClipWire wire) throws Exception {
+		JSONObject status = new JSONObject(run(deadline, CLI + " status --json", "", 4194304));
+		JSONObject self = status.getJSONObject("Self");
+		JSONObject peers = status.getJSONObject("Peer");
+		long owner = self.optLong("UserID");
+		if (owner <= 0 || !hasIp(self, wire.recipient)) return "";
+		for (java.util.Iterator<String> it = peers.keys(); it.hasNext();) {
+			JSONObject peer = peers.getJSONObject(it.next());
+			if (peer.optBoolean("Online") && owner == peer.optLong("UserID")
+					&& "windows".equalsIgnoreCase(peer.optString("OS")) && hasIp(peer, wire.sender)
+					&& !peer.isNull("ID")) return peer.optString("ID");
+		}
+		return "";
+	}
+
 	// 71 = consumed, 72 = duplicate/expired, 73 = rejected. No result means retry.
-	private static synchronized int receive(Context c) throws Exception {
-		SharedPreferences prefs = c.getSharedPreferences(CHANNEL, 0);
-		// The root daemon owns this fixed slot. Never take a path from an Intent.
-		String raw = readSlot();
-		if (raw.isEmpty()) return 0;
+	private static int receive(Context c, long deadline) throws Exception {
+		String raw = run(deadline, "head -c 350001 " + SLOT, "", 350001);
+		if (raw.isEmpty() || android.os.SystemClock.elapsedRealtime() >= deadline) return 0;
 		ClipWire wire;
 		try {
 			wire = new ClipWire(raw);
@@ -125,14 +174,15 @@ public final class ClipReceiver extends BroadcastReceiver {
 		String local = wire.recipient;
 		if (wire.control != null) {
 			if (c.getSystemService(KeyguardManager.class).isDeviceLocked()) return 0;
-			if (!windowsPeer(Api.status(), local, wire.sender)) return 73;
+			String node = windowsPeer(deadline, wire);
+			if (node.isEmpty()) return 73;
 			for (Pending pending : issued.values()) {
 				ClipWire reply = pending.request;
 				if (wire.id.equals(reply.id)) return 72;
 				if (wire.sender.equals(reply.sender) && now - reply.time < 1000) return 0;
 			}
 			if (issued.size() >= 64) return 0;
-			Pending pending = new Pending(wire);
+			Pending pending = new Pending(wire, node);
 			String dataId = ClipWire.newId();
 			String response;
 			try {
@@ -140,14 +190,15 @@ public final class ClipReceiver extends BroadcastReceiver {
 			} catch (java.security.GeneralSecurityException | IllegalArgumentException invalid) {
 				return 73;
 			}
-			transfer(c, wire.sender, response);
+			// ClipWire validates both the hexadecimal ID and numeric IPv4 fields.
+			run(deadline, CLI + " file cp --name TBCLIP2-" + wire.id + ".tbclip - "
+					+ wire.sender + ":", response, 4096);
 			issued.put(dataId, pending);
 			return 71;
 		}
 		Pending pending = issued.get(wire.id);
 		if (pending == null || !pending.request.sender.equals(wire.sender)
 				|| !local.equals(pending.request.recipient)) return 73;
-		long last = prefs.getLong("last", 0);
 		SecretKeySpec key = new SecretKeySpec(pending.key, "AES");
 		String text;
 		try {
@@ -156,15 +207,19 @@ public final class ClipReceiver extends BroadcastReceiver {
 				| java.nio.charset.CharacterCodingException invalid) {
 			return 73;
 		}
-		if (!wire.fresh(last, now)) return 72;
+		if (!history.accepts(pending.node, wire, now)) {
+			issued.remove(wire.id);
+			return 72;
+		}
 		if (c.getSystemService(KeyguardManager.class).isDeviceLocked()) return 0;
+		if (android.os.SystemClock.elapsedRealtime() >= deadline) return 0;
 		ClipData clip = ClipData.newPlainText("TailBridge", text);
 		PersistableBundle flags = new PersistableBundle();
 		flags.putBoolean("android.content.extra.IS_SENSITIVE", true);
 		clip.getDescription().setExtras(flags);
 		c.getSystemService(ClipboardManager.class).setPrimaryClip(clip);
 		issued.remove(wire.id);
-		prefs.edit().putLong("last", wire.time).commit();
+		history.delivered(pending.node, wire.time);
 		try {
 			NotificationManager nm = c.getSystemService(NotificationManager.class);
 			nm.createNotificationChannel(new NotificationChannel(CHANNEL,

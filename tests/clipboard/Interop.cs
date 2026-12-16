@@ -1,5 +1,11 @@
 using System.Security.Cryptography;
 
+var history = new Wire.History();
+long now = Wire.Now;
+history.Delivered("A", now + 10000);
+if (!history.Accepts("B", now + 2000, now + 2000) || history.Accepts("A", now + 2000, now + 2000)
+    || history.Accepts("A", now + 10000, now + 2000))
+    throw new Exception("Per-device ordering");
 string dir = args[0];
 string FileAt(string name) => Path.Combine(dir, name);
 string phone = "100.64.0.1", pc = "100.64.0.2";

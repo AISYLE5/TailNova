@@ -120,8 +120,14 @@ internal sealed class TrayDropContext : ApplicationContext
         var icon = overlay.IconBounds;
         armed = buttonDown = false;
         overlay.Disarm();
-        Dispatch(icon, e, Deliver);
+        // The taskbar can move or collapse while the drag is in flight.
+        e.Effect = DragDropEffects.None;
+        if (!DropOverlay.TryFindTailscaleIcon(out var current) || !SameTarget(icon, current)) return;
+        Dispatch(current, e, Deliver);
     }
+
+    internal static bool SameTarget(Rectangle initial, Rectangle current) =>
+        !initial.IsEmpty && current == initial;
 
     internal static void Dispatch(Rectangle icon, DragEventArgs e, Func<DropPayload, bool> deliver)
     {
@@ -329,6 +335,12 @@ sealed class DropOverlay : TraySurface
         base.Dispose(disposing);
     }
 
+    internal static bool MatchesName(string name) =>
+        System.Text.RegularExpressions.Regex.IsMatch(name.Trim(),
+            @"\ATailscale(?:$|[:：,，\r\n]|\s+[-–—(（])",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase |
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     // UIA reports physical screen pixels. Search only the taskbar and the
     // overflow flyout (when it is open), so this stays cheap during a drag.
     internal static bool TryFindTailscaleIcon(out Rectangle icon)
@@ -341,7 +353,7 @@ sealed class DropOverlay : TraySurface
             {
                 var win = root.FindFirst(TreeScope.Children,
                     new PropertyCondition(AutomationElement.ClassNameProperty, cls));
-                if (win == null) continue;
+                if (win == null || win.Current.IsOffscreen) continue;
                 var items = win.FindAll(TreeScope.Descendants,
                     new PropertyCondition(AutomationElement.AutomationIdProperty, "NotifyItemIcon"));
                 // Windows 11 sometimes reports an inflated bounding rectangle
@@ -363,17 +375,17 @@ sealed class DropOverlay : TraySurface
                     string name;
                     try { name = item.Current.Name ?? ""; } catch (Exception) { continue; }
                     var r = item.Current.BoundingRectangle;
-                    if (name.IndexOf("Tailscale", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    if (!MatchesName(name) || item.Current.IsOffscreen) continue;
                     if (r.IsEmpty || r.Width < 1 || r.Height < 1 || double.IsInfinity(r.Width)) continue;
                     int width = (int)r.Width;
                     if (slotWidth == 0 && width > r.Height * 1.5) continue;
                     if (slotWidth > 0) width = Math.Min(width, slotWidth);
+                    if (!icon.IsEmpty) return false; // Ambiguous target.
                     icon = Rectangle.FromLTRB((int)r.Left, (int)r.Top, (int)r.Left + width, (int)r.Bottom);
-                    return true;
                 }
             }
+            return !icon.IsEmpty;
         }
-        catch (Exception) { }
-        return false;
+        catch (Exception) { return false; }
     }
 }

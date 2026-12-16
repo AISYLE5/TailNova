@@ -66,8 +66,8 @@ public class MainActivity extends Activity {
 	 *  online/offline without restarting the app. */
 	private ConnectivityManager.NetworkCallback networkCallback;
 
-	/** peer name -> ip, for every known peer, online or not. */
-	private final Map<String, String> peers = new LinkedHashMap<>();
+	/** Stable node ID -> peer. Host names may be duplicated. */
+	private final Map<String, Api.Peer> peers = new LinkedHashMap<>();
 	/** The same peers, parsed once per status document. */
 	private List<Api.Peer> peerList = new ArrayList<>();
 	/** The subset that is currently reachable. Sending is allowed to these only. */
@@ -170,7 +170,7 @@ public class MainActivity extends Activity {
 
 		pullSpinner = findViewById(R.id.pullSpinner);
 
-		defaultTargets = getPreferences(0).getString("targets", "");
+		defaultTargets = getPreferences(0).getString("targetNodeIds", "");
 		android.content.Intent launch = getIntent();
 		if (launch != null && launch.getAction() != null
 				&& (android.content.Intent.ACTION_SEND.equals(launch.getAction())
@@ -278,7 +278,7 @@ public class MainActivity extends Activity {
 			staged.add(u.toString());
 		}
 		out.putStringArrayList("pending", staged);
-		out.putStringArrayList("pick", new ArrayList<>(lastPick));
+		out.putStringArrayList("pickNodeIds", new ArrayList<>(lastPick));
 		out.putInt("tab", currentTab);
 	}
 
@@ -294,7 +294,7 @@ public class MainActivity extends Activity {
 				}
 			}
 		}
-		ArrayList<String> pick = in.getStringArrayList("pick");
+		ArrayList<String> pick = in.getStringArrayList("pickNodeIds");
 		if (pick != null && !pick.isEmpty()) {
 			lastPick.clear();
 			lastPick.addAll(pick);
@@ -884,16 +884,7 @@ public class MainActivity extends Activity {
 		}
 		applyHeader(st);
 
-		peerList = Api.peersFrom(st);
-		peers.clear();
-		onlinePeers.clear();
-		for (Api.Peer p : peerList) {
-			peers.put(p.name, p.ip);
-			if (p.online) {
-				onlinePeers.add(p.name);
-			}
-		}
-		chosen.retainAll(onlinePeers);
+		indexPeers(st);
 
 		dirty[0] = dirty[1] = dirty[2] = dirty[3] = true;
 		buildVisible();
@@ -905,9 +896,10 @@ public class MainActivity extends Activity {
 		peers.clear();
 		onlinePeers.clear();
 		for (Api.Peer p : peerList) {
-			peers.put(p.name, p.ip);
+			if (p.id.isEmpty() || p.ip.isEmpty()) continue;
+			peers.put(p.id, p);
 			if (p.online) {
-				onlinePeers.add(p.name);
+				onlinePeers.add(p.id);
 			}
 		}
 		chosen.retainAll(onlinePeers);
@@ -1128,7 +1120,7 @@ public class MainActivity extends Activity {
 		sb.append(st.optString("backend")).append('|');
 		sb.append(st.optString("daemon")).append('|');
 		for (Api.Peer p : Api.peersFrom(st)) {
-			sb.append(p.name).append(':').append(p.ip).append(':')
+			sb.append(p.id).append(':').append(p.os).append(':').append(p.name).append(':').append(p.ip).append(':')
 					.append(p.online).append(',');
 		}
 		return sb.toString();
@@ -1311,7 +1303,7 @@ public class MainActivity extends Activity {
 
 		if (chosen.isEmpty() && !defaultTargets.isEmpty()) {
 			for (String n : defaultTargets.split(",")) {
-				if (!n.isEmpty() && peers.containsKey(n)) {
+				if (onlinePeers.contains(n)) {
 					chosen.add(n);
 				}
 			}
@@ -1656,8 +1648,8 @@ public class MainActivity extends Activity {
 
 	private View peerRow(Api.Peer p) {
 		LinearLayout row = row();
-		final boolean up = p.online;
-		final boolean picked = up && chosen.contains(p.name);
+		final boolean up = p.online && peers.containsKey(p.id);
+		final boolean picked = up && chosen.contains(p.id);
 
 		row.addView(Ui.avatar(this, p.name, up));
 
@@ -1702,7 +1694,7 @@ public class MainActivity extends Activity {
 		row.addView(cb, slp);
 
 		View send = iconButton(R.drawable.ic_send, up ? Theme.accent : Theme.hint,
-				R.string.send, v -> launchPicker(java.util.Collections.singletonList(p.ip)));
+				R.string.send, v -> launchPicker(java.util.Collections.singletonList(p.id)));
 		send.setEnabled(up);
 		send.setAlpha(up ? 1f : 0.35f);
 		LinearLayout.LayoutParams sendLp = new LinearLayout.LayoutParams(dp(44), dp(44));
@@ -1714,11 +1706,11 @@ public class MainActivity extends Activity {
 				toast(getString(R.string.peer_offline_toast));
 				return;
 			}
-			boolean now = !chosen.contains(p.name);
+			boolean now = !chosen.contains(p.id);
 			if (now) {
-				chosen.add(p.name);
+				chosen.add(p.id);
 			} else {
-				chosen.remove(p.name);
+				chosen.remove(p.id);
 			}
 			// Reflect the choice in place. Rebuilding the whole screen to
 			// show a tick used to cost a root round-trip and reset the
@@ -1836,10 +1828,9 @@ public class MainActivity extends Activity {
 	private void sendClipboard() {
 		if (clipSending) return;
 		List<String> targets = currentTargets();
-		String local = tsIpv4(status);
 		if (targets.isEmpty()) { toast(getString(R.string.pick_a_device)); return; }
-		for (String ip : targets) {
-			if (!ClipReceiver.windowsPeer(status, local, ip)) {
+		for (String id : targets) {
+			if (!"windows".equalsIgnoreCase(peers.get(id).os)) {
 				toast(getString(R.string.clip_choose));
 				return;
 			}
@@ -1854,9 +1845,13 @@ public class MainActivity extends Activity {
 		toast(getString(R.string.send_progress_title));
 		new Thread(() -> {
 			int sent = 0;
-			for (String ip : targets) {
+			for (String id : targets) {
 				try {
-					ClipReceiver.send(this, local, ip, text);
+					JSONObject fresh = Api.status();
+					Api.Peer pc = Api.resolve(fresh, id);
+					String local = tsIpv4(fresh);
+					if (local.isEmpty() || !"windows".equalsIgnoreCase(pc.os)) continue;
+					ClipReceiver.send(this, local, pc, text);
 					sent++;
 				} catch (Exception ignored) { /* Count failures without logging clipboard data. */ }
 			}
@@ -1893,18 +1888,11 @@ public class MainActivity extends Activity {
 			b.append(n);
 		}
 		defaultTargets = b.toString();
-		getPreferences(0).edit().putString("targets", defaultTargets).apply();
+		getPreferences(0).edit().putString("targetNodeIds", defaultTargets).apply();
 	}
 
 	private List<String> currentTargets() {
-		List<String> out = new ArrayList<>();
-		for (String n : chosen) {
-			String ip = peers.get(n);
-			if (ip != null && !out.contains(ip)) {
-				out.add(ip);
-			}
-		}
-		return out;
+		return new ArrayList<>(chosen);
 	}
 
 	private void updateSendButton() {
@@ -1926,7 +1914,7 @@ public class MainActivity extends Activity {
 		action.setTint(foreground);
 		sendBtn.setCompoundDrawables(action, null, null, null);
 		if (hasFiles && n == 1) {
-			sendBtn.setText(getString(R.string.send_to, chosen.iterator().next()));
+			sendBtn.setText(getString(R.string.send_to, peers.get(chosen.iterator().next()).name));
 		} else if (hasFiles && n > 1) {
 			sendBtn.setText(getString(R.string.send_to_n, n));
 		} else if (!signedIn(status)) {
@@ -1940,13 +1928,13 @@ public class MainActivity extends Activity {
 		}
 	}
 
-	private void launchPicker(List<String> ips) {
-		if (ips.isEmpty()) {
+	private void launchPicker(List<String> ids) {
+		if (ids.isEmpty()) {
 			toast(getString(R.string.pick_a_device));
 			return;
 		}
 		lastPick.clear();
-		lastPick.addAll(ips);
+		lastPick.addAll(ids);
 		Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
 		i.addCategory(Intent.CATEGORY_OPENABLE);
 		i.setType("*/*");
@@ -2031,22 +2019,24 @@ public class MainActivity extends Activity {
 				int ok = 0;
 				StringBuilder problems = new StringBuilder();
 
-				for (String peer : targets) {
-					String peerName = null;
-					for (Map.Entry<String, String> e : peers.entrySet()) {
-						if (peer.equals(e.getValue())) {
-							peerName = e.getKey();
-							break;
-						}
+				for (String id : targets) {
+					Api.Peer peer;
+					try {
+						peer = Api.resolve(Api.status(), id);
+					} catch (Exception unavailable) {
+						failed += files.size();
+						done += files.size();
+						problems.append(errorText(unavailable)).append('\n');
+						continue;
 					}
-					final String label = peerName == null ? peer : peerName;
+					final String label = peer.name;
 					for (java.io.File f : files) {
 						final int n = ++done;
 						ui.post(() -> progress.subtitle(getString(
 								R.string.send_progress_current, n, total,
 								f.getName(), label)));
 						try {
-							Api.send(peer, f.getAbsolutePath());
+							Api.send(peer.ip, f.getAbsolutePath());
 							ok++;
 						} catch (Root.Denied e) {
 							failed++;

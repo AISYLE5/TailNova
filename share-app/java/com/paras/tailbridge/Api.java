@@ -118,6 +118,7 @@ final class Api {
 	}
 
 	static final class Peer {
+		final String id;
 		final String name;
 		final String ip;
 		final String os;
@@ -137,9 +138,10 @@ final class Api {
 		/** The endpoint in use, e.g. "192.168.1.5:41641". Empty until connected. */
 		final String curAddr;
 
-		Peer(String name, String ip, String os, boolean exitNode, boolean online,
+		Peer(String id, String name, String ip, String os, boolean exitNode, boolean online,
 				String lastSeen, boolean exitNodeOption, String relay,
 				boolean direct, String curAddr) {
+			this.id = id;
 			this.name = name;
 			this.ip = ip;
 			this.os = os;
@@ -179,6 +181,7 @@ final class Api {
 			JSONArray ips = p.optJSONArray("ips");
 			String ip = ips != null && ips.length() > 0 ? ips.optString(0) : "";
 			out.add(new Peer(
+					p.isNull("id") ? "" : p.optString("id"),
 					p.optString("host", ip.isEmpty() ? "peer" : ip),
 					ip,
 					p.optString("os", ""),
@@ -191,6 +194,18 @@ final class Api {
 					p.optString("curAddr", "")));
 		}
 		return out;
+	}
+
+	static Peer resolve(JSONObject status, String id) {
+		return resolve(peersFrom(status), id);
+	}
+
+	static Peer resolve(List<Peer> peers, String id) {
+		if (!id.isEmpty()) {
+			for (Peer p : peers)
+				if (id.equals(p.id) && p.online && !p.ip.isEmpty()) return p;
+		}
+		throw new IllegalStateException("invalid peer: " + id);
 	}
 
 	/** Latest published version. Slow: touches the network. */
