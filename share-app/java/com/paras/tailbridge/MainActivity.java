@@ -1796,10 +1796,14 @@ public class MainActivity extends Activity {
 		LinearLayout buttons = new LinearLayout(this);
 		TextView paste = Ui.tonal(this, getString(R.string.clip_paste));
 		paste.setOnClickListener(v -> pasteClipboard());
-		TextView send = Ui.button(this, getString(R.string.clip_send), true);
+		TextView send = Ui.tonal(this, getString(R.string.clip_send));
+		send.setBackground(Ui.primaryButton(this, true));
+		send.setTextColor(Theme.onPrimary);
 		send.setOnClickListener(v -> sendClipboard());
+		buttons.setBaselineAligned(false);
 		for (View button : new View[]{paste, send}) {
-			LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+			button.setMinimumHeight(dp(48));
+			LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
 			lp.setMargins(dp(3), dp(10), dp(3), 0);
 			buttons.addView(button, lp);
 		}
