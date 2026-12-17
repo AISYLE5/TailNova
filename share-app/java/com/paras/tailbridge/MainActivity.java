@@ -163,6 +163,11 @@ public class MainActivity extends Activity {
 			navs[i].setOnClickListener(v -> tab(n));
 		}
 
+		FloatingNavHost bar = findViewById(R.id.navBar);
+		bar.setListener(new FloatingNavHost.Listener() {
+			@Override public void preview(int index) { styleTabs(index); }
+			@Override public void select(int index) { tab(index); }
+		});
 		final View refreshBtn = findViewById(R.id.refresh);
 		refreshBtn.setOnClickListener(v -> manualRefresh());
 
@@ -394,24 +399,11 @@ public class MainActivity extends Activity {
 
 		for (int i = 0; i < scrolls.length; i++) {
 			boolean on = i == n;
-			int iconColor = on ? Theme.onSecondaryContainer : Theme.text2;
-			int labelColor = on ? Theme.text : Theme.text2;
-			ImageView icon = (ImageView) navs[i].findViewById(R.id.navIcon);
-			if (icon != null) {
-				icon.setColorFilter(iconColor);
-				icon.animate().scaleX(on ? 1.08f : 1f).scaleY(on ? 1.08f : 1f)
-						.setDuration(on ? 300 : 200)
-						.setInterpolator(on ? Ui.SPRING : Ui.STANDARD).start();
-			}
-			TextView label = (TextView) navs[i].findViewById(R.id.navLabel);
-			if (label != null) {
-				label.setTextColor(labelColor);
-				label.setTypeface(null, on
-						? android.graphics.Typeface.BOLD
-						: android.graphics.Typeface.NORMAL);
-				label.setAlpha(on ? 1f : 0.92f);
-			}
+			navs[i].setSelected(on);
 		}
+		styleTabs(n);
+		FloatingNavHost bar = findViewById(R.id.navBar);
+		bar.select(n, moved);
 
 		if (moved) {
 			// The old page leaves in the direction the gesture was going and
@@ -450,9 +442,6 @@ public class MainActivity extends Activity {
 			now.animate().alpha(1f).translationX(0f)
 					.setStartDelay(60).setDuration(300)
 					.setInterpolator(Ui.EMPHASIZED).start();
-			moveIndicator(n, true);
-			navs[n].performHapticFeedback(
-					android.view.HapticFeedbackConstants.CLOCK_TICK);
 		} else {
 			tabEpoch++;
 			for (int i = 0; i < scrolls.length; i++) {
@@ -461,44 +450,27 @@ public class MainActivity extends Activity {
 				scrolls[i].setTranslationX(0f);
 				scrolls[i].setVisibility(i == n ? View.VISIBLE : View.GONE);
 			}
-			moveIndicator(n, false);
 		}
 		buildVisible();
 	}
 
-	/**
-	 * Place the one shared navigation mark under an item.
-	 *
-	 * <p>Measured after layout, because the item widths depend on the screen.
-	 * Called with {@code animate = false} on the first pass so the mark is
-	 * simply there rather than flying in from the left edge.
-	 */
-	private void moveIndicator(int n, boolean animate) {
-		View ind = findViewById(R.id.navIndicator);
-		View items = findViewById(R.id.navItems);
-		if (ind == null || items == null || n < 0 || n >= navs.length
-				|| navs[n] == null) {
-			return;
+	/** A scrub previews the selection without loading any intermediate page. */
+	private void styleTabs(int index) {
+		for (int i = 0; i < navs.length; i++) {
+			boolean on = i == index;
+			int color = on ? Theme.primary : Theme.text;
+			ImageView icon = navs[i].findViewById(R.id.navIcon);
+			if (icon != null) icon.setColorFilter(color);
+			TextView label = (TextView) navs[i].findViewById(R.id.navLabel);
+			if (label != null) {
+				label.setTextColor(color);
+				label.setTypeface(null, on
+						? android.graphics.Typeface.BOLD
+						: android.graphics.Typeface.NORMAL);
+				label.setAlpha(on ? 1f : 0.92f);
+			}
 		}
-		if (items.getWidth() == 0 || navs[n].getWidth() == 0 || ind.getWidth() == 0) {
-			// Not measured yet. render() places the mark once the bar is on
-			// screen; reposting here would spin forever while it is hidden.
-			return;
-		}
-		float center = items.getLeft() + navs[n].getLeft() + navs[n].getWidth() / 2f;
-		float x = center - ind.getWidth() / 2f;
-		if (!animate) {
-			ind.animate().cancel();
-			ind.setX(x);
-			ind.setScaleX(1f);
-			ind.setScaleY(1f);
-			ind.setAlpha(1f);
-			ind.setVisibility(View.VISIBLE);
-			return;
-		}
-		ind.animate().x(x).setDuration(380).setInterpolator(Ui.SPRING).start();
 	}
-
 
 	/**
 	 * The manifest handles this configuration itself so a rotation does not
@@ -556,18 +528,11 @@ public class MainActivity extends Activity {
 		if (navBar != null) {
 			navBar.setBackground(Ui.navBg(this));
 			navBar.setClipToOutline(true);
-			navBar.setElevation(dp(3));
+			navBar.setElevation(dp(8));
 		}
 		View indicator = findViewById(R.id.navIndicator);
 		if (indicator != null) {
-			indicator.setBackground(Ui.pill(this));
-		}
-		int[] navIds = {R.id.navSend, R.id.navDns, R.id.navSettings, R.id.navSystem};
-		for (int id : navIds) {
-			View nav = findViewById(id);
-			if (nav != null) {
-				nav.setBackground(Ui.press(this, 22f));
-			}
+			indicator.setBackground(Ui.navLens(this));
 		}
 	}
 
@@ -753,15 +718,8 @@ public class MainActivity extends Activity {
 	void swipeTab(int direction) {
 		int next = currentTab + direction;
 		if (next < 0 || next >= navs.length) {
-			// At either end, nudge the bar so the gesture is acknowledged
-			// instead of silently doing nothing.
-			View bar = findViewById(R.id.navBar);
-			if (bar != null) {
-				bar.animate().translationX(direction * dp(6)).setDuration(90)
-						.withEndAction(() -> bar.animate().translationX(0f)
-								.setDuration(180).setInterpolator(Ui.SPRING).start())
-						.start();
-			}
+			// Keep the bar stationary at either end of a page swipe.
+			navs[currentTab].performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
 			return;
 		}
 		tab(next);
@@ -821,16 +779,20 @@ public class MainActivity extends Activity {
 		final int floor = dp(22);
 		header.setOnApplyWindowInsetsListener((v, insets) -> {
 			int top = 0;
-			int bottom = 0;
+			int bottom = 0, left = 0, right = 0;
 			if (android.os.Build.VERSION.SDK_INT >= 30) {
 				android.graphics.Insets bars = insets.getInsets(
 						android.view.WindowInsets.Type.systemBars()
 								| android.view.WindowInsets.Type.displayCutout());
 				top = bars.top;
 				bottom = bars.bottom;
+				left = bars.left;
+				right = bars.right;
 			} else {
 				top = insets.getSystemWindowInsetTop();
 				bottom = insets.getSystemWindowInsetBottom();
+				left = insets.getSystemWindowInsetLeft();
+				right = insets.getSystemWindowInsetRight();
 			}
 			v.setPadding(v.getPaddingLeft(), floor + top, v.getPaddingRight(),
 					v.getPaddingBottom());
@@ -838,15 +800,30 @@ public class MainActivity extends Activity {
 					instanceof ViewGroup.MarginLayoutParams) {
 				ViewGroup.MarginLayoutParams lp =
 						(ViewGroup.MarginLayoutParams) navBar.getLayoutParams();
-				int want = dp(10) + (bottom > dp(24) ? bottom : 0);
-				if (lp.bottomMargin != want) {
-					lp.bottomMargin = want;
+				int gap = dp(14);
+				if (lp.bottomMargin != bottom + gap || lp.leftMargin != left + gap
+						|| lp.rightMargin != right + gap) {
+					lp.bottomMargin = bottom + gap;
+					lp.leftMargin = left + gap;
+					lp.rightMargin = right + gap;
+					reserveNavSpace(navBar);
 					navBar.requestLayout();
 				}
 			}
 			return insets;
 		});
+		navBar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> reserveNavSpace(v));
 		header.requestApplyInsets();
+	}
+
+	// Give the last row of every page enough scroll range to clear the overlay.
+	private void reserveNavSpace(View bar) {
+		int gap = bar.getHeight() + ((ViewGroup.MarginLayoutParams) bar.getLayoutParams()).bottomMargin + dp(16);
+		for (View page : new View[]{pSend, pDns, pSettings, pSystem}) {
+			if (page.getPaddingBottom() != gap) {
+				page.setPadding(page.getPaddingLeft(), page.getPaddingTop(), page.getPaddingRight(), gap);
+			}
+		}
 	}
 
 	private void manualRefresh() {
@@ -878,10 +855,6 @@ public class MainActivity extends Activity {
 		((ScrollView) findViewById(R.id.scrollSend)).setFillViewport(false);
 		pSend.setGravity(Gravity.NO_GRAVITY);
 		findViewById(R.id.navBar).setVisibility(View.VISIBLE);
-		View mark = findViewById(R.id.navIndicator);
-		if (mark != null && mark.getVisibility() != View.VISIBLE) {
-			navs[currentTab].post(() -> moveIndicator(currentTab, false));
-		}
 		applyHeader(st);
 
 		indexPeers(st);

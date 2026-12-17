@@ -70,9 +70,7 @@
 	</style>
 
 	<!-- ── bottom navigation ───────────────────────────────────── -->
-	<!-- MD3: the item is a column, and the mark behind the icon is a
-	     64x32dp pill. The pill is shared and slides, so the item itself only
-	     holds the icon and label; its background is the press layer. -->
+	<!-- The shared sliding capsule provides the navigation selection state. -->
 	<style name="Nav">
 		<item name="android:layout_width">0dp</item>
 		<item name="android:layout_weight">1</item>
@@ -81,13 +79,13 @@
 		<item name="android:gravity">center</item>
 		<item name="android:clickable">true</item>
 		<item name="android:focusable">true</item>
-		<item name="android:paddingTop">8dp</item>
-		<item name="android:paddingBottom">8dp</item>
+		<item name="android:paddingTop">5dp</item>
+		<item name="android:paddingBottom">5dp</item>
 	</style>
 
 	<style name="NavPill">
-		<item name="android:layout_width">64dp</item>
-		<item name="android:layout_height">32dp</item>
+		<item name="android:layout_width">match_parent</item>
+		<item name="android:layout_height">27dp</item>
 	</style>
 
 	<style name="NavIcon">
@@ -98,7 +96,7 @@
 	<style name="NavLabel">
 		<item name="android:layout_width">wrap_content</item>
 		<item name="android:layout_height">wrap_content</item>
-		<item name="android:layout_marginTop">5dp</item>
+		<item name="android:layout_marginTop">1dp</item>
 		<item name="android:textSize">11.5sp</item>
 		<item name="android:letterSpacing">0.01</item>
 		<item name="android:textColor">@color/hint</item>

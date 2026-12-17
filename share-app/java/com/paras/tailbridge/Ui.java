@@ -101,14 +101,24 @@ final class Ui {
 		return outlined(c, Theme.surfaceContainerHigh, Theme.hairline, 18f, 1f);
 	}
 
-	/** The navigation bar: a floating surface with a single hairline. */
+	/** High-opacity tint under labels keeps scrolling content from obscuring them. */
 	static Drawable navBg(Context c) {
-		GradientDrawable g = new GradientDrawable();
-		g.setShape(GradientDrawable.RECTANGLE);
-		g.setColor(Theme.surfaceContainer);
-		g.setStroke(dp(c, 1), Theme.hairline);
-		g.setCornerRadius(dp(c, 26));
-		return g;
+		GradientDrawable glass = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+				new int[] {Theme.withAlpha(Theme.surfaceContainerHigh, 0xF5),
+						Theme.withAlpha(Theme.surface, 0xE9)});
+		glass.setCornerRadius(dp(c, 999));
+		glass.setStroke(Math.max(1, dp(c, 0.7f)), Theme.withAlpha(Theme.onSurface,
+				Theme.isDark ? 0x44 : 0x24));
+		return glass;
+	}
+
+	static Drawable navLens(Context c) {
+		int tint = Theme.mix(Theme.surfaceContainerHigh, Theme.primary, Theme.isDark ? 0.17f : 0.09f);
+		GradientDrawable lens = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+				new int[]{Theme.mix(tint, Color.WHITE, Theme.isDark ? 0.07f : 0.28f), tint});
+		lens.setCornerRadius(dp(c, 999));
+		lens.setStroke(Math.max(1, dp(c, 0.6f)), Theme.withAlpha(Color.WHITE, Theme.isDark ? 0x36 : 0xAA));
+		return lens;
 	}
 
 	static Drawable pill(Context c) {
