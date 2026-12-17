@@ -77,6 +77,12 @@ cp "$root/tailscale/scripts/"*.sh "$root/tailscale/scripts/tailscaled.inotify" \
 cp "$root/tailscale/scripts/"* "$stage/tailscale/scripts/"
 cp "$apk" "$stage/app/TailBridge.apk"
 
+# Both packages need the port-aware policy helper. The slim installer
+# only downloads tailscaled and jq.
+mkdir -p "$stage/tailscale/bin"
+( cd "$root/bypass" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
+	go build -trimpath -ldflags="-s -w" -o "$stage/tailscale/bin/ts-bypass-$arch" . )
+
 # --- sanity: never ship a package that cannot install -----------------------
 chmod +x "$stage/tailscale/scripts/"*
 fail() { say "!! $1"; exit 1; }

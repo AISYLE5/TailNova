@@ -118,6 +118,22 @@ Update both ends together. See the [setup and privacy notes](desktop/windows/Cli
 
 ---
 
+### Custom traffic bypass
+
+Open **Settings → Connectivity → Custom bypass rules** and choose **Add rule**. Enter a destination, outbound interface, optional local subnet, protocol and destination ports. **Save and apply** updates routing immediately. Toggle rules individually or pause all routing exceptions with the master switch. Resuming preserves individual switches. Tap a row to edit it or confirm deletion from the editor. Install the matching module and app for switch support. Existing entries default to enabled. An initial line of `paused` suspends all entries. Prefix a line with `off ` to disable just that entry. Removing the last rule disables bypass. Existing configuration lines appear as individual rows. Example configuration file entries follow.
+
+```text
+100.100.100.100/32 wlan0@10.252.0.0/15 tcp 80,443,801
+192.168.1.0/24 wlan0 tcp 443
+100.80.0.0/16 tun0 udp 5353
+```
+
+The suffix matches the interface address, not the SSID. Without it, every network on that interface qualifies. Use trusted networks only. Matching connections leave the Tailscale tunnel. [Quad100](https://tailscale.com/docs/reference/quad100) DNS on TCP/UDP 53 stays reserved. While the first example is active, port 80 reaches the campus portal instead of the local management page.
+
+Only locally initiated IPv4 TCP/UDP traffic is supported. Limit the list to 4096 bytes and 32 port selectors, with no overlapping destinations for the same protocol and port. The kernel must support port rules and Android netd must provide the selected interface with its own usable table. Other VPN restrictions still apply. The supervisor reconciles routes and established CGNAT reply exceptions roughly every 30 seconds. Network changes can leave a short window with the old rules. Save a rule again for an immediate refresh. Inactive entries retain their configuration and normal routing resumes.
+
+Run `/data/adb/tailscale/bin/ts-bypass show` as root for saved settings and installed rule counts. Some Android builds omit ports in `ip rule`. Check connections and `tb-bypass-v1` counters in `iptables -nvxL ts-input`. The module builds the helper from `bypass/` for both zip variants. Run `go test ./...` in that directory on Linux for parser tests. The optional Android integration test requires a private scratch directory in `TB_TEST_DIR`, `TB_NETNS=1` and a fresh network namespace via `busybox unshare -n`.
+
 ## Sending files
 
 **From your phone.** Open TailBridge, tick a device, pick files. Or share from

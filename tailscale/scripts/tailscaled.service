@@ -197,6 +197,7 @@ _tailscaled(){
         log Warning "Got unfriendly response after start tailscaled !" "tailscaled 启动后响应异常！"
         return 1
       fi
+      ts_bypass sync
       announce_state
       return 0
     ;;
@@ -211,6 +212,7 @@ _tailscaled(){
     ;;
     stop)
       record_wanted stopped
+      ts_bypass clear
       if ! program stop; then
         log Error "Got unfriendly response after stop tailscaled !" "tailscaled 停止后响应异常！"
         return 1

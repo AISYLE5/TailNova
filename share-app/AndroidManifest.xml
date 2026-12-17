@@ -53,8 +53,15 @@
 		android:allowBackup="false"
 		android:supportsRtl="true">
 
+		<activity
+			android:name=".BypassActivity"
+			android:exported="false"
+			android:label="@string/bypass_title"
+			android:windowSoftInputMode="adjustResize"
+			android:configChanges="orientation|screenSize|keyboardHidden" />
+
 		<!--
-		  One activity for everything.
+		  The launcher and share target share the same activity.
 
 		  It is both the launcher icon and the share target, so "Share to
 		  Tailscale" from Gallery, Files or a browser lands on the same Send

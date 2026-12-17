@@ -28,6 +28,25 @@ Root 管理器从 [AISYLE5 的更新清单](https://raw.githubusercontent.com/AI
 
 Windows 端打开 `TailBridge.exe`，点“安装插件”。安装后可右击桌面或文件夹空白处，通过 TailBridge 发送剪贴板到选定手机，也可以把文件或选中的文本拖到官方 Tailscale 托盘图标上松手，再在设备窗口点“发送”。在管理窗口的“默认发送设备”中选定一台手机后，拖放和右键发送会直接发往该设备，不再弹窗。电脑只在明确发送时读取剪贴板；接收手机文本时静默写入，不弹完成提示或通知。手机也可在“发送”页选中在线电脑，在“剪贴板”区域点“粘贴”或输入文本，再点“发送文本”。请同时更新两端，详见[安装与隐私说明](desktop/windows/Clipboard/README.md)。
 
+### 自定义绕行规则管理
+
+打开 **设置 → 连接 → 自定义绕行规则管理**，点 **添加规则**，填写目标地址、出口接口、可选的本机网段、协议和目标端口，点 **保存并应用**。每条规则可单独启停。关闭总开关会暂停全部绕行，再次打开时保留原有的单条开关状态。点规则进入编辑页，可在底部删除并确认。删除最后一条即可关闭绕行。旧配置默认启用。开关需要配套的新版模块和应用。
+
+配置首行单独写入 `paused` 表示暂停全部规则。行首加 `off ` 表示单条停用。停用规则仍会保留和校验，端口不会占用生效中的路由。
+
+例如，校园网认证可填目标地址 100.100.100.100/32、接口 wlan0、协议 TCP、端口 80,443,801。本机网段按当前网络填写。下面是配置文件中的等效示例及其他用途。
+
+```text
+100.100.100.100/32 wlan0@10.252.0.0/15 tcp 80,443,801
+192.168.1.0/24 wlan0 tcp 443
+100.80.0.0/16 tun0 udp 5353
+```
+
+- `@10.252.0.0/15` 限定接口的本机 IPv4 地址范围，不能识别 Wi-Fi 名称。省略它会在任何匹配的网络上生效。示例中的网段和接口请按实际情况替换。匹配的流量会离开 Tailscale 隧道，仅对可信网络配置。
+- 只处理本机发起的 IPv4 TCP/UDP 连接。最多 32 个端口选择条件，配置上限 4096 字节。同一协议和端口不能指定重叠网段。保留 [Quad100](https://tailscale.com/docs/reference/quad100) 的 TCP 和 UDP 53。校园网规则生效时，同地址的 TCP 80 会访问校园网，无法用于本机管理页。
+- 需要内核支持按端口选路，且 Android netd 为目标接口维护独立路由表。其他 VPN 必须提供可用的接口和路由，仍受系统或 VPN 自身限制。若出口断开或网段不匹配，保留配置并撤销对应绕行，流量恢复原有路由。后台每轮约 30 秒检查一次，切换网络后可能短暂沿用原规则。重新保存规则可立即刷新。
+- 配置保存在 `/data/adb/tailscale/bypass.conf`。用 Root 执行 `/data/adb/tailscale/bin/ts-bypass show` 查看配置及已安装的端口规则数，`sync` 立即同步。优先级 12400 的本机路由通过 Netlink 安装，部分 Android 的 `ip rule` 会省略端口，普通 `ip route get` 也不含端口。应检查实际连接和 `iptables -nvxL ts-input` 中带 `tb-bypass-v1` 的计数。仅为与 CGNAT 重叠的目标添加例外，匹配入接口、来源、协议、源端口及已建立连接的回复方向，返回系统 INPUT 链继续检查。
+
 ### DNS
 
 仅设置本机是否接受网络 DNS 时无需令牌。若要管理整个 Tailscale 网络的全局 DNS 服务器、搜索域和 MagicDNS，请进入管理控制台的 Settings → Keys → Generate access token，将 API 访问令牌粘贴到 DNS 页并连接。可快速选择常用服务商，使用 NextDNS 时还需填写配置 ID。
@@ -60,7 +79,7 @@ tailscaled.update status
 
 ## 从源码构建
 
-在 Linux 上准备 JDK 17、Android SDK Platform 34、Build Tools 34.0.0、Bash、zip 和 unzip，设置 `ANDROID_SDK_ROOT`。项目直接使用 aapt2、javac、d8、zipalign 和 apksigner。
+在 Linux 上准备 Go 1.22 或更新版本、JDK 17、Android SDK Platform 34、Build Tools 34.0.0、Bash、zip 和 unzip，设置 `ANDROID_SDK_ROOT`。项目直接使用 aapt2、javac、d8、zipalign 和 apksigner。
 
 从 [Android v1.106.6 发布页](https://github.com/paras-moharle/tailscaled-reborn/releases/tag/v1.106.6-android)取得 arm64 压缩包，核对 SHA256SUMS 后将其中的 tailscaled 放到 `builder/seed-bin/tailscaled-arm64`。将 [jq 的 aarch64 Android 版本](https://github.com/theshoqanebi/jq-build-for-android/releases/tag/v1.6) 放到 `builder/seed-bin/jq-arm64`。确保 `tailscale/bin` 没有旧二进制文件。使用独立的干净构建目录执行以下命令。
 

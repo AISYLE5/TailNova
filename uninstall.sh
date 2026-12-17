@@ -21,6 +21,9 @@ kill_path() {
 kill_path '/tailscale/scripts/keepalive.sh'
 kill_path '/tailscale/scripts/tailscaled.receive'
 kill_path '/tailscale/scripts/tailscaled.inotify'
+if [ -x /data/adb/tailscale/bin/ts-bypass ]; then
+    /data/adb/tailscale/bin/ts-bypass clear >/dev/null || true
+fi
 kill_path '/tailscale/bin/tailscaled'
 
 rm -rf /data/adb/tailscale

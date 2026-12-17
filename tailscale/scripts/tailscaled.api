@@ -683,6 +683,14 @@ api_version() {
 case "${1:-}" in
 status) api_status ;;
 prefs) api_prefs ;;
+bypass)
+	[ -x "$TS_BIN_DIR/ts-bypass" ] || err "missing ts-bypass"
+	case "$#" in
+	1) "$TS_BIN_DIR/ts-bypass" show || true ;;
+	2) "$TS_BIN_DIR/ts-bypass" set "$2" || true ;;
+	*) err "bypass: expected a single configuration" ;;
+	esac
+	;;
 set)
 	shift
 	api_set "$@"

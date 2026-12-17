@@ -91,6 +91,7 @@ while true; do
 
 	# The module's own off switch.
 	if [ -f "${TS_MOD_DIR}/disable" ]; then
+		ts_bypass clear
 		# Also stop a daemon that is still up. The inotify watcher normally
 		# does this the moment the file appears, but it is a separate process
 		# and may itself be dead -- and then disabling the module would leave
@@ -139,6 +140,15 @@ while true; do
 		fi
 	else
 		ts_module_status running
+	fi
+
+	# Repair lost ts-input rules and follow Android network/table changes.
+	if [ -s "$TS_DIR/bypass.conf" ]; then
+		if [ "$_want_daemon" = 1 ] && daemon_running; then
+			ts_bypass sync
+		else
+			ts_bypass clear
+		fi
 	fi
 
 	if ! receiver_running; then

@@ -117,6 +117,10 @@ final class Api {
 		return o;
 	}
 
+	static JSONObject bypass(String config) throws Exception {
+		return config == null ? call("bypass") : call("bypass", config);
+	}
+
 	static final class Peer {
 		final String id;
 		final String name;

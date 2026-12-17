@@ -2102,6 +2102,8 @@ public class MainActivity extends Activity {
 		LinearLayout c1 = group(pSettings, getString(R.string.connectivity));
 		action(c1, R.drawable.ic_globe, getString(R.string.dns_dns_row),
 				getString(R.string.dns_dns_row_sub), v -> tab(1));
+		action(c1, R.drawable.ic_route, getString(R.string.bypass_title),
+				getString(R.string.bypass_sub), v -> startActivity(new Intent(this, BypassActivity.class)));
 		addToggle(c1, R.drawable.ic_check, "accept-dns", getString(R.string.t_accept_dns),
 				getString(R.string.t_accept_dns_sub), flags, online);
 		addToggle(c1, R.drawable.ic_route, "accept-routes", getString(R.string.t_accept_routes),

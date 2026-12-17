@@ -59,11 +59,24 @@ jobs:
             echo "prerelease=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: bypass/go.mod
+          cache: false
+      - name: Test bypass configuration
+        working-directory: bypass
+        run: go test ./...
+
       - name: Set up JDK
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Test bypass editor
+        run: |
+          javac --release 11 -encoding UTF-8 -d "$RUNNER_TEMP" share-app/java/com/paras/tailbridge/BypassRule.java tests/BypassRuleTest.java
+          java -cp "$RUNNER_TEMP" com.paras.tailbridge.BypassRuleTest
 
       # The companion app is built from source by the release job -- aapt2,
       # javac, d8 and apksigner directly, no Gradle. Without this the packaged

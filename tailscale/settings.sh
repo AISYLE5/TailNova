@@ -144,6 +144,14 @@ export TS_TAILDROP_DIR
 #   stopped                 -> "[ ✘ tailscaled stopped ]"
 TS_MODULE_STATE_FILE="${TS_RUN_DIR}/module.state"
 
+# Opt in only. A policy failure must never stop the daemon or supervisor.
+ts_bypass() {
+	[ -s "$TS_DIR/bypass.conf" ] || return 0
+	_result=$("$TS_BIN_DIR/ts-bypass" "$1" 2>&1) || {
+		printf '%s\n' "$_result" >>"$TS_RUN_LOG_FILE" 2>/dev/null || true
+	}
+}
+
 ts_language() {
 	_ts_locale="$(getprop persist.sys.locale 2>/dev/null || true)"
 	[ -n "$_ts_locale" ] || _ts_locale="$(getprop ro.product.locale 2>/dev/null || true)"
