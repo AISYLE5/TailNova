@@ -66,12 +66,6 @@ void stopReceiver() {
 }
 SendQueue& queue() { static SendQueue q; return q; }
 Handle reading;
-struct CopyRetry {
-    HWND window=nullptr,focus=nullptr,hit=nullptr;
-    DWORD owner=0,sequence=0;
-    ULONGLONG until=0;
-};
-CopyRetry copyRetry; // Used only by the serialized shortcut worker.
 void send(Job& job) {
     auto& item=job.item;
     require(unlocked());
@@ -85,22 +79,14 @@ void send(Job& job) {
         sendText(*phone,net.pc,item.text);
         return true;
     };
-    if (!job.destination.empty()) {
-        if (!item.previewClipboard) {
-            if (deliver(job.destination)) return;
-        } else {
-            auto net=status();
-            if (auto peer=net.find(job.destination)) {
-                auto message=wstring(tr(L"要把这项剪贴板内容发送到 ",L"Send this clipboard item to "))+
-                    peer->name+L"?\r\n\r\n"+clipboardLabel(item);
-                if (MessageBoxW(nullptr,message.c_str(),title,MB_OKCANCEL|MB_ICONQUESTION|MB_DEFBUTTON2|MB_SETFOREGROUND)!=IDOK) return;
-                if (deliver(job.destination)) return;
-            }
-        }
-        item.defaultUnavailable=true;
-    }
-    auto key=dialog(&item);
-    if (!key.empty()) require(deliver(key));
+    routeJob(job,deliver,[&](const string& key)->std::optional<bool> {
+        auto net=status();
+        auto peer=net.find(key);
+        if (!peer) return std::nullopt;
+        auto message=wstring(tr(L"要把这项剪贴板内容发送到 ",L"Send this clipboard item to "))+
+            peer->name+L"?\r\n\r\n"+clipboardLabel(item);
+        return MessageBoxW(nullptr,message.c_str(),title,MB_OKCANCEL|MB_ICONQUESTION|MB_DEFBUTTON1|MB_SETFOREGROUND)==IDOK;
+    },[](const Payload& candidate) { return dialog(&candidate); });
 }
 void sender() {
     check(OleInitialize(nullptr));
@@ -127,6 +113,28 @@ struct Binding {
         key=code; id=next; return true;
     }
 };
+// Both entry points take a read-only snapshot; only the manual settings
+// action opens the content confirmation or offers a different device.
+bool queueClipboardSend(SendMode mode,HWND settingsOwner=nullptr) {
+    auto allowed=[settingsOwner] {
+        return unlocked() && (!settingsOwner || GetForegroundWindow()==settingsOwner);
+    };
+    if (!allowed() || (reading && WaitForSingleObject(reading,0)==WAIT_TIMEOUT)) return false;
+    try {
+        reading=worker([allowed,mode,destination=defaultPeer()]() mutable {
+            try {
+                check(OleInitialize(nullptr));
+                Finally ole{[]{OleUninitialize();}};
+                if (!allowed()) return;
+                auto job=captureClipboardJob(mode,std::move(destination));
+                if (allowed()) queue().push(std::move(job));
+            } catch (Error& e) {
+                if (!stopped()) notify(e.why?e.why:tr(L"无法读取剪贴板。",L"Cannot read the clipboard."));
+            } catch (...) { if (!stopped()) notify(nullptr); }
+        });
+        return true;
+    } catch (...) { return false; }
+}
 LRESULT CALLBACK messages(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     static Binding binding;
     switch (msg) {
@@ -139,89 +147,18 @@ LRESULT CALLBACK messages(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_APP+4: {
         auto owner=reinterpret_cast<HWND>(wp);
         wchar_t kind[64]{};
-        GetClassNameW(owner,kind,64);
-        if (!owner || owner!=GetForegroundWindow() || wcscmp(kind,L"TailBridge.UI") ||
-            !unlocked() || (reading && WaitForSingleObject(reading,0)==WAIT_TIMEOUT)) return 0;
-        try {
-            reading=worker([owner] {
-                try {
-                    check(OleInitialize(nullptr));
-                    Finally ole{[]{OleUninitialize();}};
-                    if (GetForegroundWindow()!=owner || !unlocked()) return;
-                    auto item=shortcutPayload({});
-                    if (GetForegroundWindow()==owner && unlocked()) enqueue(std::move(item));
-                } catch (Error& e) {
-                    if (!stopped()) notify(e.why?e.why:tr(L"无法读取剪贴板。",L"Cannot read the clipboard."));
-                } catch (...) { if (!stopped()) notify(nullptr); }
-            });
-            return 1;
-        } catch (...) { return 0; }
+        if (!owner || owner!=GetForegroundWindow() || !GetClassNameW(owner,kind,64) ||
+            wcscmp(kind,L"TailBridge.UI")) return 0;
+        return queueClipboardSend(SendMode::ClipboardButton,owner);
     }
     case WM_HOTKEY:
         if (!binding.key || int(wp)!=binding.id || DWORD(lp)!=binding.key ||
             GetTickCount()-DWORD(GetMessageTime())>1000 || !unlocked()) return 0;
-        {
-            auto foreground=GetForegroundWindow();
-            if (auto editor=(HWND)GetPropW(foreground,fieldName)) {
-                PostMessageW(editor,WM_APP+2,binding.key,0); return 0;
-            }
-            if (!foreground || (reading && WaitForSingleObject(reading,0)==WAIT_TIMEOUT)) return 0;
-            auto focus=selectionFocus(foreground);
-            POINT cursor{};
-            const bool haveCursor=GetCursorPos(&cursor);
-            const auto hit=haveCursor?WindowFromPoint(cursor):nullptr;
-            DWORD owner=0;
-            GetWindowThreadProcessId(foreground,&owner);
-            const auto sequence=GetClipboardSequenceNumber();
-            try {
-                reading=worker([foreground,focus,hit,cursor,haveCursor,owner,sequence] {
-                    try {
-                        const auto changed=tr(L"焦点已切换，未发送。请重新选中内容并按快捷键。",
-                            L"Focus changed. Nothing was sent. Select the content and press the shortcut again.");
-                        auto stillCurrent=[&]{return GetForegroundWindow()==foreground && selectionFocus(foreground)==focus && unlocked();};
-                        require(stillCurrent(),changed);
-                        auto prior=std::exchange(copyRetry,CopyRetry{});
-                        auto selected=activeSelection(foreground,focus,haveCursor?&cursor:nullptr);
-                        require(stillCurrent(),changed);
-                        if (selected) {
-                            enqueue(std::move(*selected));
-                            return;
-                        }
-                        if (explorerWindow(foreground))
-                            throw Error{tr(L"未能确认资源管理器的选区。请重新选中内容再试；未读取剪贴板。",
-                                L"Could not confirm the File Explorer selection. Select the content again. The clipboard was not read.")};
-                        if (prior.window==foreground && prior.owner==owner && prior.until>=GetTickCount64()) {
-                            // The same foreground window can host a renderer in another process.
-                            // Only allow native children that still belong to this exact window.
-                            auto ownerOf=[&](HWND child) {
-                                DWORD pid=0;
-                                if (child && GetAncestor(child,GA_ROOT)==foreground)
-                                    GetWindowThreadProcessId(child,&pid);
-                                return pid;
-                            };
-                            DWORD seen[5]{};
-                            size_t n=0;
-                            for (DWORD pid:{owner,ownerOf(prior.focus),ownerOf(prior.hit),ownerOf(focus),ownerOf(hit)}) {
-                                if (!pid || std::find(seen,seen+n,pid)!=seen+n) continue;
-                                seen[n++]=pid;
-                                if (auto item=copiedText(prior.sequence,pid)) {
-                                    require(stillCurrent(),changed);
-                                    enqueue(std::move(*item));
-                                    return;
-                                }
-                            }
-                        }
-                        copyRetry={foreground,focus,hit,owner,sequence,GetTickCount64()+45000};
-                        throw Error{tr(L"该应用没有提供可读的选区。请在同一窗口按 Ctrl+C 复制选中文字，再按发送快捷键。不会发送旧剪贴板。",
-                            L"This app did not expose its selection. Press Ctrl+C to copy the selected text in the same window, then press the send shortcut again. Old clipboard content will not be sent.")};
-                    } catch (Error& e) {
-                        if (!stopped()) notify(e.why?e.why:tr(L"无法读取当前选区或剪贴板。请先复制内容后重试。",
-                            L"Cannot read the selection or clipboard. Copy the content and try again."));
-                    } catch (...) { if (!stopped()) notify(nullptr); }
-                });
-            } catch (...) { notify(nullptr); }
-            return 0;
+        if (auto editor=(HWND)GetPropW(GetForegroundWindow(),fieldName)) {
+            PostMessageW(editor,WM_APP+2,binding.key,0); return 0;
         }
+        queueClipboardSend(SendMode::ClipboardHotkey);
+        return 0;
     case WM_DESTROY: binding.apply(hwnd,0); return 0;
     }
     return DefWindowProcW(hwnd,msg,wp,lp);

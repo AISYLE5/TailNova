@@ -266,10 +266,4 @@ std::optional<Payload> activeSelection(HWND foreground,HWND focus,const POINT* c
     }
     return {};
 }
-Payload shortcutPayload(std::optional<Payload> selected,ClipboardObject getClipboard) {
-    if (selected) return std::move(*selected);
-    auto item=capture(getClipboard);
-    item.previewClipboard=true;
-    return item;
-}
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-#include "native.hpp"
+#include "queue.hpp"
 #include <wincodec.h>
 #include <shlwapi.h>
 #include <optional>
@@ -121,39 +121,13 @@ void putClipboard(HWND hwnd,const wstring& text) {
     put(RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"),&zero,sizeof zero);
     put(CF_UNICODETEXT,text.c_str(),(text.size()+1)*2);
 }
-bool newClipboardCopy(DWORD before,DWORD after,DWORD owner,DWORD expectedOwner) {
-    return before && after && before!=after && owner && owner==expectedOwner;
-}
-std::optional<Payload> copiedText(DWORD before,DWORD expectedOwner) {
-    const auto sequence=GetClipboardSequenceNumber();
-    DWORD owner=0;
-    GetWindowThreadProcessId(GetClipboardOwner(),&owner);
-    if (!newClipboardCopy(before,sequence,owner,expectedOwner)) return {};
-    // Recheck under the clipboard lock before touching any content, and only
-    // accept a newly copied, text-only item from the same process.
-    Clipboard clip(nullptr);
-    owner=0;
-    const auto ownerWindow=GetClipboardOwner();
-    GetWindowThreadProcessId(ownerWindow,&owner);
-    if (GetClipboardSequenceNumber()!=sequence || !newClipboardCopy(before,sequence,owner,expectedOwner) ||
-        !IsClipboardFormatAvailable(CF_UNICODETEXT) || IsClipboardFormatAvailable(CF_HDROP) ||
-        IsClipboardFormatAvailable(CF_BITMAP) || IsClipboardFormatAvailable(CF_DIB) ||
-        IsClipboardFormatAvailable(CF_DIBV5)) return {};
-    for (auto name:{L"PNG",L"image/png"}) {
-        auto f=RegisterClipboardFormatW(name);
-        if (f && IsClipboardFormatAvailable(f)) return {};
-    }
-    auto item=fromHandle(CF_UNICODETEXT,GetClipboardData(CF_UNICODETEXT));
-    if (GetClipboardOwner()!=ownerWindow) return {};
-    item.previewClipboard=true;
-    return item;
-}
 Payload extract(IDataObject* object) {
     for (UINT f:{CF_HDROP,CF_UNICODETEXT,CF_TEXT})
         if (auto payload=fromObject(object,f)) return std::move(*payload);
     throw Error{};
 }
-Payload capture(ClipboardObject getClipboard) {
+namespace {
+Payload captureClipboard(ClipboardObject getClipboard) {
     // Explorer and editors can publish delayed OLE formats. Use the same
     // IDataObject reader as drag-and-drop rather than requesting raw handles first.
     ComPtr<IDataObject> object;
@@ -170,13 +144,26 @@ Payload capture(ClipboardObject getClipboard) {
         if (i+1<6) Sleep(20);
     }
     object.Reset();
-    Clipboard clip(nullptr);
-    auto payload=chooseClipboardPayload([](UINT f)->std::optional<Payload> {
-        if (!IsClipboardFormatAvailable(f)) return {};
-        return fromHandle(f,GetClipboardData(f));
-    });
-    if (payload) return std::move(*payload);
-    throw Error{tr(L"没有可发送的剪贴板内容。请先复制文字、图片或文件。",L"Nothing to send. Copy text, an image or files first.")};
+    // A supplied IDataObject provider is self-contained (offline fixtures must
+    // never read the desktop clipboard). The real provider can use Win32
+    // formats when the OLE object does not expose them, including DIB bitmaps.
+    if (getClipboard==OleGetClipboard) {
+        Clipboard clip(nullptr);
+        auto payload=chooseClipboardPayload([](UINT f)->std::optional<Payload> {
+            if (!IsClipboardFormatAvailable(f)) return {};
+            return fromHandle(f,GetClipboardData(f));
+        });
+        if (payload) return std::move(*payload);
+    }
+    throw Error{tr(L"剪贴板里没有可发送的文件、图片或文字。",L"The clipboard has no sendable files, images or text.")};
+}
+}
+Job captureClipboardJob(SendMode mode,string destination,ClipboardObject getClipboard) {
+    require(mode==SendMode::ClipboardButton || mode==SendMode::ClipboardHotkey);
+    if (mode==SendMode::ClipboardHotkey) requireDefaultDevice(destination);
+    auto item=captureClipboard(getClipboard);
+    item.previewClipboard=mode==SendMode::ClipboardButton;
+    return {std::move(item),std::move(destination),mode};
 }
 // WIC runs on the sending worker after the system clipboard has been closed.
 void encodeImage(Payload& item) {

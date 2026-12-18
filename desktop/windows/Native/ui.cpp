@@ -211,11 +211,11 @@ struct Window:Canvas {
         if (ready) hits.push_back({devices,field});
         button(refresh,{398,146,464,188},tr(L"刷新",L"Refresh"),false,!query);
         text(failed?tr(L"无法获取设备，请检查 Tailscale 后刷新。",L"Check Tailscale and refresh the device list."):
-            index?tr(L"直接发送到所选手机，离线时可改选。",L"Send directly, or choose another phone if offline."):
-            tr(L"发送前选择一台在线的 Android 手机。",L"Choose an online Android phone before each send."),
+            index?tr(L"快捷键直接发送到默认设备，离线时不发送。",L"Shortcut sends directly to this device only when online."):
+            tr(L"未设置默认设备，快捷键不发送。",L"The shortcut needs a default device."),
             {40,194,466,222},failed?c.bad:c.muted,Small);
         box({20,248,484,401},14,c.panel,c.line);
-        heading(265,L"\uE765",tr(L"全局快捷键",L"Global shortcut"));
+        heading(265,L"\uE765",tr(L"剪贴板发送快捷键",L"Clipboard shortcut"));
         button(off,{321,262,382,294},tr(L"停用",L"Off"),false,true,true);
         button(reset,{384,262,468,294},tr(L"恢复默认",L"Reset"),false,true,true);
         Rect key{40,305,365,349};
