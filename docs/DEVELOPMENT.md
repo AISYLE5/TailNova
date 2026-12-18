@@ -1,6 +1,6 @@
 # 开发指南
 
-[中文使用说明](README.zh-CN.md) · [English README](../README.md) · [Windows 打包指南](../tools/windows/README.md)
+[中文使用说明](../README.md) · [English README](README.en.md) · [Windows 打包指南](../tools/windows/README.md)
 
 以下命令均在仓库根目录运行。Windows 上打包 Android 模块可直接执行 `.\tools\windows\package.cmd android`，全量构建将参数换成 `all`。构建结果写入 `dist/`。
 

@@ -1,68 +1,58 @@
-# TailBridge for Windows — scripts only, no app
+# TailBridge for Windows：纯脚本版
 
-Everything lives in:
+无需安装 TailBridge 原生客户端。脚本和文件保存在：
 
-```
+```text
 %LOCALAPPDATA%\TailBridge\
-├── Send-ToTailscalePeer.ps1     # File Explorer context menu command
-├── Receive-TailscaleFiles.ps1   # Pull incoming files (watch mode supported)
-├── Install-TailsBridge.ps1      # Registers context menus + receive watcher
-├── logs\                        # send.log, receive.log
-└── Received\                    # files pulled from peers
+├── Send-ToTailscalePeer.ps1     # 文件资源管理器右键发送
+├── Receive-TailscaleFiles.ps1   # 接收文件，支持持续监听
+├── Install-TailsBridge.ps1      # 注册右键菜单和接收任务
+├── logs\                       # send.log、receive.log
+└── Received\                   # 收到的文件
 ```
 
-## Install
+## 安装
 
-Copy the three PowerShell scripts in this directory to `%LOCALAPPDATA%\TailBridge\`. Open PowerShell as a normal user and run:
+将本目录下三个 PowerShell 脚本复制到 `%LOCALAPPDATA%\TailBridge\`。以普通用户身份打开 PowerShell，运行：
 
 ```powershell
 Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
 & "$env:LOCALAPPDATA\TailBridge\Install-TailsBridge.ps1" -InstallReceiveWatcher
 ```
 
-What it does:
+安装脚本会创建所需目录、为文件和文件夹添加 **Send to Tailscale peer** 右键菜单，并注册计划任务 `TailBridge Receive Watcher`。任务在登录时启动，每隔几秒用 `tailscale file get` 自动接收文件。
 
-- Creates the directories above.
-- Adds **"Send to Tailscale peer"** to the right-click menu for files and folders.
-- Registers a Scheduled Task (`TailBridge Receive Watcher`) that runs at logon
-  and polls `tailscale file get` every few seconds, so incoming files are
-  fetched without opening anything by hand.
+## 发送文件或文件夹
 
-## Send a file or folder
+在文件资源管理器中右键点击文件或文件夹，选择 **Send to Tailscale peer**，再选择在线设备。只有一台设备在线时会自动选中。脚本使用 `tailscale file cp` 发送。
 
-Right-click any file or folder in File Explorer → **Send to Tailscale peer**.
-Pick the online peer (or it chooses automatically if only one is online). The
-file is sent with `tailscale file cp`.
+## 接收文件
 
-## Receive a file from a peer
-
-With `-InstallReceiveWatcher` this happens automatically. To pull manually:
+安装时使用 `-InstallReceiveWatcher` 即可自动接收。也可以手动接收一次：
 
 ```powershell
 & "$env:LOCALAPPDATA\TailBridge\Receive-TailscaleFiles.ps1"
 ```
 
-To watch continuously without the task:
+不使用计划任务时，可启动持续监听：
 
 ```powershell
 & "$env:LOCALAPPDATA\TailBridge\Receive-TailscaleFiles.ps1" -Watch
 ```
 
-Files land in `Received\`.
+收到的文件保存在 `%LOCALAPPDATA%\TailBridge\Received\`。
 
-## Logs
+## 日志
 
-All activity is logged to `%LOCALAPPDATA%\TailBridge\logs\`. If something fails,
-check the logs first.
+发送和接收日志位于 `%LOCALAPPDATA%\TailBridge\logs\`。遇到问题时可先查看日志。
 
-## Uninstall
+## 卸载
 
-Remove the registry keys:
+删除以下注册表项：
 
-```
+```text
 HKEY_CLASSES_ROOT\*\shell\Send to Tailscale peer
 HKEY_CLASSES_ROOT\Directory\shell\Send to Tailscale peer
 ```
 
-Unregister the `TailBridge Receive Watcher` scheduled task if you created one,
-then delete the `TailBridge` folder.
+如果注册了计划任务 `TailBridge Receive Watcher`，请删除该任务。需要保留收到的文件时，先备份 `Received\`，再删除 `%LOCALAPPDATA%\TailBridge\`。

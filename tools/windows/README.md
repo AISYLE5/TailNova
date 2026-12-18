@@ -1,4 +1,4 @@
-# Windows 本地打包 / Windows local packaging
+# Windows 本地打包
 
 在 Windows x64 上从仓库根目录运行：
 
@@ -22,9 +22,3 @@
 - Windows 桌面端需要 PowerShell 7、CMake 3.25+、Ninja 和 x64 MinGW-w64。详见 [TailBridge 原生构建说明](../../desktop/windows/Native/README.md#构建与验证)。
 
 脚本会随 Git 仓库提供，但上述本机工具、预编译文件、签名密钥和产物不会随克隆带来。测试命令见[开发指南](../../docs/DEVELOPMENT.md#运行测试)。
-
-## English summary
-
-Run the command above from the repository root. The available targets are `android` (signed APK and both module ZIPs), `apk`, `windows`, and `all`. Output and SHA-256 manifests go to `dist/`. Changed artifacts are backed up before replacement. Nothing is installed, uploaded, or published.
-
-Use Python 3.9+, JDK 17+, Git for Windows, Android Platform 34 and Build Tools 34.0.0, and your existing signing keystore. Android packaging also needs Go 1.22+ and existing ARM64 `tailscaled` and `jq` binaries. The native Windows target uses PowerShell 7, CMake 3.25+, Ninja and x64 MinGW-w64. A fresh clone includes the packager, not its local SDKs, binaries, packages, or signing key.
