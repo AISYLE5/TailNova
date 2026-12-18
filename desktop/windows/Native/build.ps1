@@ -20,12 +20,27 @@ if (!(Test-Path "$build/zlib-1.4/deflate.c")) { tar -xf $archive -C $build }
 cmake -G Ninja -S $PSScriptRoot -B $build -DCMAKE_BUILD_TYPE=MinSizeRel "-DNATIVE_TESTS:BOOL=$($Tests.IsPresent)"
 cmake --build $build --parallel 5
 if ($Publish) {
-    New-Item -ItemType Directory -Force "$root/dist" | Out-Null
-    $dest = "$root/dist/TailBridge.exe"
-    if (Test-Path $dest) {
-        if ((Get-FileHash $dest).Hash -eq (Get-FileHash "$build/TailBridge.exe").Hash) { return }
-        New-Item -ItemType Directory -Force D:\DELETE | Out-Null
-        Move-Item -LiteralPath $dest -Destination "D:\DELETE\TailBridge-$([guid]::NewGuid()).exe"
+    $dist = Join-Path $root 'dist'
+    New-Item -ItemType Directory -Force $dist | Out-Null
+    $dest = Join-Path $dist 'TailBridge.exe'
+    $source = Join-Path $build 'TailBridge.exe'
+    $hasOld = Test-Path -LiteralPath $dest
+    if ($hasOld -and (Get-FileHash -LiteralPath $dest).Hash -eq (Get-FileHash -LiteralPath $source).Hash) { return }
+    $id = [guid]::NewGuid().ToString('N')
+    $staged = Join-Path $dist ".TailBridge-$id.tmp"
+    try {
+        Copy-Item -LiteralPath $source -Destination $staged
+        if ($hasOld) {
+            $history = Join-Path $dist '_history'
+            New-Item -ItemType Directory -Force $history | Out-Null
+            $backup = Join-Path $history "TailBridge-$id.exe"
+            [IO.File]::Replace($staged, $dest, $backup)
+        } else {
+            [IO.File]::Move($staged, $dest)
+        }
+    } finally {
+        if (Test-Path -LiteralPath $staged -PathType Leaf) {
+            Remove-Item -LiteralPath $staged
+        }
     }
-    Copy-Item -LiteralPath "$build/TailBridge.exe" -Destination $dest
 }

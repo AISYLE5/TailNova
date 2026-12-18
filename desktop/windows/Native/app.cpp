@@ -8,11 +8,10 @@ HANDLE stopping=nullptr;
 wstring cli() { return known(FOLDERID_ProgramFiles)+L"\\Tailscale\\tailscale.exe"; }
 wstring inboxDirectory() { return known(FOLDERID_Downloads); }
 wstring recoveryDirectory() {
-    wstring dir=L"D:\\DELETE";
-    if (GetFileAttributesW(dir.c_str())==INVALID_FILE_ATTRIBUTES) {
-        dir=known(FOLDERID_LocalAppData)+L"\\TailBridge\\Consumed";
-        SHCreateDirectoryExW(nullptr,dir.c_str(),nullptr);
-    }
+    const wstring dir=known(FOLDERID_LocalAppData)+L"\\TailBridge\\Consumed";
+    SHCreateDirectoryExW(nullptr,dir.c_str(),nullptr);
+    const auto attributes=GetFileAttributesW(dir.c_str());
+    require(attributes!=INVALID_FILE_ATTRIBUTES && (attributes&FILE_ATTRIBUTE_DIRECTORY));
     return dir;
 }
 bool unlocked() {
