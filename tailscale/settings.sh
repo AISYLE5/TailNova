@@ -69,7 +69,8 @@ export TS_MOD_PROP="${TS_MOD_DIR}/module.prop"
 # this repo publishes BOTH module releases and (for historical builds) daemon binaries
 # (v1.105.0-android), so "latest" would flip between the two and break the
 # check roughly half the time. One pinned URL cannot do that.
-export TS_LATEST_URL="${TS_LATEST_URL:-https://raw.githubusercontent.com/paras-moharle/tailscaled-reborn/main/tailscale-latest.json}"
+export TS_UPDATE_REPO="${TS_UPDATE_REPO:-AISYLE5/tailscaled-reborn}"
+export TS_LATEST_URL="${TS_LATEST_URL:-https://raw.githubusercontent.com/${TS_UPDATE_REPO}/main/tailscale-latest.json}"
 
 # Set path environment for busybox & other.
 export PATH="${TS_DIR}/bin:${TS_DIR}/scripts:/data/adb/magisk:/data/adb/ksu/bin:$PATH:/system/bin:${TS_MOD_DIR}/system/bin"
@@ -285,8 +286,11 @@ FEED_JSON=""
 
 fetch_feed() {
 	[ -n "$FEED_JSON" ] && return 0
-	FEED_JSON="$(ts_fetch "$TS_LATEST_URL" 2>/dev/null || true)"
-	[ -n "$FEED_JSON" ]
+	local _ts_feed _ts_repo
+	_ts_feed="$(ts_fetch "$TS_LATEST_URL" 2>/dev/null)" || return 1
+	_ts_repo="$(printf '%s' "$_ts_feed" | "${TS_BIN_DIR}/jq" -r '.repo // empty' 2>/dev/null)" || return 1
+	[ "$(printf '%s' "$_ts_repo" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$TS_UPDATE_REPO" | tr '[:upper:]' '[:lower:]')" ] || return 1
+	FEED_JSON="$_ts_feed"
 }
 
 feed_field() {
@@ -303,7 +307,7 @@ latest_release_tag() {
 	feed_field '.tag // empty'
 }
 
-# Which repository that release lives in. Absent means this repo.
+# Which repository that release lives in. fetch_feed checks the declared owner.
 latest_repo() {
 	feed_field '.repo // empty'
 }
@@ -324,9 +328,6 @@ CURRENT_TIME=$(date +"%H:%M:%S" 2>/dev/null || echo "--:--:--")
 # The tailscaled binary is static and never updates itself, so without this it
 # drifts behind upstream and Tailscale's own health check nags about it.
 # Set TS_UPDATE_AUTO=false in this file to opt out entirely.
-# Where `tailscale update` fetches the v<version>-android release from. This
-# must be the repo the build workflow actually publishes to.
-export TS_UPDATE_REPO="${TS_UPDATE_REPO:-paras-moharle/tailscaled-reborn}"
 export TS_UPDATE_AUTO="${TS_UPDATE_AUTO:-true}"
 export TS_UPDATE_INTERVAL_HOURS="${TS_UPDATE_INTERVAL_HOURS:-24}"
 

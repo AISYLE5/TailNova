@@ -62,6 +62,24 @@ jobs:
           TS_UPDATE_REPO: ${{ github.repository }}
         run: ./builder/build-binaries.sh "${{ steps.src.outputs.tag }}"
 
+      # The slim installer retrieves both runtime dependencies from the same
+      # immutable Android prerelease. Keep the original jq project's credit
+      # and record the pinned binary's checksum next to the daemon checksum.
+      - name: Stage the pinned Android jq binary
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/theshoqanebi/jq-build-for-android/releases/download/v1.6/jq-aarch64-linux-android \
+            -o dist/jq-aarch64-linux-android
+          (
+            cd dist
+            printf '%s  %s\n' '100d88b043eb9286eb71f1a28fd3f7f92adca98f78796af82a738c930e57f87b' \
+              jq-aarch64-linux-android | sha256sum --check --strict -
+            sha256sum jq-aarch64-linux-android >> SHA256SUMS
+            cp ../THIRD-PARTY-NOTICES.md .
+            cp ../LICENSE .
+          )
+
       # NOTE: deliberately no module packaging here. Building the module zip
       # here meant downloading binaries from the very feed this run is about to
       # publish. Module zips are release.yml's job.
@@ -93,14 +111,19 @@ jobs:
             ```
           files: |
             dist/tailscale_*.tgz
+            dist/jq-aarch64-linux-android
             dist/SHA256SUMS
             dist/latest.json
+            dist/THIRD-PARTY-NOTICES.md
+            dist/LICENSE
+          fail_on_unmatched_files: true
 
       # The phone must have ONE stable URL to poll. /releases/latest/ cannot be
       # used here: this repo also publishes module releases, so
       # "latest" flips between a module zip and a daemon binary and the feed
       # breaks half the time. A file on main has no such ambiguity.
       - name: Publish the feed pointer
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish == false) }}
         run: |
           set -euo pipefail
           # Stamp the publication time so phones can hold a brand-new build back
@@ -130,7 +153,7 @@ jobs:
       # A failed build means every phone stays on the old version forever with
       # no indication that anything is wrong. File it where it will be seen.
       - name: Report the failure
-        if: failure()
+        if: ${{ failure() && !(github.event_name == 'workflow_dispatch' && inputs.publish == false) }}
         run: |
           set -uo pipefail
           TAG="${{ steps.src.outputs.tag }}"

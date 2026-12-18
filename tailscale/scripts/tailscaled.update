@@ -114,10 +114,7 @@ up_to_date() {
 		esac
 		return 1
 	fi
-	# Feed unreachable — fall back to the binary's own check.
-	case "$(timeout 60 tailscale update --dry-run 2>&1)" in
-	*"no update needed"* | *"already running"*) return 0 ;;
-	esac
+	# Never fall back to a repository compiled into an older daemon binary.
 	return 1
 }
 
@@ -182,11 +179,6 @@ cmd_status() {
 		else
 			ts_printf '  %sLatest      %sup to date%s\n' '  %s最新版本    %s已是最新版本%s\n' "$blue" "$green" "$normal"
 		fi
-	elif _dry="$(timeout 60 tailscale update --dry-run 2>&1)"; then
-		case "$_dry" in
-		*"no update needed"* | *"already running"*) ts_printf '  %sLatest      %sup to date%s\n' '  %s最新版本    %s已是最新版本%s\n' "$blue" "$green" "$normal" ;;
-		*) ts_printf '  %sLatest      %supdate available%s\n' '  %s最新版本    %s有可用更新%s\n' "$blue" "$yellow" "$normal" ;;
-		esac
 	else
 		ts_printf '  %sLatest      %scould not reach release feed%s\n' '  %s最新版本    %s无法连接发布源%s\n' "$blue" "$red" "$normal"
 	fi
@@ -194,9 +186,9 @@ cmd_status() {
 
 # ------------------------------------------------------------------- check --
 cmd_check() {
-	touch_stamp
-	if _lv="$(latest_version 2>/dev/null || true)"; then :; fi
+	_lv="$(latest_version 2>/dev/null || true)"
 	if [ -n "$_lv" ]; then
+		touch_stamp
 		case "$(version_is_newer "$_lv" "$(current_version)" && echo newer)" in
 		newer)
 			write_state "update-available"
@@ -210,26 +202,8 @@ cmd_check() {
 		return 0
 	fi
 
-	# Feed unreachable; fall back to the binary's own check (rate limited).
-	if _dry="$(timeout 60 tailscale update --dry-run 2>&1)"; then
-		case "$_dry" in
-		*"no update needed"* | *"already running"*)
-			write_state "ok-$(current_version)"
-			printf '%s\n' "${green}$(ts_text 'tailscaled is up to date' 'tailscaled 已是最新版本')${normal}"
-			;;
-		*403* | *"rate limit"*)
-			write_state "ratelimited"
-			printf '%s\n' "${yellow}$(ts_text 'GitHub rate limit reached; will retry later.' 'GitHub 请求达到上限，稍后重试。')${normal}"
-			;;
-		*)
-			write_state "update-available"
-			printf '%s\n' "${yellow}$(ts_text 'An update is available: ' '有可用更新：')${_dry}${normal}"
-			;;
-		esac
-	else
-		write_state "feed-unreachable"
-		printf '%s\n' "${yellow}$(ts_text 'Could not reach the release feed; will retry later.' '无法访问发布清单，稍后重试。')${normal}"
-	fi
+	write_state "feed-unreachable"
+	printf '%s\n' "${yellow}$(ts_text 'Could not reach the release feed; will retry later.' '无法访问发布清单，稍后重试。')${normal}"
 }
 
 # --------------------------------------------------------------------- run --
@@ -377,11 +351,9 @@ cmd_run() {
 #
 # `tailscale update --yes` is deliberately not used to install.
 #
-# That command talks to a URL baked into the binary at compile time, pointing
-# at /releases/latest of whichever repository was configured at build time. This
-# repo publishes two kinds of release -- flashable module zips and daemon builds
-# -- so "latest" is whichever was published last, and the daemon build lives in
-# a different repository entirely. It reported success and installed nothing.
+# That command uses a URL baked into the daemon at build time. Older binaries
+# can still point to an upstream repository, and /releases/latest is ambiguous
+# when the same repository publishes module ZIPs and daemon prereleases.
 #
 # The feed already names the release and the repository, so we fetch exactly
 # that: a plain HTTPS GET of a release asset, which is a redirect and not a

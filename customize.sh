@@ -169,7 +169,7 @@ SERVICE_DIR="/data/adb/service.d"
   # names this repository, so the installer and the updater fetch the same
   # byte-identical binary.
 
-TS_BIN_REPO="paras-moharle/tailscaled-reborn"
+TS_BIN_REPO="AISYLE5/tailscaled-reborn"
 
 TS_DIR="/data/adb/tailscale"
 TS_BIN_DIR="$TS_DIR/bin"
@@ -213,9 +213,18 @@ for f in "$TS_BIN_DIR"/*-"$ARCH"; do
 done
 
 [ -s "$TS_BIN_DIR/ts-bypass" ] || install_fail "Missing ts-bypass" "缺少流量绕行组件"
+if [ ! -f "$TS_BIN_DIR/tailscaled" ] || [ ! -f "$TS_BIN_DIR/jq" ]; then
+	FEED_JSON="$(fetch_feed "$TS_BIN_REPO")"
+	_FEED_REPO="$(printf '%s' "$FEED_JSON" |
+		grep -oE '"repo"[[:space:]]*:[[:space:]]*"[^"]+"' | cut -d'"' -f4 | head -1)"
+	[ "$(printf '%s' "$_FEED_REPO" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$TS_BIN_REPO" | tr '[:upper:]' '[:lower:]')" ] ||
+		install_fail "Missing or invalid release feed for $TS_BIN_REPO. Use the full ZIP." "此仓库的发布清单未就绪，请使用完整包。"
+	TS_BIN_TAG="$(fetch_bin_tag "$TS_BIN_REPO")"
+	[ -n "$TS_BIN_TAG" ] ||
+		install_fail "The release feed does not name a release. Use the full ZIP." "发布清单未指定版本，请使用完整包。"
+fi
 [ -f "$TS_BIN_DIR/tailscaled" ] || {
 	TS_LATEST_VER="$(fetch_latest_version "$TS_BIN_REPO")"
-	TS_BIN_TAG="$(fetch_bin_tag "$TS_BIN_REPO")"
 	TS_ASSET="$(fetch_asset_name "$TS_BIN_REPO" "$ARCH")"
 	if [ -z "$TS_LATEST_VER" ] || [ -z "$TS_ASSET" ]; then
 		install_msg "! Could not read the release feed for $TS_BIN_REPO" "! 无法读取 $TS_BIN_REPO 的发布清单"
@@ -267,7 +276,7 @@ fi
 	else
 		_JQ_ASSET="jq-aarch64-linux-android"
 	fi
-	gh_download "theshoqanebi/jq-build-for-android" "$_JQ_ASSET" ||
+	gh_download "$TS_BIN_REPO" "$_JQ_ASSET" "$TS_BIN_TAG" ||
 		install_fail "error: Unable to download jq." "错误：无法下载 jq。"
 	mv -f "$TMPDIR/$FILENAME" "$TS_BIN_DIR/jq" || install_fail "error: Unable to move file." "错误：无法移动文件。"
 	chmod 0755 "$TS_BIN_DIR/jq"

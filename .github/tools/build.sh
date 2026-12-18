@@ -14,7 +14,7 @@ cd "$(dirname "$0")/../.."
 VERSION="${1:-$(grep '^version=' module.prop | cut -d= -f2)}"
 DIST_DIR="dist"
 BIN_DIR="tailscale/bin"
-TS_BIN_REPO="${TS_BIN_REPO:-paras-moharle/tailscaled-reborn}"
+TS_BIN_REPO="${TS_BIN_REPO:-AISYLE5/tailscaled-reborn}"
 
 mkdir -p "$BIN_DIR" "$DIST_DIR"
 
@@ -66,7 +66,10 @@ fi
 # published last, and a hardcoded repo points at a tag that may not exist.
 FEED_TAG="$(printf '%s' "$FEED_JSON" | jq -r '.tag // empty' 2>/dev/null)" || FEED_TAG=""
 FEED_REPO="$(printf '%s' "$FEED_JSON" | jq -r '.repo // empty' 2>/dev/null)" || FEED_REPO=""
-[ -n "$FEED_REPO" ] && TS_BIN_REPO="$FEED_REPO"
+if [ -n "$FEED_REPO" ] && [ "${FEED_REPO,,}" != "${TS_BIN_REPO,,}" ]; then
+	echo "!! Refusing release feed for $FEED_REPO; expected $TS_BIN_REPO." >&2
+	exit 1
+fi
 echo "    tag: ${FEED_TAG:-<none>}  repo: ${TS_BIN_REPO}"
 
 if [ -z "$FEED_TAG" ]; then
@@ -81,8 +84,8 @@ fi
 # phone tries to install it -- which is exactly what happened when the
 # binaries moved out of the archived second repository.
 INSTALLER_REPO="$(grep -oE '^TS_BIN_REPO="[^"]+"' customize.sh 2>/dev/null | head -1 | cut -d'"' -f2)" || INSTALLER_REPO=""
-if [ -n "$FEED_REPO" ] && [ -n "$INSTALLER_REPO" ] && [ "$FEED_REPO" != "$INSTALLER_REPO" ]; then
-	echo "!! The installer downloads from ${INSTALLER_REPO} but the feed names ${FEED_REPO}." >&2
+if [ -n "$INSTALLER_REPO" ] && [ "${TS_BIN_REPO,,}" != "${INSTALLER_REPO,,}" ]; then
+	echo "!! The installer downloads from ${INSTALLER_REPO} but the builder uses ${TS_BIN_REPO}." >&2
 	echo "!! Every install of the small zip would fail with a download error." >&2
 	exit 1
 fi
@@ -142,9 +145,8 @@ rm -f "$DIST_DIR"/Magisk-Tailscaled-*.zip "$DIST_DIR"/Tailscaled-Reborn-*.zip
 # Asset names are the Android ABI names, not the module's arch names: the repo
 # publishes jq-aarch64-linux-android, not jq-arm64-*. armv7a is spelled
 # "...androideabi" upstream as well.
-JQ_REPO="${JQ_REPO:-theshoqanebi/jq-build-for-android}"
-echo "- Downloading jq (aarch64)"
-if curl -fsSL "https://github.com/${JQ_REPO}/releases/latest/download/jq-aarch64-linux-android" \
+echo "- Downloading jq (aarch64) from ${TS_BIN_REPO}@${FEED_TAG}"
+if curl -fsSL "https://github.com/${TS_BIN_REPO}/releases/download/${FEED_TAG}/jq-aarch64-linux-android" \
 		-o "$BIN_DIR/jq-arm64"; then
 	chmod 0755 "$BIN_DIR/jq-arm64"
 else
