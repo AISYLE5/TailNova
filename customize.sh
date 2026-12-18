@@ -418,7 +418,7 @@ if [ ! -f "/system/bin/tailscale" ] || ! cmp --silent "/system/bin/tailscale" "$
 		install_msg "- Quickstart to new user :" "- 新用户快速入门："
 		ui_print "  su -c '/dev/tailscale login'"
 		ui_print "  su -c '/dev/tailscaled.service status'"
-		install_msg "- Read the README.md" "- 请阅读 README.zh-CN.md"
+		install_msg "- Read the README.md" "- 请阅读 README_zh.md"
 	else
 		install_msg "- Tailscaled service manager :" "- 管理 tailscaled 服务："
 		ui_print "  su -c '/dev/tailscaled.service'"
@@ -428,7 +428,7 @@ else
 		install_msg "- Quickstart to login :" "- 快速登录："
 		ui_print "  su -c 'tailscale login'"
 		ui_print "  su -c 'tailscaled.service status'"
-		install_msg "- Read the README.md" "- 请阅读 README.zh-CN.md"
+		install_msg "- Read the README.md" "- 请阅读 README_zh.md"
 	else
 		install_msg "- Tailscaled service manager :" "- 管理 tailscaled 服务："
 		ui_print "  su -c 'tailscaled.service'"

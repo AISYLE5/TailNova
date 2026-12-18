@@ -1,126 +1,52 @@
 # Tailscaled Reborn
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](README_zh.md)
 
-Tailscale on a rooted Android phone: the daemon built from upstream, kept up to
-date on its own, a companion app that only drives the daemon and moves files,
-and a desktop integration for the other direction.
+<!-- Keep this README in sync with README_zh.md. -->
 
-[![module](https://img.shields.io/badge/module-v1.0.39-4ea1ff)](module.prop)
-[![tailscale](https://img.shields.io/badge/tailscale-1.104.5-3ddc84)](https://tailscale.com)
-[![license](https://img.shields.io/badge/license-BSD--3--Clause-a78bfa)](LICENSE)
+Tailscaled Reborn runs the Tailscale daemon on rooted Android. The module installs and supervises the daemon; the bundled TailBridge app manages it and sends or receives files and text. TailBridge uses your existing Tailscale account and does not require Google Play Services. The app and module messages support English and Simplified Chinese. Upstream commands, logs, and some external errors remain in their original language.
 
----
+**Supported platforms:** rooted Android and the Windows desktop helper. The repository retains the Linux desktop scripts inherited from upstream, but this fork does not currently maintain or support Linux desktop integration.
 
-## What you get
+## This fork and its upstreams
 
-- **A daemon that keeps itself current.** Built from `tailscale/tailscale` with
-  the Android port applied, and updated on the device — with a health check and
-  an automatic rollback if the new binary does not come up.
-- **A supervisor.** If `tailscaled` is killed, it is started again, together with
-  the receiver that collects incoming Taildrop files. The root manager's module
-  description shows the result directly:
-  `[ ✔ tailscaled running · Taildrop ready ]`, `[ ✔ tailscaled running ·
-  receiver down ]`, or `[ ✘ tailscaled stopped ]`.
-- **TailBridge**, a small app with no dependencies. It talks to the daemon
-  over `su` and does four things: shows your devices, sends files and text, edits the
-  tailnet's DNS, and controls the daemon. Its one outbound connection is the
-  optional DNS screen, which talks to Tailscale's API with a token you paste
-  in; nothing else in the app uses the network.
-- **Taildrop**, so files move both ways: from the phone through the app or any
-  app's share sheet, and from a desktop through a Nautilus menu entry or the
-  supplied receiver.
-- **No Google Play Services, no account of its own.** Your existing Tailscale
-  login is the login.
+| Project | What it provides |
+| --- | --- |
+| [AISYLE5/tailscaled-reborn](https://github.com/AISYLE5/tailscaled-reborn) | This independently maintained fork. [Module ZIPs, TailBridge, and Android daemon releases](https://github.com/AISYLE5/tailscaled-reborn/releases) are published here. Root managers read the [module update feed](https://raw.githubusercontent.com/AISYLE5/tailscaled-reborn/main/update.json); the slim installer and daemon updater use the [Android daemon feed](https://raw.githubusercontent.com/AISYLE5/tailscaled-reborn/main/tailscale-latest.json). This fork adds Simplified Chinese localization, Windows clipboard integration, and port-based bypass rules. |
+| [paras-moharle/tailscaled-reborn](https://github.com/paras-moharle/tailscaled-reborn) | The direct upstream project, retained for source history and for merging changes. It is not the default download or update host for this fork. |
+| [tailscale/tailscale](https://github.com/tailscale/tailscale) | The official Tailscale source. The Android port applies patches to that source when building the daemon. |
 
-The app does not try to be a Tailscale client. Every screen is either a
-control for the daemon or a way to move a file.
+**Module and daemon updates are separate.** Flash a new ZIP to update the module and TailBridge. Use **System → Check for updates** to update just the daemon. A daemon update runs a health check and attempts rollback if the new binary does not start.
 
----
+## Install and upgrade
 
-## Install
+- **Requirements:** Android 8.0 or later, an arm64 device, and Magisk or KernelSU (version code 10670 or later for KernelSU). 32-bit devices are not supported. Installing the APK alone does not install the daemon.
+- **Package:** Download a `-full.zip` from [this fork’s releases](https://github.com/AISYLE5/tailscaled-reborn/releases), or use the ZIP in `dist/` if building locally. The full ZIP includes TailBridge, `tailscaled`, and `jq` for offline installation. The slim ZIP downloads the daemon and `jq` from this fork during setup. Use the full ZIP if the corresponding Android prerelease is not available yet or the phone cannot reach it.
 
-1. Download **`Tailscaled-Reborn-v1.0.39-full.zip`** from
-   [the releases page](https://github.com/AISYLE5/tailscaled-reborn/releases).
-2. **Magisk / KernelSU → Modules → Install from storage.**
-3. Reboot.
-4. Open **TailBridge** → **System → Sign in**.
+1. In Magisk or KernelSU, open **Modules → Install from storage**, select the ZIP, and reboot. Do not flash it from recovery.
+2. Open **TailBridge** and grant root access. On Android 13 or later, allow notifications if you want alerts for incoming files.
+3. Go to **System → Run tailscaled**, then select **Sign in** and finish authentication in the browser.
 
-Use the `-full` zip. The slim one downloads the daemon during install, which
-fails on devices with no working HTTPS client.
+**Upgrading:** Flash over the old module. Uninstalling the module can remove your daemon login. If you are switching from the upstream project or a separately signed build, Android may refuse to replace the installed TailBridge. The installer keeps the existing app in that case. Before removing just the app, note your receive folder and preferences and make sure you can obtain a new DNS token. Removing the app deletes its local settings. The replacement APK is at `app/TailBridge.apk` inside the ZIP.
 
-### Requirements
+## Use TailBridge
 
-| | |
-|---|---|
-| Root | Magisk or KernelSU (KernelSU ≥ 0.0670) |
-| Architecture | **arm64 only** |
-| Android | 8.0 or newer |
+- **Send:** Select one or more devices and send files, or share a file from another Android app. The transfer dialog reports progress and delivery results.
+- **DNS:** The phone’s own tailnet DNS switch needs no token. Managing global nameservers, search domains, or MagicDNS requires a Tailscale API access token from **Settings → Keys** in the admin console. For NextDNS, enter your configuration ID. TailBridge encrypts the token with Android Keystore. Prefer a short expiry and revoke the token in the console when you are finished. Disconnecting in TailBridge only removes the local copy.
+- **Settings:** Manage local DNS and route acceptance, shields up, Tailscale SSH, the web client, the device name, advertised subnet routes, and source NAT. Themes include system colors and an optional pure-black mode.
+- **System:** Start, stop, or restart the daemon; check the device address, relay, and supervisor; sign in or out; or update and roll back the daemon. The supervisor restarts the daemon and Taildrop receiver if they stop unexpectedly. Long-press the version at the top of the app to see the log.
 
-32-bit ARM is not supported: `jq`, which the module's scripts need, has no
-working 32-bit Android build. The installer says so and stops rather than
-failing later.
+### Files and clipboard on Android and Windows
 
-### Upgrading
-
-Flash the new zip over the old one. **Do not uninstall** — that deletes your
-login and you will have to sign in again.
-
----
-
-## The app
-
-Four tabs, each one job. The interface is Material 3 drawn by the app itself —
-wallpaper colour on Android 12 and newer, light or dark following the system,
-an optional true-black mode, and Outfit for display type. There is no Material
-library and no AndroidX: the build is `javac` and `d8`.
-
-**Send** — your devices, and the files you have picked. Tick one or more
-devices, pick files, send. A transfer shows one popup with a live count and
-cannot be dismissed halfway through; when it finishes, the popup says how many
-files reached how many devices. Picking a device updates the selection locally,
-so ticking a device never waits on root.
-
-**DNS** — the tailnet's own DNS, without the admin console. Global nameservers
-(one tap for Cloudflare, Google, Quad9 and AdGuard; NextDNS asks for the
-profile's configuration ID and shows the DoH URL it builds), search domains,
-and MagicDNS, each written straight to the control plane. Global DNS is
-control-plane state, so this tab needs a tailnet key once: generate one under
-Settings → Keys in the console and paste it in. The key is encrypted with a
-non-exportable Android keystore key and stored in the app's private data
-directory — not the module's shared one — can be removed with one tap, and is
-only used for these calls. It carries the same permissions as your Tailscale
-account, so create it with a short expiry and revoke it in the console when you
-are done. Without it the tab still shows your tailnet name, whether MagicDNS
-is on, and this phone's own "use tailnet DNS" switch.
-
-**Settings** — the daemon's own preferences: accept DNS, accept routes, shields
-up, Tailscale SSH, the web client, advertised subnet routes and source NAT for
-them, and this device's name. Every switch writes straight to the daemon.
-
-**System** — start / stop / restart the daemon, the supervisor's state, this
-device's addresses and relay, sign in and out, the tailscaled and module
-versions, the updater (with rollback), the Taildrop receive folder (change it
-with the system folder picker, or open it in any file manager), wireless
-debugging, and how many files arrived while the app was closed. The daemon log
-moved to About; long-press the version line in the header for it too.
-
-**Clipboard** — Select an online Windows PC in Send, tap **Paste** or type
-your text, then tap **Send text**. Install the plugin in the Windows helper.
-Use the desktop context menu to send copied text to a phone. Incoming text
-silently replaces the Windows clipboard.
-You can also drop files or selected text onto the official Tailscale tray
-icon. Pick a phone and press **Send**, or save a default phone in the
-manager's **Default send device** list so later drag-and-drop and
-context-menu sends go straight to it without a prompt. Files go through
-Taildrop and folders must be archived first.
-Update both ends together. See the [setup and privacy notes](desktop/windows/Clipboard/README.md).
-
----
+- **Receive on Android:** Incoming Taildrop files go to `Download/Tailscale` by default. Change or open it under **System → Receive folder**. A notification lets you open the file or folder.
+- **Send text from Android:** In **Send**, select an online Windows PC, paste or type text, then tap **Send text**. The Windows helper writes incoming text to the clipboard without a notification; it reads your clipboard only when you explicitly send from it.
+- **Send from Windows:** In TailBridge for Windows, select **Install plugin**. Send copied text from the desktop or folder context menu, or drop files or selected text on the official Tailscale tray icon. A **Default send device** skips the chooser for later drag-and-drop and context-menu sends. Archive folders first for tray drag-and-drop. Update both ends together. See the [Windows clipboard setup and privacy notes](desktop/windows/Clipboard/README.md) and the [separate PowerShell file-transfer utilities](desktop/windows/README-WINDOWS.md).
 
 ### Custom traffic bypass
 
-Open **Settings → Connectivity → Custom bypass rules** and choose **Add rule**. Enter a destination, outbound interface, optional local subnet, protocol and destination ports. **Save and apply** updates routing immediately. Toggle rules individually or pause all routing exceptions with the master switch. Resuming preserves individual switches. Tap a row to edit it or confirm deletion from the editor. Install the matching module and app for switch support. Existing entries default to enabled. An initial line of `paused` suspends all entries. Prefix a line with `off ` to disable just that entry. Removing the last rule disables bypass. Existing configuration lines appear as individual rows. Example configuration file entries follow.
+Open **Settings → Connectivity → Custom bypass rules → Add rule**. Set a destination, outbound interface, optional local IPv4 subnet, protocol, and destination ports. **Save and apply** updates the rules immediately. Rules can be edited, disabled, or deleted individually; the master switch pauses all rules without losing their individual settings. Use a matching module and app version.
+
+The configuration is stored in `/data/adb/tailscale/bypass.conf`. `paused` on the first line suspends all rules, `off ` at the start of a rule disables that rule, and existing unmarked rules are enabled. Examples:
 
 ```text
 100.100.100.100/32 wlan0@10.252.0.0/15 tcp 80,443,801
@@ -128,222 +54,78 @@ Open **Settings → Connectivity → Custom bypass rules** and choose **Add rule
 100.80.0.0/16 tun0 udp 5353
 ```
 
-The suffix matches the interface address, not the SSID. Without it, every network on that interface qualifies. Use trusted networks only. Matching connections leave the Tailscale tunnel. [Quad100](https://tailscale.com/docs/reference/quad100) DNS on TCP/UDP 53 stays reserved. While the first example is active, port 80 reaches the campus portal instead of the local management page.
-
-Only locally initiated IPv4 TCP/UDP traffic is supported. Limit the list to 4096 bytes and 32 port selectors, with no overlapping destinations for the same protocol and port. The kernel must support port rules and Android netd must provide the selected interface with its own usable table. Other VPN restrictions still apply. The supervisor reconciles routes and established CGNAT reply exceptions roughly every 30 seconds. Network changes can leave a short window with the old rules. Save a rule again for an immediate refresh. Inactive entries retain their configuration and normal routing resumes.
-
-Run `/data/adb/tailscale/bin/ts-bypass show` as root for saved settings and installed rule counts. Some Android builds omit ports in `ip rule`. Check connections and `tb-bypass-v1` counters in `iptables -nvxL ts-input`. The module builds the helper from `bypass/` for both zip variants. Run `go test ./...` in that directory on Linux for parser tests. The optional Android integration test requires a private scratch directory in `TB_TEST_DIR`, `TB_NETNS=1` and a fresh network namespace via `busybox unshare -n`.
-
-## Sending files
-
-**From your phone.** Open TailBridge, tick a device, pick files. Or share from
-any app: sharing a file and choosing TailBridge lands on the same Send screen
-with the picker ready.
-
-**From a desktop, GNOME Files.** Right-click → *Send via Taildrop* → a device.
-The send runs in a detached process, so it survives closing the file manager
-and does not queue behind it.
-
-> Nautilus loads extensions once at startup. After editing the extension, run
-> `nautilus -q` and reopen it, or the old code keeps running.
-
-**Folders** are sent as a single zip named after the folder, arriving as
-`MyFolder.zip`. Tap **Extract to…** in your file manager to get the folder
-back, contents and empty directories intact. Zip rather than tar.gz because
-Android handles zip far more widely: the platform's Files app extracts a zip
-without help, while a tar.gz needs a third-party archive manager.
-
-Taildrop cannot send a directory as one — it moves file streams, and
-`tailscale file cp` takes a file path. Packing is the only way round that, and
-which format to pack in is a decision about what the receiver can open.
-
-**On Windows** the scripts in [`desktop/windows`](desktop/windows) add the same
-context-menu entry; see [README-WINDOWS.md](desktop/windows/README-WINDOWS.md).
-
----
-
-## Receiving files
-
-Files land in **`Download/Tailscale`** and raise a notification with *Open* and
-*Open folder*. The folder is a setting: on the System tab, *Receive folder*
-opens the system folder picker, and anything on this phone's storage works
-(including an SD card). *Open receive folder* hands the same place to whichever
-file manager you use. Nothing to tap on the phone: the receiver runs alongside
-the daemon and pulls arrivals as they happen.
-
-### On a desktop
-
-Something has to fetch them. Unlike Android, the Linux daemon holds a delivery
-until `tailscale file get` collects it, and `tailscale file cp` reports success
-the entire time without delivering anything. The receiver does that, then moves
-each file into `Downloads/Tailscale`.
+- The `@` suffix matches the local address range on that interface, not a Wi-Fi name. Replace the interface and range with your own. Matching traffic leaves the Tailscale tunnel; use this only on trusted networks. [Quad100](https://tailscale.com/docs/reference/quad100) DNS on TCP/UDP port 53 remains reserved. In the first example, port 80 reaches the campus portal instead of the local management page.
+- Only locally initiated IPv4 TCP/UDP traffic is supported. The config is limited to 4096 bytes and 32 port selectors. Destinations may not overlap for the same protocol and port. The kernel must support port-based policy routing and Android must provide a usable routing table for the selected interface. Other VPN restrictions still apply.
+- When the interface goes down or its address stops matching, the rule becomes inactive without losing its configuration. The supervisor reconciles rules about every 30 seconds; to refresh immediately, save the rule again. Run the following as root to inspect the configuration and installed rules:
 
 ```sh
-curl -Lo ~/.local/bin/taildrop-receiver \
-  https://raw.githubusercontent.com/paras-moharle/tailscaled-reborn/main/desktop/taildrop-receiver
-chmod +x ~/.local/bin/taildrop-receiver
-
-mkdir -p ~/.config/systemd/user
-curl -Lo ~/.config/systemd/user/taildrop-receiver.service \
-  https://raw.githubusercontent.com/paras-moharle/tailscaled-reborn/main/desktop/taildrop-receiver.service
-
-systemctl --user daemon-reload
-systemctl --user enable --now taildrop-receiver.service
+/data/adb/tailscale/bin/ts-bypass show
 ```
 
-It fetches into a staging directory of its own and moves results out, so it
-never touches your other downloads. Names are taken atomically, so two
-arrivals that want the same name cannot collide.
+Some Android builds omit ports from `ip rule`. For destinations that overlap with Tailscale’s address range, check the actual connection and the `tb-bypass-v1` counters in `iptables -nvxL ts-input`.
 
-**Omarchy already ships a receiver.** Two collectors watching the same place
-race for the same file. Before enabling this one, stop whatever is already
-collecting:
+### Wireless debugging
 
-```sh
-# Disable any tailscale file-receiver service that is currently active.
-for svc in $(systemctl --user list-unit-files \
-             --value --type=service --state=enabled \
-             2>/dev/null | grep 'tailscale.*receive' || true); do
-  systemctl --user disable --now "$svc" 2>/dev/null && \
-    echo "disabled $svc"
-done
-
-systemctl --user enable --now taildrop-receiver.service
-```
-
-To see what is running afterwards: `pgrep -af 'taildrop|omarchy-tailscale'`.
-
-**On macOS and Windows** the official Tailscale app already does this. On
-Windows, `Receive-TailscaleFiles.ps1 -Watch` (or the watcher registered by
-`Install-TailsBridge.ps1 -InstallReceiveWatcher`) does the same job.
-
----
-
-## Wireless debugging
-
-The app can turn on **adb over TCP**, so the phone can be reached without a
-cable:
-
-```
-adb connect <the phone's Tailscale address>:5555
-```
-
-The address is on the **System** tab, under *Wireless debugging*. The address
-it uses is the Tailscale one, because that is the one that does not move: the
-phone's address on the local network changes with its lease, and a phone whose
-address moves is a phone you cannot reach.
-
-**This is a risk, and the app says so before it does it.** Anything that can
-reach the phone on the tailnet, and that has your adb key, has the phone: it
-can read everything on it and change anything on it. The port stays open until
-it is turned off.
-
-The setting survives a reboot, because it is stored as a system property
-(`persist.adb.tcp.port`) and not just switched on. Turning it off in the app
-closes it again.
-
-The phone needs *USB debugging* switched on in the developer options for any
-of this to work; that is Android's own setting, and the app does not touch it.
-
----
-
-## Nautilus extension
-
-```sh
-mkdir -p ~/.local/share/nautilus-python/extensions
-curl -Lo ~/.local/share/nautilus-python/extensions/taildrop.py \
-  https://raw.githubusercontent.com/paras-moharle/tailscaled-reborn/main/desktop/nautilus-taildrop.py
-nautilus -q
-```
-
-The menu entry is always there, even with no devices reachable — an empty
-context menu is indistinguishable from the extension not being installed.
-Offline devices are listed and sendable, because Taildrop reaches a sleeping
-device through a relay.
-
-It writes **`~/.cache/taildrop-nautilus.log`** on every menu open and every
-send: the selection, the devices found, and the result. That is how a send
-that fails gets diagnosed instead of guessed at.
-
----
-
-## Build
-
-```sh
-./builder/build-binaries.sh v1.104.5   # the daemon, from an upstream tag
-./share-app/build.sh                   # the app
-./builder/build-module.sh --full       # the flashable zips
-```
-
-Go 1.27.1 or newer. No Android NDK: the daemon is cross-compiled for arm64
-with `CGO_ENABLED=0`. Building the app needs the Android SDK (`build-tools` and
-an `android-34` platform) and a JDK; it uses `javac`, `aapt2` and `d8`
-directly, with no Gradle and no dependencies.
-
-The packaging step rebuilds the app every time and fails if the APK's version
-does not match `module.prop`, so a zip can never ship an app that reports a
-different version from the module.
-
-The Android port itself lives in [`builder/`](builder): single-line build-tag
-transforms plus a core patch, applied to a fresh upstream checkout. A refactor
-upstream makes the build fail loudly instead of producing a binary that builds
-but misbehaves on the phone.
-
----
+**System → Wireless debugging** enables ADB over TCP port 5555. First enable USB debugging in Android’s developer options, then run the `adb connect` command shown in TailBridge. Anyone who can reach the port and has an authorized ADB key can control the phone. The port stays open after disconnecting and after rebooting, so turn it off in TailBridge when you are finished.
 
 ## Troubleshooting
 
-**The daemon will not start.** From a terminal on the phone (or `adb shell` with
-root), run `tailscaled.service status` — it reports backend, login state and
-installed version. The same script takes `log daemon` to follow the log, and
-`help` lists the rest.
+| Symptom | What to check |
+| --- | --- |
+| TailBridge says root is missing, or the daemon will not start | Grant root in the manager, check that the module is enabled, and reboot if you just flashed it. Run the status and log commands below. |
+| The module description says the receiver is down | The daemon is running, but nothing is collecting files. The supervisor will try to restart the receiver on its next pass. |
+| Sending reports success but no file arrives | Check the destination and receive folder. On Android, see `/data/adb/tailscale/run/runs.log`. |
+
+Run these commands in a root shell on Android:
 
 ```sh
 /data/adb/tailscale/scripts/tailscaled.service status
+/data/adb/tailscale/scripts/tailscaled.service log daemon
+/data/adb/tailscale/scripts/tailscaled.update status
 ```
 
-**The root manager's module line looks stale.** It is rewritten by the
-supervisor from live state, not once at boot, and it has no clock in it. If it
-says `receiver down`, the daemon is up but nothing is collecting incoming
-files; the supervisor starts the receiver again on its next pass.
+See [known issues](ISSUES.md) and the [changelog](CHANGELOG.md).
 
-**A send says it worked and nothing arrives.** `tailscale file cp` reports
-success on some failures. On the phone, check
-`/data/adb/tailscale/run/runs.log`; on a desktop,
-`journalctl --user -u taildrop-receiver`.
+## Build from source
 
-**The context menu entry is missing.** `nautilus -q`, then reopen Nautilus.
-If it is present but lists nothing, the extension is fine and no device is
-reachable — `tailscale status` on the desktop will say which.
+The checked-in release workflow uses Ubuntu as a build host. This is separate from Linux desktop support.
 
-**The app says root is missing.** TailBridge needs the same root manager as
-the module, and has to be granted it once.
+### Package locally on Windows
 
----
+After installing the Windows build dependencies, run this from the repository root in PowerShell:
 
-## Known issues
+```powershell
+.\builder\windows\package.cmd android
+```
 
-The things that are known to be wrong, and what is being done about them,
-are written down in [ISSUES.md](ISSUES.md). It is kept as a list rather
-than hidden, because a project that only says what works is not telling the
-truth.
+It signs the APK and creates the slim and full module ZIPs without WSL. The script is included in a fresh clone, but the local SDKs, cached binaries, and signing key are not. See the [Windows packaging guide](builder/windows/README.md) for setup.
 
----
+### Package the module with a prebuilt daemon on Linux
 
-## Credits
+Use Linux with Bash, Go 1.22 or later for the [bypass helper](bypass/go.mod), JDK 17, Android SDK Platform 34 and Build Tools 34.0.0, plus `zip` and `unzip`. Set `ANDROID_SDK_ROOT` to your Android SDK. The APK uses Android SDK tools directly, without Gradle.
 
-- **[tailscale/tailscale](https://github.com/tailscale/tailscale)** — the
-  daemon, BSD 3-Clause.
-- **[anasfanani/Magisk-Tailscaled](https://github.com/anasfanani/Magisk-Tailscaled)** —
-  the module this was forked from.
-- **Magisk / libsu** (topjohnwu), **KernelSU** (tiann),
-  **[jq](https://github.com/jqlang/jq)**.
-- **[Outfit](https://github.com/Outfitio/Outfit-Fonts)** — the display
-  typeface, SIL Open Font License 1.1, licence in
-  [share-app/OFL-Outfit.txt](share-app/OFL-Outfit.txt).
+1. Get the arm64 archive from the tag named in [this fork’s Android daemon feed](https://raw.githubusercontent.com/AISYLE5/tailscaled-reborn/main/tailscale-latest.json). Verify its SHA-256 against the release checksums and extract `tailscaled` to `builder/seed-bin/tailscaled-arm64`.
+2. Verify `jq-aarch64-linux-android` from the same Android prerelease and save it as `builder/seed-bin/jq-arm64`. Build in a clean checkout so an older binary in `tailscale/bin` does not take precedence.
+3. Run:
 
-Not affiliated with Tailscale Inc.
+```sh
+./builder/build-module.sh --full
+```
 
-This project is BSD 3-Clause licensed — see [LICENSE](LICENSE).
-Binaries carried in the zip are covered by [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
-Full release history: [CHANGELOG.md](CHANGELOG.md).
+The packaging script rebuilds TailBridge and checks that its version matches [`module.prop`](module.prop). It writes ZIPs to `dist/` and the APK to `share-app/build/TailBridge.apk`. Keep the same signing key for upgrades: back up `share-app/keystore/tailbridge.jks` for local builds and configure `TAILBRIDGE_KEYSTORE_B64` in GitHub Actions for releases. Never commit the key.
+
+### Rebuild the Android daemon from Tailscale source
+
+Use the Go version required by the Tailscale tag you select. [`builder/go.mod`](builder/go.mod) records the daemon CI toolchain separately from the module packager. Set `TAILSCALE_TAG` to the official source tag you want and run:
+
+```sh
+./builder/build-binaries.sh "$TAILSCALE_TAG"
+```
+
+The script applies the [Android port](builder/) to the upstream source and writes an arm64 archive and checksums in `dist/`. The arm64 build does not require an Android NDK. Use the resulting `tailscaled` in place of the prebuilt copy when packaging.
+
+## Credits and license
+
+Thanks to [paras-moharle/Tailscaled Reborn](https://github.com/paras-moharle/tailscaled-reborn), [anasfanani/Magisk-Tailscaled](https://github.com/anasfanani/Magisk-Tailscaled), [kxxt](https://github.com/kxxt) for the Android port, and [the Tailscale project](https://github.com/tailscale/tailscale). Also thanks to the maintainers of Magisk and libsu, KernelSU, jq, and the [Outfit font](share-app/OFL-Outfit.txt).
+
+This independent project is not affiliated with Tailscale Inc. Tailscale is a trademark of Tailscale Inc. The project uses the [BSD 3-Clause License](LICENSE); see [third-party notices](THIRD-PARTY-NOTICES.md) for bundled components.
