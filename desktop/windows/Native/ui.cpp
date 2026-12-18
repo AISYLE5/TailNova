@@ -5,11 +5,27 @@
 #include <dwmapi.h>
 #include <cmath>
 namespace tb {
+wstring clipboardLabel(const Payload& item) {
+    if (!item.paths.empty()) {
+        const auto& first=item.paths.front();
+        auto pos=first.find_last_of(L"\\/");
+        auto label=pos==wstring::npos?first:first.substr(pos+1);
+        if (item.paths.size()>1) label+=L" +"+std::to_wstring(item.paths.size()-1);
+        return label;
+    }
+    if (item.text.empty()) return tr(L"PNG 图片",L"PNG image");
+    auto preview=wide(item.text);
+    const auto size=std::min<size_t>(preview.size(),44);
+    preview.resize(size);
+    if (!preview.empty() && preview.back()>=0xD800 && preview.back()<=0xDBFF) preview.pop_back();
+    for (auto& ch:preview) if (ch<32 || ch==0x2028 || ch==0x2029) ch=L' ';
+    return preview;
+}
 namespace {
 using Rect=D2D1_RECT_F;
 constexpr int width=504,height=464;
 constexpr int installId=1,removeId=2,devices=3,refresh=4,record=5,save=6,off=7,reset=8,
-    cancel=9,sendId=10,up=11,down=12,first=100;
+    cancel=9,sendId=10,up=11,down=12,clipboardId=13,first=100;
 struct Color {
     unsigned bg,panel,ink,muted,line,accent,tint,button,good,bad;
 };
@@ -211,9 +227,9 @@ struct Window:Canvas {
             tr(L"点击输入框录入组合键，按 Enter 保存，Esc 取消。",L"Click to record a shortcut. Enter saves and Esc cancels.")):hint,
             {40,356,468,388},invalid?c.bad:c.muted,Small);
         text(L"\uE896",{24,412,50,450},c.accent,Symbol);
-        text(tr(L"将文件、文件夹或选中的文本拖到 Tailscale 托盘图标即可发送。",
-            L"Drop files, folders or text on the Tailscale tray icon to send."),
-            {52,412,486,450},c.muted,Small);
+        text(tr(L"可拖到 Tailscale 托盘图标发送。",L"Drop on the Tailscale tray icon."),
+            {52,412,300,450},c.muted,Small);
+        button(clipboardId,{305,412,484,450},tr(L"发送剪贴板",L"Send clipboard"),false,active);
         if (open) {
             hits.clear();
             hits.push_back({devices,field});
@@ -236,7 +252,10 @@ struct Window:Canvas {
         wstring desc;
         if (!item->paths.empty()) desc=std::to_wstring(item->paths.size())+tr(L" 个项目",L" selected");
         else desc=item->png.empty()?tr(L"剪贴板文本",L"Text"):tr(L"PNG 图片",L"PNG image");
-        text(desc+L"  ·  "+tr(L"选择一台在线设备",L"Choose an online device"),{25,52,380,78},c.muted);
+        if (item->previewClipboard) desc=wstring(tr(L"确认剪贴板：",L"Confirm clipboard: "))+clipboardLabel(*item);
+        if (item->defaultUnavailable) desc=wstring(tr(L"默认设备不可用 · ",L"Default device unavailable · "))+desc;
+        else if (!item->previewClipboard) desc+=L"  ·  "+wstring(tr(L"选择一台在线设备",L"Choose an online device"));
+        text(desc,{25,52,380,78},c.muted);
         button(refresh,{399,27,480,65},tr(L"刷新",L"Refresh"),false,!query);
         box({20,96,484,382},14,c.panel,c.line);
         if (query || rows.empty()) {
@@ -315,6 +334,12 @@ struct Window:Canvas {
             }
             break;
         case refresh: reload(); break;
+        case clipboardId:
+            if (!requestClipboard(hwnd)) {
+                invalid=true;
+                hint=tr(L"接收器未就绪，请稍后重试。",L"Receiver not ready. Try again shortly.");
+            }
+            break;
         case record: edit(true); hint.clear(); invalid=false; break;
         case save: commit(code); break;
         case off: commit(0); break;

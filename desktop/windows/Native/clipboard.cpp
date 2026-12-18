@@ -2,6 +2,7 @@
 #include "native.hpp"
 #include <wincodec.h>
 #include <shlwapi.h>
+#include <optional>
 
 namespace tb {
 namespace {
@@ -73,6 +74,35 @@ Payload fromHandle(UINT format,HANDLE data) {
     }
     return result;
 }
+std::optional<Payload> fromObject(IDataObject* object,UINT f) {
+    const auto medium=f==CF_BITMAP?TYMED_GDI:TYMED_HGLOBAL;
+    FORMATETC format{CLIPFORMAT(f),nullptr,DVASPECT_CONTENT,-1,DWORD(medium)};
+    auto available=object->QueryGetData(&format);
+    if (available!=S_OK && available!=E_NOTIMPL) return {};
+    STGMEDIUM data{};
+    auto result=object->GetData(&format,&data);
+    if (available==E_NOTIMPL && (result==DV_E_FORMATETC || result==DV_E_TYMED || result==E_NOTIMPL)) return {};
+    check(result);
+    Finally done{[&]{ReleaseStgMedium(&data);}};
+    require(data.tymed==DWORD(medium));
+    return fromHandle(f,f==CF_BITMAP?static_cast<HANDLE>(data.hBitmap):static_cast<HANDLE>(data.hGlobal));
+}
+template<class Read> std::optional<Payload> chooseClipboardPayload(Read read) {
+    bool hasUnreadableImage=false;
+    for (UINT f:{UINT(CF_HDROP),RegisterClipboardFormatW(L"PNG"),RegisterClipboardFormatW(L"image/png"),
+                 UINT(CF_BITMAP),UINT(CF_UNICODETEXT),UINT(CF_TEXT)}) {
+        if (!f) continue;
+        const bool image=f!=CF_HDROP && f!=CF_UNICODETEXT && f!=CF_TEXT;
+        if (!image && hasUnreadableImage) throw Error{tr(L"无法读取已复制的图片，请重新复制。",L"Cannot read the copied image. Copy it again.")};
+        try {
+            if (auto payload=read(f)) return payload;
+        } catch (Error&) {
+            if (!image) throw;
+            hasUnreadableImage=true;
+        }
+    }
+    return {};
+}
 void put(UINT format,const void* p,size_t n) {
     auto h=GlobalAlloc(GMEM_MOVEABLE,n);
     require(h);
@@ -91,32 +121,62 @@ void putClipboard(HWND hwnd,const wstring& text) {
     put(RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"),&zero,sizeof zero);
     put(CF_UNICODETEXT,text.c_str(),(text.size()+1)*2);
 }
-Payload extract(IDataObject* object) {
-    for (CLIPFORMAT f:{CF_HDROP,CF_UNICODETEXT,CF_TEXT}) {
-        FORMATETC format{f,nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};
-        if (object->QueryGetData(&format)!=S_OK) continue;
-        STGMEDIUM data{};
-        check(object->GetData(&format,&data));
-        Finally done{[&]{ReleaseStgMedium(&data);}};
-        require(data.tymed==TYMED_HGLOBAL);
-        return fromHandle(f,data.hGlobal);
+bool newClipboardCopy(DWORD before,DWORD after,DWORD owner,DWORD expectedOwner) {
+    return before && after && before!=after && owner && owner==expectedOwner;
+}
+std::optional<Payload> copiedText(DWORD before,DWORD expectedOwner) {
+    const auto sequence=GetClipboardSequenceNumber();
+    DWORD owner=0;
+    GetWindowThreadProcessId(GetClipboardOwner(),&owner);
+    if (!newClipboardCopy(before,sequence,owner,expectedOwner)) return {};
+    // Recheck under the clipboard lock before touching any content, and only
+    // accept a newly copied, text-only item from the same process.
+    Clipboard clip(nullptr);
+    owner=0;
+    const auto ownerWindow=GetClipboardOwner();
+    GetWindowThreadProcessId(ownerWindow,&owner);
+    if (GetClipboardSequenceNumber()!=sequence || !newClipboardCopy(before,sequence,owner,expectedOwner) ||
+        !IsClipboardFormatAvailable(CF_UNICODETEXT) || IsClipboardFormatAvailable(CF_HDROP) ||
+        IsClipboardFormatAvailable(CF_BITMAP) || IsClipboardFormatAvailable(CF_DIB) ||
+        IsClipboardFormatAvailable(CF_DIBV5)) return {};
+    for (auto name:{L"PNG",L"image/png"}) {
+        auto f=RegisterClipboardFormatW(name);
+        if (f && IsClipboardFormatAvailable(f)) return {};
     }
+    auto item=fromHandle(CF_UNICODETEXT,GetClipboardData(CF_UNICODETEXT));
+    if (GetClipboardOwner()!=ownerWindow) return {};
+    item.previewClipboard=true;
+    return item;
+}
+Payload extract(IDataObject* object) {
+    for (UINT f:{CF_HDROP,CF_UNICODETEXT,CF_TEXT})
+        if (auto payload=fromObject(object,f)) return std::move(*payload);
     throw Error{};
 }
-Payload capture() {
-    Clipboard clip(nullptr);
-    bool hasImage=false;
-    for (UINT f:vector<UINT>{CF_HDROP,RegisterClipboardFormatW(L"PNG"),RegisterClipboardFormatW(L"image/png"),
-                             CF_BITMAP,CF_UNICODETEXT,CF_TEXT}) {
-        if (!IsClipboardFormatAvailable(f)) continue;
-        if (f==CF_TEXT || f==CF_UNICODETEXT) require(!hasImage);
-        try { return fromHandle(f,GetClipboardData(f)); }
-        catch (Error&) {
-            if (f==CF_HDROP || f==CF_UNICODETEXT || f==CF_TEXT) throw;
-            hasImage=true;
+Payload capture(ClipboardObject getClipboard) {
+    // Explorer and editors can publish delayed OLE formats. Use the same
+    // IDataObject reader as drag-and-drop rather than requesting raw handles first.
+    ComPtr<IDataObject> object;
+    for (int i=0;i<6;++i) {
+        auto result=getClipboard(object.ReleaseAndGetAddressOf());
+        if (SUCCEEDED(result)) {
+            if (object) {
+                auto payload=chooseClipboardPayload([&](UINT f){return fromObject(object.Get(),f);});
+                if (payload) return std::move(*payload);
+            }
+            break;
         }
+        if (result!=CLIPBRD_E_CANT_OPEN) break;
+        if (i+1<6) Sleep(20);
     }
-    throw Error{};
+    object.Reset();
+    Clipboard clip(nullptr);
+    auto payload=chooseClipboardPayload([](UINT f)->std::optional<Payload> {
+        if (!IsClipboardFormatAvailable(f)) return {};
+        return fromHandle(f,GetClipboardData(f));
+    });
+    if (payload) return std::move(*payload);
+    throw Error{tr(L"没有可发送的剪贴板内容。请先复制文字、图片或文件。",L"Nothing to send. Copy text, an image or files first.")};
 }
 // WIC runs on the sending worker after the system clipboard has been closed.
 void encodeImage(Payload& item) {

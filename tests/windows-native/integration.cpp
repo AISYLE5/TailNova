@@ -37,8 +37,17 @@ int mock(int argc,wchar_t** argv) {
     wstring name;
     for (int i=3;i+1<argc;++i) if (wstring(argv[i])==L"--name") name=argv[i+1];
     if (name.empty()) {
-        require(argc==7 && wstring(argv[5])==root+L"\\test & 文本.txt");
-        write(L"file-ok","ok");
+        require(argc==7);
+        if (wstring(argv[5])==root+L"\\test & 安装包.apk") {
+            require(read(L"test & 安装包.apk")=="fake apk");
+            write(L"apk-ok","ok");
+        } else if (wstring(argv[5])==root+L"\\selected tool.exe") {
+            require(read(L"selected tool.exe")=="synthetic selection");
+            write(L"exe-ok","ok");
+        } else {
+            require(wstring(argv[5])==root+L"\\test & 文本.txt");
+            write(L"file-ok","ok");
+        }
         return 0;
     }
     string raw;
@@ -57,9 +66,7 @@ int mock(int argc,wchar_t** argv) {
     else write(L"result",p.open(read(L"secret")));
     return 0;
 }
-ComPtr<IDataObject> dataObject(UINT type,const wstring& s) {
-    ComPtr<IDataObject> obj;
-    check(SHCreateDataObject(nullptr,0,nullptr,nullptr,IID_PPV_ARGS(&obj)));
+void addData(IDataObject* obj,UINT type,const wstring& s) {
     FORMATETC fmt{CLIPFORMAT(type),nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};
     STGMEDIUM m{};
     m.tymed=TYMED_HGLOBAL;
@@ -74,7 +81,71 @@ ComPtr<IDataObject> dataObject(UINT type,const wstring& s) {
     memcpy(p+offset,s.data(),s.size()*2);
     GlobalUnlock(m.hGlobal);
     check(obj->SetData(&fmt,&m,TRUE));
+}
+ComPtr<IDataObject> dataObject(UINT type,const wstring& s) {
+    ComPtr<IDataObject> obj;
+    check(SHCreateDataObject(nullptr,0,nullptr,nullptr,IID_PPV_ARGS(&obj)));
+    addData(obj.Get(),type,s);
     return obj;
+}
+ComPtr<IDataObject> clipboardFixture;
+int clipboardReads=0;
+HRESULT WINAPI getFixtureClipboard(IDataObject** object) {
+    ++clipboardReads;
+    return clipboardFixture.CopyTo(object);
+}
+void shortcuts() {
+    require(!newClipboardCopy(41,41,700,700)); // Old clipboard is not a new copy.
+    require(!newClipboardCopy(41,42,701,700)); // A different process changed it.
+    require(!newClipboardCopy(0,42,700,700) && !newClipboardCopy(41,42,0,700));
+    require(newClipboardCopy(41,42,700,700));
+    const wstring text=L"Windows → 手机\r\n第二行";
+    clipboardFixture=dataObject(CF_UNICODETEXT,text);
+    auto plain=capture(getFixtureClipboard);
+    require(plain.text==utf8(text) && plain.paths.empty());
+    require(plain.text==extract(clipboardFixture.Get()).text);
+    clipboardFixture=dataObject(CF_UNICODETEXT,L"Stale clipboard");
+    auto reads=clipboardReads;
+    auto selectedText=shortcutPayload(std::move(plain),getFixtureClipboard);
+    require(clipboardReads==reads && !selectedText.previewClipboard && selectedText.text==utf8(text));
+    enqueue(std::move(selectedText));
+    const auto apk=root+L"\\test & 安装包.apk";
+    clipboardFixture=dataObject(CF_UNICODETEXT,L"\""+apk+L"\"");
+    auto path=shortcutPayload({},getFixtureClipboard);
+    require(path.previewClipboard && path.paths.empty() && path.text==utf8(L"\""+apk+L"\""));
+    addData(clipboardFixture.Get(),CF_HDROP,apk);
+    auto file=capture(getFixtureClipboard);
+    require(file.paths==PathList{apk} && file.text.empty());
+    require(file.paths==extract(clipboardFixture.Get()).paths);
+    enqueue(std::move(file));
+    clipboardFixture.Reset();
+    Job job;
+    require(pending.pop(job) && job.item.text==utf8(text));
+    auto net=status();
+    auto peer=net.find(job.destination); require(peer);
+    sendText(*peer,net.pc,job.item.text);
+    require(read(L"result")==utf8(text));
+    write(L"test & 安装包.apk","fake apk");
+    require(pending.pop(job) && job.item.paths==PathList{apk});
+    require(sendFiles(job.item,job.destination) && read(L"apk-ok")=="ok" && !pending.pop(job));
+
+    const auto exe=root+L"\\selected tool.exe";
+    write(L"selected tool.exe","synthetic selection");
+    PIDLIST_ABSOLUTE id=nullptr;
+    check(SHParseDisplayName(exe.c_str(),nullptr,&id,0,nullptr));
+    Finally freeId{[&]{CoTaskMemFree(id);}};
+    PCIDLIST_ABSOLUTE ids[]={id};
+    ComPtr<IShellItemArray> items;
+    check(SHCreateShellItemArrayFromIDLists(1,ids,&items));
+    Payload selection;
+    selection.paths=selectionPaths(items.Get());
+    clipboardFixture=dataObject(CF_UNICODETEXT,L"Stale clipboard");
+    reads=clipboardReads;
+    enqueue(shortcutPayload(std::move(selection),getFixtureClipboard));
+    require(clipboardReads==reads && pending.pop(job) && !job.item.previewClipboard &&
+        job.item.paths==PathList{exe} && job.item.text.empty());
+    require(sendFiles(job.item,job.destination) && read(L"exe-ok")=="ok" && !pending.pop(job));
+    clipboardFixture.Reset();
 }
 void drops() {
     RECT slot{100,80,148,152},moved{101,80,149,152};
@@ -88,10 +159,6 @@ void drops() {
     require(dispatchDrop(files.Get(),slot,slot,pt,DROPEFFECT_COPY)==DROPEFFECT_COPY);
     Job job;
     require(pending.pop(job) && job.item.text=="Windows → 手机");
-    auto net=status();
-    auto peer=net.find(key); require(peer);
-    sendText(*peer,net.pc,job.item.text);
-    require(read(L"result")==job.item.text);
     require(pending.pop(job) && job.item.paths.size()==1);
     job.item.paths.push_back(root+L"\\测试目录");
     sendFiles(job.item,key);
@@ -150,6 +217,7 @@ int wmain(int argc,wchar_t** argv) {
         require(CreateDirectoryW(inboxDirectory().c_str(),nullptr) && CreateDirectoryW(recoveryDirectory().c_str(),nullptr));
         write(L"test & 文本.txt","test");
         check(OleInitialize(nullptr));
+        step="OLE shortcut snapshot"; shortcuts(); puts("Shortcut: selected text/EXE, clipboard preview, OLE APK and mocked sends: PASS");
         step="OLE and mocked send"; drops(); puts("OLE drop, text, files, ZIP and PNG pipes: PASS");
         step="watcher"; incoming(); puts("Inbox challenge, delivery and replay: PASS");
         OleUninitialize();

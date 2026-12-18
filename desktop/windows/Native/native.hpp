@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include <utility>
@@ -112,6 +113,8 @@ struct Payload {
     string text, png;
     std::shared_ptr<void> bitmap;
     size_t pixels=0;
+    bool previewClipboard=false;
+    bool defaultUnavailable=false;
     size_t bytes() const {
         size_t n=text.size()+png.size()+pixels*4;
         for (auto& p:paths) n+=sizeof(wstring)+2*p.size();
@@ -139,7 +142,18 @@ bool matchesIcon(wstring);
 DWORD dispatchDrop(IDataObject*,const RECT&,const RECT&,POINT,DWORD);
 void enqueue(Payload);
 void notify(const wchar_t*);
-Payload capture();
+wstring clipboardLabel(const Payload&);
+using ClipboardObject=HRESULT (WINAPI*)(IDataObject**);
+Payload capture(ClipboardObject getClipboard=OleGetClipboard);
+PathList selectionPaths(IShellItemArray*);
+HWND selectionFocus(HWND foreground);
+bool explorerWindow(HWND foreground);
+std::optional<Payload> activeSelection(HWND foreground,HWND focus,const POINT* cursor=nullptr);
+std::optional<Payload> legacyTextSelection(HWND foreground,HWND focus,const POINT* cursor);
+Payload shortcutPayload(std::optional<Payload>,ClipboardObject getClipboard=OleGetClipboard);
+bool newClipboardCopy(DWORD before,DWORD after,DWORD owner,DWORD expectedOwner);
+std::optional<Payload> copiedText(DWORD before,DWORD expectedOwner);
+bool requestClipboard(HWND owner);
 void encodeImage(Payload&);
 Payload extract(IDataObject*);
 void putClipboard(HWND,const wstring&);
