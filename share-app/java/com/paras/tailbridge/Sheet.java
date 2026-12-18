@@ -46,6 +46,7 @@ public final class Sheet {
 
 	private final Activity a;
 	private final Dialog d;
+	private final boolean bottom;
 	private final LinearLayout card;
 	private final LinearLayout head;
 	private final TextView title;
@@ -58,6 +59,7 @@ public final class Sheet {
 
 	Sheet(Activity a, boolean bottom) {
 		this.a = a;
+		this.bottom = bottom;
 		d = new Dialog(a);
 		d.requestWindowFeature(Window.FEATURE_NO_TITLE);
 		d.setCanceledOnTouchOutside(true);
@@ -107,7 +109,6 @@ public final class Sheet {
 		Window w = d.getWindow();
 		if (w != null) {
 			w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-			w.addFlags(Window.FEATURE_NO_TITLE);
 			w.setDimAmount(0.68f);
 			w.setWindowAnimations(0);
 			w.setGravity(bottom ? Gravity.BOTTOM : Gravity.CENTER);
@@ -116,35 +117,13 @@ public final class Sheet {
 			w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
 		}
 		d.setContentView(card);
-		d.setOnShowListener(x -> {
-			Window win = d.getWindow();
-			if (win == null) {
-				return;
-			}
-			int screen = a.getResources().getDisplayMetrics().widthPixels;
-			int width = bottom
-					? ViewGroup.LayoutParams.MATCH_PARENT
-					: Math.min(screen - dp(a, 48), dp(a, 430));
-			win.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
-
-			// A centre card appears at once. An entrance animation on a
-			// dialog cannot start until the window exists, and on a busy
-			// phone that first animated frame is a dropped one -- the popup
-			// then reads as late even though the tap was instant. Appearing
-			// immediately is both faster and steadier.
-			//
-			// The bottom sheet keeps a short rise, because a sheet that
-			// materialises at the bottom edge looks like a glitch, not a
-			// choice.
-			if (bottom) {
-				card.setTranslationY(dp(a, 48));
-				card.animate()
-						.translationY(0f)
-						.setDuration(220)
-						.setInterpolator(Ui.EMPHASIZED)
-						.start();
-			}
-		});
+		if (bottom) {
+			d.setOnShowListener(x -> card.animate()
+					.translationY(0f)
+					.setDuration(220)
+					.setInterpolator(Ui.EMPHASIZED)
+					.start());
+		}
 	}
 
 	/** A centred card, the default popup. */
@@ -329,15 +308,24 @@ public final class Sheet {
 		if (a.isFinishing() || a.isDestroyed()) {
 			return this;
 		}
+		// Do not resize a window already added to WindowManager: its first
+		// frame must have the final width, body spacing and animation origin.
+		boolean separated = head.getVisibility() == View.VISIBLE && body.getChildCount() > 0;
+		body.setPadding(0, separated ? dp(a, 18) : 0, 0, 0);
 		if (!d.isShowing()) {
+			Window window = d.getWindow();
+			if (window != null) {
+				int screen = a.getResources().getDisplayMetrics().widthPixels;
+				int width = bottom ? ViewGroup.LayoutParams.MATCH_PARENT
+						: Math.max(1, Math.min(screen - dp(a, 48), dp(a, 430)));
+				window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+			}
+			if (bottom) card.setTranslationY(dp(a, 48));
 			try {
 				d.show();
 			} catch (Exception ignored) {
 				return this;
 			}
-		}
-		if (head.getVisibility() == View.VISIBLE && body.getChildCount() > 0) {
-			body.setPadding(0, dp(a, 18), 0, 0);
 		}
 		return this;
 	}

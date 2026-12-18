@@ -253,6 +253,25 @@ public class TailscaleDocuments extends DocumentsProvider {
 		}
 	}
 
+	/** DocumentsUI uses this to reconstruct the breadcrumb for ACTION_VIEW. */
+	@Override
+	public DocumentsContract.Path findDocumentPath(String parentDocumentId, String childDocumentId)
+			throws FileNotFoundException {
+		if (parentDocumentId != null && !ROOT_ID.equals(parentDocumentId)) {
+			throw new FileNotFoundException("outside the Taildrop root");
+		}
+		if (ROOT_ID.equals(childDocumentId)) {
+			return new DocumentsContract.Path(parentDocumentId == null ? ROOT_ID : null,
+					java.util.Collections.singletonList(ROOT_ID));
+		}
+		File child = fileFor(childDocumentId);
+		if (!child.exists() || !child.getName().equals(childDocumentId)) {
+			throw new FileNotFoundException("unknown Taildrop document");
+		}
+		return new DocumentsContract.Path(parentDocumentId == null ? ROOT_ID : null,
+				java.util.Arrays.asList(ROOT_ID, childDocumentId));
+	}
+
 	/** The URI that opens this provider's root folder in any file browser. */
 	static android.net.Uri rootUri() {
 		return DocumentsContract.buildDocumentUri(

@@ -16,16 +16,19 @@ final class BypassScreen {
 	private final Activity activity;
 	private final LinearLayout rows;
 	private final TextView action;
+	private final TextView statusLabel;
 	private final boolean editing;
 	private String wifi;
 	private List<String> lines;
 	private boolean loading, saving, paused, supportsSwitches;
 	private JSONObject lastState;
 
-	private BypassScreen(Activity activity, LinearLayout rows, TextView action, boolean editing) {
+	private BypassScreen(Activity activity, LinearLayout rows, TextView action,
+			TextView statusLabel, boolean editing) {
 		this.activity = activity;
 		this.rows = rows;
 		this.action = action;
+		this.statusLabel = statusLabel;
 		this.editing = editing;
 	}
 
@@ -33,14 +36,17 @@ final class BypassScreen {
 		LinearLayout rows = new LinearLayout(activity);
 		rows.setOrientation(LinearLayout.VERTICAL);
 		TextView action = Ui.tonal(activity, activity.getString(R.string.bypass_add));
-		BypassScreen screen = new BypassScreen(activity, rows, action, false);
+		TextView status = Ui.label(activity, "", 13f, Theme.text2);
+		BypassScreen screen = new BypassScreen(activity, rows, action, status, false);
 
 		LinearLayout header = new LinearLayout(activity);
 		header.setGravity(Gravity.CENTER_VERTICAL);
 		header.setPadding(screen.dp(2), screen.dp(6), 0, screen.dp(10));
 		TextView title = Ui.label(activity, activity.getString(R.string.nav_bypass), 22f, Theme.text);
 		title.setTypeface(null, android.graphics.Typeface.BOLD);
-		header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+		header.addView(title, new LinearLayout.LayoutParams(-2, -2));
+		status.setPaddingRelative(screen.dp(8), 0, screen.dp(8), 0);
+		header.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
 		action.setMinHeight(screen.dp(48));
 		action.setPadding(screen.dp(14), screen.dp(6), screen.dp(14), screen.dp(6));
 		header.addView(action, new LinearLayout.LayoutParams(-2, -2));
@@ -55,7 +61,7 @@ final class BypassScreen {
 
 	static boolean mountEditor(Activity activity, LinearLayout rows, TextView action,
 			JSONObject snapshot, int index) {
-		BypassScreen screen = new BypassScreen(activity, rows, action, true);
+		BypassScreen screen = new BypassScreen(activity, rows, action, null, true);
 		screen.bind(snapshot);
 		if (index < -1 || index >= screen.lines.size()) return false;
 		screen.editor(index);
@@ -154,17 +160,10 @@ final class BypassScreen {
 		return view;
 	}
 
-	private String bypassStatus(JSONObject state) {
-		String error = state.optString("error");
-		if (!error.isEmpty()) return error;
-		if (paused) return getString(R.string.bypass_pause_hint);
-		int total = state.optInt("total");
-		return total == 0 ? getString(R.string.bypass_off)
-				: getString(R.string.bypass_status, state.optInt("active"), total);
-	}
 
 	private void showListMessage(int title, String detail, boolean retryable) {
 		rows.removeAllViews();
+		if (retryable) statusLabel.setText("");
 		LinearLayout panel = col();
 		panel.setBackground(Ui.rounded(activity, Theme.surfaceContainerLow, 20));
 		panel.setPadding(dp(16), dp(16), dp(16), dp(16));
@@ -191,8 +190,10 @@ final class BypassScreen {
 	private void render(JSONObject state) {
 		bind(state);
 		rows.removeAllViews();
+		String error = state.optString("error");
+		statusLabel.setText(error.isEmpty()
+				? getString(R.string.bypass_status, state.optInt("active"), state.optInt("total")) : "");
 		if (lines.isEmpty()) {
-			String error = state.optString("error");
 			if (!error.isEmpty()) {
 				showListMessage(R.string.bypass_read_failed, error, true);
 			} else {
@@ -200,21 +201,13 @@ final class BypassScreen {
 			}
 			return;
 		}
-		String status = bypassStatus(state);
-		if (!supportsSwitches) status += "\n" + getString(R.string.bypass_update);
-		TextView summary = Ui.label(activity, status, 13f, paused ? Theme.warn : Theme.text2);
-		summary.setPadding(dp(4), dp(3), dp(4), 0);
-		rows.addView(summary);
-		LinearLayout caption = new LinearLayout(activity);
-		caption.setGravity(Gravity.CENTER_VERTICAL);
-		caption.setPadding(dp(4), dp(16), dp(4), 0);
-		TextView title = Ui.label(activity, getString(R.string.bypass_rule_list), 15f, Theme.text);
-		title.setTypeface(null, android.graphics.Typeface.BOLD);
-		caption.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-		TextView count = Ui.label(activity, getString(R.string.bypass_count, lines.size()), 12f, Theme.text2);
-		count.setPaddingRelative(dp(8), 0, 0, 0);
-		caption.addView(count);
-		rows.addView(caption);
+		String warning = !error.isEmpty() ? error : paused ? getString(R.string.bypass_pause_hint) : "";
+		if (!supportsSwitches) warning += (warning.isEmpty() ? "" : "\n") + getString(R.string.bypass_update);
+		if (!warning.isEmpty()) {
+			TextView summary = Ui.label(activity, warning, 13f, Theme.warn);
+			summary.setPadding(dp(4), dp(3), dp(4), 0);
+			rows.addView(summary);
+		}
 
 		for (int i = 0; i < lines.size(); i++) addRuleCard(i, BypassRule.from(lines.get(i)));
 	}

@@ -70,7 +70,6 @@
 	<string name="hostname_hint">设备名称</string>
 	<string name="apply">应用</string>
 	<string name="daemon_stopped_note">请先在“系统”页启动守护进程，再修改这些设置。</string>
-	<string name="footnote">Tailscale 在 Magisk/KernelSU 模块内以用户空间模式运行，不占用 Android 的 VPN 通道，可与其他 VPN 应用同时使用。</string>
 
 	<!-- system -->
 	<string name="daemon">守护进程</string>
@@ -98,8 +97,6 @@
 	<string name="update_available">发现新版本 %1$s</string>
 	<string name="update_check_hint">检查 tailscaled 是否有新版本</string>
 	<string name="supervisor">进程监控</string>
-	<string name="supervisor_running">运行中，守护进程异常退出后会自动重启</string>
-	<string name="supervisor_stopped">未运行</string>
 	<string name="link_direct">直连</string>
 	<string name="link_relay">中继 %1$s</string>
 	<string name="link_none">未连接</string>
@@ -220,7 +217,6 @@
 	<!-- ── expressive chrome ─────────────────────────────────────── -->
 	<string name="page_send">Taildrop</string>
 	<string name="page_settings">偏好设置</string>
-	<string name="system_overview">本机概览</string>
 	<string name="system_exit_node">出口节点</string>
 	<string name="system_copy_address">复制%1$s</string>
 	<string name="page_system">本机</string>
@@ -235,8 +231,7 @@
 
 
 	<!-- ── DNS ─────────────────────────────────────────────────── -->
-	<string name="dns_open_console">打开控制台的 DNS 设置</string>
-	<string name="dns_console_row_sub">HTTPS 证书、分流 DNS 和网络名称</string>
+	<string name="dns_open_console">打开DNS控制台</string>
 
 	<!-- ── subnet router &amp; services ───────────────────────────── -->
 	<string name="routing">子网路由器</string>
@@ -273,7 +268,6 @@
 	<string name="clip_received">已将来自 %1$s 的文本写入剪贴板</string>
 	<string name="clip_hint">输入或粘贴多行文本</string>
 	<string name="clip_send">发送文本</string>
-	<string name="clip_text">文本</string>
 	<string name="clip_paste">粘贴</string>
 	<string name="clip_empty">剪贴板中没有可读取的文本</string>
 	<string name="clip_choose">请选择已运行 TailBridge 的在线 Windows 电脑</string>
@@ -288,7 +282,6 @@
 	<string name="bypass_empty_title">暂无绕行规则</string>
 	<string name="bypass_loading">正在读取本机绕行规则…</string>
 	<string name="bypass_read_failed">无法读取绕行规则</string>
-	<string name="bypass_rule_list">自定义规则</string>
 	<string name="bypass_rule_invalid">需检查</string>
 	<string name="bypass_rule_traffic">匹配流量：%1$s</string>
 	<string name="bypass_rule_egress">出口接口：%1$s</string>
@@ -312,8 +305,7 @@
 	<string name="bypass_current">当前 Wi-Fi 为 %1$s</string>
 	<string name="bypass_scoped">仅限本机网段 %1$s</string>
 	<string name="bypass_ports">目标端口（多个端口用逗号分隔）</string>
-	<string name="bypass_off">未启用流量绕行</string>
-	<string name="bypass_status">已生效 %1$d / %2$d 条端口规则</string>
+	<string name="bypass_status">已生效 %1$d / %2$d 条规则</string>
 	<string name="bypass_invalid">请检查目标地址、接口、网段、协议和端口格式</string>
 	<string name="bypass_failed">规则未保存</string>
 	<string name="bypass_enabled">启用此规则</string>
@@ -321,8 +313,9 @@
 	<string name="bypass_paused">已暂停</string>
 	<string name="bypass_pause_hint">已暂停，保留各条规则的开关状态</string>
 	<string name="bypass_update">请先更新完整模块以支持开关</string>
-	<string name="bypass_count">%1$d 条规则</string>
 	<string name="bypass_delete_rule">删除此规则</string>
 	<string name="bypass_back">返回</string>
 	<string name="bypass_changed">规则已变化，请返回后重新打开。</string>
+	<string name="app_language">语言</string>
+	<string name="app_language_system">跟随系统</string>
 </resources>

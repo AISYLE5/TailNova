@@ -23,6 +23,10 @@ public final class BypassActivity extends Activity {
 				.putExtra(SNAPSHOT, snapshot.toString());
 	}
 
+	@Override protected void attachBaseContext(android.content.Context base) {
+		super.attachBaseContext(AppLanguage.localized(base));
+	}
+
 	@Override protected void onCreate(Bundle saved) {
 		super.onCreate(saved);
 		Theme.apply(this);

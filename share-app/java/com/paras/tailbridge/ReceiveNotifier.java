@@ -11,7 +11,6 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
-import android.provider.DocumentsContract;
 
 /**
  * Posts the Taildrop arrival notification.
@@ -54,6 +53,7 @@ public class ReceiveNotifier extends BroadcastReceiver {
 			names = "Taildrop";
 		}
 
+		ctx = AppLanguage.localized(ctx);
 		NotificationManager nm =
 				(NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
 		if (nm == null) {
@@ -99,24 +99,15 @@ public class ReceiveNotifier extends BroadcastReceiver {
 					ctx.getString(R.string.taildrop_open_file), viewPi).build());
 		}
 
-		// "Open folder": hand the folder to the system file browser. Works
-		// because TailscaleDocuments is a real DocumentsProvider, so the URI is
-		// ours to grant -- unlike a storage document URI, which only an app
-		// handed it through SAF may use.
-		// MIME_TYPE_DIR, not "resource/folder": the latter is what MiXplorer
-		// registers for, but MiXplorer is not SAF-aware for directories and
-		// cannot actually browse a DocumentsProvider. The standard type hands
-		// this to the system file manager, which can.
-		String saved = Store.receiveUri(ctx);
-		Uri folderUri = saved != null ? Uri.parse(saved) : TailscaleDocuments.rootUri();
-		Intent browse = new Intent(Intent.ACTION_VIEW)
-				.setDataAndType(folderUri,
-						DocumentsContract.Document.MIME_TYPE_DIR)
-				.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-		PendingIntent browsePi = PendingIntent.getActivity(ctx, 2, browse,
-				PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-		b.addAction(new Notification.Action.Builder(null,
-				ctx.getString(R.string.taildrop_open_folder), browsePi).build());
+		// The notification already contains the path. Omit the folder action
+		// if no system browser accepts it, rather than offering unrelated apps.
+		Intent browse = ReceiveFolderOpener.systemIntent(ctx, false);
+		if (browse != null) {
+			PendingIntent browsePi = PendingIntent.getActivity(ctx, 2, browse,
+					PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+			b.addAction(new Notification.Action.Builder(null,
+					ctx.getString(R.string.taildrop_open_folder), browsePi).build());
+		}
 
 		// Reuse one tag: a second delivery replaces the first rather than
 		// stacking notifications nobody is going to clear.

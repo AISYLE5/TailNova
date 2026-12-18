@@ -70,7 +70,6 @@
 	<string name="hostname_hint">Device name</string>
 	<string name="apply">Apply</string>
 	<string name="daemon_stopped_note">Start the daemon from the System tab to change these.</string>
-	<string name="footnote">Tailscale runs in userspace mode inside the Magisk/KernelSU module, so it never takes the Android VPN slot and another VPN app can run alongside it.</string>
 
 	<!-- system -->
 	<string name="daemon">Daemon</string>
@@ -98,8 +97,6 @@
 	<string name="update_available">%1$s is available</string>
 	<string name="update_check_hint">Look for a newer tailscaled</string>
 	<string name="supervisor">Supervisor</string>
-	<string name="supervisor_running">running — restarts the daemon if it dies</string>
-	<string name="supervisor_stopped">not running</string>
 	<string name="link_direct">direct</string>
 	<string name="link_relay">relay %1$s</string>
 	<string name="link_none">not connected</string>
@@ -221,7 +218,6 @@
 	<!-- ── expressive chrome ─────────────────────────────────────── -->
 	<string name="page_send">Taildrop</string>
 	<string name="page_settings">Preferences</string>
-	<string name="system_overview">Device overview</string>
 	<string name="system_exit_node">Exit node</string>
 	<string name="system_copy_address">Copy %1$s</string>
 	<string name="page_system">This phone</string>
@@ -236,8 +232,7 @@
 
 
 	<!-- ── DNS ─────────────────────────────────────────────────── -->
-	<string name="dns_open_console">Open DNS settings in console</string>
-	<string name="dns_console_row_sub">https certificates, split DNS and tailnet name</string>
+	<string name="dns_open_console">Open DNS console</string>
 
 	<!-- ── subnet router &amp; services ───────────────────────────── -->
 	<string name="routing">Subnet router</string>
@@ -274,7 +269,6 @@
 	<string name="clip_received">Copied text from %1$s</string>
 	<string name="clip_hint">Type or paste text here</string>
 	<string name="clip_send">Send text</string>
-	<string name="clip_text">Text</string>
 	<string name="clip_paste">Paste</string>
 	<string name="clip_empty">No readable text on the clipboard</string>
 	<string name="clip_choose">Select online Windows PCs with TailBridge running</string>
@@ -289,7 +283,6 @@
 	<string name="bypass_empty_title">No bypass rules yet</string>
 	<string name="bypass_loading">Reading local rules…</string>
 	<string name="bypass_read_failed">Could not load bypass rules</string>
-	<string name="bypass_rule_list">Custom rules</string>
 	<string name="bypass_rule_invalid">Needs attention</string>
 	<string name="bypass_rule_traffic">Match: %1$s</string>
 	<string name="bypass_rule_egress">Outbound interface: %1$s</string>
@@ -313,8 +306,7 @@
 	<string name="bypass_current">Current Wi-Fi network %1$s</string>
 	<string name="bypass_scoped">Local subnet %1$s</string>
 	<string name="bypass_ports">Destination ports (comma-separated)</string>
-	<string name="bypass_off">Traffic bypass is off</string>
-	<string name="bypass_status">%1$d of %2$d port rules active</string>
+	<string name="bypass_status">%1$d / %2$d rules active</string>
 	<string name="bypass_invalid">Check destination, interface, subnet, protocol and port format</string>
 	<string name="bypass_failed">Rule not saved</string>
 	<string name="bypass_enabled">Enable this rule</string>
@@ -322,8 +314,11 @@
 	<string name="bypass_paused">Paused</string>
 	<string name="bypass_pause_hint">Paused. Individual switch settings are preserved.</string>
 	<string name="bypass_update">Update the full module to use switches</string>
-	<string name="bypass_count">Rules · %1$d</string>
 	<string name="bypass_delete_rule">Delete rule</string>
 	<string name="bypass_back">Back</string>
 	<string name="bypass_changed">Rules changed. Go back and reopen the rule.</string>
+	<string name="app_language">Language</string>
+	<string name="app_language_system">Follow system</string>
+	<string name="app_language_chinese" translatable="false">简体中文</string>
+	<string name="app_language_english" translatable="false">English</string>
 </resources>

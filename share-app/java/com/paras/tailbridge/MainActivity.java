@@ -67,9 +67,6 @@ public class MainActivity extends Activity {
 
 	private final Handler ui = new Handler(Looper.getMainLooper());
 
-	/** The supervisor's state line in the daemon group, updated on every poll. */
-	private TextView supervisorSub;
-
 	/** Wakes the peer list when wifi or mobile data flips, so a toggle reflects
 	 *  online/offline without restarting the app. */
 	private ConnectivityManager.NetworkCallback networkCallback;
@@ -129,6 +126,11 @@ public class MainActivity extends Activity {
 
 	private ImageView pullSpinner;
 	private int receivedCount;
+
+	@Override
+	protected void attachBaseContext(android.content.Context base) {
+		super.attachBaseContext(AppLanguage.localized(base));
+	}
 
 	@Override
 	protected void onCreate(Bundle savedInstanceState) {
@@ -535,33 +537,16 @@ public class MainActivity extends Activity {
 
 
 	private void openTaildropFolder() {
-		// A folder the user picked through SAF is best opened through the URI
-		// the picker handed us: the system Files app already has that grant,
-		// and it works on an SD card as well. The default folder has no such
-		// grant, so it goes through the provider this app owns.
-		String saved = Store.receiveUri(this);
 		try {
-			Intent i;
-			if (saved != null) {
-				i = new Intent(Intent.ACTION_VIEW)
-						.setDataAndType(Uri.parse(saved),
-								android.provider.DocumentsContract.Document.MIME_TYPE_DIR)
-						.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-								| Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-								| Intent.FLAG_ACTIVITY_NEW_TASK);
-			} else {
-				i = new Intent(Intent.ACTION_VIEW)
-						.setDataAndType(TailscaleDocuments.rootUri(),
-								android.provider.DocumentsContract.Document.MIME_TYPE_DIR)
-						.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-								| Intent.FLAG_ACTIVITY_NEW_TASK);
+			Intent files = ReceiveFolderOpener.systemIntent(this, true);
+			if (files != null) {
+				startActivity(files);
+				return;
 			}
-			startActivity(i);
-		} catch (Exception e) {
-			// No document browser handled the URI. The folder is still there,
-			// so say where it is rather than only that this failed.
-			toast(Store.receivePath(this));
+		} catch (android.content.ActivityNotFoundException | SecurityException ignored) {
+			// System app was disabled or the folder grant changed after resolution.
 		}
+		toast(Store.receivePath(this));
 	}
 
 	/** The receive folder, explained and changeable in one small sheet. */
@@ -612,7 +597,7 @@ public class MainActivity extends Activity {
 		Store.clearReceive(this);
 		writeReceiveDir(Store.defaultDir().getAbsolutePath(), false);
 		toast(getString(R.string.receive_folder_reset_done));
-		dirty[TAB_SYSTEM] = true;
+		dirty[TAB_SETTINGS] = true;
 		buildVisible();
 	}
 
@@ -653,7 +638,7 @@ public class MainActivity extends Activity {
 				} else if (announce) {
 					toast(getString(R.string.receive_folder_changed, label));
 				}
-				dirty[TAB_SYSTEM] = true;
+				dirty[TAB_SETTINGS] = true;
 				buildVisible();
 			});
 		}).start();
@@ -994,12 +979,6 @@ public class MainActivity extends Activity {
 			color = Theme.ok;
 		}
 		setHeaderStatus(label, color);
-
-		if (supervisorSub != null) {
-			supervisorSub.setText(supervisorUp(st)
-					? getString(R.string.supervisor_running)
-					: getString(R.string.supervisor_stopped));
-		}
 	}
 
 	private void setHeaderStatus(int label, int color) {
@@ -1143,7 +1122,6 @@ public class MainActivity extends Activity {
 		updateRow = null;
 		updateTitle = null;
 		updateSub = null;
-		supervisorSub = null;
 
 		LinearLayout box = new LinearLayout(this);
 		box.setOrientation(LinearLayout.VERTICAL);
@@ -1310,21 +1288,13 @@ public class MainActivity extends Activity {
 
 		JSONObject self = st.optJSONObject("self");
 		String host = self == null ? "" : self.optString("host", "");
-		LinearLayout top = new LinearLayout(this);
-		top.setGravity(Gravity.CENTER_VERTICAL);
-		LinearLayout titles = col();
-		titles.addView(Ui.eyebrow(this, getString(R.string.system_overview)));
 		TextView name = Ui.label(this,
-				host.isEmpty() ? getString(R.string.this_device) : host, 22f, Theme.text);
+				host.isEmpty() ? getString(R.string.this_device) : host, 25f, Theme.text);
 		name.setTypeface(null, android.graphics.Typeface.BOLD);
 		name.setMaxLines(2);
 		name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-		titles.addView(name);
-		top.addView(titles, new LinearLayout.LayoutParams(0,
-				ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-		top.addView(iconButton(R.drawable.ic_refresh, Theme.text2, R.string.refresh,
-				v -> manualRefresh()), new LinearLayout.LayoutParams(dp(48), dp(48)));
-		hero.addView(top);
+		hero.addView(name, new LinearLayout.LayoutParams(
+				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
 		LinearLayout network = col();
 		LinearLayout.LayoutParams networkLp = new LinearLayout.LayoutParams(
@@ -1345,18 +1315,18 @@ public class MainActivity extends Activity {
 		boolean supervisor = supervisorUp(st);
 		String backend = backendLabel(st.optString("backend", ""));
 		hero.addView(overviewBand(
-				overviewValue(R.string.backend, backend,
+				overviewStatus(R.string.backend, backend,
 						signedIn(st) ? Theme.success : Theme.text),
-				overviewValue(R.string.daemon, getString(daemon ? R.string.backend_run
+				overviewStatus(R.string.daemon, getString(daemon ? R.string.backend_run
 						: R.string.backend_stop), daemon ? Theme.success : Theme.warn),
-				overviewValue(R.string.supervisor, getString(supervisor ? R.string.backend_run
+				overviewStatus(R.string.supervisor, getString(supervisor ? R.string.backend_run
 						: R.string.backend_stop), supervisor ? Theme.success : Theme.warn)));
 	}
 
 	private LinearLayout overviewBand(View... values) {
 		LinearLayout band = new LinearLayout(this);
 		band.setOrientation(LinearLayout.HORIZONTAL);
-		band.setPadding(dp(10), dp(8), dp(10), dp(8));
+		band.setPadding(dp(10), dp(10), dp(10), dp(10));
 		band.setBackground(Ui.rounded(this, Theme.surfaceContainerHigh, 16));
 		LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
 				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1369,11 +1339,15 @@ public class MainActivity extends Activity {
 		return band;
 	}
 
-	private LinearLayout overviewValue(int label, String value, int color) {
+	private LinearLayout overviewStatus(int label, String value, int color) {
+		return overviewValue(label, value, color, 13f, 16f);
+	}
+
+	private LinearLayout overviewValue(int label, String value, int color, float labelSp, float valueSp) {
 		LinearLayout cell = col();
 		cell.setPadding(dp(4), dp(2), dp(4), dp(2));
-		cell.addView(Ui.label(this, getString(label), 11f, Theme.text2));
-		TextView text = Ui.label(this, value.isEmpty() ? "—" : value, 13f, color);
+		cell.addView(Ui.label(this, getString(label), labelSp, Theme.text2));
+		TextView text = Ui.label(this, value.isEmpty() ? "—" : value, valueSp, color);
 		text.setTypeface(null, android.graphics.Typeface.BOLD);
 		text.setPadding(0, dp(3), 0, 0);
 		cell.addView(text);
@@ -1383,7 +1357,7 @@ public class MainActivity extends Activity {
 	private void overviewRow(LinearLayout parent, int label, String value, boolean address) {
 		LinearLayout row = new LinearLayout(this);
 		row.setGravity(Gravity.CENTER_VERTICAL);
-		LinearLayout contents = overviewValue(label, value, Theme.text);
+		LinearLayout contents = overviewValue(label, value, Theme.text, 11f, 13f);
 		contents.setPadding(dp(2), dp(5), 0, dp(5));
 		if (address && !value.isEmpty()) {
 			TextView ip = (TextView) contents.getChildAt(1);
@@ -1719,10 +1693,6 @@ public class MainActivity extends Activity {
 	private boolean clipSending;
 
 	private void addClipboard(LinearLayout panel) {
-		TextView heading = Ui.label(this, getString(R.string.clip_text), 13f, Theme.text2);
-		heading.setTypeface(null, android.graphics.Typeface.BOLD);
-		heading.setPadding(dp(3), dp(10), 0, dp(7));
-		panel.addView(heading);
 		if (clipInput == null) {
 			clipInput = new EditText(this);
 			clipInput.setSaveEnabled(false);
@@ -1741,7 +1711,10 @@ public class MainActivity extends Activity {
 		clipInput.setTextColor(Theme.text);
 		clipInput.setHintTextColor(Theme.hint);
 		clipInput.setBackground(Ui.fieldBg(this));
-		panel.addView(clipInput);
+		LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
+				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+		inputLp.topMargin = dp(10);
+		panel.addView(clipInput, inputLp);
 		LinearLayout buttons = new LinearLayout(this);
 		TextView paste = Ui.tonal(this, getString(R.string.clip_paste));
 		paste.setOnClickListener(v -> pasteClipboard());
@@ -2075,8 +2048,6 @@ public class MainActivity extends Activity {
 		boolean online = daemonUp(st);
 
 		LinearLayout c1 = group(pSettings, getString(R.string.connectivity));
-		action(c1, R.drawable.ic_globe, getString(R.string.dns_open_console),
-				getString(R.string.dns_console_row_sub), v -> open(DNS_CONSOLE_URL));
 		addToggle(c1, R.drawable.ic_route, "accept-routes", getString(R.string.t_accept_routes),
 				getString(R.string.t_accept_routes_sub), flags, online);
 		addToggle(c1, R.drawable.ic_shield, "shields-up", getString(R.string.t_shields_up),
@@ -2088,14 +2059,16 @@ public class MainActivity extends Activity {
 		addToggle(c2, R.drawable.ic_globe, "run-webclient", getString(R.string.t_webclient),
 				getString(R.string.t_webclient_sub), flags, online);
 
+		buildWirelessAdb(st);
+		buildTaildropSettings();
+
 		// Appearance sits last on purpose: it is the group someone goes
 		// looking for once, not the one they came to this tab for.
 		LinearLayout ap = group(pSettings, getString(R.string.appearance));
-		TextView themeSub = Ui.label(this, themeModeSub(), 12.5f, Theme.text2);
-		themeSub.setId(R.id.rowSub);
-		ap.addView(themeRow(themeSub));
-		ap.addView(themeSegment());
-		line(ap);
+		action(ap, R.drawable.ic_palette, getString(R.string.theme_mode),
+				themeLabels()[selectedTheme()], v -> chooseTheme());
+		action(ap, R.drawable.ic_globe, getString(R.string.app_language),
+				languageLabels()[AppLanguage.selected(this)], v -> chooseLanguage());
 		Ui.Toggle dyn = addSwitch(ap, R.drawable.ic_spark,
 				getString(R.string.dynamic_color),
 				android.os.Build.VERSION.SDK_INT >= 31
@@ -2120,83 +2093,45 @@ public class MainActivity extends Activity {
 		if (!online) {
 			note(pSettings, getString(R.string.daemon_stopped_note));
 		}
-		note(pSettings, getString(R.string.footnote));
 	}
 
-	/** The label half of the Theme row; the segment control sits underneath. */
-	private View themeRow(TextView sub) {
-		LinearLayout row = row();
-		row.addView(Ui.iconTile(this, R.drawable.ic_palette,
-				Theme.accentDim, Theme.accent, 40), tileParams());
-
-		LinearLayout col = col();
-		TextView t = Ui.label(this, getString(R.string.theme_mode), 15.5f, Theme.text);
-		t.setTypeface(null, android.graphics.Typeface.BOLD);
-		col.addView(t);
-		sub.setPadding(0, dp(3), 0, 0);
-		col.addView(sub);
-		row.addView(col, new LinearLayout.LayoutParams(0,
-				ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-		return row;
+	private String[] languageLabels() {
+		return new String[] { getString(R.string.app_language_system),
+				getString(R.string.app_language_chinese), getString(R.string.app_language_english) };
 	}
 
-	/** Three choices, all visible, one already filled: no popup needed. */
-	private View themeSegment() {
-		LinearLayout seg = new LinearLayout(this);
-		seg.setOrientation(LinearLayout.HORIZONTAL);
-		// The track and the moving segment must describe the same shape. A
-		// 16dp rounded field holding a fully round pill left four visible
-		// corners that did not line up, which is what made the control look
-		// assembled rather than drawn.
-		seg.setBackground(Ui.outlined(this, Theme.field, Theme.hairline, 999f, 1f));
-		LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
-		slp.leftMargin = dp(18);
-		slp.rightMargin = dp(18);
-		slp.bottomMargin = dp(16);
-		seg.setLayoutParams(slp);
-		seg.setPadding(dp(4), dp(4), dp(4), dp(4));
+	private void chooseLanguage() {
+		Sheet.choice(this, getString(R.string.app_language), languageLabels(),
+				AppLanguage.selected(this), choice -> {
+					if (!isFinishing() && !isDestroyed()) {
+						AppLanguage.select(this, choice);
+					}
+				});
+	}
 
-		int now = Theme.mode(this);
-		int[] modes = { Theme.MODE_SYSTEM, Theme.MODE_LIGHT, Theme.MODE_DARK };
-		int[] labels = { R.string.theme_system, R.string.theme_light, R.string.theme_dark };
-		for (int i = 0; i < modes.length; i++) {
-			final int mode = modes[i];
-			boolean on = mode == now;
-			TextView b = Ui.label(this, getString(labels[i]), 13f,
-					on ? Theme.onSecondaryContainer : Theme.text2);
-			b.setTypeface(null, on ? android.graphics.Typeface.BOLD
-					: android.graphics.Typeface.NORMAL);
-			b.setGravity(Gravity.CENTER);
-			b.setMaxLines(1);
-			b.setAutoSizeTextTypeUniformWithConfiguration(10, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
-			b.setBackground(on
-					? Ui.ripple(this, Ui.rounded(this, Theme.secondaryContainer, 999f),
-							Theme.withAlpha(Theme.onSecondaryContainer, 0x33), null)
-					: Ui.press(this, 999f));
-			b.setClickable(true);
-			b.setFocusable(true);
-			b.setOnClickListener(v -> {
-				if (Theme.mode(this) != mode) {
-					Theme.setMode(this, mode);
-					recreate();
-				}
-			});
-			LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1f);
-			seg.addView(b, lp);
+	private static final int[] THEME_MODES = { Theme.MODE_SYSTEM, Theme.MODE_LIGHT, Theme.MODE_DARK };
+
+	private String[] themeLabels() {
+		return new String[] { getString(R.string.theme_system),
+				getString(R.string.theme_light), getString(R.string.theme_dark) };
+	}
+
+	private int selectedTheme() {
+		int mode = Theme.mode(this);
+		for (int i = 0; i < THEME_MODES.length; i++) {
+			if (THEME_MODES[i] == mode) return i;
 		}
-		return seg;
+		return 0;
 	}
 
-	private String themeModeSub() {
-		switch (Theme.mode(this)) {
-			case Theme.MODE_LIGHT:
-				return getString(R.string.theme_light_sub);
-			case Theme.MODE_DARK:
-				return getString(R.string.theme_dark_sub);
-			default:
-				return getString(R.string.theme_system_sub);
-		}
+	private void chooseTheme() {
+		Sheet.choice(this, getString(R.string.theme_mode), themeLabels(),
+				selectedTheme(), choice -> {
+					if (!isFinishing() && !isDestroyed() && Theme.mode(this) != THEME_MODES[choice]) {
+						Theme.setMode(this, THEME_MODES[choice]);
+						recreate();
+					}
+				});
 	}
 
 	private Ui.Toggle addToggle(LinearLayout g, int icon, String key, String label,
@@ -2309,16 +2244,45 @@ public class MainActivity extends Activity {
 				on -> service(on ? "start" : "stop"));
 		action(d, R.drawable.ic_refresh, getString(R.string.restart), null,
 				v -> service("restart"));
-		View supRow = action(d, R.drawable.ic_heart, getString(R.string.supervisor),
-				supervisorUp(st) ? getString(R.string.supervisor_running)
-						: getString(R.string.supervisor_stopped), null);
-		supervisorSub = supRow.findViewById(R.id.rowSub);
-		action(d, R.drawable.ic_globe, getString(R.string.console), null,
-				v -> open(CONSOLE_URL));
 
 		JSONObject tn = st.optJSONObject("tailnet");
 		String account = tn == null ? "" : tn.optString("name", "");
 
+		LinearLayout a1 = group(pSystem, getString(R.string.account));
+		value(a1, R.drawable.ic_person, getString(R.string.tailnet), account.isEmpty()
+				? getString(R.string.not_signed_in) : account);
+		action(a1, R.drawable.ic_globe, getString(R.string.console), null,
+				v -> open(CONSOLE_URL));
+		action(a1, R.drawable.ic_globe, getString(R.string.dns_open_console),
+				null, v -> open(DNS_CONSOLE_URL));
+		if (account.isEmpty()) {
+			action(a1, R.drawable.ic_logout, getString(R.string.sign_in), null,
+					v -> doLogin());
+		} else {
+			action(a1, R.drawable.ic_logout, getString(R.string.sign_out), null,
+					v -> confirmSignOut());
+		}
+
+		LinearLayout u = group(pSystem, getString(R.string.software));
+		value(u, R.drawable.ic_settings, getString(R.string.module_version), st.optString("module", "—"));
+		value(u, R.drawable.ic_terminal, getString(R.string.tailscaled_version), st.optString("version", "—"));
+		updateRow = action(u, R.drawable.ic_download, getString(R.string.check_updates),
+				getString(R.string.update_check_hint), v -> updateNow());
+		updateTitle = updateRow.findViewById(R.id.rowTitle);
+		updateSub = updateRow.findViewById(R.id.rowSub);
+		paintUpdateRow();
+		action(u, R.drawable.ic_history, getString(R.string.rollback), null, v -> rollback());
+
+		LinearLayout a = group(pSystem, getString(R.string.about));
+		action(a, R.drawable.ic_list, getString(R.string.logs),
+				getString(R.string.logs_sub), v -> showLogs());
+		line(a);
+		action(a, R.drawable.ic_globe, getString(R.string.github_link), null,
+				v -> open(GITHUB_URL));
+		note(pSystem, getString(R.string.credits_body));
+	}
+
+	private void buildTaildropSettings() {
 		// How many Taildrop files landed while the app was closed. One
 		// question per launch; the answer repaints this tab once.
 		if (!receivedChecked) {
@@ -2330,7 +2294,7 @@ public class MainActivity extends Activity {
 					receivedCount = n;
 					if (n > 0) {
 						ui.post(() -> {
-							dirty[TAB_SYSTEM] = true;
+							dirty[TAB_SETTINGS] = true;
 							buildVisible();
 						});
 					}
@@ -2342,31 +2306,10 @@ public class MainActivity extends Activity {
 			}).start();
 		}
 
-		LinearLayout a1 = group(pSystem, getString(R.string.account));
-		value(a1, R.drawable.ic_person, getString(R.string.tailnet), account.isEmpty()
-				? getString(R.string.not_signed_in) : account);
-		if (account.isEmpty()) {
-			action(a1, R.drawable.ic_logout, getString(R.string.sign_in), null,
-					v -> doLogin());
-		} else {
-			action(a1, R.drawable.ic_logout, getString(R.string.sign_out), null,
-					v -> confirmSignOut());
-		}
-
-		LinearLayout u = group(pSystem, getString(R.string.software));
-		value(u, R.drawable.ic_terminal, getString(R.string.tailscaled_version), st.optString("version", "—"));
-		value(u, R.drawable.ic_settings, getString(R.string.module_version), st.optString("module", "—"));
-		updateRow = action(u, R.drawable.ic_download, getString(R.string.check_updates),
-				getString(R.string.update_check_hint), v -> updateNow());
-		updateTitle = updateRow.findViewById(R.id.rowTitle);
-		updateSub = updateRow.findViewById(R.id.rowSub);
-		paintUpdateRow();
-		action(u, R.drawable.ic_history, getString(R.string.rollback), null, v -> rollback());
-
 		// Taildrop gets its own group: the receive folder is a real setting,
 		// not a footnote under software updates. Everything here is about
 		// where arriving files go and how to get to them.
-		LinearLayout td = group(pSystem, getString(R.string.taildrop_group));
+		LinearLayout td = group(pSettings, getString(R.string.taildrop_group));
 		action(td, R.drawable.ic_folder, getString(R.string.receive_folder),
 				getString(R.string.receive_folder_sub, Store.receiveLabel(this)),
 				v -> showReceiveFolderSheet());
@@ -2376,16 +2319,6 @@ public class MainActivity extends Activity {
 						? getString(R.string.received_files_row, receivedCount)
 						: getString(R.string.taildrop_folder_sub),
 				v -> openTaildropFolder());
-
-		buildWirelessAdb(st);
-
-		LinearLayout a = group(pSystem, getString(R.string.about));
-		action(a, R.drawable.ic_list, getString(R.string.logs),
-				getString(R.string.logs_sub), v -> showLogs());
-		line(a);
-		action(a, R.drawable.ic_globe, getString(R.string.github_link), null,
-				v -> open(GITHUB_URL));
-		note(pSystem, getString(R.string.credits_body));
 	}
 
 	/**
@@ -2397,7 +2330,7 @@ public class MainActivity extends Activity {
 	 * port, the command and the risk are three full-size blocks.
 	 */
 	private void buildWirelessAdb(JSONObject st) {
-		LinearLayout w = group(pSystem, getString(R.string.wireless_adb_group));
+		LinearLayout w = group(pSettings, getString(R.string.wireless_adb_group));
 		addSwitch(w, R.drawable.ic_wifi, getString(R.string.wireless_adb_switch),
 				getString(R.string.wireless_adb_sub), adbWireless,
 				on -> confirmWirelessAdb(on));

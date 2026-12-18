@@ -44,6 +44,17 @@
 		<action android:name="android.intent.action.VIEW" />
 		<data android:scheme="https" />
 	</intent>
+	<intent>
+		<action android:name="android.intent.action.VIEW" />
+		<data android:scheme="content" android:mimeType="vnd.android.document/directory" />
+	</intent>
+	<intent>
+		<action android:name="android.intent.action.MAIN" />
+		<category android:name="android.intent.category.APP_FILES" />
+	</intent>
+	<intent>
+		<action android:name="android.intent.action.OPEN_DOCUMENT_TREE" />
+	</intent>
 </queries>
 
 <application
@@ -51,6 +62,7 @@
 		android:icon="@drawable/ic_launcher"
 		android:theme="@style/Theme.Share"
 		android:allowBackup="false"
+		android:localeConfig="@xml/locales_config"
 		android:supportsRtl="true">
 
 		<activity
