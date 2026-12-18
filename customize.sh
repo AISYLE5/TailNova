@@ -292,6 +292,16 @@ fi
 mkdir -p "$TS_DIR" "$TS_SCRIPTS_DIR" "$SERVICE_DIR" "$MODPATH/system/bin/"
 unzip -qqjo "$ZIPFILE" 'tailscale/scripts/*' -d "$TS_SCRIPTS_DIR"
 unzip -qqjo "$ZIPFILE" 'tailscale/settings.sh' -d "$TS_DIR"
+mkdir -p "$TS_DIR/clipboard"
+# Extract under a temporary name in the same private directory; the running
+# module never sees a partial dex during an update.
+unzip -p "$ZIPFILE" 'tailscale/clipboard/bridge.dex' > "$TS_DIR/clipboard/bridge.dex.new" ||
+	install_fail "Missing clipboard engine" "缺少剪贴板后台组件"
+[ -s "$TS_DIR/clipboard/bridge.dex.new" ] ||
+	install_fail "Empty clipboard engine" "剪贴板后台组件为空"
+set_perm "$TS_DIR/clipboard" 0 0 0700
+set_perm "$TS_DIR/clipboard/bridge.dex.new" 0 0 0400
+mv -f "$TS_DIR/clipboard/bridge.dex.new" "$TS_DIR/clipboard/bridge.dex"
 
 ln -sf "$TS_BIN_DIR/tailscaled" "$TS_BIN_DIR/tailscale"
 ln -sf "$TS_BIN_DIR/"* "$MODPATH/system/bin/"

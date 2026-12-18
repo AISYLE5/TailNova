@@ -277,6 +277,9 @@
 	<string name="clip_paste">粘贴</string>
 	<string name="clip_empty">剪贴板中没有可读取的文本</string>
 	<string name="clip_choose">请选择已运行 TailBridge 的在线 Windows 电脑</string>
+	<string name="clip_queued">文本已入队，可以关闭 TailBridge。</string>
+	<string name="clip_busy">文本发送队列已满，请稍后再试。</string>
+	<string name="clip_too_many">一次最多可向 8 台设备发送文本。</string>
 	<string name="clip_failed">发送失败，请检查 Taildrop 和电脑端接收程序</string>
 	<string name="clip_size">请输入 1 至 262144 字节的 UTF-8 文本，不能含空字符</string>
 	<string name="clip_result">已向 %2$d 台设备中的 %1$d 台发送文本</string>

@@ -64,7 +64,7 @@ fi
 
 # --- stage -------------------------------------------------------------------
 say "==> staging"
-mkdir -p "$stage/app" "$stage/tailscale/scripts" "$stage/META-INF/com/google/android"
+mkdir -p "$stage/app" "$stage/tailscale/scripts" "$stage/tailscale/clipboard" "$stage/META-INF/com/google/android"
 cp "$root/module.prop" "$root/customize.sh" "$root/service.sh" \
    "$root/uninstall.sh" "$root/LICENSE" "$root/THIRD-PARTY-NOTICES.md" "$stage/"
 cp -r "$root/META-INF/com/google/android/." "$stage/META-INF/com/google/android/"
@@ -72,10 +72,11 @@ cp "$root/tailscale/settings.sh" "$stage/tailscale/"
 cp "$root/tailscale/scripts/"*.sh "$root/tailscale/scripts/tailscaled.inotify" \
    "$root/tailscale/scripts/tailscaled.service" "$root/tailscale/scripts/tailscaled.api" \
    "$root/tailscale/scripts/tailscaled.update" "$root/tailscale/scripts/tailscaled.receive" \
-   "$root/tailscale/scripts/keepalive.sh" \
+   "$root/tailscale/scripts/keepalive.sh" "$root/tailscale/scripts/tailscaled.clipboard" \
    "$stage/tailscale/scripts/" 2>/dev/null || \
 cp "$root/tailscale/scripts/"* "$stage/tailscale/scripts/"
 cp "$apk" "$stage/app/TailBridge.apk"
+cp "$root/share-app/build/module-dex/classes.dex" "$stage/tailscale/clipboard/bridge.dex"
 
 # Both packages need the port-aware policy helper. The slim installer
 # only downloads tailscaled and jq.
@@ -111,7 +112,8 @@ for req in module.prop customize.sh service.sh uninstall.sh \
 	   tailscale/settings.sh app/TailBridge.apk \
 	   tailscale/scripts/keepalive.sh \
 	   tailscale/scripts/tailscaled.service \
-	   tailscale/scripts/tailscaled.receive; do
+	   tailscale/scripts/tailscaled.receive tailscale/scripts/tailscaled.clipboard \
+	   tailscale/clipboard/bridge.dex; do
 	[ -e "$stage/$req" ] || fail "missing $req"
 done
 

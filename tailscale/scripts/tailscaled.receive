@@ -86,8 +86,8 @@ notify() {
 	fi
 }
 
-# A single drain owns this slot until the ordered broadcast returns.
-# Stage public requests, wrapped challenges or ciphertext. No text crosses Binder.
+# A single drain owns this slot until the module IPC replies.
+# Stage public requests, wrapped challenges or ciphertext, never plaintext.
 receive_clip() {
 	[ ! -L "$1" ] || return 1
 	[ "$2" -le 350000 ] || return 1
@@ -95,10 +95,9 @@ receive_clip() {
 	[ "$(head -c 8 "$1")" = 'TBCLIP2|' ] || return 1
 	slot="$TS_RUN_DIR/clip2.pending"
 	head -c 350001 "$1" > "$slot" || return 0
-	reply="$(timeout 12 am broadcast --user 0 -f 0x10000000 \
-		-n com.paras.tailbridge/.ClipReceiver -a com.paras.tailbridge.CLIP2 2>/dev/null)"
+	reply="$(timeout 12 "$DIR/tailscaled.clipboard" receive < "$slot" 2>/dev/null)"
 	case "$reply" in
-		*"result=71"*|*"result=72"*)
+		71|72)
 			if busybox cmp -s "$1" "$slot"; then
 				# Only suppress a byte-identical second delivery. An unrelated
 				# file of the same name and size must still be processed.
@@ -109,7 +108,7 @@ receive_clip() {
 				rm -f "$1"
 			fi
 			;;
-		*"result=73"*) : > "$slot"; return 1 ;;
+		73) : > "$slot"; return 1 ;;
 	esac
 	: > "$slot"
 	return 0
@@ -349,6 +348,30 @@ report_ok() {
 	FAIL_STREAK=0
 }
 
+# ------------------------------------------------------------- clipboard child --
+CLIP_PIDFILE="$TS_RUN_DIR/clipboard.pid"
+
+clip_running() {
+	[ -n "$1" ] && [ -r "/proc/$1/cmdline" ] &&
+		case "$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null)" in
+			tailbridge-clipd\ *|*/tailscaled.clipboard\ serve\ *|*--nice-name=tailbridge-clipd\ *\ serve\ *) return 0 ;;
+			*) return 1 ;;
+		esac
+}
+
+clip_stop() {
+	clip_pid="$(cat "$CLIP_PIDFILE" 2>/dev/null)"
+	rm -f "$CLIP_PIDFILE"
+	if clip_running "$clip_pid"; then kill "$clip_pid" 2>/dev/null; fi
+}
+
+clip_start() {
+	clip_pid="$(cat "$CLIP_PIDFILE" 2>/dev/null)"
+	clip_running "$clip_pid" && return 0
+	"$DIR/tailscaled.clipboard" serve </dev/null >/dev/null 2>&1 &
+	echo "$!" > "$CLIP_PIDFILE"
+}
+
 # ---------------------------------------------------------------- singleton --
 stop() {
 	[ -f "$PIDFILE" ] || return 0
@@ -376,6 +399,7 @@ stop() {
 case "${1:-run}" in
 stop)
 	stop
+	clip_stop
 	exit 0
 	;;
 status)
@@ -389,6 +413,7 @@ status)
 esac
 
 stop
+clip_stop
 mkdir -p "$TS_RUN_DIR"
 
 # Only one receiver may run.
@@ -413,13 +438,16 @@ echo $$ > "$PIDFILE"
 cleanup_pidfile() {
 	[ -f "$PIDFILE" ] || return 0
 	[ "$(cat "$PIDFILE" 2>/dev/null)" = "$$" ] || return 0
+	clip_stop
 	rm -f "$PIDFILE" 2>/dev/null || true
 }
-trap cleanup_pidfile EXIT INT TERM
+trap cleanup_pidfile EXIT
+trap 'exit 0' INT TERM
 
 log_line "receiver started (pid $$, destination ${DEST})"
 
 # Drain whatever piled up while we were not running, before blocking.
+clip_start
 drain
 
 while :; do
@@ -434,6 +462,7 @@ while :; do
 	# when a delivery arrives -- a file sent 5s in was still not returned after
 	# 40s, while this poll had already picked it up. So polling is the trigger,
 	# at 2s. An empty poll costs about 10ms.
+	clip_start
 	drain
 	sleep "${TS_RECEIVE_INTERVAL:-2}"
 done

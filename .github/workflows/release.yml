@@ -107,6 +107,11 @@ jobs:
             echo "no stored signing key; this build signs with a new one"
           fi
 
+      - name: Test Android clipboard queue and receive dispatch
+        run: |
+          sh tests/clipboard/module.sh
+          sh tests/clipboard/receive.sh
+
       - name: Build
         run: ./.github/tools/build.sh
 

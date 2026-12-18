@@ -47,6 +47,7 @@ final class Root {
 	// a status query or an update download occupying the general-purpose shell.
 	private static final Session GENERAL = new Session(Root::start);
 	private static final Session BYPASS = new Session(Root::start);
+	private static final Session CLIPBOARD = new Session(Root::start);
 	private static Process start() throws Exception {
 		// /system/bin/su is provided by every supported root solution and is
 		// what triggers their permission prompt.
@@ -185,6 +186,10 @@ final class Root {
 
 	static String sh(String cmd) throws Exception {
 		return sh(cmd, 120_000);
+	}
+
+	static String shClipboard(String cmd, long timeoutMs) throws Exception {
+		return CLIPBOARD.sh(cmd, timeoutMs);
 	}
 
 	static String shBypass(String cmd, long timeoutMs) throws Exception {

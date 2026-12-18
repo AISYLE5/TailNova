@@ -1766,7 +1766,7 @@ public class MainActivity extends Activity {
 			CharSequence value = data == null || data.getItemCount() == 0 ? null : data.getItemAt(0).getText();
 			if (value != null && value.length() > 0) {
 				String text = value.toString();
-				if (text.indexOf(0) >= 0 || text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > ClipWire.LIMIT) {
+				if (text.indexOf(0) >= 0 || text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > ClipSubmit.LIMIT) {
 					toast(getString(R.string.clip_size));
 					return;
 				}
@@ -1790,32 +1790,56 @@ public class MainActivity extends Activity {
 		}
 		String text = clipInput.getText().toString();
 		if (text.isEmpty() || text.indexOf(0) >= 0
-				|| text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > ClipWire.LIMIT) {
+				|| text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > ClipSubmit.LIMIT) {
 			toast(getString(R.string.clip_size));
 			return;
 		}
+		if (targets.size() > ClipSubmit.MAX_TARGETS) {
+			toast(getString(R.string.clip_too_many));
+			return;
+		}
 		clipSending = true;
-		toast(getString(R.string.send_progress_title));
 		new Thread(() -> {
-			int sent = 0;
-			for (String id : targets) {
-				try {
-					JSONObject fresh = Api.status();
-					Api.Peer pc = Api.resolve(fresh, id);
-					String local = tsIpv4(fresh);
-					if (local.isEmpty() || !"windows".equalsIgnoreCase(pc.os)) continue;
-					ClipReceiver.send(this, local, pc, text);
-					sent++;
-				} catch (Exception ignored) { /* Count failures without logging clipboard data. */ }
+			String id;
+			try {
+				id = ClipSubmit.enqueue(targets, text);
+			} catch (Exception error) {
+				ui.post(() -> {
+					clipSending = false;
+					toast(getString(error instanceof ClipSubmit.Busy ? R.string.clip_busy : R.string.clip_failed));
+				});
+				return;
 			}
-			int count = sent;
 			ui.post(() -> {
 				clipSending = false;
-				if (count == targets.size() && text.contentEquals(clipInput.getText()))
-					clipInput.setText("");
-				toast(count == 0 ? getString(R.string.clip_failed) : getString(R.string.clip_result, count, targets.size()));
+				toast(getString(R.string.clip_queued));
 			});
-		}).start();
+			pollClipboard(id, text, targets.size(), android.os.SystemClock.elapsedRealtime() + 360_000);
+		}, "tailbridge-clip-submit").start();
+	}
+
+	private void pollClipboard(String id, String text, int total, long until) {
+		ui.postDelayed(() -> {
+			if (isFinishing() || isDestroyed() || android.os.SystemClock.elapsedRealtime() >= until) return;
+			new Thread(() -> {
+				try {
+					String status = ClipSubmit.status(id);
+					if ("pending".equals(status)) {
+						pollClipboard(id, text, total, until);
+						return;
+					}
+					int sent = status.startsWith("done ") ? Integer.parseInt(status.substring(5)) : 0;
+					ui.post(() -> {
+						if (isFinishing() || isDestroyed()) return;
+						if (sent == total && text.contentEquals(clipInput.getText())) clipInput.setText("");
+						toast(sent == 0 ? getString(R.string.clip_failed)
+								: getString(R.string.clip_result, sent, total));
+					});
+				} catch (Exception unavailable) {
+					pollClipboard(id, text, total, until);
+				}
+			}, "tailbridge-clip-status").start();
+		}, 2000);
 	}
 
 	private void onSendPressed() {

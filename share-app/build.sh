@@ -87,7 +87,7 @@ if [ ! -f "$KS" ]; then
 fi
 
 rm -rf "$OUT"
-mkdir -p "$OUT/compiled" "$OUT/classes" "$OUT/dex"
+mkdir -p "$OUT/compiled" "$OUT/classes" "$OUT/dex" "$OUT/module-dex"
 
 # ---------------------------------------------------------------- resources
 echo "==> compiling resources"
@@ -132,7 +132,12 @@ javac -nowarn -parameters -encoding UTF-8 \
 	@"$OUT/sources.txt"
 
 echo "==> dexing"
-find "$OUT/classes" -name '*.class' > "$OUT/classes.txt"
+find "$OUT/classes" -name '*.class' | grep -Ev '/(ClipDaemon|ClipJobs|ClipService|ClipWire|SystemClipboard)(\$[^/]*)?\.class$' > "$OUT/classes.txt"
+find "$OUT/classes" -name '*.class' | grep -E '/(ClipDaemon|ClipJobs|ClipService|ClipWire|SystemClipboard)(\$[^/]*)?\.class$' > "$OUT/module-classes.txt"
+"$BT/d8" --release --min-api 26 --lib "$JAR" \
+	--output "$OUT/module-dex" \
+	@"$OUT/module-classes.txt"
+[ -s "$OUT/module-dex/classes.dex" ] || { echo "!! module clipboard dex missing"; exit 1; }
 [ -s "$OUT/classes.txt" ] || { echo "!! javac produced no classes" >&2; exit 1; }
 "$BT/d8" --release --min-api 26 --lib "$JAR" \
 	--output "$OUT/dex" \

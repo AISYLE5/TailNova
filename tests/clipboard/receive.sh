@@ -7,12 +7,18 @@ sed -n '/^receive_clip() {/,/^}/p' tailscale/scripts/tailscaled.receive > "$work
 cd "$work"
 . ./dispatch.sh
 TS_RUN_DIR=.
+DIR=.
 DROP_DIR=.
 _dir=.
 INBOX=inbox
 mkdir "$INBOX"
 busybox() { "$@"; }
-timeout() { printf 'Broadcast completed: result=%s\n' "$ack"; }
+timeout() {
+    test "$2" = ./tailscaled.clipboard
+    test "$3" = receive
+    test "$(cat)" = 'TBCLIP2|fixture'
+    printf '%s\n' "$ack"
+}
 rm() {
     test "$1" = -f
     case "$2" in

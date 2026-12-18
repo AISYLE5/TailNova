@@ -278,6 +278,9 @@
 	<string name="clip_paste">Paste</string>
 	<string name="clip_empty">No readable text on the clipboard</string>
 	<string name="clip_choose">Select online Windows PCs with TailBridge running</string>
+	<string name="clip_queued">Text queued. You can close TailBridge.</string>
+	<string name="clip_busy">The text send queue is full. Try again shortly.</string>
+	<string name="clip_too_many">Select up to 8 devices for a text send.</string>
 	<string name="clip_failed">Could not send. Check Taildrop and the Windows receiver.</string>
 	<string name="clip_size">Enter 1 to 262144 UTF-8 bytes without NUL</string>
 	<string name="clip_result">Text sent to %1$d of %2$d devices</string>

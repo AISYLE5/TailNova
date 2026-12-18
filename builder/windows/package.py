@@ -95,10 +95,17 @@ def build_apk(work, version, code):
     sources = [*(APP / "java").rglob("*.java"), *(work / "gen").rglob("*.java")]
     run(javac, "-parameters", "-encoding", "UTF-8", "--release", "11", "-classpath", jar,
         "-d", "classes", argfile(work, "sources.txt", sources), cwd=work)
-    (work / "dex").mkdir()
-    run(java, "-cp", require(bt / "lib/d8.jar"), "com.android.tools.r8.D8",
-        "--release", "--min-api", "26", "--lib", jar, "--output", "dex",
-        argfile(work, "classes.txt", (work / "classes").rglob("*.class"), quote=False), cwd=work)
+    app_classes, module_classes = [], []
+    module_names = {"ClipDaemon", "ClipJobs", "ClipService", "ClipWire", "SystemClipboard"}
+    for cls in (work / "classes").rglob("*.class"):
+        target = module_classes if cls.stem.split("$", 1)[0] in module_names else app_classes
+        target.append(cls)
+    for folder, classes in (("dex", app_classes), ("module-dex", module_classes)):
+        (work / folder).mkdir()
+        run(java, "-cp", require(bt / "lib/d8.jar"), "com.android.tools.r8.D8",
+            "--release", "--min-api", "26", "--lib", jar, "--output", folder,
+            argfile(work, folder + "-classes.txt", classes, quote=False), cwd=work)
+        require(work / folder / "classes.dex")
     with zipfile.ZipFile(work / "base.apk", "a", zipfile.ZIP_DEFLATED) as z:
         require(work / "dex/classes.dex")
         for dex in sorted((work / "dex").glob("classes*.dex")):
@@ -141,7 +148,7 @@ def build_modules(work, version, apk):
              "META-INF/com/google/android/update-binary", "META-INF/com/google/android/updater-script"]
     files.extend("tailscale/scripts/" + n for n in (
         "keepalive.sh", "start.sh", "tailscaled.api", "tailscaled.inotify",
-        "tailscaled.receive", "tailscaled.service", "tailscaled.update"))
+        "tailscaled.clipboard", "tailscaled.receive", "tailscaled.service", "tailscaled.update"))
     sh = git_shell()
     contents = {}
     for name in files:
@@ -150,6 +157,7 @@ def build_modules(work, version, apk):
             run(sh, "-n", data=data)
         contents[name] = data
     contents["app/TailBridge.apk"] = apk.read_bytes()
+    contents["tailscale/clipboard/bridge.dex"] = require(work / "module-dex/classes.dex").read_bytes()
     contents["tailscale/bin/ts-bypass-arm64"] = arm64(helper)
     modules = []
     for full in (False, True):

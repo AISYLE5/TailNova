@@ -20,6 +20,7 @@ kill_path() {
 # The supervisor first, or it restarts everything killed below.
 kill_path '/tailscale/scripts/keepalive.sh'
 kill_path '/tailscale/scripts/tailscaled.receive'
+kill_path '^tailbridge-clipd( |$)'
 kill_path '/tailscale/scripts/tailscaled.inotify'
 if [ -x /data/adb/tailscale/bin/ts-bypass ]; then
     /data/adb/tailscale/bin/ts-bypass clear >/dev/null || true
