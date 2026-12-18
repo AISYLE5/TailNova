@@ -283,6 +283,7 @@
 	<string name="bypass_title">自定义绕行规则管理</string>
 	<string name="bypass_sub">按目标地址、端口和出口接口管理流量绕行</string>
 	<string name="bypass_empty_title">暂无绕行规则</string>
+	<string name="bypass_loading">正在读取本机绕行规则…</string>
 	<string name="bypass_read_failed">无法读取绕行规则</string>
 	<string name="bypass_rule_list">自定义规则</string>
 	<string name="bypass_rule_invalid">需检查</string>

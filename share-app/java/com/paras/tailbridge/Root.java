@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Runs commands as root.
@@ -42,23 +43,10 @@ final class Root {
 		}
 	}
 
-	// One root shell, kept open.
-	//
-	// Every call used to start a fresh su: a process, a pipe, and a trip
-	// through the root manager. The app asks the module something every
-	// fifteen seconds, and asked for two things at once on a refresh, and
-	// all of it was paying for a new shell to run one command and die.
-	//
-	// The root manager keeps the session alive after a command, so one shell
-	// can serve every call. The end of one command's output is known by a
-	// marker line it prints afterwards.
-	private static final Object LOCK = new Object();
-	private static final String MARK = "__tailbridge_root_done__";
-
-	private static Process proc;
-	private static OutputStreamWriter in;
-	private static BufferedReader out;
-
+	// Keep a root shell per command lane. The local bypass lane cannot wait on
+	// a status query or an update download occupying the general-purpose shell.
+	private static final Session GENERAL = new Session(Root::start);
+	private static final Session BYPASS = new Session(Root::start);
 	private static Process start() throws Exception {
 		// /system/bin/su is provided by every supported root solution and is
 		// what triggers their permission prompt.
@@ -86,143 +74,120 @@ final class Root {
 		}
 	}
 
-	private static void open() throws Exception {
-		proc = start();
-		in = new OutputStreamWriter(proc.getOutputStream(), StandardCharsets.UTF_8);
-		out = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8));
+	@FunctionalInterface
+	interface ShellFactory {
+		Process open() throws Exception;
 	}
 
-	private static void close() {
-		try {
-			if (proc != null) {
-				proc.destroy();
-			}
-		} catch (Throwable ignored) {
-			// Nothing to do about it.
+	static final class Session {
+		private static final String MARK = "__tailbridge_root_done__";
+		private static final int RUNNING = 0, FINISHED = 1, EXPIRED = 2;
+
+		private final ShellFactory factory;
+		private Process proc;
+		private OutputStreamWriter in;
+		private BufferedReader out;
+
+		Session(ShellFactory factory) {
+			this.factory = factory;
 		}
-		proc = null;
-		in = null;
-		out = null;
-	}
 
-	/**
-	 * Run one command as root and return what it printed.
-	 *
-	 * <p>The command's own error output is folded into its output, so that
-	 * one marker ends both and there is nothing left over for the next
-	 * command to pick up. The exit code comes back on the marker, which is
-	 * how an empty answer is told apart from a refused root shell: a
-	 * command that says nothing and worked is not a failure.
-	 */
-	static String sh(String cmd, long timeoutMs) throws Exception {
-		synchronized (LOCK) {
-			Exception last = null;
+		private void open() throws Exception {
+			proc = factory.open();
+			in = new OutputStreamWriter(proc.getOutputStream(), StandardCharsets.UTF_8);
+			out = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8));
+		}
+
+		private void close() {
+			try {
+				if (proc != null) proc.destroy();
+			} catch (Throwable ignored) {
+			}
+			proc = null;
+			in = null;
+			out = null;
+		}
+
+		/** Serialize commands within this lane, not across the two shells. */
+		synchronized String sh(String cmd, long timeoutMs) throws Exception {
 			for (int attempt = 0; attempt < 2; attempt++) {
 				try {
 					return run(cmd, timeoutMs);
-				} catch (Denied d) {
-					throw d;
-				} catch (Timeout t) {
-					// Never repeat: the command may already have done its work.
-					throw t;
+				} catch (Denied | Timeout e) {
+					// Never retry a timeout: the command may already have taken effect.
+					throw e;
 				} catch (Exception e) {
-					last = e;
-					// The shell died. Start a new one and try once more; the
-					// command itself never reached the old shell's output.
 					close();
 				}
 			}
-			if (last instanceof Denied) {
-				throw (Denied) last;
-			}
 			throw new Denied("root permission denied");
+		}
+
+		private String run(String cmd, long timeoutMs) throws Exception {
+			if (proc == null) open();
+			StringBuilder sb = new StringBuilder();
+			// Keep the shell open; the end marker carries the exit status.
+			in.write("{ " + cmd + " < /dev/null ; } 2>&1\n");
+			in.write("printf '%s %s\\n' '" + MARK + "' \"$?\"\n");
+			in.flush();
+
+			// Only destroy the process captured for this command, never a new
+			// process (or the other lane) when the deadline races completion.
+			Process running = proc;
+			AtomicInteger deadline = new AtomicInteger(RUNNING);
+			Thread watchdog = new Thread(() -> {
+				try {
+					Thread.sleep(timeoutMs);
+				} catch (InterruptedException ignored) {
+					return;
+				}
+				if (deadline.compareAndSet(RUNNING, EXPIRED)) running.destroy();
+			}, "tailbridge-root-timeout");
+			watchdog.setDaemon(true);
+			watchdog.start();
+
+			int code = 0;
+			try {
+				while (true) {
+					String line = out.readLine();
+					if (line == null) throw new IOException("the root shell ended");
+					if (line.startsWith(MARK)) {
+						try {
+							code = Integer.parseInt(line.substring(MARK.length()).trim());
+						} catch (NumberFormatException ignored) {
+							code = 0;
+						}
+						break;
+					}
+					sb.append(line).append('\n');
+				}
+			} finally {
+				boolean finished = deadline.compareAndSet(RUNNING, FINISHED);
+				watchdog.interrupt();
+				if (!finished) {
+					close();
+					throw new Timeout("the command did not finish in " + (timeoutMs / 1000) + "s");
+				}
+			}
+
+			String text = sb.toString().trim();
+			if ((text.isEmpty() && code != 0) || text.contains("Permission denied")
+					|| text.contains("not allowed")) {
+				throw new Denied(text.isEmpty() ? "root permission denied" : text);
+			}
+			return text;
 		}
 	}
 
-	private static String run(String cmd, long timeoutMs) throws Exception {
-		if (proc == null) {
-			open();
-		}
-		StringBuilder sb = new StringBuilder();
-		// The command's errors are folded into its output, so that one
-		// marker ends both. The group keeps the shell alive: `exec` would
-		// replace it, and there would be no shell left for the next call.
-		in.write("{ " + cmd + " < /dev/null ; } 2>&1\n");
-		in.write("printf '%s %s\\n' '" + MARK + "' \"$?\"\n");
-		in.flush();
-
-		// A command that hangs must not hang the app. The watchdog closes
-		// the shell, and the read below then fails. The flag tells the
-		// difference between a hang and a shell that died on its own.
-		final boolean[] timedOut = {false};
-		final Thread watchdog = new Thread(() -> {
-			try {
-				Thread.sleep(timeoutMs);
-			} catch (InterruptedException ignored) {
-				return;
-			}
-			timedOut[0] = true;
-			close();
-		});
-		watchdog.setDaemon(true);
-		watchdog.start();
-		int code = 0;
-		// Hold the reader in a local: close() nulls the field, and the race
-		// between the watchdog and readLine() must not surface as a crash
-		// that then looks like a dead shell and gets retried.
-		final BufferedReader r = out;
-		try {
-			while (true) {
-				String line;
-				try {
-					line = r.readLine();
-				} catch (IOException e) {
-					if (timedOut[0]) {
-						throw new Timeout(timeoutMessage(timeoutMs));
-					}
-					throw e;
-				}
-				if (line == null) {
-					if (timedOut[0]) {
-						throw new Timeout(timeoutMessage(timeoutMs));
-					}
-					throw new IOException("the root shell ended");
-				}
-				if (line.startsWith(MARK)) {
-					String rest = line.substring(MARK.length()).trim();
-					try {
-						code = Integer.parseInt(rest);
-					} catch (NumberFormatException ignored) {
-						code = 0;
-					}
-					break;
-				}
-				sb.append(line).append('\n');
-			}
-		} finally {
-			watchdog.interrupt();
-		}
-
-		String text = sb.toString().trim();
-		if (text.isEmpty()) {
-			if (code == 0) {
-				// It worked, and it had nothing to say. That is not a
-				// refusal of root.
-				return "";
-			}
-			throw new Denied("root permission denied");
-		}
-		if (text.contains("Permission denied") || text.contains("not allowed")) {
-			throw new Denied(text);
-		}
-		return text;
+	static String sh(String cmd, long timeoutMs) throws Exception {
+		return GENERAL.sh(cmd, timeoutMs);
 	}
 
 	static String sh(String cmd) throws Exception {
 		return sh(cmd, 120_000);
 	}
 
-	private static String timeoutMessage(long timeoutMs) {
-		return "the command did not finish in " + (timeoutMs / 1000) + "s";
+	static String shBypass(String cmd, long timeoutMs) throws Exception {
+		return BYPASS.sh(cmd, timeoutMs);
 	}
 }

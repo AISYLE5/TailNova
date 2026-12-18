@@ -107,6 +107,7 @@ public class MainActivity extends Activity {
 	private static final long POLL_MS = 15000;
 	/** A refresh is already running. A second one would only race it. */
 	private boolean refreshing;
+	private boolean statusRecovery;
 	/** Something asked for a refresh while one was running. */
 	private boolean refreshAgain;
 	/** Which tab bodies are stale. Only the visible one is rebuilt. */
@@ -156,7 +157,7 @@ public class MainActivity extends Activity {
 
 		FloatingNavHost bar = findViewById(R.id.navBar);
 		bar.setListener(new FloatingNavHost.Listener() {
-			@Override public void preview(int index) { styleTabs(index); }
+			@Override public void preview(int index) { styleTabs(tabAvailable(index) ? index : currentTab); }
 			@Override public void select(int index) { tab(index); }
 		});
 		applyWindowInsets();
@@ -178,7 +179,6 @@ public class MainActivity extends Activity {
 			captureShare(launch);
 		}
 		tab(restoreTab(savedInstanceState));
-		checkRoot();
 		askNotificationPermission();
 		registerNetworkWatcher();
 		cleanCache();
@@ -236,17 +236,6 @@ public class MainActivity extends Activity {
 					REQ_NOTIFY);
 		} catch (Exception ignored) {
 		}
-	}
-
-	private void checkRoot() {
-		new Thread(() -> {
-			try {
-				Root.sh("id");
-				ui.post(this::refresh);
-			} catch (Exception e) {
-				ui.post(() -> renderOffline(getString(R.string.need_root_short)));
-			}
-		}).start();
 	}
 
 	@Override
@@ -401,6 +390,12 @@ public class MainActivity extends Activity {
 		if (n < 0 || n >= navs.length) {
 			n = TAB_SEND;
 		}
+		if (!tabAvailable(n)) {
+			FloatingNavHost bar = findViewById(R.id.navBar);
+			bar.select(currentTab, true);
+			styleTabs(currentTab);
+			return;
+		}
 		int prev = currentTab;
 		currentTab = n;
 		ScrollView[] scrolls = {
@@ -467,7 +462,7 @@ public class MainActivity extends Activity {
 				scrolls[i].setVisibility(i == n ? View.VISIBLE : View.GONE);
 			}
 		}
-		if (moved) refreshVisibleBypass();
+		if (n == TAB_BYPASS && (moved || bypassScreen == null)) refreshVisibleBypass();
 		buildVisible();
 	}
 
@@ -830,8 +825,24 @@ public class MainActivity extends Activity {
 		}
 	}
 
+	private boolean tabAvailable(int index) {
+		return !statusRecovery || index == TAB_SEND || index == TAB_BYPASS;
+	}
+
+	private void setStatusRecovery(boolean recovery) {
+		statusRecovery = recovery;
+		for (int i = 0; i < navs.length; i++) {
+			boolean available = tabAvailable(i);
+			navs[i].setEnabled(available);
+			navs[i].setAlpha(available ? 1f : 0.42f);
+		}
+	}
+
 	private void refreshVisibleBypass() {
-		if (currentTab == TAB_BYPASS && bypassScreen != null) bypassScreen.load();
+		if (currentTab != TAB_BYPASS) return;
+		// These rules are local. They do not depend on the Tailscale status snapshot.
+		if (bypassScreen == null) bypassScreen = BypassScreen.mountList(this, pBypass);
+		bypassScreen.load();
 	}
 
 	private void manualRefresh() {
@@ -843,7 +854,7 @@ public class MainActivity extends Activity {
 	private void render(JSONObject st) {
 		((ScrollView) findViewById(R.id.scrollSend)).setFillViewport(false);
 		pSend.setGravity(Gravity.NO_GRAVITY);
-		findViewById(R.id.navBar).setVisibility(View.VISIBLE);
+		setStatusRecovery(false);
 		applyHeader(st);
 
 		indexPeers(st);
@@ -877,12 +888,6 @@ public class MainActivity extends Activity {
 				if (dirty[TAB_SEND]) {
 					buildSend();
 					dirty[TAB_SEND] = false;
-				}
-				break;
-			case TAB_BYPASS:
-				if (bypassScreen == null) {
-					bypassScreen = BypassScreen.mountList(this, pBypass);
-					bypassScreen.load();
 				}
 				break;
 			case TAB_SETTINGS:
@@ -1021,6 +1026,13 @@ public class MainActivity extends Activity {
 				ui.post(() -> {
 					polling = false;
 					if (fSt != null) {
+						if (statusRecovery) {
+							status = fSt;
+							adbWireless = Api.adbWirelessOn(fSt);
+							lastBodySignature = sig;
+							render(fSt);
+							return;
+						}
 						applyHeader(fSt);
 						if (!sig.equals(lastBodySignature)) {
 							lastBodySignature = sig;
@@ -1118,9 +1130,11 @@ public class MainActivity extends Activity {
 				: noRoot ? R.string.need_root_short : R.string.module_broken_short,
 				slow || noRoot ? Theme.warn : Theme.err);
 
-		// The recovery action lives on Send, not in the status strip.
+		// Send hosts the recovery action. Keep the local Bypass tab available
+		// even when the daemon status cannot be read.
 		status = null;
-		tab(TAB_SEND);
+		setStatusRecovery(true);
+		if (!tabAvailable(currentTab)) tab(TAB_SEND);
 		pSend.removeAllViews();
 		pSettings.removeAllViews();
 		pSystem.removeAllViews();
@@ -1130,8 +1144,6 @@ public class MainActivity extends Activity {
 		updateTitle = null;
 		updateSub = null;
 		supervisorSub = null;
-
-		findViewById(R.id.navBar).setVisibility(View.GONE);
 
 		LinearLayout box = new LinearLayout(this);
 		box.setOrientation(LinearLayout.VERTICAL);

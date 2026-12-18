@@ -64,12 +64,21 @@ final class Api {
 	 * the shape of the answer differs.
 	 */
 	private static String callRaw(long timeoutMs, String... args) throws Exception {
+		return callRaw(Root::sh, timeoutMs, args);
+	}
+
+	@FunctionalInterface
+	private interface RootCommand {
+		String run(String command, long timeoutMs) throws Exception;
+	}
+
+	private static String callRaw(RootCommand root, long timeoutMs, String... args) throws Exception {
 		StringBuilder cmd = new StringBuilder(PATH);
 		for (String a : args) {
 			cmd.append(" '").append(a.replace("'", "'\\''")).append('\'');
 		}
 		try {
-			return Root.sh(cmd.toString(), timeoutMs).trim();
+			return root.run(cmd.toString(), timeoutMs).trim();
 		} catch (Root.Denied d) {
 			throw d;
 		} catch (Root.Timeout t) {
@@ -81,24 +90,10 @@ final class Api {
 	}
 
 	private static JSONObject call(long timeoutMs, String... args) throws Exception {
-		StringBuilder cmd = new StringBuilder(PATH);
-		for (String a : args) {
-			// The API re-validates everything; quote anyway so a filename with a
-			// space cannot split into two arguments here.
-			cmd.append(" '").append(a.replace("'", "'\\''")).append('\'');
-		}
-		String out;
-		try {
-			out = Root.sh(cmd.toString(), timeoutMs).trim();
-		} catch (Root.Denied d) {
-			// Genuinely no root. The caller shows the permission screen.
-			throw d;
-		} catch (Root.Timeout t) {
-			throw new Slow(t.getMessage());
-		} catch (Exception e) {
-			throw new ApiBroken("root is available but the module is not installed or "
-					+ "is broken: " + e, false);
-		}
+		return parseObject(callRaw(timeoutMs, args));
+	}
+
+	private static JSONObject parseObject(String out) throws Exception {
 		int i = out.indexOf('{');
 		if (i < 0) {
 			// The command ran, so root works. Something else is wrong, and
@@ -118,7 +113,8 @@ final class Api {
 	}
 
 	static JSONObject bypass(String config) throws Exception {
-		return config == null ? call("bypass") : call("bypass", config);
+		String[] args = config == null ? new String[]{"bypass"} : new String[]{"bypass", config};
+		return parseObject(callRaw(Root::shBypass, DEFAULT_TIMEOUT_MS, args));
 	}
 
 	static final class Peer {

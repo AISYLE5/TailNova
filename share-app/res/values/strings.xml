@@ -284,6 +284,7 @@
 	<string name="bypass_title">Custom bypass rules</string>
 	<string name="bypass_sub">Manage destinations, ports and outbound interfaces</string>
 	<string name="bypass_empty_title">No bypass rules yet</string>
+	<string name="bypass_loading">Reading local rules…</string>
 	<string name="bypass_read_failed">Could not load bypass rules</string>
 	<string name="bypass_rule_list">Custom rules</string>
 	<string name="bypass_rule_invalid">Needs attention</string>

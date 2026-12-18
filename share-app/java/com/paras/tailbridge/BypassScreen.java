@@ -19,9 +19,8 @@ final class BypassScreen {
 	private final boolean editing;
 	private String wifi;
 	private List<String> lines;
-	private boolean saving, paused, supportsSwitches;
+	private boolean loading, saving, paused, supportsSwitches;
 	private JSONObject lastState;
-	private int request;
 
 	private BypassScreen(Activity activity, LinearLayout rows, TextView action, boolean editing) {
 		this.activity = activity;
@@ -50,7 +49,7 @@ final class BypassScreen {
 
 		action.setOnClickListener(v -> screen.edit(-1));
 		screen.setBusy(true);
-		screen.showListMessage(R.string.loading, null, false);
+		screen.showListMessage(R.string.bypass_loading, null, false);
 		return screen;
 	}
 
@@ -73,20 +72,22 @@ final class BypassScreen {
 	}
 
 	void load() {
-		if (saving) return;
-		int token = ++request;
+		if (loading || saving) return;
+		loading = true;
 		setBusy(true);
 		new Thread(() -> {
 			try {
 				JSONObject state = Api.bypass(null);
 				activity.runOnUiThread(() -> {
-					if (activity.isFinishing() || activity.isDestroyed() || token != request) return;
+					loading = false;
+					if (activity.isFinishing() || activity.isDestroyed()) return;
 					render(state);
 					setBusy(false);
 				});
 			} catch (Exception e) {
 				activity.runOnUiThread(() -> {
-					if (activity.isFinishing() || activity.isDestroyed() || token != request) return;
+					loading = false;
+					if (activity.isFinishing() || activity.isDestroyed()) return;
 					showListMessage(R.string.bypass_read_failed, errorText(e), true);
 				});
 			}
