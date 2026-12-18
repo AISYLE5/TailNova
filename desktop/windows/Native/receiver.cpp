@@ -155,7 +155,11 @@ void sendText(const Peer& peer,const string& pc,const string& text) {
     auto id=newId();
     auto path=inboxDirectory()+L"\\TBCLIP2-"+wide(id)+L".tbclip";
     Rsa rsa;
-    transfer(peer.ip,id,header(id,pc,peer.ip)+"ASK:"+base64(rsa.modulus()));
+    try { transfer(peer.ip,id,header(id,pc,peer.ip)+"ASK:"+base64(rsa.modulus())); }
+    catch (const Error&) {
+        throw Error{tr(L"文本未发送：Taildrop 未能把验证请求送到手机。",
+            L"Text not sent: Taildrop could not deliver the verification request to the phone.")};
+    }
     auto until=GetTickCount64()+30000;
     while (GetTickCount64()<until && unlocked()) {
         Sleep(200);
@@ -172,6 +176,9 @@ void sendText(const Peer& peer,const string& pc,const string& text) {
         transfer(peer.ip,p.dataId,seal(header(p.dataId,pc,peer.ip),key,text));
         return;
     }
-    throw Error{};
+    if (!unlocked()) throw Error{tr(L"文本未发送：电脑已锁定或接收器已停止。",
+        L"Text not sent: the PC locked or the receiver stopped.")};
+    throw Error{tr(L"文本未发送：等待 30 秒未收到手机验证回复。请确认手机已解锁、Tailscaled Reborn 模块正在运行，再重试。",
+        L"Text not sent: no verification reply within 30 seconds. Make sure the phone is unlocked and the Tailscaled Reborn module is running, then retry.")};
 }
 }

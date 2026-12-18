@@ -112,8 +112,13 @@ bool sendFiles(const Payload& item,const string& key) {
         // Only an unavailable first destination allows another selection.
         if (!peer && &b==&batches.front()) return false;
         require(peer && unlocked());
-        call(L"file cp --update-interval 0 "+b.args+L" "+wide(peer->ip)+L":",3600000,
-            {item.png.empty()?nullptr:&item.png,b.folder.get()});
+        try {
+            call(L"file cp --update-interval 0 "+b.args+L" "+wide(peer->ip)+L":",3600000,
+                {item.png.empty()?nullptr:&item.png,b.folder.get()});
+        } catch (const Error&) {
+            throw Error{tr(L"Taildrop 未完成文件传输。请先核对手机已收到的项目，再检查设备和文件后重试。",
+                L"Taildrop did not complete the file transfer. Check what reached the phone before retrying.")};
+        }
     }
     return true;
 }
