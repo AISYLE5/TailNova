@@ -9,6 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Reference Include="System.IO.Compression" />
     <ProjectReference Include="../../desktop/windows/Clipboard/TailBridge.Clipboard.csproj" />
   </ItemGroup>
 </Project>

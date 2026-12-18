@@ -40,7 +40,7 @@ Tailscaled Reborn 让已 Root 的 Android 设备运行 Tailscale 守护进程。
 
 - **Android 接收文件：** Taildrop 文件默认存到 `Download/Tailscale`。在 **系统 → 接收文件夹** 中更换或打开目录。接收通知可打开文件或目录。
 - **Android 发送文本：** 在 **发送** 页选中一台在线 Windows 电脑，粘贴或输入文本，再点 **发送文本**。Windows 助手静默写入收到的文本，不弹通知，只在你明确发起发送时读取剪贴板。
-- **Windows 发送：** 打开 Windows 版 TailBridge 并点 **安装插件**。可从桌面或文件夹空白处的右键菜单发送剪贴板，也能拖放文件或选中的文本到官方 Tailscale 托盘图标。设置 **默认发送设备** 后，后续拖放或右键发送不再弹出设备列表。通过托盘拖放发送文件夹前请先打包。请同时更新两端，详见 [Windows 剪贴板安装及隐私说明](desktop/windows/Clipboard/README.md)和[独立的 PowerShell 文件传输工具](desktop/windows/README-WINDOWS.md)。
+- **Windows 发送：** 打开 Windows 版 TailBridge 并点 **安装插件**。按可自定义的全局快捷键 **Ctrl+Shift+C** 发送剪贴板中的文本、图片、文件或文件夹，也能拖放文件、文件夹或选中的文本到官方 Tailscale 托盘图标。设置 **默认发送设备** 后，后续拖放或快捷键发送不再弹出设备列表。截图以 PNG 发送，文件夹自动打包为 ZIP。请同时更新两端，详见 [Windows 剪贴板安装及隐私说明](desktop/windows/Clipboard/README.md)和[独立的 PowerShell 文件传输工具](desktop/windows/README-WINDOWS.md)。
 
 ### 自定义绕行规则管理
 

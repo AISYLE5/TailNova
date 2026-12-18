@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using Microsoft.Win32;
+using UI = DesktopUi;
 using System.Security.Cryptography;
 using System.Diagnostics;
 using System.Text;
@@ -11,9 +12,9 @@ internal static class Program
 {
     const string Name = "TailBridge Clipboard";
     const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    const string Data = @"Software\TailBridge\Clipboard2";
+    internal const string Data = @"Software\TailBridge\Clipboard2";
     const string Stop = @"Local\TailBridge.Clipboard2.Stop";
-    static readonly string[] Menus = {
+    static readonly string[] LegacyMenus = {
         @"Software\Classes\Directory\Background\shell\TailBridgeClip2",
         @"Software\Classes\DesktopBackground\Shell\TailBridgeClip2"
     };
@@ -52,7 +53,7 @@ internal static class Program
         }
     }
 
-    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] internal static extern IntPtr GetForegroundWindow();
 
     // Feedback for background sends comes to the front when it appears, then
     // behaves like a normal window so other applications can cover it.
@@ -63,9 +64,10 @@ internal static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        string mode = args.FirstOrDefault() ?? "--menu";
+        if (mode is "--menu" or "--pick") UI.Initialize();
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        string mode = args.FirstOrDefault() ?? "--menu";
         try
         {
             switch (mode)
@@ -79,67 +81,77 @@ internal static class Program
                     using (var guard = new Mutex(true, @"Local\TailBridge.Clipboard2", out bool first))
                     {
                         if (!first) return;
+                        RemoveLegacyMenus();
                         using var stop = new EventWaitHandle(false, EventResetMode.ManualReset, Stop);
                         using var drop = new TrayDrop(() => stop.WaitOne(0));
                         using var receiver = new Receiver(stop);
+                        using var shortcut = new SendShortcut(() => !stop.WaitOne(0) && !receiver.Locked);
+                        shortcut.Apply(SendShortcut.Read());
                         Application.Run(receiver);
                     }
                     break;
                 case "--install": Install(); break;
                 case "--uninstall": Uninstall(); break;
-                case "--send":
-                    var text = Clipboard.GetText(TextDataFormat.UnicodeText);
-                    if (!Deliver(DropPayload.FromText(text))) Environment.ExitCode = 1;
-                    break;
                 case "--sendfiles":
                     if (!Deliver(DropPayload.FromFiles(args.Skip(1).ToArray()))) Environment.ExitCode = 1;
                     break;
                 case "--pick" when args.Length == 1 && Console.IsInputRedirected:
                     DropPayload payload;
                     using (var input = Console.OpenStandardInput()) payload = DropPayload.ReadFrom(input);
-                    Choose(payload);
+                    using (var picker = CreatePicker(payload)) picker.ShowDialog();
                     break;
-                case "--menu": Menu(); break;
+                case "--menu": using (var menu = CreateMenu()) menu.ShowDialog(); break;
                 default: Environment.ExitCode = 2; break;
             }
         }
         catch (Exception)
         {
             Environment.ExitCode = 1;
-            if (mode == "--send") ShowMessage(InvalidText, true);
             if (mode == "--sendfiles") ShowMessage(InvalidFiles, true);
         }
     }
 
-    static void Menu()
+    internal static Form CreateMenu()
     {
-        using var f = new Form { Text = Name, ClientSize = new(390, 348),
-            StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog,
-            MaximizeBox = false, MinimizeBox = false };
-        var description = new Label { Left = 16, Top = 14, Width = 358, Height = 84,
-            Text = T("安装后启用后台接收和右键发送剪贴板，还可把文件或文本拖到 Tailscale 托盘图标上松手发送。",
-                "Install to enable background receiving and context-menu clipboard sending. You can also drop files or text on the Tailscale tray icon to send them.") };
-        var install = new Button { Left = 16, Top = 104, Width = 172, Height = 38,
-            Text = T("安装插件", "Install plugin") };
-        var uninstall = new Button { Left = 202, Top = 104, Width = 172, Height = 38,
-            Text = T("卸载插件", "Uninstall plugin") };
-        var status = new Label { Left = 16, Top = 150, Width = 358, Height = 24 };
-        var targetLabel = new Label { Left = 16, Top = 184, Width = 358, Height = 22,
-            Text = T("默认发送设备", "Default send device") };
-        var target = new ComboBox { Left = 16, Top = 208, Width = 272, Height = 28,
-            DropDownStyle = ComboBoxStyle.DropDownList, IntegralHeight = false };
-        var refresh = new Button { Left = 294, Top = 206, Width = 80, Height = 30,
-            Text = T("刷新", "Refresh") };
-        var targetHint = new Label { Left = 16, Top = 244, Width = 358, Height = 92 };
-        void UpdateStatus() => status.Text = Installed()
-            ? T("状态：已安装", "Status: Installed")
-            : T("状态：未安装", "Status: Not installed");
+        var f = UI.Window(T("TailBridge 设置", "TailBridge Settings"), 504, 456);
+        UI.Brand(f);
+        var install = UI.Action(T("安装插件", "Install"), 360, 29, 116, primary: true);
+        var repair = UI.Action(T("重新安装", "Reinstall"), 284, 29, 96);
+        var uninstall = UI.Action(T("卸载", "Uninstall"), 388, 29, 88, plain: true);
+        var status = UI.Label("", 88, 51, 192, 22);
+        UI.Heading(f, T("默认发送设备", "Default device"), "\uE8EA", 28, 116);
+        var target = UI.DeviceSelector();
+        var refresh = UI.Action(T("刷新", "Refresh"), 388, 157, 88);
+        var targetHint = UI.Label("", 28, 202, 448, 40);
+        targetHint.TextAlign = ContentAlignment.TopLeft;
+        var shortcut = new ShortcutOptions { Bounds = UI.Box(28, 260, 448, 132) };
+        var footer = new Panel { Bounds = UI.Box(0, 392, 504, 64), BackColor = UI.Surface };
+        var tip = UI.Label(T("将文件、文件夹或选中的文本拖到 Tailscale 托盘图标即可发送。",
+            "Drop files, folders or selected text on the Tailscale tray icon to send."), 60, 8, 416, 48);
+        var symbol = UI.Label("\uE896", 28, 16, 28, 32);
+        symbol.Font = UI.Symbol;
+        symbol.ForeColor = UI.Accent;
+        footer.Controls.AddRange([UI.Rule(0, 0, 504), symbol, tip]);
+        void UpdateStatus()
+        {
+            bool installed = Installed();
+            install.Visible = !installed;
+            repair.Visible = uninstall.Visible = installed;
+            status.Text = installed ? T("插件已安装", "Plugin installed") : T("尚未安装插件", "Plugin not installed");
+        }
         void RunAction(Action action)
         {
             try { action(); UpdateStatus(); }
-            catch { status.Text = T("操作失败，请检查当前用户的注册表权限。", "Operation failed. Check registry permissions for this user."); }
+            catch { ShowMessage(T("操作失败，请检查当前用户的注册表权限。", "Operation failed. Check registry permissions."), true); }
         }
-        install.Click += (_, _) => RunAction(Install);
+        install.Click += InstallClick;
+        repair.Click += InstallClick;
+        async void InstallClick(object? sender, EventArgs e)
+        {
+            RunAction(Install);
+            await Task.Delay(800);
+            if (!f.IsDisposed) shortcut.LoadSetting();
+        }
         bool loadFailed = false;
         void UpdateTargetHint()
         {
@@ -149,11 +161,10 @@ internal static class Program
                     "Could not read the Tailscale device list. Check Tailscale and press Refresh.");
                 return;
             }
-            targetHint.Text = target.SelectedItem is TargetChoice { Key.Length: > 0 } choice ?
-                T($"已保存 {choice.Text}。拖放和右键发送会直接发往该手机，离线时仍会弹出选择窗口。",
-                    $"Saved {choice.Text}. Drag-and-drop and context-menu sends go straight to this phone. If it is offline, the picker still appears.") :
-                T("未设默认设备：拖放和右键发送时每次弹出设备选择。",
-                    "No default: drag-and-drop and context-menu sends ask for a phone each time.");
+            targetHint.Text = target.SelectedItem is TargetChoice { Key.Length: > 0 }
+                ? T("直接发送到所选手机。手机离线时，可改选其他设备。",
+                    "Send directly to this phone. If it is offline, choose another device.")
+                : T("每次发送前选择接收手机。", "Choose a phone each time you send.");
         }
 
         async Task LoadTargets()
@@ -167,7 +178,7 @@ internal static class Program
 
             loadFailed = network == null;
             target.Items.Clear();
-            target.Items.Add(new TargetChoice("", T("每次询问（不设默认设备）", "Ask every time (no default)")));
+            target.Items.Add(new TargetChoice("", T("每次询问", "Ask every time")));
             string saved;
             try { saved = DefaultPeer; }
             catch (Exception)
@@ -213,13 +224,14 @@ internal static class Program
         uninstall.Click += async (_, _) =>
         {
             RunAction(Uninstall);
+            shortcut.LoadSetting();
             if (refresh.Enabled) await LoadTargets();
         };
         refresh.Click += async (_, _) => await LoadTargets();
         f.Shown += async (_, _) => await LoadTargets();
-        f.Controls.AddRange([description, install, uninstall, status, targetLabel, target, refresh, targetHint]);
+        f.Controls.AddRange([status, install, repair, uninstall, target, refresh, targetHint, UI.Rule(28, 240, 448), shortcut, footer]);
         UpdateStatus();
-        f.ShowDialog();
+        return f;
     }
 
     sealed class TargetChoice(string key, string text)
@@ -231,17 +243,9 @@ internal static class Program
 
     static void Install()
     {
-        // Register a quiet receiver and an explicit user-invoked send command.
         using var run = Registry.CurrentUser.CreateSubKey(Run);
         run.SetValue(Name, $"\"{Exe}\" --receive");
-        foreach (var path in Menus)
-        {
-            using var menu = Registry.CurrentUser.CreateSubKey(path);
-            menu.SetValue("", T("通过 TailBridge 发送剪贴板", "Send clipboard via TailBridge"));
-            menu.SetValue("Icon", Exe);
-            using var command = menu.CreateSubKey("command");
-            command.SetValue("", $"\"{Exe}\" --send");
-        }
+        RemoveLegacyMenus();
         StartReceiver();
     }
 
@@ -249,7 +253,7 @@ internal static class Program
     {
         using var run = Registry.CurrentUser.OpenSubKey(Run, true);
         run?.DeleteValue(Name, false);
-        RemoveMenus();
+        RemoveLegacyMenus();
         if (EventWaitHandle.TryOpenExisting(Stop, out var stop)) { using (stop) stop.Set(); }
         Registry.CurrentUser.DeleteSubKeyTree(Data, false);
     }
@@ -260,16 +264,29 @@ internal static class Program
         return run?.GetValue(Name) is string;
     }
 
-    static void RemoveMenus()
+    static void RemoveLegacyMenus()
     {
-        foreach (var path in Menus) Registry.CurrentUser.DeleteSubKeyTree(path, false);
+        // Clean up older installations without making the receiver depend on shell permissions.
+        foreach (var path in LegacyMenus)
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(path))
+                    if (key == null) continue;
+                Registry.CurrentUser.DeleteSubKeyTree(path, false);
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException) { }
+        }
     }
 
     static void StartReceiver() => Process.Start(new ProcessStartInfo(Exe, "--receive") {
         UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden
     });
 
-    static string Call(string? input, int timeoutMs, params string[] args)
+    static string Call(byte[]? input, int timeoutMs, params string[] args) =>
+        RunCli(input == null ? null : stream => stream.Write(input, 0, input.Length), timeoutMs, args);
+
+    static string RunCli(Action<Stream>? write, int timeoutMs, params string[] args)
     {
         var info = new ProcessStartInfo(Cli) {
             RedirectStandardInput = true, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
@@ -281,17 +298,26 @@ internal static class Program
         using var proc = Process.Start(info)!;
         var output = proc.StandardOutput.ReadToEndAsync();
         var error = proc.StandardError.ReadToEndAsync();
-        async Task Feed()
-        {
-            using var stdin = proc.StandardInput.BaseStream;
-            if (input == null) return;
-            byte[] bytes = Encoding.ASCII.GetBytes(input);
-            await stdin.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
-        }
-        var feed = Feed();
-        if (!proc.WaitForExit(timeoutMs))
+        void StopChild()
         {
             try { proc.Kill(); } catch (InvalidOperationException) { /* Already exited. */ }
+        }
+        void Feed()
+        {
+            using var stdin = proc.StandardInput.BaseStream;
+            try { write?.Invoke(stdin); }
+            catch
+            {
+                // Do not signal a normal EOF for a partially written archive.
+                StopChild();
+                throw;
+            }
+        }
+        var feed = write == null ? Task.CompletedTask : Task.Run(Feed);
+        if (write == null) proc.StandardInput.Close();
+        if (!proc.WaitForExit(timeoutMs))
+        {
+            StopChild();
             throw new TimeoutException();
         }
         feed.GetAwaiter().GetResult();
@@ -316,6 +342,7 @@ internal static class Program
         internal string Key => UserID > 0 && !string.IsNullOrWhiteSpace(ID)
             ? FormattableString.Invariant($"{UserID}:{ID}") : "";
         internal string Display => $"{HostName}   {Ip}";
+        public override string ToString() => Display;
 
         public string Ip
         {
@@ -342,7 +369,21 @@ internal static class Program
         internal Node? Resolve(string key) => Self.Ip == "" ? null : EligiblePhones.FirstOrDefault(p => p.Key == key);
     }
 
-    static Network Status() => ParseStatus(Call(null, 30000, "status", "--json"));
+    // Concurrent lookups share only the in-flight CLI process. Never reuse a
+    // completed device list for a later send or a subsequent file batch.
+    static readonly object statusLock = new();
+    static Lazy<Network>? inFlight;
+    static Network Status()
+    {
+        Lazy<Network> request;
+        lock (statusLock)
+            request = inFlight ??= new Lazy<Network>(() =>
+            {
+                try { return ParseStatus(Call(null, 30000, "status", "--json")); }
+                finally { lock (statusLock) inFlight = null; }
+            });
+        return request.Value;
+    }
 
     internal static Network ParseStatus(string json)
     {
@@ -365,7 +406,7 @@ internal static class Program
     }
 
     internal static void Transfer(string phone, string id, string data) =>
-        Call(data, 30000, "file", "cp", "--name", $"TBCLIP2-{id}.tbclip", "-", phone + ":");
+        Call(Encoding.ASCII.GetBytes(data), 30000, "file", "cp", "--name", $"TBCLIP2-{id}.tbclip", "-", phone + ":");
 
     static void SendText(string phone, string pc, string text)
     {
@@ -437,7 +478,7 @@ internal static class Program
     internal static string InvalidText => T("文本为空、包含不支持的字符，或超过 256 KiB。",
         "The text is empty, contains unsupported characters, or exceeds 256 KiB.");
     internal static string InvalidFiles => T("文件不存在或无法读取，请重试。", "A file is missing or unreadable. Try again.");
-    static string SendError(DropPayload payload) => payload.IsFiles
+    static string SendError(DropPayload payload) => payload.IsFiles || payload.Png != null
         ? T("发送失败，请检查文件和 Taildrop 后重试。", "Send failed. Check the files and Taildrop, then retry.")
         : T("发送失败，请检查 Taildrop 和手机接收服务后重试。", "Send failed. Check Taildrop and the phone receiver, then retry.");
 
@@ -450,19 +491,32 @@ internal static class Program
         if (peer == null) return false;
         if (payload.Files is { } files)
         {
+            var folders = files.Distinct().Where(Directory.Exists)
+                .ToDictionary(path => path, path => new FolderArchive(path));
             int sent = 0;
-            foreach (var batch in Batches(files))
+            foreach (var batch in Batches(files, folders.ContainsKey))
             {
                 try
                 {
                     // Never redirect remaining files to a replacement device.
-                    if (sent > 0) peer = Status().Resolve(key) ?? throw new IOException();
-                    var args = new[] { "file", "cp", "--update-interval", "0" }.Concat(batch).Append(peer.Ip + ":");
-                    Call(null, 3600000, args.ToArray());
+                    if (sent > 0 || folders.Count != 0) peer = Status().Resolve(key) ?? throw new IOException();
+                    if (folders.TryGetValue(batch[0], out var folder))
+                        RunCli(folder.WriteTo, 3600000, "file", "cp", "--update-interval", "0",
+                            "--name", folder.Name, "-", peer.Ip + ":");
+                    else
+                    {
+                        var args = new[] { "file", "cp", "--update-interval", "0" }.Concat(batch).Append(peer.Ip + ":");
+                        Call(null, 3600000, args.ToArray());
+                    }
                     sent += batch.Length;
                 }
                 catch (Exception) { throw new BatchFailure(sent, files.Length); }
             }
+        }
+        else if (payload.Png is { } png)
+        {
+            string name = $"Clipboard-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N").Substring(0, 8)}.png";
+            Call(png, 3600000, "file", "cp", "--update-interval", "0", "--name", name, "-", peer.Ip + ":");
         }
         else SendText(peer.Ip, network.Self.Ip, payload.Text!);
         return true;
@@ -476,12 +530,7 @@ internal static class Program
             {
                 foreach (string path in files)
                 {
-                    if (Directory.Exists(path))
-                    {
-                        ShowMessage(T("Taildrop 暂不支持发送文件夹，请先打包。", "Archive folders before sending with Taildrop."));
-                        return false;
-                    }
-                    if (!File.Exists(path)) { ShowMessage(InvalidFiles, true); return false; }
+                    if (!File.Exists(path) && !Directory.Exists(path)) { ShowMessage(InvalidFiles, true); return false; }
                 }
             }
 
@@ -491,7 +540,7 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            ShowMessage(ex is BatchFailure ? ex.Message : SendError(payload), true);
+            ShowMessage(ex is BatchFailure or FolderArchive.Unsupported ? ex.Message : SendError(payload), true);
             return false;
         }
     }
@@ -507,62 +556,79 @@ internal static class Program
         payload.WriteTo(input);
     }
 
-    static void Choose(DropPayload payload)
+    internal static Form CreatePicker(DropPayload payload)
     {
-        Network network;
-        try
-        {
-            network = Status();
-            if (network.Self.Ip == "") throw new InvalidDataException();
-        }
-        catch (Exception)
-        {
-            ShowMessage(T("无法读取设备列表，请检查 Tailscale。", "Could not load devices. Check Tailscale."), true);
-            Environment.ExitCode = 1;
-            return;
-        }
-        string pc = network.Self.Ip;
-        using var f = new Form { Text = Name + " — " + pc, ClientSize = new(490, 325),
-            StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog,
-            MaximizeBox = false, ShowInTaskbar = true };
-        // Only come to the front when shown; afterwards the picker is an
-        // ordinary window and other applications may cover it.
-        f.Shown += (_, _) =>
-        {
-            try
-            {
-                ForceForeground(f.Handle);
-                f.Activate();
-                f.BringToFront();
-            }
-            catch (Exception) { }
-        };
-        var list = new ListBox { Left = 12, Top = 42, Width = 466, Height = 220 };
-        var peers = network.Phones.ToArray();
-        foreach (var peer in peers) list.Items.Add(peer.Display);
-        var hint = new Label { Left = 12, Top = 13, Width = 466, Text = peers.Length == 0 ?
-            T("未发现同一账号下的在线 Android 手机", "No Android phones online on this account") :
-            payload.IsFiles ? T($"选择接收 {payload.Files!.Length} 个文件的手机", $"Choose a phone to receive {payload.Files!.Length} file(s)") :
-            T("选择要接收剪贴板文本的手机", "Choose a phone to receive the clipboard text") };
-        var send = new Button { Text = T("发送", "Send"), Left = 340, Top = 270,
-            Width = 138, Height = 36, Enabled = false };
-        list.SelectedIndexChanged += (_, _) => send.Enabled = list.SelectedIndex >= 0;
+        var f = UI.Window("TailBridge", 472, 440);
+        var title = UI.Label(T("发送到手机", "Send to phone"), 28, 18, 320, 40, true);
+        title.Font = UI.Title;
+        var summary = UI.Label(payload.IsFiles
+            ? T($"已选择 {payload.Files!.Length} 项，文件夹将打包为 ZIP", $"{payload.Files!.Length} item(s) · Folders will be zipped")
+            : payload.Png != null ? T("剪贴板图片 · PNG", "Clipboard image · PNG") :
+                T("剪贴板文本", "Clipboard text"), 28, 58, 416, 24);
+        var summaryText = summary.Text;
+        var refresh = UI.Action(T("刷新", "Refresh"), 356, 26, 88);
+        var list = UI.DeviceList();
+        var hint = UI.Label("", 28, 160, 416, 120);
+        hint.TextAlign = ContentAlignment.MiddleCenter;
+        var cancel = UI.Action(T("取消", "Cancel"), 244, 380, 92);
+        var send = UI.Action(T("发送", "Send"), 348, 380, 96, primary: true);
+        send.Enabled = false;
+        cancel.DialogResult = DialogResult.Cancel;
+        f.CancelButton = cancel;
+        f.AcceptButton = send;
         bool busy = false;
-        f.FormClosing += (_, e) => e.Cancel = busy && e.CloseReason == CloseReason.UserClosing;
-        send.Click += async (_, _) => {
-            string key = peers[list.SelectedIndex].Key;
-            busy = true;
-            list.Enabled = send.Enabled = false;
-            hint.Text = T("正在发送…", "Sending…");
+        async Task LoadPhones()
+        {
+            summary.Text = summaryText;
+            refresh.Enabled = send.Enabled = list.Visible = false;
+            list.Items.Clear();
+            hint.Visible = true;
+            hint.Text = T("正在查找在线手机…", "Looking for phones…");
             try
             {
-                if (await Task.Run(() => TrySend(payload, key)))
+                var network = await Task.Run(Status);
+                if (f.IsDisposed || !f.Visible) return;
+                if (network.Self.Ip == "") throw new InvalidDataException();
+                f.Text = "TailBridge — " + network.Self.Ip;
+                foreach (var peer in network.Phones) list.Items.Add(peer);
+                list.Visible = list.Items.Count != 0;
+                hint.Visible = !list.Visible;
+                hint.Text = T("没有在线的 Android 手机\n请在手机上连接同一账号的 Tailscale，然后刷新。",
+                    "No Android phones online\nConnect a phone to the same Tailscale account and refresh.");
+                if (list.Visible) list.Focus();
+                Environment.ExitCode = 0;
+            }
+            catch (Exception)
+            {
+                if (f.IsDisposed || !f.Visible) return;
+                hint.Text = T("无法读取设备列表\n请检查 Tailscale 连接，然后刷新。", "Could not load devices\nCheck Tailscale and refresh.");
+                Environment.ExitCode = 1;
+            }
+            finally { if (!f.IsDisposed) refresh.Enabled = true; }
+        }
+        f.Shown += async (_, _) =>
+        {
+            try { ForceForeground(f.Handle); f.Activate(); f.BringToFront(); }
+            catch (Exception) { }
+            await LoadPhones();
+        };
+        refresh.Click += async (_, _) => await LoadPhones();
+        list.SelectedIndexChanged += (_, _) => send.Enabled = !busy && list.SelectedItem is Node;
+        f.FormClosing += (_, e) => e.Cancel = busy && e.CloseReason == CloseReason.UserClosing;
+        send.Click += async (_, _) =>
+        {
+            if (busy || list.SelectedItem is not Node peer) return;
+            busy = true;
+            list.Enabled = send.Enabled = refresh.Enabled = cancel.Enabled = false;
+            try
+            {
+                if (await Task.Run(() => TrySend(payload, peer.Key)))
                 {
                     busy = false;
                     f.Close();
                     return;
                 }
-                hint.Text = T("设备已离线或不可用，请重新选择。", "Phone is offline or unavailable. Choose another.");
+                summary.Text = T("设备已离线，请刷新后重新选择。", "Phone unavailable. Refresh and try again.");
             }
             catch (BatchFailure ex)
             {
@@ -571,23 +637,33 @@ internal static class Program
                 f.Close();
                 return;
             }
-            catch (Exception) { hint.Text = SendError(payload); }
+            catch (FolderArchive.Unsupported ex) { ShowMessage(ex.Message, true); }
+            catch (Exception) { ShowMessage(SendError(payload), true); }
             busy = false;
-            list.Enabled = true;
+            list.Enabled = refresh.Enabled = cancel.Enabled = true;
             send.Enabled = list.SelectedIndex >= 0;
         };
-        f.Controls.AddRange([hint, list, send]);
-        f.ShowDialog();
+        f.Controls.AddRange([title, summary, list, hint, refresh, UI.Rule(28, 94, 416),
+            UI.Rule(0, 360, 472), cancel, send]);
+        return f;
     }
 
     // Allow room for the executable, flags, destination and terminating NUL.
-    internal static IEnumerable<string[]> Batches(string[] files)
+    internal static IEnumerable<string[]> Batches(string[] files, Predicate<string>? isFolder = null)
     {
         const int budget = 30000;
         var batch = new List<string>();
         int used = 0;
         foreach (string path in files)
         {
+            if (isFolder?.Invoke(path) == true)
+            {
+                if (batch.Count != 0) yield return batch.ToArray();
+                batch.Clear();
+                used = 0;
+                yield return [path];
+                continue;
+            }
             int size = Quote(path).Length + 1;
             if (size > budget) throw new PathTooLongException();
             if (used + size > budget)
@@ -603,6 +679,6 @@ internal static class Program
     }
 
     sealed class BatchFailure(int sent, int total) : IOException(
-        T($"已完成 {sent}/{total} 个文件。当前批次可能部分送达，请核对后再发送。",
-          $"Completed {sent}/{total} files. Check the last batch before retrying."));
+        T($"已完成 {sent}/{total} 项。当前批次可能部分送达，请核对后再发送。",
+          $"Completed {sent}/{total} items. Check the last batch before retrying."));
 }

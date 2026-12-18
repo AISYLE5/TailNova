@@ -14,8 +14,10 @@ internal sealed class Receiver : ApplicationContext
     readonly EventWaitHandle stop;
     readonly string directory;
     FileSystemWatcher? watcher;
-    int dirty = 1, ticks;
+    int dirty = 1, ticks, watcherFailed;
+    bool pending, scanning;
     volatile bool locked;
+    internal bool Locked => locked;
     static readonly Regex Pattern = new(@"\ATBCLIP2-([a-f0-9]{32})\.tbclip\z");
 
     internal static string Downloads()
@@ -43,11 +45,21 @@ internal sealed class Receiver : ApplicationContext
 
     void Changed(object sender, FileSystemEventArgs e) => Interlocked.Exchange(ref dirty, 1);
 
-    void Tick(object? sender, EventArgs e)
+    async void Tick(object? sender, EventArgs e)
     {
         if (stop.WaitOne(0)) { ExitThread(); return; }
-        if (locked || (Interlocked.Exchange(ref dirty, 0) == 0 && ++ticks < 10)) return;
+        if (locked || scanning) return;
+        if (Interlocked.Exchange(ref watcherFailed, 0) != 0)
+        {
+            watcher?.Dispose();
+            watcher = null;
+        }
+        // Keep the five-second retry for incomplete files or a broken watcher.
+        // With a healthy, idle watcher only rescan every 30 seconds.
+        int interval = pending || watcher == null ? 10 : 60;
+        if (Interlocked.Exchange(ref dirty, 0) == 0 && ++ticks < interval) return;
         ticks = 0;
+        scanning = true;
         try
         {
             if (watcher == null)
@@ -55,17 +67,29 @@ internal sealed class Receiver : ApplicationContext
                 watcher = new FileSystemWatcher(directory, "TBCLIP2-*.tbclip");
                 watcher.Created += Changed;
                 watcher.Renamed += Changed;
+                watcher.Error += (_, _) =>
+                {
+                    Interlocked.Exchange(ref watcherFailed, 1);
+                    Interlocked.Exchange(ref dirty, 1);
+                };
                 watcher.EnableRaisingEvents = true;
             }
+            pending = false;
             foreach (var path in Directory.EnumerateFiles(directory, "TBCLIP2-*.tbclip")
                 .OrderByDescending(File.GetLastWriteTimeUtc))
             {
-                try { ProcessFile(path); }
+                if (locked || stop.WaitOne(0)) break;
+                try { await ProcessFile(path); }
                 catch (Exception) { /* Untrusted or incomplete files stay untouched. */ }
+                if (File.Exists(path)) pending = true;
             }
         }
-        catch (IOException) { watcher?.Dispose(); watcher = null; }
-        catch (UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            watcher?.Dispose();
+            watcher = null;
+        }
+        finally { scanning = false; }
     }
 
     // Only a locally issued, single-use challenge can authorize a clipboard write.
@@ -89,7 +113,7 @@ internal sealed class Receiver : ApplicationContext
         return Wire.Utf8.GetString(bytes);
     }
 
-    void ProcessFile(string path)
+    async Task ProcessFile(string path)
     {
         var match = Pattern.Match(Path.GetFileName(path));
         if (!match.Success) return;
@@ -104,12 +128,13 @@ internal sealed class Receiver : ApplicationContext
             if (replyId != "" || issued.Count >= 64 || now < nextRequest ||
                 issued.Values.Any(v => v.Request == id)) return;
             nextRequest = now + 1000;
-            string? node = PhoneKey(phone, pc);
-            if (node == null) return;
+            // Keep the STA available for WM_HOTKEY and clipboard writes.
+            string? node = await Task.Run(() => PhoneKey(phone, pc));
+            if (node == null || locked || stop.WaitOne(0)) return;
             string dataId = Guid.NewGuid().ToString("N");
             byte[] key = Wire.RandomBytes(32);
             issued[dataId] = (phone, pc, id, now, key, node);
-            try { Transfer(phone, id, Wire.Reply(id, pc, phone, dataId, key, modulus)); }
+            try { await Task.Run(() => Transfer(phone, id, Wire.Reply(id, pc, phone, dataId, key, modulus))); }
             catch { issued.Remove(dataId); throw; }
         }
         else

@@ -13,6 +13,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="TailBridge.Clipboard.Tests" />
     <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="System.IO.Compression" />
     <Reference Include="System.Security" />
     <Reference Include="UIAutomationClient" />
     <Reference Include="UIAutomationTypes" />

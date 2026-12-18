@@ -40,7 +40,7 @@ Tailscaled Reborn runs the Tailscale daemon on rooted Android. The module instal
 
 - **Receive on Android:** Incoming Taildrop files go to `Download/Tailscale` by default. Change or open it under **System → Receive folder**. A notification lets you open the file or folder.
 - **Send text from Android:** In **Send**, select an online Windows PC, paste or type text, then tap **Send text**. The Windows helper writes incoming text to the clipboard without a notification; it reads your clipboard only when you explicitly send from it.
-- **Send from Windows:** In TailBridge for Windows, select **Install plugin**. Send copied text from the desktop or folder context menu, or drop files or selected text on the official Tailscale tray icon. A **Default send device** skips the chooser for later drag-and-drop and context-menu sends. Archive folders first for tray drag-and-drop. Update both ends together. See the [Windows clipboard setup and privacy notes](desktop/windows/Clipboard/README.md) and the [separate PowerShell file-transfer utilities](desktop/windows/README-WINDOWS.md).
+- **Send from Windows:** In TailBridge for Windows, select **Install plugin**. Send copied text, images, files or folders with the customizable global shortcut **Ctrl+Shift+C**, or drop files, folders or selected text on the official Tailscale tray icon. A **Default send device** skips the chooser for later drag-and-drop and shortcut sends. Screenshots are sent as PNG files and each folder as a ZIP archive. Update both ends together. See the [Windows clipboard setup and privacy notes](desktop/windows/Clipboard/README.md) and the [separate PowerShell file-transfer utilities](desktop/windows/README-WINDOWS.md).
 
 ### Custom traffic bypass
 
