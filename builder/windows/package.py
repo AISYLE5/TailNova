@@ -1,0 +1,241 @@
+"""Local Windows builds. Run package.cmd or python package.py --help."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[2]
+DIST = ROOT / "dist"
+BUILD = ROOT / "build"
+APP = ROOT / "share-app"
+
+
+def require(path):
+    if not path.is_file() or not path.stat().st_size:
+        raise FileNotFoundError(f"缺少构建依赖: {path}")
+    return path
+
+
+def tool(name, *candidates):
+    for path in candidates:
+        if path.is_file():
+            return path
+    found = shutil.which(name)
+    if not found:
+        raise FileNotFoundError(f"找不到 {name}，请检查本地 build 目录或 PATH")
+    return Path(found)
+
+
+def git_shell():
+    git = shutil.which("git")
+    roots = list(Path(git).resolve().parents)[:3] if git else []
+    return tool("sh", *(root / "bin/sh.exe" for root in roots))
+
+
+def run(*args, cwd=ROOT, env=None, capture=False, data=None):
+    result = subprocess.run(list(map(str, args)), cwd=cwd, env=env, input=data,
+                            stdout=subprocess.PIPE if capture else None, check=True)
+    if capture:
+        return result.stdout.decode("utf-8", "replace")
+
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest() if hasattr(hashlib, "file_digest") else hashlib.sha256(f.read()).hexdigest()
+
+
+def version_info():
+    props = dict(s.split("=", 1) for s in (ROOT / "module.prop").read_text("utf-8-sig").splitlines()
+                 if "=" in s and not s.startswith("#"))
+    version, code = props["version"].strip(), props["versionCode"].strip()
+    if not re.fullmatch(r"v?\d+(?:\.\d+){1,3}(?:[-+][\w.-]+)?", version):
+        raise ValueError("module.prop 的 version 格式不正确")
+    if not code.isdecimal() or not 0 < int(code) <= 2100000000:
+        raise ValueError("module.prop 的 versionCode 格式不正确")
+    return version, code
+
+
+def argfile(work, name, files, *, quote=True):
+    # Keep javac and D8 below Windows command-line length limits.
+    # D8 reads raw lines, while javac uses shell-like quoting.
+    lines = [f'"{p.as_posix()}"' if quote else p.as_posix() for p in sorted(files)]
+    (work / name).write_bytes(("\n".join(lines) + "\n").encode())
+    return "@" + name
+
+
+def build_apk(work, version, code):
+    print("构建并签名 TailBridge APK", flush=True)
+    sdk = Path(os.getenv("ANDROID_SDK_ROOT") or os.getenv("ANDROID_HOME") or BUILD)
+    bt = BUILD / "android-14"
+    if not (bt / "aapt2.exe").is_file():
+        bt = sdk / "build-tools/34.0.0"
+    jar = BUILD / "android-34/android.jar"
+    if not jar.is_file():
+        jar = sdk / "platforms/android-34/android.jar"
+    require(jar)
+    key = require(APP / "keystore/tailbridge.jks")
+    java, javac = tool("java"), tool("javac")
+    manifest = (APP / "AndroidManifest.xml").read_text("utf-8-sig")
+    for field, value in (("versionName", version), ("versionCode", code)):
+        manifest, n = re.subn(fr'android:{field}="[^"]*"', f'android:{field}="{value}"', manifest)
+        if n != 1:
+            raise ValueError(f"Manifest 中 {field} 字段不唯一")
+    (work / "AndroidManifest.xml").write_bytes(manifest.encode())
+    aapt = require(bt / "aapt2.exe")
+    run(aapt, "compile", "--dir", APP / "res", "-o", "res.zip", cwd=work)
+    run(aapt, "link", "-o", "base.apk", "-I", jar, "--manifest", "AndroidManifest.xml",
+        "--min-sdk-version", "26", "--target-sdk-version", "34", "-R", "res.zip",
+        "--java", "gen", "--auto-add-overlay", cwd=work)
+    sources = [*(APP / "java").rglob("*.java"), *(work / "gen").rglob("*.java")]
+    run(javac, "-parameters", "-encoding", "UTF-8", "--release", "11", "-classpath", jar,
+        "-d", "classes", argfile(work, "sources.txt", sources), cwd=work)
+    (work / "dex").mkdir()
+    run(java, "-cp", require(bt / "lib/d8.jar"), "com.android.tools.r8.D8",
+        "--release", "--min-api", "26", "--lib", jar, "--output", "dex",
+        argfile(work, "classes.txt", (work / "classes").rglob("*.class"), quote=False), cwd=work)
+    with zipfile.ZipFile(work / "base.apk", "a", zipfile.ZIP_DEFLATED) as z:
+        require(work / "dex/classes.dex")
+        for dex in sorted((work / "dex").glob("classes*.dex")):
+            z.write(dex, dex.name)
+    align = require(bt / "zipalign.exe")
+    run(align, "-p", "4", "base.apk", "aligned.apk", cwd=work)
+    apk = work / f"TailBridge-{version}.apk"
+    sign = [java, "-jar", require(bt / "lib/apksigner.jar")]
+    env = dict(os.environ)
+    env.setdefault("TAILBRIDGE_KS_PASS", "tailbridge")
+    run(*sign, "sign", "--ks", key, "--ks-pass", "env:TAILBRIDGE_KS_PASS",
+        "--key-pass", "env:TAILBRIDGE_KS_PASS", "--ks-key-alias", "tailbridge",
+        "--min-sdk-version", "26", "--out", apk, "aligned.apk", cwd=work, env=env)
+    run(*sign, "verify", "--print-certs", apk, cwd=work)
+    run(align, "-c", "4", apk, cwd=work)
+    meta = run(bt / "aapt.exe", "dump", "badging", apk, capture=True)
+    if f"versionCode='{int(code)}' versionName='{version}'" not in meta:
+        raise ValueError("APK 与 module.prop 的版本不一致")
+    return apk
+
+
+def arm64(path):
+    data = require(path).read_bytes()
+    if data[:6] != b"\x7fELF\x02\x01" or data[18:20] != b"\xb7\x00":
+        raise ValueError(f"不是 Linux ARM64 可执行文件: {path}")
+    return data
+
+
+def build_modules(work, version, apk):
+    print("编译 ts-bypass 并打包 ARM64 模块", flush=True)
+    go = tool("go", BUILD / "go-sdk/go/bin/go.exe")
+    go_env = dict(os.environ, GOOS="linux", GOARCH="arm64", CGO_ENABLED="0",
+                  GOCACHE=str(BUILD / "go-cache"), GOTOOLCHAIN="local", GOPROXY="off")
+    go_env.pop("GOROOT", None)
+    helper = work / "ts-bypass-arm64"
+    run(go, "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w",
+        "-o", helper, ".", cwd=ROOT / "bypass", env=go_env)
+    files = ["module.prop", "customize.sh", "service.sh", "uninstall.sh", "LICENSE",
+             "THIRD-PARTY-NOTICES.md", "tailscale/settings.sh",
+             "META-INF/com/google/android/update-binary", "META-INF/com/google/android/updater-script"]
+    files.extend("tailscale/scripts/" + n for n in (
+        "keepalive.sh", "start.sh", "tailscaled.api", "tailscaled.inotify",
+        "tailscaled.receive", "tailscaled.service", "tailscaled.update"))
+    sh = git_shell()
+    contents = {}
+    for name in files:
+        data = require(ROOT / name).read_text("utf-8-sig").encode()
+        if data.startswith(b"#!") or name.startswith("tailscale/scripts/"):
+            run(sh, "-n", data=data)
+        contents[name] = data
+    contents["app/TailBridge.apk"] = apk.read_bytes()
+    contents["tailscale/bin/ts-bypass-arm64"] = arm64(helper)
+    modules = []
+    for full in (False, True):
+        if full:
+            for name, cached in (("tailscaled", "tailscaled"), ("jq", "jq-aarch64-linux-android")):
+                entry = f"tailscale/bin/{name}-arm64"
+                paths = [ROOT / entry, ROOT / "builder/seed-bin" / (name + "-arm64"),
+                         ROOT / "builder/seed-bin" / name, BUILD / cached]
+                contents[entry] = arm64(next((p for p in paths if p.is_file()), paths[-1]))
+        path = work / ("Tailscaled-Reborn-" + version + ("-full" if full else "") + ".zip")
+        with zipfile.ZipFile(path, "w") as z:
+            for name, data in contents.items():
+                info = zipfile.ZipInfo(name)
+                info.create_system = 3
+                exe = name.startswith(("tailscale/scripts/", "tailscale/bin/")) or data.startswith(b"#!")
+                info.external_attr = (0o100755 if exe else 0o100644) << 16
+                z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+        with zipfile.ZipFile(path) as z:
+            if z.testzip() or set(z.namelist()) != set(contents) or z.read("app/TailBridge.apk") != contents["app/TailBridge.apk"]:
+                raise ValueError(f"模块校验失败: {path.name}")
+        modules.append(path)
+    return modules
+
+
+def build_windows(work, version):
+    print("构建 Windows x64 桌面端", flush=True)
+    dotnet = tool("dotnet", BUILD / "sdk10/dotnet.exe")
+    project = ROOT / "desktop/windows/Clipboard/TailBridge.Clipboard.csproj"
+    env = dict(os.environ, DOTNET_CLI_HOME=str(BUILD / "home"), DOTNET_CLI_TELEMETRY_OPTOUT="1",
+               DOTNET_NOLOGO="1", NUGET_PACKAGES=str(BUILD / "nuget"))
+    run(dotnet, "build", require(project), "-c", "Release", "--artifacts-path", work / "artifacts",
+        "--source", BUILD / "nuget", "-p:NuGetAudit=false", "-o", work / "win", env=env)
+    exe = require(work / "win/TailBridge.exe")
+    with exe.open("rb") as f:
+        if f.read(2) != b"MZ":
+            raise ValueError("Windows 可执行文件格式错误")
+    # dist/TailBridge.exe may be the user's running tray receiver.
+    product = work / f"TailBridge-{version}.exe"
+    shutil.copy2(exe, product)
+    return product
+
+
+def publish(work, products, version, target):
+    DIST.mkdir(exist_ok=True)
+    suffix = "" if target == "all" else "-" + target
+    sums = work / f"SHA256SUMS-{version}{suffix}.txt"
+    sums.write_bytes("".join(f"{digest(p)}  {p.name}\n" for p in products).encode())
+    history = DIST / "_history" / work.name
+    for p in [*products, sums]:
+        dest = DIST / p.name
+        if dest.exists():
+            if digest(dest) == digest(p):
+                print(f"已是最新  {dest}")
+                continue
+            history.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(dest, history / p.name)
+        # Staging and dist share one filesystem. Never write a partial output.
+        os.replace(p, dest)
+        print(f"已生成    {dest}")
+    if history.exists():
+        print(f"旧版备份  {history}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="构建 TailBridge 与 Tailscaled Reborn，默认全部构建。")
+    parser.add_argument("target", choices=["all", "android", "apk", "windows"], nargs="?", default="all",
+                        help="all 全部 / android APK 和两种模块 / apk 仅应用 / windows 仅桌面端")
+    target = parser.parse_args().target
+    version, code = version_info()
+    BUILD.mkdir(exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="package-", dir=BUILD))
+    print(f"版本 {version} ({code})  目标 {target}\n工作目录 {work}", flush=True)
+    products = []
+    if target != "windows":
+        apk = build_apk(work, version, code)
+        products.append(apk)
+        if target != "apk":
+            products.extend(build_modules(work, version, apk))
+    if target in ("windows", "all"):
+        products.append(build_windows(work, version))
+    publish(work, products, version, target)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError, zipfile.BadZipFile) as exc:
+        print(f"打包失败: {exc}", file=sys.stderr)
+        sys.exit(1)
