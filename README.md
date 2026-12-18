@@ -27,13 +27,13 @@ Tailscaled Reborn runs the Tailscale daemon on rooted Android. The module instal
 2. Open **TailBridge** and grant root access. On Android 13 or later, allow notifications if you want alerts for incoming files.
 3. Go to **System → Run tailscaled**, then select **Sign in** and finish authentication in the browser.
 
-**Upgrading:** Flash over the old module. Uninstalling the module can remove your daemon login. If you are switching from the upstream project or a separately signed build, Android may refuse to replace the installed TailBridge. The installer keeps the existing app in that case. Before removing just the app, note your receive folder and preferences and make sure you can obtain a new DNS token. Removing the app deletes its local settings. The replacement APK is at `app/TailBridge.apk` inside the ZIP.
+**Upgrading:** Flash over the old module. Uninstalling the module can remove your daemon login. If you are switching from the upstream project or a separately signed build, Android may refuse to replace the installed TailBridge. The installer keeps the existing app in that case. Before removing just the app, note your receive folder and preferences. Removing the app deletes its local settings. The replacement APK is at `app/TailBridge.apk` inside the ZIP.
 
 ## Use TailBridge
 
 - **Send:** Select one or more devices and send files, or share a file from another Android app. The transfer dialog reports progress and delivery results.
-- **DNS:** The phone’s own tailnet DNS switch needs no token. Managing global nameservers, search domains, or MagicDNS requires a Tailscale API access token from **Settings → Keys** in the admin console. For NextDNS, enter your configuration ID. TailBridge encrypts the token with Android Keystore. Prefer a short expiry and revoke the token in the console when you are finished. Disconnecting in TailBridge only removes the local copy.
-- **Settings:** Manage local DNS and route acceptance, shields up, Tailscale SSH, the web client, the device name, advertised subnet routes, and source NAT. Themes include system colors and an optional pure-black mode.
+- **DNS:** In Settings, **Open DNS settings in console** opens the Tailscale admin console in your browser. TailBridge no longer needs an API token for DNS.
+- **Settings:** Manage route acceptance, shields up, Tailscale SSH, and the web client. Themes include system colors and an optional pure-black mode.
 - **System:** Start, stop, or restart the daemon; check the device address, relay, and supervisor; sign in or out; or update and roll back the daemon. The supervisor restarts the daemon and Taildrop receiver if they stop unexpectedly. Long-press the version at the top of the app to see the log.
 
 ### Files and clipboard on Android and Windows
@@ -44,7 +44,7 @@ Tailscaled Reborn runs the Tailscale daemon on rooted Android. The module instal
 
 ### Custom traffic bypass
 
-Open **Settings → Connectivity → Custom bypass rules → Add rule**. Set a destination, outbound interface, optional local IPv4 subnet, protocol, and destination ports. **Save and apply** updates the rules immediately. Rules can be edited, disabled, or deleted individually; the master switch pauses all rules without losing their individual settings. Use a matching module and app version.
+Open **Bypass → Add rule**. Set a destination, outbound interface, optional local IPv4 subnet, protocol, and destination ports. **Save and apply** updates the rules immediately. Rules can be edited, disabled, or deleted individually; the master switch pauses all rules without losing their individual settings. Use a matching module and app version.
 
 The configuration is stored in `/data/adb/tailscale/bypass.conf`. `paused` on the first line suspends all rules, `off ` at the start of a rule disables that rule, and existing unmarked rules are enabled. Examples:
 

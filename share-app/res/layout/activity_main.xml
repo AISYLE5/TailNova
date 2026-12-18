@@ -6,96 +6,40 @@
 	android:orientation="vertical"
 	android:background="@color/bg">
 
-	<!--── header: one title line, nothing more ─────────────────
-	     The top padding here is only a floor. The real status-bar inset is
-	     added at runtime, because a fixed value is either cramped under a
-	     tall status bar or wasteful under a short one, and it is measured
-	     per device rather than guessed. -->
+	<!-- Keep this strip to one status line; runtime insets clear the system bars. -->
 	<LinearLayout
 		android:id="@+id/header"
 		android:layout_width="match_parent"
 		android:layout_height="wrap_content"
 		android:orientation="horizontal"
 		android:gravity="center_vertical"
-		android:paddingStart="22dp"
-		android:paddingEnd="14dp"
-		android:paddingTop="22dp"
-		android:paddingBottom="14dp">
+		android:minHeight="28dp"
+		android:paddingStart="16dp"
+		android:paddingEnd="16dp"
+		android:paddingTop="4dp"
+		android:paddingBottom="4dp">
 
-		<!-- The status light.
+		<View
+			android:id="@+id/dot"
+			android:layout_width="8dp"
+			android:layout_height="8dp"
+			android:layout_marginEnd="8dp"
+			android:importantForAccessibility="no"
+			android:background="@drawable/dot" />
 
-		     A bare dot on a black page is very small and very easy to miss.
-		     A tinted tile behind it reads as a light rather than a speck,
-		     and gives the header a coloured anchor at the same time. -->
-		<FrameLayout
-			android:id="@+id/dotTile"
-			android:layout_width="42dp"
-			android:layout_height="42dp"
-			android:layout_marginEnd="14dp">
-
-			<View
-				android:id="@+id/dotHalo"
-				android:layout_width="match_parent"
-				android:layout_height="match_parent"
-				android:background="@drawable/dot_halo" />
-
-			<View
-				android:id="@+id/dot"
-				android:layout_width="10dp"
-				android:layout_height="10dp"
-				android:layout_gravity="center"
-				android:background="@drawable/dot" />
-		</FrameLayout>
-
-		<LinearLayout
+		<TextView
+			android:id="@+id/status"
+			style="@style/Text"
 			android:layout_width="0dp"
 			android:layout_height="wrap_content"
 			android:layout_weight="1"
-			android:orientation="vertical">
-
-			<TextView
-				android:id="@+id/eyebrow"
-				style="@style/Text.Eyebrow"
-				android:layout_width="wrap_content"
-				android:layout_height="wrap_content"
-				android:text="@string/app_name" />
-
-			<TextView
-				android:id="@+id/status"
-				style="@style/Text.Status"
-				android:layout_width="wrap_content"
-				android:layout_height="wrap_content"
-				android:layout_marginTop="1dp"
-				android:singleLine="true"
-				android:ellipsize="end"
-				android:text="@string/loading" />
-
-			<TextView
-				android:id="@+id/version"
-				style="@style/Text.StatusSub"
-				android:layout_width="wrap_content"
-				android:layout_height="wrap_content"
-				android:layout_marginTop="3dp"
-				android:singleLine="true"
-				android:ellipsize="end" />
-		</LinearLayout>
-
-		<!--Manual refresh. Peer presence in particular can change without
-		     anything on screen moving, and the poll interval is long enough
-		     that waiting for it feels like the app is stuck. -->
-		<ImageView
-			android:id="@+id/refresh"
-			android:layout_width="46dp"
-			android:layout_height="46dp"
-			android:padding="12dp"
-			android:layout_marginStart="8dp"
-			android:layout_gravity="center_vertical"
-			android:src="@drawable/ic_refresh"
-			android:background="?android:attr/selectableItemBackgroundBorderless"
-			android:contentDescription="@string/refresh" />
+			android:textSize="14sp"
+			android:textStyle="bold"
+			android:singleLine="true"
+			android:ellipsize="end"
+			android:text="@string/loading" />
 
 	</LinearLayout>
-
 	<!-- ── content ─────────────────────────────────────────────── -->
 	<FrameLayout
 		android:layout_width="match_parent"
@@ -139,9 +83,8 @@
 					android:paddingBottom="96dp" />
 			</ScrollView>
 
-
 			<ScrollView
-				android:id="@+id/scrollDns"
+				android:id="@+id/scrollBypass"
 				android:layout_width="match_parent"
 				android:layout_height="match_parent"
 				android:clipToPadding="false"
@@ -149,7 +92,7 @@
 				android:visibility="gone">
 
 				<LinearLayout
-					android:id="@+id/pDns"
+					android:id="@+id/pBypass"
 					android:layout_width="match_parent"
 					android:layout_height="wrap_content"
 					android:orientation="vertical"
@@ -246,9 +189,8 @@
 						android:text="@string/nav_send" />
 				</LinearLayout>
 
-
 				<LinearLayout
-					android:id="@+id/navDns"
+					android:id="@+id/navBypass"
 					style="@style/Nav">
 
 					<FrameLayout style="@style/NavPill">
@@ -257,15 +199,14 @@
 							android:id="@+id/navIcon"
 							style="@style/NavIcon"
 							android:layout_gravity="center"
-							android:src="@drawable/ic_globe" />
+							android:src="@drawable/ic_route" />
 					</FrameLayout>
 
 					<TextView
 						android:id="@+id/navLabel"
 						style="@style/NavLabel"
-						android:text="@string/nav_dns" />
+						android:text="@string/nav_bypass" />
 				</LinearLayout>
-
 
 				<LinearLayout
 					android:id="@+id/navSettings"

@@ -56,13 +56,19 @@ final class BypassRule {
 		return device + (subnet.isEmpty() ? "" : "@" + subnet);
 	}
 
+	enum InvalidField { NONE, DESTINATION, DEVICE, SCOPE, PROTOCOL, PORTS }
+
 	// The module validates networks, reserved ports and conflicts across rows.
-	boolean validFields() {
-		return destination.matches("[0-9./]+") && device.matches("[a-zA-Z][a-zA-Z0-9._-]{0,14}")
-				&& subnet.matches("[0-9./]*") && ("tcp".equals(protocol) || "udp".equals(protocol))
-				&& ports.matches("[0-9]{1,5}(,[0-9]{1,5}){0,31}");
+	InvalidField invalidField() {
+		if (!destination.matches("[0-9./]+")) return InvalidField.DESTINATION;
+		if (!device.matches("[a-zA-Z][a-zA-Z0-9._-]{0,14}")) return InvalidField.DEVICE;
+		if (!subnet.matches("[0-9./]*")) return InvalidField.SCOPE;
+		if (!"tcp".equals(protocol) && !"udp".equals(protocol)) return InvalidField.PROTOCOL;
+		if (!ports.matches("[0-9]{1,5}(,[0-9]{1,5}){0,31}")) return InvalidField.PORTS;
+		return InvalidField.NONE;
 	}
 
+	boolean validFields() { return invalidField() == InvalidField.NONE; }
 	/** Build a candidate configuration without changing the list on a failed save. */
 	static String changed(List<String> original, int index, BypassRule replacement) {
 		List<String> next = new ArrayList<>(original);

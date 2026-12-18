@@ -14,6 +14,17 @@ public final class BypassRuleTest {
 		List<String> rows = BypassRule.lines("\n" + old + "\r\n");
 		BypassRule parsed = BypassRule.from(rows.get(0));
 		check(parsed.enabled);
+		check(parsed.invalidField() == BypassRule.InvalidField.NONE);
+		check(new BypassRule("server", "wlan0", "", "tcp", "80").invalidField()
+				== BypassRule.InvalidField.DESTINATION);
+		check(new BypassRule("192.0.2.1", "", "", "tcp", "80").invalidField()
+				== BypassRule.InvalidField.DEVICE);
+		check(new BypassRule("192.0.2.1", "wlan0", "wifi", "tcp", "80").invalidField()
+				== BypassRule.InvalidField.SCOPE);
+		check(new BypassRule("192.0.2.1", "wlan0", "", "", "80").invalidField()
+				== BypassRule.InvalidField.PROTOCOL);
+		check(new BypassRule("192.0.2.1", "wlan0", "", "tcp", "80-90").invalidField()
+				== BypassRule.InvalidField.PORTS);
 		String disabled = BypassRule.changed(rows, 0, parsed.enabled(false));
 		check(disabled.equals("off " + old));
 		String paused = BypassRule.config(disabled, true);

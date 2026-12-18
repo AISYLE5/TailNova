@@ -11,6 +11,7 @@
 	<string name="copied">已复制%1$s</string>
 
 	<string name="nav_send">发送</string>
+	<string name="nav_bypass">绕行</string>
 	<string name="nav_settings">设置</string>
 	<string name="nav_system">系统</string>
 
@@ -62,7 +63,6 @@
 	<string name="backend">后端状态</string>
 	<string name="tailnet">Tailscale 网络</string>
 	<string name="services">服务</string>
-	<string name="t_accept_dns">接受 DNS 设置</string>
 	<string name="t_accept_routes">接受路由</string>
 	<string name="t_shields_up">阻止入站连接</string>
 	<string name="t_ssh">Tailscale SSH</string>
@@ -211,7 +211,6 @@
 	<string name="forget_targets_sub">清除本页自动选中的设备</string>
 	<string name="forget_targets_done">已清除保存的发送目标</string>
 
-	<string name="t_accept_dns_sub">在本机使用 Tailscale 网络的 DNS 设置</string>
 	<string name="t_accept_routes_sub">访问其他设备发布的子网</string>
 	<string name="t_shields_up_sub">阻止所有传入连接</string>
 	<string name="t_ssh_sub">允许通过 Tailscale SSH 连接本机</string>
@@ -221,6 +220,9 @@
 	<!-- ── expressive chrome ─────────────────────────────────────── -->
 	<string name="page_send">Taildrop</string>
 	<string name="page_settings">偏好设置</string>
+	<string name="system_overview">本机概览</string>
+	<string name="system_exit_node">出口节点</string>
+	<string name="system_copy_address">复制%1$s</string>
 	<string name="page_system">本机</string>
 	<string name="needs_daemon">请先启动守护进程</string>
 
@@ -231,103 +233,10 @@
 	<string name="turned_on">已开启%1$s</string>
 	<string name="turned_off">已关闭%1$s</string>
 
-	<string name="settings_hero_title">个性化设置</string>
-	<string name="settings_hero_body">这些开关直接控制 tailscaled。更改后立即生效，重启后仍然保留。</string>
 
 	<!-- ── DNS ─────────────────────────────────────────────────── -->
-	<string name="nav_dns">DNS</string>
-	<string name="page_dns">Tailscale 网络 DNS</string>
-	<string name="dns_hero_fallback_title">网络 DNS</string>
-	<string name="dns_hero_body">DNS 服务器、搜索域和 MagicDNS 的设置适用于整个 Tailscale 网络，修改一次即可同步到所有设备。</string>
-	<string name="dns_magic_on">MagicDNS 已开启</string>
-	<string name="dns_magic_off">MagicDNS 已关闭</string>
-	<string name="dns_ns_one">1 台 DNS 服务器</string>
-	<string name="dns_ns_many">%1$d 台 DNS 服务器</string>
-	<string name="dns_ns_none">未设置全局 DNS 服务器</string>
-
-	<string name="dns_connect_title">连接 Tailscale 网络</string>
-	<string name="dns_connect_body">MagicDNS、全局 DNS 服务器和搜索域由 Tailscale 控制平面管理，本机守护进程无法直接修改。请提供 API 访问令牌以解锁设置。</string>
-	<string name="dns_step_1">登录管理控制台。</string>
-	<string name="dns_step_2">依次选择 Settings → Keys → Generate access token。</string>
-	<string name="dns_step_3">将令牌粘贴到下方。令牌使用本机密钥库中的密钥加密，其他应用无法读取。</string>
-	<string name="dns_token_note">API 访问令牌具有与你的账号相同的权限，权限范围不限于 DNS。建议设置较短的有效期，用完后在控制台撤销。</string>
-	<string name="dns_create_token">打开密钥设置</string>
-	<string name="dns_token_label">API 访问令牌</string>
-	<string name="dns_token_hint">tskey-api-…</string>
-	<string name="dns_token_apply">连接</string>
-	<string name="dns_token_ok">已连接 Tailscale 网络</string>
-	<string name="dns_token_bad">连接失败：%1$s</string>
-	<string name="dns_token_empty">请先粘贴 API 访问令牌</string>
-	<string name="dns_connected_as">已连接到 %1$s</string>
-	<string name="dns_connected_named">令牌已使用本机密钥库中的密钥加密，可随时在控制台撤销。</string>
-	<string name="dns_disconnect">断开管理连接</string>
-	<string name="dns_disconnect_sub">清除本机保存的 API 访问令牌，保留当前 DNS 设置。</string>
-	<string name="dns_disconnect_done">已断开管理连接</string>
-	<string name="dns_disconnect_title">断开管理连接吗？</string>
-	<string name="dns_disconnect_body">本机会清除令牌并重新锁定 DNS 设置。Tailscale 网络配置保持不变。</string>
-
-	<string name="dns_nameservers_group">全局 DNS 服务器</string>
-	<string name="dns_nameservers_sub">网络中的设备会优先向这些服务器发送 DNS 查询。</string>
-	<string name="dns_nameservers_empty">尚未设置。设备将使用所在网络提供的 DNS。</string>
-	<string name="dns_search_group">搜索域</string>
-	<string name="dns_search_sub">无需输入完整域名即可解析主机名。</string>
-	<string name="dns_search_empty">尚未设置自定义搜索域。</string>
-	<string name="dns_add_nameserver">添加 DNS 服务器</string>
-	<string name="dns_add_nameserver_sub">地址、主机名或 DNS-over-HTTPS 网址</string>
-	<string name="dns_add_search">添加搜索域</string>
-	<string name="dns_add_search_sub">例如 corp.example.com</string>
-	<string name="dns_magic_row">MagicDNS</string>
-	<string name="dns_magic_row_sub">为网络中的每台设备分配名称，方便你通过设备名称代替 IP 地址进行访问。</string>
-	<string name="dns_local_row">本机使用 Tailscale 网络 DNS</string>
-	<string name="dns_local_row_sub">仅影响本机。关闭后使用当前网络提供的 DNS。</string>
-	<string name="dns_tailnet_name">Tailscale 网络域名</string>
-	<string name="dns_tailnet_name_sub">用于设备命名、共享和 HTTPS 证书。</string>
-	<string name="dns_rename_hint">重命名网络和签发 HTTPS 证书只能在管理控制台中操作。</string>
 	<string name="dns_open_console">打开控制台的 DNS 设置</string>
 	<string name="dns_console_row_sub">HTTPS 证书、分流 DNS 和网络名称</string>
-	<string name="dns_loading">正在读取 DNS 设置…</string>
-	<string name="dns_error">读取 DNS 失败：%1$s</string>
-	<string name="dns_retry">重试</string>
-	<string name="dns_saved">已更新 DNS</string>
-	<string name="dns_save_failed">更新 DNS 失败：%1$s</string>
-	<string name="dns_remove_ns_title">移除 DNS 服务器吗？</string>
-	<string name="dns_remove_ns_body">此网络将不再使用 %1$s 解析域名。</string>
-	<string name="dns_remove_sp_title">移除搜索域吗？</string>
-	<string name="dns_remove_sp_body">将不再搜索 %1$s。</string>
-	<string name="dns_remove_done">已移除</string>
-	<string name="dns_remove">移除</string>
-	<string name="dns_preset_label">快速添加</string>
-	<string name="dns_preset_hint">填写后点按“添加”</string>
-	<string name="dns_field_ns">1.1.1.1 或 https://dns.example/dns-query</string>
-	<string name="dns_field_search">corp.example.com</string>
-	<string name="dns_add">添加</string>
-	<string name="dns_invalid_ns">请输入有效的 IP 地址、主机名或 DoH 网址</string>
-	<string name="dns_invalid_domain">请输入有效的域名</string>
-	<string name="dns_nextdns_sub">请在斜杠后填入 NextDNS 配置 ID。</string>
-	<string name="dns_nextdns_title">NextDNS</string>
-	<string name="dns_nextdns_intro">每个 NextDNS 配置都有专属地址，因此还需要填写配置 ID。</string>
-	<string name="dns_nextdns_field">配置 ID</string>
-	<string name="dns_nextdns_hint">f9d57b</string>
-	<string name="dns_nextdns_preview">本机将使用</string>
-	<string name="dns_nextdns_where">在 NextDNS 的 Setup → Endpoints 中查看。也可以粘贴完整的 DoH 网址，应用只会保留 ID。</string>
-	<string name="dns_nextdns_invalid">请输入 NextDNS 配置中的 6 位字母数字 ID。</string>
-	<string name="dns_nextdns_add">添加 NextDNS</string>
-	<string name="dns_nextdns_open">打开 NextDNS 控制面板</string>
-	<string name="dns_provider_nextdns_id">NextDNS · %1$s</string>
-	<string name="dns_provider_cloudflare">Cloudflare</string>
-	<string name="dns_provider_google">Google</string>
-	<string name="dns_provider_quad9">Quad9</string>
-	<string name="dns_provider_adguard">AdGuard</string>
-	<string name="dns_provider_nextdns">NextDNS</string>
-	<string name="dns_provider_custom">自定义</string>
-	<string name="dns_provider_label">由 %1$s 提供</string>
-	<string name="dns_added">已添加 %1$s</string>
-	<string name="dns_not_linked">未设置 API 访问令牌</string>
-	<string name="dns_token_link_sub">打开 login.tailscale.com → Keys</string>
-	<string name="dns_dup">列表中已存在此项</string>
-	<string name="dns_dns_row">DNS 与 MagicDNS</string>
-	<string name="dns_dns_row_sub">DNS 服务器、搜索域和本机设置</string>
-	<string name="dns_magic_needs_ns">请先添加 DNS 服务器，以便 MagicDNS 应答查询。</string>
 
 	<!-- ── subnet router &amp; services ───────────────────────────── -->
 	<string name="routing">子网路由器</string>
@@ -340,9 +249,6 @@
 	<string name="routes_hint">192.168.1.0/24, 10.0.0.0/16</string>
 	<string name="routes_saved">已保存子网路由</string>
 	<string name="routes_invalid">请输入 CIDR 网段，多个网段用英文逗号分隔</string>
-	<string name="dns_magic_group">名称解析</string>
-	<string name="dns_account_group">Tailscale 网络连接</string>
-	<string name="dns_console_group">管理控制台</string>
 
 	<string name="sd_card">SD 卡</string>
 	<string name="backend_start">启动中</string>
@@ -354,13 +260,7 @@
 	<string name="backend_use">其他用户正在使用</string>
 	<string name="unknown_error">未知错误</string>
 	<string name="storage_error">安全存储异常：%1$s</string>
-	<string name="err_401">API 令牌无效或已过期（401），请重新生成</string>
-	<string name="err_403">需要 DNS 写入权限（403）</string>
-	<string name="err_404">请检查令牌所属的 Tailscale 网络（404）</string>
 	<string name="err_limit">请求过于频繁，请稍后重试</string>
-	<string name="err_server">Tailscale 服务暂时不可用</string>
-	<string name="err_net">无法连接到 api.tailscale.com</string>
-	<string name="err_api">API 请求失败</string>
 	<string name="err_timeout">命令执行超时，请重试</string>
 	<string name="err_logout">退出登录失败</string>
 	<string name="err_update">更新程序未返回结果</string>
@@ -382,9 +282,22 @@
 	<string name="clip_result">已向 %2$d 台设备中的 %1$d 台发送文本</string>
 	<string name="bypass_title">自定义绕行规则管理</string>
 	<string name="bypass_sub">按目标地址、端口和出口接口管理流量绕行</string>
+	<string name="bypass_empty_title">暂无绕行规则</string>
+	<string name="bypass_read_failed">无法读取绕行规则</string>
+	<string name="bypass_rule_list">自定义规则</string>
+	<string name="bypass_rule_invalid">需检查</string>
+	<string name="bypass_rule_traffic">匹配流量：%1$s</string>
+	<string name="bypass_rule_egress">出口接口：%1$s</string>
+	<string name="bypass_rule_scope">本机网段：%1$s</string>
+	<string name="bypass_editor_match">匹配条件</string>
+	<string name="bypass_editor_protocol">协议</string>
+	<string name="bypass_editor_egress">出口和范围</string>
+	<string name="bypass_bad_destination">请输入 IPv4 地址或 CIDR 网段，例如 192.0.2.10 或 192.0.2.0/24。</string>
+	<string name="bypass_bad_device">请输入接口名称，例如 wlan0。</string>
+	<string name="bypass_bad_scope">请输入本机 IPv4 网段，或留空。</string>
+	<string name="bypass_bad_ports">请输入最多 32 个端口号，用逗号分隔。</string>
 	<string name="bypass_add">添加规则</string>
-	<string name="bypass_empty">暂无绕行规则\n添加规则后，指定流量将通过所选接口发送。</string>
-	<string name="bypass_edit">编辑</string>
+	<string name="bypass_empty">添加规则后，匹配的流量会通过所选接口发送。</string>
 	<string name="bypass_edit_title">编辑绕行规则</string>
 	<string name="bypass_save">保存并应用</string>
 	<string name="bypass_delete">删除</string>
@@ -399,9 +312,7 @@
 	<string name="bypass_status">已生效 %1$d / %2$d 条端口规则</string>
 	<string name="bypass_invalid">请检查目标地址、接口、网段、协议和端口格式</string>
 	<string name="bypass_failed">规则未保存</string>
-	<string name="bypass_master">流量绕行</string>
 	<string name="bypass_enabled">启用此规则</string>
-	<string name="bypass_on">已启用</string>
 	<string name="bypass_disabled">已停用</string>
 	<string name="bypass_paused">已暂停</string>
 	<string name="bypass_pause_hint">已暂停，保留各条规则的开关状态</string>

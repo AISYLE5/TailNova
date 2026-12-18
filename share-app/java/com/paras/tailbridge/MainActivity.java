@@ -21,7 +21,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -31,6 +30,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -52,6 +52,14 @@ public class MainActivity extends Activity {
 	private static final String TAG = "TailBridge";
 
 	private static final String CONSOLE_URL = "https://login.tailscale.com/admin/machines";
+	private static final String DNS_CONSOLE_URL = "https://login.tailscale.com/admin/dns";
+	private static final int TAB_SEND = 0;
+	private static final int TAB_BYPASS = 1;
+	private static final int TAB_SETTINGS = 2;
+	private static final int TAB_SYSTEM = 3;
+	private static final int TAB_COUNT = 4;
+	private static final String STATE_TAB = "mainTab";
+	private static final String[] TAB_KEYS = { "send", "bypass", "settings", "system" };
 	private static final String GITHUB_URL = "https://github.com/AISYLE5/tailscaled-reborn";
 	private static final int REQ_PICK = 1001;
 	/** SAF tree picker for the Taildrop receive folder. */
@@ -77,23 +85,16 @@ public class MainActivity extends Activity {
 	/** pref key -> the switch showing it, so a failed write can be undone. */
 	private final Map<String, Ui.Toggle> switches = new LinkedHashMap<>();
 
-	/** Self-name / address values, patched in place by the poller. */
-	private final List<TextView> nameValues = new ArrayList<>();
-	private final List<String> nameShown = new ArrayList<>();
-
 	private TextView statusView;
-	private TextView eyebrowView;
-	private TextView versionView;
 	private View dotView;
-	/** The soft disc behind the status dot. */
-	private View dotHaloView;
 
 	private LinearLayout pSend;
-	private LinearLayout pDns;
+	private LinearLayout pBypass;
+	private BypassScreen bypassScreen;
 	private LinearLayout pSettings;
 	private LinearLayout pSystem;
-	private final View[] navs = new View[4];
-	private int currentTab = 0;
+	private final View[] navs = new View[TAB_COUNT];
+	private int currentTab = TAB_SEND;
 
 	private TextView sendBtn;
 	/** row that offers the software update once a newer build is known. */
@@ -109,7 +110,7 @@ public class MainActivity extends Activity {
 	/** Something asked for a refresh while one was running. */
 	private boolean refreshAgain;
 	/** Which tab bodies are stale. Only the visible one is rebuilt. */
-	private final boolean[] dirty = { true, true, true, true };
+	private final boolean[] dirty = new boolean[TAB_COUNT];
 	/** Invalidates the tail of a tab animation when another tab is chosen. */
 	private int tabEpoch;
 	private volatile String latestVersion = "";
@@ -137,27 +138,17 @@ public class MainActivity extends Activity {
 		setContentView(R.layout.activity_main);
 
 		statusView = findViewById(R.id.status);
-		eyebrowView = findViewById(R.id.eyebrow);
-		versionView = findViewById(R.id.version);
-		// The log is troubleshooting material, not a daily destination, so it
-		// no longer sits in the middle of the System page. A long press on the
-		// version line is the quiet way in; the About group keeps a visible one.
-		versionView.setOnLongClickListener(v -> {
-			showLogs();
-			return true;
-		});
 		dotView = findViewById(R.id.dot);
-		dotHaloView = findViewById(R.id.dotHalo);
 		pSend = findViewById(R.id.pSend);
-		pDns = findViewById(R.id.pDns);
+		pBypass = findViewById(R.id.pBypass);
 		pSettings = findViewById(R.id.pSettings);
 		pSystem = findViewById(R.id.pSystem);
 		styleChrome();
 
-		navs[0] = findViewById(R.id.navSend);
-		navs[1] = findViewById(R.id.navDns);
-		navs[2] = findViewById(R.id.navSettings);
-		navs[3] = findViewById(R.id.navSystem);
+		navs[TAB_SEND] = findViewById(R.id.navSend);
+		navs[TAB_BYPASS] = findViewById(R.id.navBypass);
+		navs[TAB_SETTINGS] = findViewById(R.id.navSettings);
+		navs[TAB_SYSTEM] = findViewById(R.id.navSystem);
 		for (int i = 0; i < navs.length; i++) {
 			final int n = i;
 			navs[i].setOnClickListener(v -> tab(n));
@@ -168,9 +159,6 @@ public class MainActivity extends Activity {
 			@Override public void preview(int index) { styleTabs(index); }
 			@Override public void select(int index) { tab(index); }
 		});
-		final View refreshBtn = findViewById(R.id.refresh);
-		refreshBtn.setOnClickListener(v -> manualRefresh());
-
 		applyWindowInsets();
 
 		pullSpinner = findViewById(R.id.pullSpinner);
@@ -189,7 +177,7 @@ public class MainActivity extends Activity {
 		if (savedInstanceState == null) {
 			captureShare(launch);
 		}
-		tab(savedInstanceState == null ? 0 : savedInstanceState.getInt("tab", 0));
+		tab(restoreTab(savedInstanceState));
 		checkRoot();
 		askNotificationPermission();
 		registerNetworkWatcher();
@@ -272,7 +260,7 @@ public class MainActivity extends Activity {
 			pickerShown = false;
 		}
 		captureShare(intent);
-		tab(0);
+		tab(TAB_SEND);
 	}
 
 	@Override
@@ -284,7 +272,7 @@ public class MainActivity extends Activity {
 		}
 		out.putStringArrayList("pending", staged);
 		out.putStringArrayList("pickNodeIds", new ArrayList<>(lastPick));
-		out.putInt("tab", currentTab);
+		out.putString(STATE_TAB, TAB_KEYS[currentTab]);
 	}
 
 	@Override
@@ -309,6 +297,7 @@ public class MainActivity extends Activity {
 	@Override
 	protected void onResume() {
 		super.onResume();
+		refreshVisibleBypass();
 		refresh();
 		startPolling();
 	}
@@ -384,12 +373,39 @@ public class MainActivity extends Activity {
 		}
 	}
 
+	private static int restoreTab(Bundle saved) {
+		if (saved == null) {
+			return TAB_SEND;
+		}
+		if (saved.containsKey(STATE_TAB)) {
+			int tab = Arrays.asList(TAB_KEYS).indexOf(saved.getString(STATE_TAB));
+			return tab >= 0 ? tab : TAB_SEND;
+		}
+		if (saved.containsKey("mainTabIndex")) {
+			switch (saved.getInt("mainTabIndex", 0)) {
+				case 1: return TAB_SETTINGS;
+				case 2: return TAB_SYSTEM;
+				default: return TAB_SEND;
+			}
+		}
+		// Map a saved DNS tab from the old layout to Settings.
+		switch (saved.getInt("tab", 0)) {
+			case 1:
+			case 2: return TAB_SETTINGS;
+			case 3: return TAB_SYSTEM;
+			default: return TAB_SEND;
+		}
+	}
+
 	private void tab(int n) {
+		if (n < 0 || n >= navs.length) {
+			n = TAB_SEND;
+		}
 		int prev = currentTab;
 		currentTab = n;
 		ScrollView[] scrolls = {
 				findViewById(R.id.scrollSend),
-				findViewById(R.id.scrollDns),
+				findViewById(R.id.scrollBypass),
 				findViewById(R.id.scrollSettings),
 				findViewById(R.id.scrollSystem),
 		};
@@ -451,6 +467,7 @@ public class MainActivity extends Activity {
 				scrolls[i].setVisibility(i == n ? View.VISIBLE : View.GONE);
 			}
 		}
+		if (moved) refreshVisibleBypass();
 		buildVisible();
 	}
 
@@ -503,21 +520,6 @@ public class MainActivity extends Activity {
 		}
 		if (statusView != null) {
 			statusView.setTextColor(Theme.text);
-		}
-		if (versionView != null) {
-			versionView.setTextColor(Theme.text2);
-		}
-
-		View refresh = findViewById(R.id.refresh);
-		if (refresh instanceof ImageView) {
-			((ImageView) refresh).setColorFilter(Theme.text2);
-			refresh.setBackground(Ui.ripple(this,
-					Ui.rounded(this, Theme.surfaceContainerHigh, 999f),
-					Theme.withAlpha(Theme.onSurface, 0x1F), null));
-			Ui.pressable(refresh);
-		}
-		if (eyebrowView != null) {
-			eyebrowView.setTextColor(Theme.accent);
 		}
 		View pull = findViewById(R.id.pullSpinner);
 		if (pull instanceof ImageView) {
@@ -615,7 +617,7 @@ public class MainActivity extends Activity {
 		Store.clearReceive(this);
 		writeReceiveDir(Store.defaultDir().getAbsolutePath(), false);
 		toast(getString(R.string.receive_folder_reset_done));
-		dirty[3] = true;
+		dirty[TAB_SYSTEM] = true;
 		buildVisible();
 	}
 
@@ -656,7 +658,7 @@ public class MainActivity extends Activity {
 				} else if (announce) {
 					toast(getString(R.string.receive_folder_changed, label));
 				}
-				dirty[3] = true;
+				dirty[TAB_SYSTEM] = true;
 				buildVisible();
 			});
 		}).start();
@@ -776,7 +778,9 @@ public class MainActivity extends Activity {
 	private void applyWindowInsets() {
 		final View header = findViewById(R.id.header);
 		final View navBar = findViewById(R.id.navBar);
-		final int floor = dp(22);
+		final int baseTop = header.getPaddingTop();
+		final int baseLeft = header.getPaddingLeft();
+		final int baseRight = header.getPaddingRight();
 		header.setOnApplyWindowInsetsListener((v, insets) -> {
 			int top = 0;
 			int bottom = 0, left = 0, right = 0;
@@ -794,7 +798,7 @@ public class MainActivity extends Activity {
 				left = insets.getSystemWindowInsetLeft();
 				right = insets.getSystemWindowInsetRight();
 			}
-			v.setPadding(v.getPaddingLeft(), floor + top, v.getPaddingRight(),
+			v.setPadding(baseLeft + left, baseTop + top, baseRight + right,
 					v.getPaddingBottom());
 			if (navBar != null && navBar.getLayoutParams()
 					instanceof ViewGroup.MarginLayoutParams) {
@@ -819,34 +823,19 @@ public class MainActivity extends Activity {
 	// Give the last row of every page enough scroll range to clear the overlay.
 	private void reserveNavSpace(View bar) {
 		int gap = bar.getHeight() + ((ViewGroup.MarginLayoutParams) bar.getLayoutParams()).bottomMargin + dp(16);
-		for (View page : new View[]{pSend, pDns, pSettings, pSystem}) {
+		for (View page : new View[]{pSend, pBypass, pSettings, pSystem}) {
 			if (page.getPaddingBottom() != gap) {
 				page.setPadding(page.getPaddingLeft(), page.getPaddingTop(), page.getPaddingRight(), gap);
 			}
 		}
 	}
 
+	private void refreshVisibleBypass() {
+		if (currentTab == TAB_BYPASS && bypassScreen != null) bypassScreen.load();
+	}
+
 	private void manualRefresh() {
-		// A manual refresh means "read everything again", including the DNS
-		// document the page otherwise caches for a minute.
-		if (CloudApi.connected(this)) {
-			dnsData = null;
-		}
-		View btn = findViewById(R.id.refresh);
-		btn.setEnabled(false);
-		btn.animate().rotationBy(360f).setDuration(520).setListener(
-				new android.animation.AnimatorListenerAdapter() {
-					@Override
-					public void onAnimationEnd(android.animation.Animator a) {
-						btn.setRotation(0f);
-						ui.post(() -> btn.setEnabled(true));
-					}
-					@Override
-					public void onAnimationCancel(android.animation.Animator a) {
-						btn.setRotation(0f);
-						ui.post(() -> btn.setEnabled(true));
-					}
-				}).start();
+		refreshVisibleBypass();
 		startPolling();
 		refresh();
 	}
@@ -859,7 +848,7 @@ public class MainActivity extends Activity {
 
 		indexPeers(st);
 
-		dirty[0] = dirty[1] = dirty[2] = dirty[3] = true;
+		Arrays.fill(dirty, true);
 		buildVisible();
 	}
 
@@ -884,28 +873,28 @@ public class MainActivity extends Activity {
 			return;
 		}
 		switch (currentTab) {
-			case 0:
-				if (dirty[0]) {
+			case TAB_SEND:
+				if (dirty[TAB_SEND]) {
 					buildSend();
-					dirty[0] = false;
+					dirty[TAB_SEND] = false;
 				}
 				break;
-			case 1:
-				if (dirty[1]) {
-					buildDns(status);
-					dirty[1] = false;
+			case TAB_BYPASS:
+				if (bypassScreen == null) {
+					bypassScreen = BypassScreen.mountList(this, pBypass);
+					bypassScreen.load();
 				}
 				break;
-			case 2:
-				if (dirty[2]) {
+			case TAB_SETTINGS:
+				if (dirty[TAB_SETTINGS]) {
 					buildSettings(status);
-					dirty[2] = false;
+					dirty[TAB_SETTINGS] = false;
 				}
 				break;
-			case 3:
-				if (dirty[3]) {
+			case TAB_SYSTEM:
+				if (dirty[TAB_SYSTEM]) {
 					buildSystem(status);
-					dirty[3] = false;
+					dirty[TAB_SYSTEM] = false;
 				}
 				break;
 			default:
@@ -979,73 +968,38 @@ public class MainActivity extends Activity {
 	private long lastUpdateCheck;
 
 	private void applyHeader(JSONObject st) {
-		statusView.setTextSize(26f);
-		statusView.setSingleLine(true);
-		statusView.setMaxLines(1);
-		String backend = st.optString("backend", "?");
+		String backend = st.optString("backend", "");
 		JSONObject self = st.optJSONObject("self");
-		String host = self == null ? "" : self.optString("host", "");
-		boolean up = daemonUp(st);
-
-		if (signedIn(st)) {
-			statusView.setText(getString(R.string.connected));
+		int label;
+		int color;
+		if (!daemonUp(st)) {
+			label = R.string.stopped;
+			color = Theme.err;
 		} else if ("NeedsLogin".equals(backend) || "NeedsMachineAuth".equals(backend)) {
-			statusView.setText(getString(R.string.not_signed_in));
-		} else if (!up) {
-			statusView.setText(getString(R.string.stopped));
+			label = R.string.not_signed_in;
+			color = Theme.warn;
+		} else if (!signedIn(st)) {
+			label = R.string.connecting;
+			color = Theme.warn;
+		} else if (self == null || !self.optBoolean("online", false)) {
+			label = R.string.state_no_internet;
+			color = Theme.warn;
 		} else {
-			statusView.setText(getString(R.string.connecting));
+			label = R.string.connected;
+			color = Theme.ok;
 		}
+		setHeaderStatus(label, color);
 
 		if (supervisorSub != null) {
 			supervisorSub.setText(supervisorUp(st)
 					? getString(R.string.supervisor_running)
 					: getString(R.string.supervisor_stopped));
 		}
-
-		boolean showHost = signedIn(st) && !host.isEmpty();
-		versionView.setText((showHost ? host + "  ·  " : "") + "tailscaled "
-				+ st.optString("version", "?"));
-
-		boolean controlPlane = self != null && self.optBoolean("online", false);
-		if (!up) {
-			setStatusColor(Theme.err);
-			versionView.setText(getString(R.string.state_daemon_stopped) + "  ·  tailscaled "
-					+ st.optString("version", "?"));
-		} else if (!signedIn(st)) {
-			setStatusColor(Theme.warn);
-		} else if (!controlPlane) {
-			setStatusColor(Theme.warn);
-			versionView.setText(getString(R.string.state_no_internet) + "  ·  tailscaled "
-					+ st.optString("version", "?"));
-		} else {
-			setStatusColor(Theme.ok);
-		}
 	}
 
-	private void setStatusColor(int c) {
-		if (dotView != null) {
-			dotView.getBackground().mutate().setTint(c);
-		}
-		if (dotHaloView != null) {
-			dotHaloView.setBackground(Ui.rounded(this, Theme.withAlpha(c, 0x26), 14f));
-			dotHaloView.setAlpha(1f);
-		}
-	}
-
-
-	private void patchNames(JSONObject st) {
-		JSONObject self = st.optJSONObject("self");
-		if (self == null) {
-			return;
-		}
-		String host = self.optString("host", "");
-		for (int i = 0; i < nameValues.size() && i < nameShown.size(); i++) {
-			if (!nameShown.get(i).equals(host)) {
-				nameValues.get(i).setText(host);
-				nameShown.set(i, host);
-			}
-		}
+	private void setHeaderStatus(int label, int color) {
+		statusView.setText(label);
+		dotView.getBackground().mutate().setTint(color);
 	}
 
 	private final Runnable poll = new Runnable() {
@@ -1068,12 +1022,11 @@ public class MainActivity extends Activity {
 					polling = false;
 					if (fSt != null) {
 						applyHeader(fSt);
-						patchNames(fSt);
 						if (!sig.equals(lastBodySignature)) {
 							lastBodySignature = sig;
 							status = fSt;
 							indexPeers(fSt);
-							dirty[0] = dirty[1] = dirty[2] = dirty[3] = true;
+							Arrays.fill(dirty, true);
 							buildVisible();
 						}
 					}
@@ -1092,6 +1045,21 @@ public class MainActivity extends Activity {
 		StringBuilder sb = new StringBuilder();
 		sb.append(st.optString("backend")).append('|');
 		sb.append(st.optString("daemon")).append('|');
+		sb.append(st.optString("supervisor")).append('|');
+		sb.append(st.optString("version")).append('|');
+		sb.append(st.optString("module")).append('|');
+		JSONObject self = st.optJSONObject("self");
+		if (self != null) {
+			sb.append(self.optString("host")).append('|')
+					.append(self.optJSONArray("tailscaleIPs")).append('|');
+		}
+		JSONObject tailnet = st.optJSONObject("tailnet");
+		sb.append(tailnet == null ? "" : tailnet.optString("name")).append('|');
+		JSONObject exitNode = st.optJSONObject("exitNode");
+		if (exitNode != null) {
+			sb.append(exitNode.optString("ip")).append('|')
+					.append(exitNode.optBoolean("online")).append('|');
+		}
 		for (Api.Peer p : Api.peersFrom(st)) {
 			sb.append(p.id).append(':').append(p.os).append(':').append(p.name).append(':').append(p.ip).append(':')
 					.append(p.online).append(',');
@@ -1146,21 +1114,16 @@ public class MainActivity extends Activity {
 		String detail = slow ? err.substring("timeout:".length()).trim() : err;
 		boolean noRoot = !slow && !(detail != null && detail.startsWith("module"));
 
-		statusView.setText(getString(slow ? R.string.daemon_slow_short
-				: noRoot ? R.string.need_root_short : R.string.module_broken_short));
-		statusView.setTextSize(24f);
-		statusView.setSingleLine(false);
-		statusView.setMaxLines(2);
-		versionView.setText(slow ? getString(R.string.daemon_slow_hint)
-				: noRoot ? getString(R.string.grant_root)
-				: getString(R.string.module_broken_hint));
-		setStatusColor((slow || noRoot ? Theme.warn : Theme.err));
+		setHeaderStatus(slow ? R.string.daemon_slow_short
+				: noRoot ? R.string.need_root_short : R.string.module_broken_short,
+				slow || noRoot ? Theme.warn : Theme.err);
 
+		// The recovery action lives on Send, not in the status strip.
+		status = null;
+		tab(TAB_SEND);
 		pSend.removeAllViews();
 		pSettings.removeAllViews();
 		pSystem.removeAllViews();
-		nameValues.clear();
-		nameShown.clear();
 		switches.clear();
 		sendBtn = null;
 		updateRow = null;
@@ -1216,8 +1179,7 @@ public class MainActivity extends Activity {
 				return;
 			}
 			// The module may have been reflashed while this screen was up.
-			statusView.setText(R.string.loading);
-			versionView.setText("");
+			setHeaderStatus(R.string.loading, Theme.hint);
 			refresh();
 		});
 		LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
@@ -1270,8 +1232,6 @@ public class MainActivity extends Activity {
 
 	private void buildSend() {
 		pSend.removeAllViews();
-		nameValues.clear();
-		nameShown.clear();
 		switches.clear();
 
 		if (chosen.isEmpty() && !defaultTargets.isEmpty()) {
@@ -1327,10 +1287,10 @@ public class MainActivity extends Activity {
 		updateSendButton();
 	}
 
-	/** The System page's opening panel: who this device is, and whether it is up. */
+	/** Read-only overview; actions stay in their existing groups below. */
 	private void systemHero(JSONObject st) {
 		LinearLayout hero = Ui.heroCard(this);
-		hero.setPadding(dp(24), dp(24), dp(24), dp(22));
+		hero.setPadding(dp(16), dp(14), dp(16), dp(16));
 		LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
 				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
 		lp.topMargin = dp(4);
@@ -1338,90 +1298,94 @@ public class MainActivity extends Activity {
 
 		JSONObject self = st.optJSONObject("self");
 		String host = self == null ? "" : self.optString("host", "");
-		String ip = tsIpv4(st);
-		boolean up = daemonUp(st);
-
 		LinearLayout top = new LinearLayout(this);
-		top.setOrientation(LinearLayout.HORIZONTAL);
 		top.setGravity(Gravity.CENTER_VERTICAL);
-
 		LinearLayout titles = col();
-		titles.addView(Ui.eyebrow(this, getString(R.string.page_system)));
+		titles.addView(Ui.eyebrow(this, getString(R.string.system_overview)));
 		TextView name = Ui.label(this,
-				host.isEmpty() ? getString(R.string.this_device) : host, 27f, Theme.text);
+				host.isEmpty() ? getString(R.string.this_device) : host, 22f, Theme.text);
 		name.setTypeface(null, android.graphics.Typeface.BOLD);
-		name.setLetterSpacing(-0.035f);
-		name.setSingleLine(true);
+		name.setMaxLines(2);
 		name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-		name.setPadding(0, dp(2), 0, 0);
 		titles.addView(name);
 		top.addView(titles, new LinearLayout.LayoutParams(0,
 				ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-		top.addView(Ui.iconTile(this, R.drawable.ic_device,
-				Theme.accentDim, Theme.accent, 50),
-				new LinearLayout.LayoutParams(dp(50), dp(50)));
+		top.addView(iconButton(R.drawable.ic_refresh, Theme.text2, R.string.refresh,
+				v -> manualRefresh()), new LinearLayout.LayoutParams(dp(48), dp(48)));
 		hero.addView(top);
 
-		LinearLayout addrRow = new LinearLayout(this);
-		addrRow.setOrientation(LinearLayout.HORIZONTAL);
-		addrRow.setGravity(Gravity.CENTER_VERTICAL);
-		addrRow.setPadding(0, dp(12), 0, 0);
-
-		TextView addr = Ui.label(this,
-				ip.isEmpty() ? getString(R.string.not_signed_in) : ip, 14f, Theme.text2);
-		addr.setTypeface(android.graphics.Typeface.MONOSPACE, 0);
-		addrRow.addView(addr);
-		if (!ip.isEmpty()) {
-			final String copyIp = ip;
-			View copy = iconButton(R.drawable.ic_copy, Theme.accent, R.string.copy,
-					v -> copy(copyIp));
-			LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(36), dp(36));
-			clp.leftMargin = dp(6);
-			addrRow.addView(copy, clp);
+		LinearLayout network = col();
+		LinearLayout.LayoutParams networkLp = new LinearLayout.LayoutParams(
+				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+		networkLp.topMargin = dp(12);
+		hero.addView(network, networkLp);
+		overviewRow(network, R.string.ipv4, tsAddress(st, false), true);
+		overviewRow(network, R.string.ipv6, tsAddress(st, true), true);
+		JSONObject exit = st.optJSONObject("exitNode");
+		if (exit != null) {
+			String ip = exit.optString("ip", "");
+			String description = ip.isEmpty() ? "" : ip
+					+ (exit.optBoolean("online") ? "" : "  ·  " + getString(R.string.peer_offline));
+			overviewRow(network, R.string.system_exit_node, description, false);
 		}
-		hero.addView(addrRow);
 
-		LinearLayout chips = new LinearLayout(this);
-		chips.setOrientation(LinearLayout.HORIZONTAL);
-		chips.setGravity(Gravity.CENTER_VERTICAL);
-		chips.setPadding(0, dp(16), 0, 0);
-
-		boolean in = signedIn(st);
-		chips.addView(statusChip(getString(up ? R.string.daemon_running : R.string.daemon_off),
-				up ? Theme.successContainer : Theme.withAlpha(Theme.error, 0x24),
-				up ? Theme.success : Theme.error,
-				up ? Theme.success : Theme.error));
-
-		LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		alp.leftMargin = dp(8);
-		chips.addView(statusChip(getString(in ? R.string.connected : R.string.not_signed_in),
-				in ? Theme.secondaryContainer : Theme.surfaceContainerHighest,
-				in ? Theme.onSecondaryContainer : Theme.text2,
-				in ? Theme.success : Theme.hint), alp);
-		hero.addView(chips);
-
-		Ui.stagger(top, addrRow, chips);
+		boolean daemon = daemonUp(st);
+		boolean supervisor = supervisorUp(st);
+		String backend = backendLabel(st.optString("backend", ""));
+		hero.addView(overviewBand(
+				overviewValue(R.string.backend, backend,
+						signedIn(st) ? Theme.success : Theme.text),
+				overviewValue(R.string.daemon, getString(daemon ? R.string.backend_run
+						: R.string.backend_stop), daemon ? Theme.success : Theme.warn),
+				overviewValue(R.string.supervisor, getString(supervisor ? R.string.backend_run
+						: R.string.backend_stop), supervisor ? Theme.success : Theme.warn)));
 	}
 
-	private LinearLayout statusChip(String label, int background, int foreground, int dot) {
-		LinearLayout chip = new LinearLayout(this);
-		chip.setOrientation(LinearLayout.HORIZONTAL);
-		chip.setGravity(Gravity.CENTER_VERTICAL);
-		chip.setPadding(dp(12), dp(8), dp(14), dp(8));
-		chip.setBackground(Ui.rounded(this, background, 999f));
+	private LinearLayout overviewBand(View... values) {
+		LinearLayout band = new LinearLayout(this);
+		band.setOrientation(LinearLayout.HORIZONTAL);
+		band.setPadding(dp(10), dp(8), dp(10), dp(8));
+		band.setBackground(Ui.rounded(this, Theme.surfaceContainerHigh, 16));
+		LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+		lp.topMargin = dp(10);
+		band.setLayoutParams(lp);
+		for (View value : values) {
+			band.addView(value, new LinearLayout.LayoutParams(0,
+					ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+		}
+		return band;
+	}
 
-		View mark = new View(this);
-		mark.setBackground(Ui.rounded(this, dot, 999f));
-		LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(7), dp(7));
-		mlp.rightMargin = dp(8);
-		chip.addView(mark, mlp);
+	private LinearLayout overviewValue(int label, String value, int color) {
+		LinearLayout cell = col();
+		cell.setPadding(dp(4), dp(2), dp(4), dp(2));
+		cell.addView(Ui.label(this, getString(label), 11f, Theme.text2));
+		TextView text = Ui.label(this, value.isEmpty() ? "—" : value, 13f, color);
+		text.setTypeface(null, android.graphics.Typeface.BOLD);
+		text.setPadding(0, dp(3), 0, 0);
+		cell.addView(text);
+		return cell;
+	}
 
-		TextView t = Ui.label(this, label, 12f, foreground);
-		t.setTypeface(null, android.graphics.Typeface.BOLD);
-		chip.addView(t);
-		return chip;
+	private void overviewRow(LinearLayout parent, int label, String value, boolean address) {
+		LinearLayout row = new LinearLayout(this);
+		row.setGravity(Gravity.CENTER_VERTICAL);
+		LinearLayout contents = overviewValue(label, value, Theme.text);
+		contents.setPadding(dp(2), dp(5), 0, dp(5));
+		if (address && !value.isEmpty()) {
+			TextView ip = (TextView) contents.getChildAt(1);
+			ip.setTypeface(android.graphics.Typeface.MONOSPACE);
+			ip.setTextDirection(View.TEXT_DIRECTION_LTR);
+		}
+		row.addView(contents, new LinearLayout.LayoutParams(0,
+				ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+		if (address && !value.isEmpty()) {
+			View copy = iconButton(R.drawable.ic_copy, Theme.accent, R.string.copy, v -> copy(value));
+			copy.setContentDescription(getString(R.string.system_copy_address, getString(label)));
+			row.addView(copy, new LinearLayout.LayoutParams(dp(48), dp(48)));
+		}
+		parent.addView(row);
 	}
 
 	/** The device list with nothing in it still has to explain itself. */
@@ -2074,15 +2038,9 @@ public class MainActivity extends Activity {
 		Map<String, Boolean> flags = Api.flagsFrom(st);
 		boolean online = daemonUp(st);
 
-		settingsHero(st, online);
-
 		LinearLayout c1 = group(pSettings, getString(R.string.connectivity));
-		action(c1, R.drawable.ic_globe, getString(R.string.dns_dns_row),
-				getString(R.string.dns_dns_row_sub), v -> tab(1));
-		action(c1, R.drawable.ic_route, getString(R.string.bypass_title),
-				getString(R.string.bypass_sub), v -> startActivity(new Intent(this, BypassActivity.class)));
-		addToggle(c1, R.drawable.ic_check, "accept-dns", getString(R.string.t_accept_dns),
-				getString(R.string.t_accept_dns_sub), flags, online);
+		action(c1, R.drawable.ic_globe, getString(R.string.dns_open_console),
+				getString(R.string.dns_console_row_sub), v -> open(DNS_CONSOLE_URL));
 		addToggle(c1, R.drawable.ic_route, "accept-routes", getString(R.string.t_accept_routes),
 				getString(R.string.t_accept_routes_sub), flags, online);
 		addToggle(c1, R.drawable.ic_shield, "shields-up", getString(R.string.t_shields_up),
@@ -2093,35 +2051,6 @@ public class MainActivity extends Activity {
 				getString(R.string.t_ssh_sub), flags, online);
 		addToggle(c2, R.drawable.ic_globe, "run-webclient", getString(R.string.t_webclient),
 				getString(R.string.t_webclient_sub), flags, online);
-
-		// Advertising ranges and NATing them is what turns this phone into a
-		// subnet router. Both flags exist on `tailscale set`, so both are
-		// reachable here instead of only from a terminal.
-		LinearLayout c4 = group(pSettings, getString(R.string.routing));
-		JSONObject prefsForRoutes = st.optJSONObject("prefs");
-		c4.addView(routesRow(prefsForRoutes, online));
-		line(c4);
-		Ui.Toggle snat = addToggle(c4, R.drawable.ic_route, "snat-subnet-routes",
-				getString(R.string.t_snat), getString(R.string.t_snat_sub), flags, online);
-		// NAT only exists for traffic that a route brought in. With nothing
-		// advertised the switch cannot do anything, so it says so by being
-		// dimmed rather than accepting a write that changes nothing.
-		boolean hasRoutes = !currentRoutes(prefsForRoutes).isEmpty();
-		if (online && !hasRoutes) {
-			setRowEnabled(snat, false);
-		}
-
-		LinearLayout c3 = group(pSettings, getString(R.string.this_device));
-		c3.addView(hostnameRow(prefsForRoutes == null ? ""
-				: prefsForRoutes.optString("hostname", ""), online));
-		line(c3);
-		action(c3, R.drawable.ic_trash, getString(R.string.forget_targets),
-				getString(R.string.forget_targets_sub), v -> {
-					chosen.clear();
-					saveTargets();
-					toast(getString(R.string.forget_targets_done));
-					buildSend();
-				});
 
 		// Appearance sits last on purpose: it is the group someone goes
 		// looking for once, not the one they came to this tab for.
@@ -2156,207 +2085,6 @@ public class MainActivity extends Activity {
 			note(pSettings, getString(R.string.daemon_stopped_note));
 		}
 		note(pSettings, getString(R.string.footnote));
-	}
-
-	/** The Settings page leads with a sentence, not with the first switch. */
-	private void settingsHero(JSONObject st, boolean online) {
-		LinearLayout hero = Ui.heroCard(this);
-		hero.setPadding(dp(24), dp(24), dp(24), dp(22));
-		LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		lp.topMargin = dp(4);
-		pSettings.addView(hero, lp);
-
-		LinearLayout top = new LinearLayout(this);
-		top.setOrientation(LinearLayout.HORIZONTAL);
-		top.setGravity(Gravity.CENTER_VERTICAL);
-		hero.addView(top);
-
-		LinearLayout titles = col();
-		titles.addView(Ui.eyebrow(this, getString(R.string.page_settings)));
-		TextView title = Ui.label(this, getString(R.string.settings_hero_title), 28f,
-				Theme.text);
-		title.setTypeface(null, android.graphics.Typeface.BOLD);
-		title.setLetterSpacing(-0.035f);
-		title.setPadding(0, dp(2), 0, 0);
-		titles.addView(title);
-		top.addView(titles, new LinearLayout.LayoutParams(0,
-				ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-		top.addView(Ui.iconTile(this, R.drawable.ic_settings,
-				Theme.accentDim, Theme.accent, 50),
-				new LinearLayout.LayoutParams(dp(50), dp(50)));
-
-		TextView body = Ui.label(this, getString(R.string.settings_hero_body), 13.5f,
-				Theme.text2);
-		body.setLineSpacing(dp(5), 1f);
-		body.setPadding(0, dp(14), 0, 0);
-		hero.addView(body);
-
-		LinearLayout chips = new LinearLayout(this);
-		chips.setOrientation(LinearLayout.HORIZONTAL);
-		chips.setPadding(0, dp(16), 0, 0);
-		chips.addView(statusChip(getString(online ? R.string.daemon_running
-						: R.string.daemon_off),
-				online ? Theme.successContainer : Theme.withAlpha(Theme.error, 0x24),
-				online ? Theme.success : Theme.error,
-				online ? Theme.success : Theme.error));
-
-		boolean in = signedIn(st);
-		LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		alp.leftMargin = dp(8);
-		chips.addView(statusChip(getString(in ? R.string.connected
-						: R.string.not_signed_in),
-				in ? Theme.secondaryContainer : Theme.surfaceContainerHighest,
-				in ? Theme.onSecondaryContainer : Theme.text2,
-				in ? Theme.success : Theme.hint), alp);
-		hero.addView(chips);
-
-		Ui.stagger(top, body, chips);
-	}
-
-	/** The device-name editor, laid out as a row rather than a bare field. */
-	private View hostnameRow(String current, boolean online) {
-		LinearLayout row = row();
-		row.addView(Ui.iconTile(this, R.drawable.ic_device,
-				Theme.accentDim, Theme.accent, 40), tileParams());
-
-		LinearLayout col = col();
-		TextView label = Ui.label(this, getString(R.string.hostname), 15.5f, Theme.text);
-		label.setTypeface(null, android.graphics.Typeface.BOLD);
-		col.addView(label);
-
-		LinearLayout entry = new LinearLayout(this);
-		entry.setOrientation(LinearLayout.HORIZONTAL);
-		entry.setGravity(Gravity.CENTER_VERTICAL);
-		entry.setPadding(0, dp(9), 0, 0);
-
-		EditText in = new EditText(this);
-		in.setHint(getString(R.string.hostname_hint));
-		in.setText(current);
-		in.setSingleLine(true);
-		in.setTextColor(Theme.text);
-		in.setHintTextColor(Theme.hint);
-		in.setTextSize(14.5f);
-		in.setGravity(Gravity.CENTER_VERTICAL);
-		in.setPadding(dp(14), 0, dp(14), 0);
-		in.setBackground(Ui.fieldBg(this));
-		entry.addView(in, new LinearLayout.LayoutParams(0, dp(46), 1f));
-
-		TextView apply = Ui.tonal(this, getString(R.string.apply));
-		apply.setEnabled(online);
-		apply.setAlpha(online ? 1f : 0.4f);
-		apply.setOnClickListener(v -> applyPref("hostname",
-				in.getText().toString().trim(), getString(R.string.hostname)));
-		LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.WRAP_CONTENT, dp(46));
-		alp.leftMargin = dp(8);
-		entry.addView(apply, alp);
-		col.addView(entry);
-
-		row.addView(col, new LinearLayout.LayoutParams(0,
-				ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-		return row;
-	}
-
-	/**
-	 * Advertised subnet routes: a small plate, not a dialog.
-	 *
-	 * <p>Most people either have no routes or have exactly one, so the
-	 * current value stays visible and editable in place. Formatting is
-	 * normalised on save, because "192.168.1.0/24,10.0.0.0/16" and
-	 * "192.168.1.0/24, 10.0.0.0/16" mean the same thing.
-	 */
-	private View routesRow(JSONObject prefs, boolean online) {
-		LinearLayout row = row();
-		row.addView(Ui.iconTile(this, R.drawable.ic_route,
-				Theme.accentDim, Theme.accent, 40), tileParams());
-
-		LinearLayout col = col();
-		TextView label = Ui.label(this, getString(R.string.advertise_routes), 15.5f,
-				Theme.text);
-		label.setTypeface(null, android.graphics.Typeface.BOLD);
-		col.addView(label);
-		TextView sub = Ui.label(this, getString(R.string.advertise_routes_sub), 12.5f,
-				Theme.text2);
-		sub.setPadding(0, dp(3), 0, 0);
-		col.addView(sub);
-
-		LinearLayout entry = new LinearLayout(this);
-		entry.setOrientation(LinearLayout.HORIZONTAL);
-		entry.setGravity(Gravity.CENTER_VERTICAL);
-		entry.setPadding(0, dp(9), 0, 0);
-
-		EditText in = new EditText(this);
-		in.setHint(getString(R.string.routes_hint));
-		in.setText(currentRoutes(prefs));
-		in.setSingleLine(true);
-		in.setTextColor(Theme.text);
-		in.setHintTextColor(Theme.hint);
-		in.setTextSize(13.5f);
-		in.setTypeface(android.graphics.Typeface.MONOSPACE);
-		in.setGravity(Gravity.CENTER_VERTICAL);
-		in.setPadding(dp(14), 0, dp(14), 0);
-		in.setBackground(Ui.fieldBg(this));
-		entry.addView(in, new LinearLayout.LayoutParams(0, dp(46), 1f));
-
-		TextView apply = Ui.tonal(this, getString(R.string.apply));
-		apply.setEnabled(online);
-		apply.setAlpha(online ? 1f : 0.4f);
-		apply.setOnClickListener(v -> {
-			String raw = in.getText().toString().replace(" ", "");
-			if (!validCidrs(raw)) {
-				toast(getString(R.string.routes_invalid));
-				Ui.pop(in);
-				return;
-			}
-			applyPref("advertise-routes", raw, getString(R.string.advertise_routes));
-		});
-		LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.WRAP_CONTENT, dp(46));
-		alp.leftMargin = dp(8);
-		entry.addView(apply, alp);
-		col.addView(entry);
-
-		row.addView(col, new LinearLayout.LayoutParams(0,
-				ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-		return row;
-	}
-
-	/** The daemon's advertised ranges, minus the exit-node default route. */
-	private static String currentRoutes(JSONObject prefs) {
-		if (prefs == null) {
-			return "";
-		}
-		JSONArray arr = prefs.optJSONArray("advertiseRoutes");
-		if (arr == null) {
-			return "";
-		}
-		StringBuilder sb = new StringBuilder();
-		for (int i = 0; i < arr.length(); i++) {
-			String r = arr.optString(i, "").trim();
-			if (r.isEmpty() || "0.0.0.0/0".equals(r) || "::/0".equals(r)) {
-				continue;
-			}
-			if (sb.length() > 0) {
-				sb.append(", ");
-			}
-			sb.append(r);
-		}
-		return sb.toString();
-	}
-
-	private static boolean validCidrs(String v) {
-		if (v.isEmpty()) {
-			return true;
-		}
-		for (String part : v.split(",")) {
-			if (!part.matches("^[0-9a-fA-F.:]+/[0-9]{1,3}$")) {
-				return false;
-			}
-		}
-		return true;
 	}
 
 	/** The label half of the Theme row; the segment control sits underneath. */
@@ -2470,11 +2198,7 @@ public class MainActivity extends Activity {
 								: R.string.turned_off, label));
 					}
 					status = st;
-					// Both tabs carry daemon preferences (accept-dns lives on
-					// Settings and on DNS), so mark them and rebuild whichever
-					// is on screen instead of assuming Settings.
-					dirty[1] = true;
-					dirty[2] = true;
+					dirty[TAB_SETTINGS] = true;
 					buildVisible();
 				});
 			} catch (Root.Denied e) {
@@ -2487,8 +2211,7 @@ public class MainActivity extends Activity {
 					// hand, which left that row dead for the rest of the
 					// session.
 					if (status != null) {
-						dirty[1] = true;
-						dirty[2] = true;
+						dirty[TAB_SETTINGS] = true;
 						buildVisible();
 					}
 				});
@@ -2498,215 +2221,6 @@ public class MainActivity extends Activity {
 
 	private static boolean isTrue(String v) {
 		return "true".equals(v);
-	}
-
-	// ──────────────────────────────────────────────────────────────── DNS
-	//
-	// Two layers, on purpose.
-	//
-	// The daemon owns a few DNS facts: whether this phone accepts the
-	// tailnet's resolvers, and the tailnet's own domain. Those work without
-	// any account and stay live through the module's API.
-	//
-	// Global nameservers, search domains and MagicDNS are tailnet state held
-	// by the control plane. The daemon cannot change them, so the page asks
-	// for one API token, keeps it in the app's private storage, and edits
-	// them over Tailscale's v2 API. Without a token the page is still
-	// useful; with one it replaces the console tab.
-
-	/** One read of the control-plane DNS document, cached for the page. */
-	private static final class DnsData {
-		final List<String> nameservers;
-		final List<String> searchPaths;
-		final boolean magicDns;
-		/** Non-null when the last read failed; the lists are then stale. */
-		final String error;
-		final long at;
-
-		DnsData(List<String> nameservers, List<String> searchPaths, boolean magicDns,
-				String error, long at) {
-			this.nameservers = nameservers;
-			this.searchPaths = searchPaths;
-			this.magicDns = magicDns;
-			this.error = error;
-			this.at = at;
-		}
-	}
-
-	private DnsData dnsData;
-	private boolean dnsLoading;
-	/** Bumped per request so a slow answer cannot overwrite a newer one. */
-	private int dnsEpoch;
-
-	private static final String DNS_CONSOLE_URL = "https://login.tailscale.com/admin/dns";
-	private static final String TOKEN_URL = "https://login.tailscale.com/admin/settings/keys";
-
-	/** The providers most people are actually reaching for. */
-	private static final int[] DNS_PRESET_LABELS = {
-			R.string.dns_provider_cloudflare,
-			R.string.dns_provider_google,
-			R.string.dns_provider_quad9,
-			R.string.dns_provider_adguard,
-			R.string.dns_provider_nextdns,
-	};
-	private static final String[] DNS_PRESET_VALUES = {
-			"1.1.1.1, 1.0.0.1",
-			"8.8.8.8, 8.8.4.4",
-			"9.9.9.9, 149.112.112.112",
-			"94.140.14.14, 94.140.15.15",
-			"https://dns.nextdns.io/",
-	};
-
-	private void buildDns(JSONObject st) {
-		pDns.removeAllViews();
-		boolean online = daemonUp(st);
-		boolean wired = CloudApi.connected(this);
-
-		dnsHero(st, online, wired);
-
-		if (wired) {
-			maybeLoadDns(false);
-			if (dnsData != null && dnsData.error != null) {
-				dnsErrorCard(dnsData.error);
-			} else if (dnsData == null) {
-				dnsLoadingCard();
-			} else {
-				dnsMagicCard();
-				dnsNameserverCard();
-				dnsSearchCard();
-			}
-			dnsAccountCard();
-		} else {
-			dnsConnectCard();
-		}
-
-		Map<String, Boolean> flags = Api.flagsFrom(st);
-		LinearLayout local = group(pDns, getString(R.string.this_device));
-		addToggle(local, R.drawable.ic_device, "accept-dns",
-				getString(R.string.t_accept_dns),
-				getString(R.string.dns_local_row_sub), flags, online);
-
-		JSONObject tn = st.optJSONObject("tailnet");
-		String name = tn == null ? "" : tn.optString("name", "").trim();
-		if (!name.isEmpty()) {
-			local.addView(dnsNameRow(name), insetBlockParams());
-		}
-
-		LinearLayout console = group(pDns, getString(R.string.dns_console_group));
-		action(console, R.drawable.ic_globe, getString(R.string.dns_open_console),
-				getString(R.string.dns_console_row_sub), v -> open(DNS_CONSOLE_URL));
-		note(pDns, getString(R.string.dns_rename_hint));
-	}
-
-	private void dnsHero(JSONObject st, boolean online, boolean wired) {
-		LinearLayout hero = Ui.heroCard(this);
-		hero.setPadding(dp(24), dp(24), dp(24), dp(22));
-		LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		lp.topMargin = dp(4);
-		pDns.addView(hero, lp);
-
-		JSONObject tn = st.optJSONObject("tailnet");
-		String name = tn == null ? "" : tn.optString("name", "").trim();
-		boolean magic = dnsData != null && dnsData.error == null
-				? dnsData.magicDns
-				: tn != null && tn.optBoolean("magicDNS", false);
-
-		LinearLayout top = new LinearLayout(this);
-		top.setOrientation(LinearLayout.HORIZONTAL);
-		top.setGravity(Gravity.CENTER_VERTICAL);
-
-		LinearLayout titles = col();
-		titles.addView(Ui.eyebrow(this, getString(R.string.page_dns)));
-		TextView title = Ui.label(this,
-				name.isEmpty() ? getString(R.string.dns_hero_fallback_title) : name,
-				26f, Theme.text);
-		title.setTypeface(null, android.graphics.Typeface.BOLD);
-		title.setLetterSpacing(-0.035f);
-		title.setSingleLine(true);
-		title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-		title.setPadding(0, dp(2), 0, 0);
-		titles.addView(title);
-		top.addView(titles, new LinearLayout.LayoutParams(0,
-				ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-		top.addView(Ui.iconTile(this, R.drawable.ic_globe,
-				Theme.accentDim, Theme.accent, 50),
-				new LinearLayout.LayoutParams(dp(50), dp(50)));
-		hero.addView(top);
-
-		TextView body = Ui.label(this, getString(R.string.dns_hero_body), 13.5f, Theme.text2);
-		body.setLineSpacing(dp(5), 1f);
-		body.setPadding(0, dp(14), 0, 0);
-		hero.addView(body);
-
-		LinearLayout chips = new LinearLayout(this);
-		chips.setOrientation(LinearLayout.HORIZONTAL);
-		chips.setGravity(Gravity.CENTER_VERTICAL);
-		chips.setPadding(0, dp(16), 0, 0);
-		chips.addView(statusChip(getString(magic ? R.string.dns_magic_on
-						: R.string.dns_magic_off),
-				magic ? Theme.successContainer : Theme.withAlpha(Theme.error, 0x1F),
-				magic ? Theme.success : Theme.text2,
-				magic ? Theme.success : Theme.hint));
-
-		if (dnsData != null && dnsData.error == null) {
-			int n = dnsData.nameservers.size();
-			String label = n == 0 ? getString(R.string.dns_ns_none)
-					: n == 1 ? getString(R.string.dns_ns_one)
-					: getString(R.string.dns_ns_many, n);
-			LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
-					ViewGroup.LayoutParams.WRAP_CONTENT,
-					ViewGroup.LayoutParams.WRAP_CONTENT);
-			alp.leftMargin = dp(8);
-			chips.addView(statusChip(label, Theme.secondaryContainer,
-					Theme.onSecondaryContainer, Theme.secondary), alp);
-		} else if (!wired) {
-			LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
-					ViewGroup.LayoutParams.WRAP_CONTENT,
-					ViewGroup.LayoutParams.WRAP_CONTENT);
-			alp.leftMargin = dp(8);
-			chips.addView(statusChip(getString(R.string.dns_not_linked),
-					Theme.surfaceContainerHighest, Theme.text2, Theme.hint), alp);
-		}
-		hero.addView(chips);
-
-		Ui.stagger(top, body, chips);
-	}
-
-	/** Read the tailnet's DNS once per minute, or when forced. */
-	private void maybeLoadDns(boolean force) {
-		if (!CloudApi.connected(this) || dnsLoading) {
-			return;
-		}
-		long now = System.currentTimeMillis();
-		if (!force && dnsData != null && now - dnsData.at < 60_000) {
-			return;
-		}
-		final int epoch = ++dnsEpoch;
-		dnsLoading = true;
-		new Thread(() -> {
-			DnsData next;
-			try {
-				CloudApi.Snapshot s = CloudApi.snapshot(this);
-				next = new DnsData(s.nameservers, s.searchPaths, s.magicDns, null,
-						System.currentTimeMillis());
-			} catch (Exception e) {
-				next = new DnsData(new ArrayList<>(), new ArrayList<>(), false,
-						errorText(e), System.currentTimeMillis());
-			}
-			final DnsData done = next;
-			ui.post(() -> {
-				if (epoch != dnsEpoch) {
-					return;
-				}
-				dnsLoading = false;
-				dnsData = done;
-				dirty[1] = true;
-				if (currentTab == 1 && status != null) {
-					buildDns(status);
-				}
-			});
-		}).start();
 	}
 
 	private String backendLabel(String state) {
@@ -2726,18 +2240,7 @@ public class MainActivity extends Activity {
 	private String errorText(Throwable e) {
 		String m = e.getMessage();
 		int id = 0;
-		if (e instanceof CloudApi.CloudError) {
-			int status = ((CloudApi.CloudError) e).status;
-			switch (status) {
-				case 0: id = R.string.err_net; break;
-				case 401: id = "no tailnet key stored".equals(m)
-						? R.string.dns_not_linked : R.string.err_401; break;
-				case 403: id = R.string.err_403; break;
-				case 404: id = R.string.err_404; break;
-				case 429: id = R.string.err_limit; break;
-				default: id = status >= 500 ? R.string.err_server : R.string.err_api;
-			}
-		} else if (e instanceof Root.Denied) id = R.string.err_root;
+		if (e instanceof Root.Denied) id = R.string.err_root;
 		else if (e instanceof Root.Timeout || e instanceof Api.Slow) id = R.string.err_timeout;
 		else if (e instanceof Api.ApiBroken) id = R.string.module_broken_short;
 		else if (m == null || m.isEmpty() || m.equals("unknown error")) id = R.string.unknown_error;
@@ -2751,820 +2254,6 @@ public class MainActivity extends Activity {
 		else if (m.startsWith("the updater did not report")) id = R.string.err_update;
 		if (id == 0) return m;
 		return getString(id);
-	}
-
-	private void dnsErrorCard(String why) {
-		LinearLayout box = new LinearLayout(this);
-		box.setOrientation(LinearLayout.VERTICAL);
-		box.setPadding(dp(18), dp(18), dp(18), dp(16));
-		box.setBackground(Ui.outlined(this,
-				Theme.mix(Theme.surfaceContainer, Theme.errorContainer,
-						Theme.isDark ? 0.34f : 0.26f),
-				Theme.withAlpha(Theme.error, 0x38), 22f, 1f));
-		box.setClipToOutline(true);
-		LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		lp.topMargin = dp(18);
-		pDns.addView(box, lp);
-
-		LinearLayout head = new LinearLayout(this);
-		head.setOrientation(LinearLayout.HORIZONTAL);
-		head.setGravity(Gravity.CENTER_VERTICAL);
-		head.addView(Ui.iconTile(this, R.drawable.ic_warn,
-				Theme.withAlpha(Theme.error, 0x1F), Theme.error, 40), tileParams());
-		TextView t = Ui.label(this, getString(R.string.dns_error, why), 13.5f, Theme.text);
-		t.setLineSpacing(dp(3), 1f);
-		head.addView(t, new LinearLayout.LayoutParams(0,
-				ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-		box.addView(head);
-
-		LinearLayout acts = new LinearLayout(this);
-		acts.setOrientation(LinearLayout.HORIZONTAL);
-		acts.setPadding(0, dp(14), 0, 0);
-		TextView retry = Ui.tonal(this, getString(R.string.dns_retry));
-		retry.setOnClickListener(v -> {
-			dnsData = null;
-			dirty[1] = true;
-			if (status != null) {
-				buildDns(status);
-			}
-			maybeLoadDns(true);
-		});
-		acts.addView(retry, new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)));
-		box.addView(acts);
-	}
-
-	private void dnsLoadingCard() {
-		LinearLayout g = group(pDns, getString(R.string.dns_nameservers_group));
-		LinearLayout row = row();
-		row.addView(Ui.iconTile(this, R.drawable.ic_globe,
-				Theme.accentDim, Theme.accent, 40), tileParams());
-		TextView t = Ui.label(this, getString(R.string.dns_loading), 14.5f, Theme.text2);
-		row.addView(t);
-		g.addView(row);
-	}
-
-	/** MagicDNS: one switch, written straight to the control plane. */
-	private void dnsMagicCard() {
-		LinearLayout g = group(pDns, getString(R.string.dns_magic_group));
-		// The control plane refuses to keep MagicDNS on with no nameserver to
-		// answer for it. Rather than let the switch fail, say what it needs.
-		boolean ready = !dnsData.nameservers.isEmpty();
-		Ui.Toggle sw = addSwitch(g, R.drawable.ic_shield, getString(R.string.dns_magic_row),
-				getString(ready ? R.string.dns_magic_row_sub
-						: R.string.dns_magic_needs_ns),
-				dnsData.magicDns, ready ? this::writeMagicDns : null);
-		setRowEnabled(sw, ready);
-		switches.put("magicdns", sw);
-	}
-
-	private void dnsNameserverCard() {
-		int n = dnsData.nameservers.size();
-		String trailing = n == 0 ? null : String.valueOf(n);
-		LinearLayout g = group(pDns, getString(R.string.dns_nameservers_group), trailing);
-
-		LinearLayout intro = new LinearLayout(this);
-		intro.setOrientation(LinearLayout.VERTICAL);
-		intro.setPadding(dp(18), dp(14), dp(18), dp(2));
-		TextView sub = Ui.label(this, getString(R.string.dns_nameservers_sub), 12.5f,
-				Theme.text2);
-		sub.setLineSpacing(dp(3), 1f);
-		intro.addView(sub);
-		g.addView(intro);
-
-		if (n == 0) {
-			LinearLayout empty = new LinearLayout(this);
-			empty.setOrientation(LinearLayout.HORIZONTAL);
-			empty.setGravity(Gravity.CENTER_VERTICAL);
-			empty.setPadding(dp(18), dp(10), dp(18), dp(14));
-			empty.addView(Ui.iconTile(this, R.drawable.ic_info,
-					Theme.surfaceContainerHighest, Theme.hint, 34), tileParams());
-			TextView t = Ui.label(this, getString(R.string.dns_nameservers_empty), 12.5f,
-					Theme.hint);
-			t.setLineSpacing(dp(3), 1f);
-			empty.addView(t, new LinearLayout.LayoutParams(0,
-					ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-			g.addView(empty);
-		}
-
-		for (final String server : dnsData.nameservers) {
-			line(g);
-			g.addView(dnsEntryRow(R.drawable.ic_globe, server, providerOf(server),
-					v -> confirmRemoveNameserver(server)));
-		}
-
-		action(g, R.drawable.ic_plus, getString(R.string.dns_add_nameserver),
-				getString(R.string.dns_add_nameserver_sub), v -> showAddNameserver());
-	}
-
-	private void dnsSearchCard() {
-		int n = dnsData.searchPaths.size();
-		LinearLayout g = group(pDns, getString(R.string.dns_search_group),
-				n == 0 ? null : String.valueOf(n));
-
-		LinearLayout intro = new LinearLayout(this);
-		intro.setOrientation(LinearLayout.VERTICAL);
-		intro.setPadding(dp(18), dp(14), dp(18), dp(2));
-		TextView sub = Ui.label(this, getString(R.string.dns_search_sub), 12.5f,
-				Theme.text2);
-		sub.setLineSpacing(dp(3), 1f);
-		intro.addView(sub);
-		g.addView(intro);
-
-		if (n == 0) {
-			TextView empty = Ui.label(this, getString(R.string.dns_search_empty), 12.5f,
-					Theme.hint);
-			empty.setPadding(dp(18), dp(8), dp(18), dp(12));
-			g.addView(empty);
-		}
-
-		for (final String domain : dnsData.searchPaths) {
-			line(g);
-			g.addView(dnsEntryRow(R.drawable.ic_route, domain, null,
-					v -> confirmRemoveSearch(domain)));
-		}
-
-		action(g, R.drawable.ic_plus, getString(R.string.dns_add_search),
-				getString(R.string.dns_add_search_sub), v -> showAddSearch());
-	}
-
-	/** One nameserver or search domain: value, where it comes from, remove. */
-	private View dnsEntryRow(int icon, String value, String sub,
-			View.OnClickListener remove) {
-		LinearLayout row = row();
-		row.addView(Ui.iconTile(this, icon,
-				Theme.accentDim, Theme.accent, 40), tileParams());
-
-		LinearLayout col = col();
-		TextView t = Ui.label(this, value, 14.5f, Theme.text);
-		t.setTypeface(android.graphics.Typeface.MONOSPACE,
-				android.graphics.Typeface.BOLD);
-		t.setSingleLine(true);
-		t.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-		col.addView(t);
-		if (sub != null && !sub.isEmpty()) {
-			TextView s = Ui.label(this, sub, 12f, Theme.text2);
-			s.setPadding(0, dp(3), 0, 0);
-			col.addView(s);
-		}
-		row.addView(col, new LinearLayout.LayoutParams(0,
-				ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-		View del = iconButton(R.drawable.ic_trash, Theme.hint, R.string.dns_remove, remove);
-		LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(40), dp(40));
-		dlp.leftMargin = dp(6);
-		row.addView(del, dlp);
-		return row;
-	}
-
-	private View dnsNameRow(String name) {
-		// A plate inside the device card: the tailnet name is a value to
-		// copy, not a control to toggle.
-		LinearLayout box = new LinearLayout(this);
-		box.setOrientation(LinearLayout.HORIZONTAL);
-		box.setGravity(Gravity.CENTER_VERTICAL);
-		box.setPadding(dp(14), dp(13), dp(10), dp(13));
-		box.setBackground(Ui.inset(this));
-		box.setClipToOutline(true);
-
-		LinearLayout col = col();
-		TextView t = Ui.label(this, getString(R.string.dns_tailnet_name), 13f,
-				Theme.text2);
-		col.addView(t);
-		TextView value = Ui.label(this, name, 16f, Theme.text);
-		value.setTypeface(android.graphics.Typeface.MONOSPACE,
-				android.graphics.Typeface.BOLD);
-		value.setSingleLine(true);
-		value.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-		value.setPadding(0, dp(4), 0, 0);
-		col.addView(value);
-		box.addView(col, new LinearLayout.LayoutParams(0,
-				ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-		View cp = iconButton(R.drawable.ic_copy, Theme.accent, R.string.copy,
-				v -> copy(name));
-		box.addView(cp, new LinearLayout.LayoutParams(dp(40), dp(40)));
-		return box;
-	}
-
-	/** Which provider an address or DoH URL belongs to, when it is obvious. */
-	private String providerOf(String server) {
-		String s = server.toLowerCase(java.util.Locale.ROOT);
-		if (s.contains("nextdns")) {
-			String id = normaliseNextDnsId(server);
-			return validNextDnsId(id)
-					? getString(R.string.dns_provider_nextdns_id, id)
-					: getString(R.string.dns_provider_nextdns);
-		}
-		if (s.contains("cloudflare") || s.startsWith("1.1.1.1")
-				|| s.startsWith("1.0.0.1")) {
-			return getString(R.string.dns_provider_cloudflare);
-		}
-		if (s.contains("dns.google") || s.startsWith("8.8.8.8")
-				|| s.startsWith("8.8.4.4")) {
-			return getString(R.string.dns_provider_google);
-		}
-		if (s.contains("quad9") || s.startsWith("9.9.9.9")
-				|| s.startsWith("149.112.112.112")) {
-			return getString(R.string.dns_provider_quad9);
-		}
-		if (s.contains("adguard") || s.startsWith("94.140.")) {
-			return getString(R.string.dns_provider_adguard);
-		}
-		return getString(R.string.dns_provider_custom);
-	}
-
-	private void dnsAccountCard() {
-		LinearLayout g = group(pDns, getString(R.string.dns_account_group));
-		LinearLayout row = row();
-		row.addView(Ui.iconTile(this, R.drawable.ic_key,
-				Theme.withAlpha(Theme.success, 0x1F), Theme.success, 40), tileParams());
-
-		LinearLayout col = col();
-		TextView t = Ui.label(this, getString(R.string.dns_connected_as, maskedToken()),
-				14.5f, Theme.text);
-		t.setTypeface(null, android.graphics.Typeface.BOLD);
-		t.setSingleLine(true);
-		col.addView(t);
-		TextView s = Ui.label(this, getString(R.string.dns_connected_named), 12f, Theme.text2);
-		s.setPadding(0, dp(3), 0, 0);
-		col.addView(s);
-		row.addView(col, new LinearLayout.LayoutParams(0,
-				ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-		g.addView(row);
-
-		action(g, R.drawable.ic_logout, getString(R.string.dns_disconnect),
-				getString(R.string.dns_disconnect_sub), v -> confirmDisconnect());
-	}
-
-	private String maskedToken() {
-		return CloudApi.masked(this);
-	}
-
-	/** The card that turns a read-only page into a full DNS console. */
-	private void dnsConnectCard() {
-		LinearLayout g = group(pDns, getString(R.string.dns_connect_title));
-
-		LinearLayout head = new LinearLayout(this);
-		head.setOrientation(LinearLayout.HORIZONTAL);
-		head.setPadding(dp(18), dp(16), dp(18), dp(6));
-		head.addView(Ui.iconTile(this, R.drawable.ic_key,
-				Theme.accentDim, Theme.accent, 42), tileParams());
-		LinearLayout hc = col();
-		TextView body = Ui.label(this, getString(R.string.dns_connect_body), 13f,
-				Theme.text2);
-		body.setLineSpacing(dp(4), 1f);
-		hc.addView(body);
-		head.addView(hc, new LinearLayout.LayoutParams(0,
-				ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-		g.addView(head);
-
-		g.addView(dnsStep(1, getString(R.string.dns_step_1)));
-		g.addView(dnsStep(2, getString(R.string.dns_step_2)));
-		g.addView(dnsStep(3, getString(R.string.dns_step_3)));
-
-		TextView warn = Ui.label(this, getString(R.string.dns_token_note), 12f,
-				Theme.hint);
-		warn.setLineSpacing(dp(4), 1f);
-		warn.setPadding(dp(18), dp(6), dp(18), dp(4));
-		g.addView(warn);
-
-		// The field and the action are stacked rather than sharing a line.
-		// Side by side, the button was forced to 48dp while its own text and
-		// padding wanted 53dp, so the label's bottom row of pixels was
-		// clipped. Stacking also lets the token field use the full width of
-		// the card, which matters for a string this long.
-		LinearLayout entry = new LinearLayout(this);
-		entry.setOrientation(LinearLayout.VERTICAL);
-		entry.setPadding(dp(18), dp(16), dp(18), dp(18));
-
-		final EditText in = input(getString(R.string.dns_token_label),
-				getString(R.string.dns_token_hint));
-		in.setTypeface(android.graphics.Typeface.MONOSPACE);
-		in.setTextSize(13.5f);
-		entry.addView(in, new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
-
-		final TextView connect = Ui.button(this, getString(R.string.dns_token_apply), true);
-		connect.setOnClickListener(v -> connectTailnet(in, connect));
-		LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, dp(54));
-		blp.topMargin = dp(10);
-		entry.addView(connect, blp);
-		g.addView(entry);
-
-		action(g, R.drawable.ic_globe, getString(R.string.dns_create_token),
-				getString(R.string.dns_token_link_sub), v -> open(TOKEN_URL));
-	}
-
-	/** A numbered instruction: a disc, then the sentence beside it. */
-	private View dnsStep(int n, String text) {
-		LinearLayout row = new LinearLayout(this);
-		row.setOrientation(LinearLayout.HORIZONTAL);
-		row.setPadding(dp(18), dp(6), dp(18), dp(6));
-
-		TextView num = Ui.label(this, String.valueOf(n), 11.5f, Theme.onSecondaryContainer);
-		num.setTypeface(null, android.graphics.Typeface.BOLD);
-		num.setGravity(Gravity.CENTER);
-		num.setBackground(Ui.rounded(this, Theme.secondaryContainer, 999f));
-		row.addView(num, new LinearLayout.LayoutParams(dp(22), dp(22)));
-
-		TextView t = Ui.label(this, text, 12.5f, Theme.text2);
-		t.setLineSpacing(dp(3), 1f);
-		LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
-				ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-		lp.leftMargin = dp(12);
-		row.addView(t, lp);
-		return row;
-	}
-
-	private EditText input(String hint) {
-		return input("", hint);
-	}
-
-	private EditText input(String label, String hint) {
-		EditText in = new EditText(this);
-		in.setHint(hint);
-		in.setSingleLine(true);
-		in.setTextColor(Theme.text);
-		in.setHintTextColor(Theme.hint);
-		in.setTextSize(14f);
-		in.setGravity(Gravity.CENTER_VERTICAL);
-		in.setPadding(dp(14), 0, dp(14), 0);
-		in.setBackground(Ui.fieldBg(this));
-		in.setContentDescription(label);
-		return in;
-	}
-
-	private void connectTailnet(EditText in, TextView button) {
-		final String token = in.getText().toString().trim();
-		if (token.isEmpty()) {
-			toast(getString(R.string.dns_token_empty));
-			return;
-		}
-		button.setEnabled(false);
-		button.setAlpha(0.5f);
-		button.setText(getString(R.string.checking));
-		new Thread(() -> {
-			// Check before storing. Saving first and failing later leaves a
-			// dead token on disk that makes the page look connected while
-			// every read errors. The save now encrypts the token with a
-			// keystore key, and that step can fail on its own.
-			String why = null;
-			try {
-				CloudApi.save(this, token);
-			} catch (Exception e) {
-				why = getString(R.string.storage_error, errorText(e));
-			}
-			if (why == null) {
-				try {
-					CloudApi.verify(this);
-				} catch (Exception e) {
-					why = errorText(e);
-				}
-			}
-			final String fail = why;
-			ui.post(() -> {
-				button.setEnabled(true);
-				button.setAlpha(1f);
-				button.setText(getString(R.string.dns_token_apply));
-				if (fail != null) {
-					CloudApi.forget(this);
-					toast(getString(R.string.dns_token_bad, fail));
-					return;
-				}
-				toast(getString(R.string.dns_token_ok));
-				dnsData = null;
-				dirty[1] = true;
-				if (status != null && currentTab == 1) {
-					buildDns(status);
-				}
-				maybeLoadDns(true);
-			});
-		}).start();
-	}
-
-	private void writeMagicDns(boolean on) {
-		new Thread(() -> {
-			try {
-				CloudApi.setMagicDns(this, on);
-				ui.post(() -> {
-					if (dnsData != null) {
-						dnsData = new DnsData(dnsData.nameservers,
-								dnsData.searchPaths, on, null,
-								System.currentTimeMillis());
-					}
-					toast(getString(R.string.dns_saved));
-					refreshDnsPage();
-				});
-			} catch (Exception e) {
-				final String why = errorText(e);
-				ui.post(() -> {
-					toast(getString(R.string.dns_save_failed, why));
-					dnsData = null;
-					refreshDnsPage();
-					maybeLoadDns(true);
-				});
-			}
-		}).start();
-	}
-
-	private void refreshDnsPage() {
-		dirty[1] = true;
-		if (currentTab == 1 && status != null) {
-			buildDns(status);
-		}
-	}
-
-	private void writeNameservers(List<String> values) {
-		final List<String> out = new ArrayList<>(values);
-		new Thread(() -> {
-			try {
-				CloudApi.setNameservers(this, out);
-				ui.post(() -> {
-					toast(getString(R.string.dns_saved));
-					dnsData = null;
-					refreshDnsPage();
-					maybeLoadDns(true);
-				});
-			} catch (Exception e) {
-				final String why = errorText(e);
-				ui.post(() -> toast(getString(R.string.dns_save_failed, why)));
-			}
-		}).start();
-	}
-
-	private void writeSearchPaths(List<String> values) {
-		final List<String> out = new ArrayList<>(values);
-		new Thread(() -> {
-			try {
-				CloudApi.setSearchPaths(this, out);
-				ui.post(() -> {
-					toast(getString(R.string.dns_saved));
-					dnsData = null;
-					refreshDnsPage();
-					maybeLoadDns(true);
-				});
-			} catch (Exception e) {
-				final String why = errorText(e);
-				ui.post(() -> toast(getString(R.string.dns_save_failed, why)));
-			}
-		}).start();
-	}
-
-	private void confirmRemoveNameserver(final String server) {
-		if (dnsData == null) {
-			return;
-		}
-		Sheet.card(this)
-				.title(getString(R.string.dns_remove_ns_title))
-				.message(getString(R.string.dns_remove_ns_body, server))
-				.danger(getString(R.string.dns_remove), () -> {
-					List<String> next = new ArrayList<>(dnsData.nameservers);
-					next.remove(server);
-					writeNameservers(next);
-				})
-				.secondary(getString(android.R.string.cancel))
-				.show();
-	}
-
-	private void confirmRemoveSearch(final String domain) {
-		if (dnsData == null) {
-			return;
-		}
-		Sheet.card(this)
-				.title(getString(R.string.dns_remove_sp_title))
-				.message(getString(R.string.dns_remove_sp_body, domain))
-				.danger(getString(R.string.dns_remove), () -> {
-					List<String> next = new ArrayList<>(dnsData.searchPaths);
-					next.remove(domain);
-					writeSearchPaths(next);
-				})
-				.secondary(getString(android.R.string.cancel))
-				.show();
-	}
-
-	private void confirmDisconnect() {
-		Sheet.card(this)
-				.title(getString(R.string.dns_disconnect_title))
-				.message(getString(R.string.dns_disconnect_body))
-				.danger(getString(R.string.dns_disconnect), () -> {
-					CloudApi.forget(this);
-					// Invalidate any read that is still in flight: it was
-					// made with the token that no longer exists.
-					dnsEpoch++;
-					dnsLoading = false;
-					dnsData = null;
-					toast(getString(R.string.dns_disconnect_done));
-					refreshDnsPage();
-				})
-				.secondary(getString(android.R.string.cancel))
-				.show();
-	}
-
-	/**
-	 * The add sheet: a field, the five providers most people want, and a
-	 * validation that keeps the button honest.
-	 */
-	private void showAddNameserver() {
-		final Sheet s = Sheet.bottom(this)
-				.title(getString(R.string.dns_add_nameserver))
-				.subtitle(getString(R.string.dns_add_nameserver_sub));
-
-		final EditText in = input(getString(R.string.dns_field_ns));
-		LinearLayout fieldWrap = new LinearLayout(this);
-		fieldWrap.setPadding(0, dp(16), 0, 0);
-		fieldWrap.addView(in, new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
-		s.add(fieldWrap);
-
-		TextView presets = Ui.eyebrow(this, getString(R.string.dns_preset_label));
-		presets.setPadding(0, dp(20), 0, 0);
-		s.add(presets);
-
-		HorizontalScrollView hsv = new HorizontalScrollView(this);
-		hsv.setHorizontalScrollBarEnabled(false);
-		hsv.setClipToPadding(false);
-		LinearLayout chips = new LinearLayout(this);
-		chips.setOrientation(LinearLayout.HORIZONTAL);
-		chips.setPadding(0, dp(10), 0, 0);
-		for (int i = 0; i < DNS_PRESET_LABELS.length; i++) {
-			final int labelRes = DNS_PRESET_LABELS[i];
-			final String value = DNS_PRESET_VALUES[i];
-			TextView chip = Ui.label(this, getString(labelRes),
-					13f, Theme.onSecondaryContainer);
-			chip.setTypeface(null, android.graphics.Typeface.BOLD);
-			chip.setSingleLine(true);
-			chip.setGravity(Gravity.CENTER);
-			chip.setPadding(dp(16), dp(10), dp(16), dp(10));
-			chip.setBackground(Ui.ripple(this,
-					Ui.rounded(this, Theme.secondaryContainer, 999f),
-					Theme.withAlpha(Theme.onSecondaryContainer, 0x33), null));
-			chip.setClickable(true);
-			chip.setFocusable(true);
-			chip.setOnClickListener(v -> {
-				// NextDNS is the one provider that cannot be expressed as a
-				// literal address. Filling in a bare DoH URL with a missing
-				// configuration id would produce a nameserver that silently
-				// answers nothing, so it gets its own flow.
-				if (labelRes == R.string.dns_provider_nextdns) {
-					s.dismiss();
-					showNextDnsSheet();
-					return;
-				}
-				in.setText(value);
-				in.setSelection(value.length());
-			});
-			LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-					ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-			lp.rightMargin = dp(8);
-			chips.addView(chip, lp);
-		}
-		hsv.addView(chips);
-		s.add(hsv);
-
-		final TextView err = Ui.label(this, "", 12f, Theme.error);
-		err.setVisibility(View.GONE);
-		err.setPadding(0, dp(12), 0, 0);
-		s.add(err);
-
-		s.primaryKeep(getString(R.string.dns_add), () -> {
-			List<String> add = parseServers(in.getText().toString());
-			if (add.isEmpty()) {
-				err.setText(getString(R.string.dns_invalid_ns));
-				err.setVisibility(View.VISIBLE);
-				Ui.pop(in);
-				return;
-			}
-			s.dismiss();
-			List<String> next = new ArrayList<>(dnsData == null
-					? new ArrayList<>() : dnsData.nameservers);
-			for (String a : add) {
-				boolean dup = false;
-				for (String e : next) {
-					if (e.equalsIgnoreCase(a)) {
-						dup = true;
-						break;
-					}
-				}
-				if (!dup) {
-					next.add(a);
-				}
-			}
-			writeNameservers(next);
-		});
-		s.secondary(getString(android.R.string.cancel));
-		s.show();
-	}
-
-	/**
-	 * NextDNS, done the way NextDNS actually works.
-	 *
-	 * <p>Unlike Cloudflare or Quad9, a NextDNS endpoint is personal: the DoH
-	 * URL ends in a configuration id that belongs to one profile. Offering
-	 * the bare prefix as a preset produced a nameserver with no profile
-	 * behind it, so the obvious flow is the real one — paste the id, see the
-	 * URL it makes, then add that.
-	 */
-	private void showNextDnsSheet() {
-		final Sheet s = Sheet.bottom(this)
-				.title(getString(R.string.dns_nextdns_title))
-				.subtitle(getString(R.string.dns_nextdns_intro));
-
-		final EditText in = input(getString(R.string.dns_nextdns_field),
-				getString(R.string.dns_nextdns_hint));
-		in.setTypeface(android.graphics.Typeface.MONOSPACE);
-		in.setTextSize(15f);
-		LinearLayout fieldWrap = new LinearLayout(this);
-		fieldWrap.setPadding(0, dp(16), 0, 0);
-		fieldWrap.addView(in, new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, dp(54)));
-		s.add(fieldWrap);
-
-		LinearLayout plate = new LinearLayout(this);
-		plate.setOrientation(LinearLayout.VERTICAL);
-		plate.setPadding(dp(16), dp(13), dp(16), dp(13));
-		plate.setBackground(Ui.inset(this));
-		plate.setClipToOutline(true);
-		LinearLayout.LayoutParams plateLp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		plateLp.topMargin = dp(14);
-		plate.setLayoutParams(plateLp);
-
-		plate.addView(Ui.eyebrow(this,
-				getString(R.string.dns_nextdns_preview)));
-		final TextView url = Ui.label(this, "https://dns.nextdns.io/", 14f,
-				Theme.text);
-		url.setTypeface(android.graphics.Typeface.MONOSPACE,
-				android.graphics.Typeface.BOLD);
-		url.setSingleLine(true);
-		url.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-		url.setPadding(0, dp(5), 0, 0);
-		plate.addView(url);
-		s.add(plate);
-
-		TextView help = Ui.label(this, getString(R.string.dns_nextdns_where),
-				12f, Theme.hint);
-		help.setLineSpacing(dp(4), 1f);
-		LinearLayout.LayoutParams helpLp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		helpLp.topMargin = dp(12);
-		help.setLayoutParams(helpLp);
-		s.add(help);
-
-		TextView dash = Ui.label(this, getString(R.string.dns_nextdns_open),
-				13f, Theme.primary);
-		dash.setTypeface(null, android.graphics.Typeface.BOLD);
-		dash.setPadding(0, dp(14), 0, 0);
-		dash.setOnClickListener(v -> open("https://my.nextdns.io"));
-		s.add(dash);
-
-		final TextView err = Ui.label(this, "", 12f, Theme.error);
-		err.setVisibility(View.GONE);
-		err.setPadding(0, dp(10), 0, 0);
-		s.add(err);
-
-		final String prefix = "https://dns.nextdns.io/";
-		in.addTextChangedListener(new android.text.TextWatcher() {
-			@Override
-			public void beforeTextChanged(CharSequence c, int a, int b, int d) {
-			}
-
-			@Override
-			public void onTextChanged(CharSequence c, int a, int b, int d) {
-			}
-
-			@Override
-			public void afterTextChanged(android.text.Editable e) {
-				String id = normaliseNextDnsId(e.toString());
-				url.setText(prefix + id);
-			}
-		});
-
-		s.primaryKeep(getString(R.string.dns_nextdns_add), () -> {
-			String id = normaliseNextDnsId(in.getText().toString());
-			if (!validNextDnsId(id)) {
-				err.setText(getString(R.string.dns_nextdns_invalid));
-				err.setVisibility(View.VISIBLE);
-				Ui.pop(in);
-				return;
-			}
-			String server = prefix + id;
-			s.dismiss();
-			List<String> next = new ArrayList<>(dnsData == null
-					? new ArrayList<>() : dnsData.nameservers);
-			for (String e : next) {
-				if (e.equalsIgnoreCase(server)) {
-					toast(getString(R.string.dns_dup));
-					return;
-				}
-			}
-			next.add(server);
-			writeNameservers(next);
-		});
-		s.secondary(getString(android.R.string.cancel));
-		s.show();
-	}
-
-	/** Accept the id alone, or a URL somebody pasted from the NextDNS page. */
-	private static String normaliseNextDnsId(String raw) {
-		String v = raw == null ? "" : raw.trim();
-		int slash = v.lastIndexOf('/');
-		if (slash >= 0) {
-			v = v.substring(slash + 1);
-		}
-		int query = v.indexOf('?');
-		if (query >= 0) {
-			v = v.substring(0, query);
-		}
-		return v.toLowerCase(java.util.Locale.ROOT);
-	}
-
-	private static boolean validNextDnsId(String id) {
-		return id.matches("[a-z0-9]{4,16}");
-	}
-
-	private void showAddSearch() {
-		final Sheet s = Sheet.bottom(this)
-				.title(getString(R.string.dns_add_search))
-				.subtitle(getString(R.string.dns_add_search_sub));
-
-		final EditText in = input(getString(R.string.dns_field_search));
-		LinearLayout fieldWrap = new LinearLayout(this);
-		fieldWrap.setPadding(0, dp(16), 0, 0);
-		fieldWrap.addView(in, new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
-		s.add(fieldWrap);
-
-		final TextView err = Ui.label(this, "", 12f, Theme.error);
-		err.setVisibility(View.GONE);
-		err.setPadding(0, dp(12), 0, 0);
-		s.add(err);
-
-		s.primaryKeep(getString(R.string.dns_add), () -> {
-			String d = in.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
-			while (d.startsWith(".")) {
-				d = d.substring(1);
-			}
-			if (!validDomain(d)) {
-				err.setText(getString(R.string.dns_invalid_domain));
-				err.setVisibility(View.VISIBLE);
-				Ui.pop(in);
-				return;
-			}
-			s.dismiss();
-			List<String> next = new ArrayList<>(dnsData == null
-					? new ArrayList<>() : dnsData.searchPaths);
-			for (String e : next) {
-				if (e.equalsIgnoreCase(d)) {
-					err.setText(getString(R.string.dns_dup));
-					err.setVisibility(View.VISIBLE);
-					return;
-				}
-			}
-			next.add(d);
-			writeSearchPaths(next);
-		});
-		s.secondary(getString(android.R.string.cancel));
-		s.show();
-	}
-
-	/** Split "1.1.1.1, 1.0.0.1" into entries; reject anything unpasteable. */
-	private List<String> parseServers(String raw) {
-		List<String> out = new ArrayList<>();
-		for (String part : raw.split("[,\\s]+")) {
-			String v = part.trim();
-			if (v.isEmpty()) {
-				continue;
-			}
-			// A DoH URL pasted from a provider page often ends in a slash.
-			// The control plane accepts either, so normalise instead of
-			// refusing what the user just copied.
-			while (v.length() > 1 && v.endsWith("/")) {
-				v = v.substring(0, v.length() - 1);
-			}
-			if (!validServer(v)) {
-				return new ArrayList<>();
-			}
-			out.add(v);
-		}
-		return out;
-	}
-
-	private static boolean validServer(String v) {
-		if (v.length() > 255 || v.endsWith("/")) {
-			return false;
-		}
-		// IP literal, hostname, or a DoH URL. The control plane does the real
-		// validation; this only catches the field being filled with prose.
-		return v.matches("^[A-Za-z0-9](?:[A-Za-z0-9._:/-]*[A-Za-z0-9])?$")
-				&& v.contains(".");
-	}
-
-	private static boolean validDomain(String d) {
-		return d.length() > 1 && d.length() < 254
-				&& d.matches("^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$");
 	}
 
 	private void buildSystem(JSONObject st) {
@@ -3591,27 +2280,6 @@ public class MainActivity extends Activity {
 		action(d, R.drawable.ic_globe, getString(R.string.console), null,
 				v -> open(CONSOLE_URL));
 
-		LinearLayout c = group(pSystem, getString(R.string.this_device));
-		value(c, R.drawable.ic_chip, getString(R.string.backend),
-				backendLabel(st.optString("backend", "?")));
-		JSONObject self = st.optJSONObject("self");
-		if (self != null) {
-			TextView nv = value(c, R.drawable.ic_device, getString(R.string.device_name),
-					self.optString("host", "\u2014"));
-			nameValues.add(nv);
-			nameShown.add(self.optString("host", "\u2014"));
-			JSONArray ips = self.optJSONArray("tailscaleIPs");
-			if (ips != null) {
-				for (int i = 0; i < ips.length(); i++) {
-					final String ip = ips.optString(i);
-					copyRow(c, R.drawable.ic_globe, i == 0 ? getString(R.string.ipv4)
-							: getString(R.string.ipv6), ip);
-				}
-			}
-			String relay = self.optString("relay", "");
-			value(c, R.drawable.ic_route, getString(R.string.relay),
-					relay.isEmpty() ? getString(R.string.direct) : relay);
-		}
 		JSONObject tn = st.optJSONObject("tailnet");
 		String account = tn == null ? "" : tn.optString("name", "");
 
@@ -3626,7 +2294,7 @@ public class MainActivity extends Activity {
 					receivedCount = n;
 					if (n > 0) {
 						ui.post(() -> {
-							dirty[3] = true;
+							dirty[TAB_SYSTEM] = true;
 							buildVisible();
 						});
 					}
@@ -3650,11 +2318,8 @@ public class MainActivity extends Activity {
 		}
 
 		LinearLayout u = group(pSystem, getString(R.string.software));
-		value(u, R.drawable.ic_terminal, getString(R.string.tailscaled_version),
-				st.optString("version", "?"));
-		value(u, R.drawable.ic_settings, getString(R.string.module_version),
-				st.optString("module", "?"));
-
+		value(u, R.drawable.ic_terminal, getString(R.string.tailscaled_version), st.optString("version", "—"));
+		value(u, R.drawable.ic_settings, getString(R.string.module_version), st.optString("module", "—"));
 		updateRow = action(u, R.drawable.ic_download, getString(R.string.check_updates),
 				getString(R.string.update_check_hint), v -> updateNow());
 		updateTitle = updateRow.findViewById(R.id.rowTitle);
@@ -4162,6 +2827,10 @@ public class MainActivity extends Activity {
 	}
 
 	private String tsIpv4(JSONObject st) {
+		return tsAddress(st, false);
+	}
+
+	private String tsAddress(JSONObject st, boolean ipv6) {
 		JSONObject self = st == null ? null : st.optJSONObject("self");
 		if (self == null) {
 			return "";
@@ -4172,7 +2841,7 @@ public class MainActivity extends Activity {
 		}
 		for (int i = 0; i < ips.length(); i++) {
 			String ip = ips.optString(i, "");
-			if (ip.indexOf('.') > 0) {
+			if (ipv6 ? ip.indexOf(':') >= 0 : ip.indexOf('.') > 0 && ip.indexOf(':') < 0) {
 				return ip;
 			}
 		}
