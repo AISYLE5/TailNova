@@ -19,7 +19,7 @@
 - Android：优先使用 `build/android-14/` 中的构建工具及 `build/android-34/android.jar`；否则从 `ANDROID_SDK_ROOT` 或 `ANDROID_HOME` 查找 Build Tools 34.0.0 和 Platform 34。
 - APK 签名：使用已有 `share-app/keystore/tailbridge.jks`，可通过 `TAILBRIDGE_KS_PASS` 提供密码。保持升级签名一致，不提交密钥。
 - 模块：用 `build/go-sdk/go/bin/go.exe` 或 PATH 里的 Go 1.22+ 编译绕行工具。完整版从 `tailscale/bin/`、`builder/seed-bin/` 或 `build/` 复用已有的 ARM64 `tailscaled` 和 `jq`，不会重新编译或更新守护进程。`build/` 中对应文件名是 `tailscaled` 和 `jq-aarch64-linux-android`。
-- Windows 桌面端：优先用 `build/sdk10/dotnet.exe`，也可以用 PATH 中的 .NET SDK；离线构建使用 `build/nuget/` 中的引用程序集。运行 EXE 需要 .NET Framework 4.8。
+- Windows 桌面端需要 PowerShell 7、CMake 3.25+、Ninja 和 x64 MinGW-w64。详见 [TailBridge 原生构建说明](../../desktop/windows/Native/README.md#构建与验证)。
 
 脚本会随 Git 仓库提供，但上述本机工具、预编译文件、签名密钥和产物不会随克隆带来。不要整删 `build/` 作为清缓存；没有在打包时，可删 `build/package-*` 和 `build/go-cache/`，保留工具和预编译文件。
 

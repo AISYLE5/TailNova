@@ -176,13 +176,9 @@ def build_modules(work, version, apk):
 
 def build_windows(work, version):
     print("构建 Windows x64 桌面端", flush=True)
-    dotnet = tool("dotnet", BUILD / "sdk10/dotnet.exe")
-    project = ROOT / "desktop/windows/Clipboard/TailBridge.Clipboard.csproj"
-    env = dict(os.environ, DOTNET_CLI_HOME=str(BUILD / "home"), DOTNET_CLI_TELEMETRY_OPTOUT="1",
-               DOTNET_NOLOGO="1", NUGET_PACKAGES=str(BUILD / "nuget"))
-    run(dotnet, "build", require(project), "-c", "Release", "--artifacts-path", work / "artifacts",
-        "--source", BUILD / "nuget", "-p:NuGetAudit=false", "-o", work / "win", env=env)
-    exe = require(work / "win/TailBridge.exe")
+    script = require(ROOT / "desktop/windows/Native/build.ps1")
+    run(tool("pwsh"), "-NoProfile", "-File", script)
+    exe = require(BUILD / "native/TailBridge.exe")
     with exe.open("rb") as f:
         if f.read(2) != b"MZ":
             raise ValueError("Windows 可执行文件格式错误")
