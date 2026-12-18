@@ -31,24 +31,24 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.bump != 'none'
         run: ./.github/tools/version-bump.sh ${{ inputs.bump }}
 
-      # A tag must describe the commit it points at. Rewriting module.prop on a
+      # A tag must describe the commit it points at. Rewriting android/module/module.prop on a
       # tag checkout and pushing it to main leaves the tag pointing at a commit
-      # whose module.prop still says the old version, which is exactly the
+      # whose android/module/module.prop still says the old version, which is exactly the
       # "manager offers the wrong update" bug. Refuse instead.
       - name: Verify version matches tag
         if: github.event_name == 'push'
         run: |
           TAG_VERSION="${GITHUB_REF#refs/tags/}"
-          CURRENT_VERSION=$(grep '^version=' module.prop | cut -d'=' -f2)
+          CURRENT_VERSION=$(grep '^version=' android/module/module.prop | cut -d'=' -f2)
           if [[ "$TAG_VERSION" != "$CURRENT_VERSION" ]]; then
-            echo "::error::Tag $TAG_VERSION does not match module.prop $CURRENT_VERSION. Bump the version and tag the bumped commit."
+            echo "::error::Tag $TAG_VERSION does not match android/module/module.prop $CURRENT_VERSION. Bump the version and tag the bumped commit."
             exit 1
           fi
 
       - name: Get version
         id: version
         run: |
-          VERSION=$(grep '^version=' module.prop | cut -d'=' -f2)
+          VERSION=$(grep '^version=' android/module/module.prop | cut -d'=' -f2)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           # vMAJOR.MINOR.PATCH is a stable module release. A fourth component
           # (v1.0.34.1) is a build release and is marked prerelease.
@@ -61,10 +61,10 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: bypass/go.mod
+          go-version-file: android/bypass/go.mod
           cache: false
       - name: Test bypass configuration
-        working-directory: bypass
+        working-directory: android/bypass
         run: go test ./...
 
       - name: Set up JDK
@@ -73,10 +73,8 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Test bypass editor
-        run: |
-          javac --release 11 -encoding UTF-8 -d "$RUNNER_TEMP" share-app/java/com/paras/tailbridge/BypassRule.java tests/BypassRuleTest.java
-          java -cp "$RUNNER_TEMP" com.paras.tailbridge.BypassRuleTest
+      - name: Test Android app logic
+        run: sh tests/android.sh
 
       # The companion app is built from source by the release job -- aapt2,
       # javac, d8 and apksigner directly, no Gradle. Without this the packaged
@@ -107,10 +105,8 @@ jobs:
             echo "no stored signing key; this build signs with a new one"
           fi
 
-      - name: Test Android clipboard queue and receive dispatch
-        run: |
-          sh tests/clipboard/module.sh
-          sh tests/clipboard/receive.sh
+      - name: Test Android clipboard receive dispatch
+        run: sh tests/clipboard/receive.sh
 
       - name: Build
         run: ./.github/tools/build.sh
@@ -121,8 +117,8 @@ jobs:
       # some runs and produced a null zipUrl.
       - name: Update the update feed
         run: |
-          VERSION=$(grep '^version=' module.prop | cut -d'=' -f2)
-          VCODE=$(grep '^versionCode=' module.prop | cut -d'=' -f2)
+          VERSION=$(grep '^version=' android/module/module.prop | cut -d'=' -f2)
+          VCODE=$(grep '^versionCode=' android/module/module.prop | cut -d'=' -f2)
           REPO="${GITHUB_REPOSITORY,,}"
           ZIP="Tailscaled-Reborn-${VERSION}.zip"
           # Prefer the -full zip: the slim one downloads the daemon during
@@ -132,7 +128,7 @@ jobs:
             ZIP="Tailscaled-Reborn-${VERSION}-full.zip"
           fi
           ZIP_URL="https://github.com/${REPO}/releases/download/${VERSION}/${ZIP}"
-          CHANGELOG="https://raw.githubusercontent.com/${REPO}/main/CHANGELOG.md"
+          CHANGELOG="https://raw.githubusercontent.com/${REPO}/main/docs/CHANGELOG.md"
           jq --arg url "$ZIP_URL" --arg v "$VERSION" --arg c "$VCODE" --arg ch "$CHANGELOG" \
              '.version = $v | .versionCode = $c | .zipUrl = $url | .changelog = $ch' \
              update.json > update.json.tmp && mv update.json.tmp update.json
@@ -146,7 +142,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add module.prop update.json CHANGELOG.md README.md
+          git add android/module/module.prop update.json docs/CHANGELOG.md README.md
           if git diff --staged --quiet; then
             echo "No changes to commit"
           else

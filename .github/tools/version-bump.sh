@@ -18,7 +18,7 @@ case "$BUMP_TYPE" in
     ;;
 esac
 
-CURRENT=$(grep '^version=' module.prop | cut -d'=' -f2 | tr -d 'v')
+CURRENT=$(grep '^version=' android/module/module.prop | cut -d'=' -f2 | tr -d 'v')
 IFS='.' read -r MAJOR MINOR PATCH _ <<< "$CURRENT"
 MAJOR=${MAJOR:-0}
 MINOR=${MINOR:-0}
@@ -52,14 +52,14 @@ if [ -n "${COMMITS:-}" ]; then
     echo ""
     echo "$COMMITS"
     echo ""
-    cat CHANGELOG.md
+    cat docs/CHANGELOG.md
   } > "$TEMP_CHANGELOG"
-  mv "$TEMP_CHANGELOG" CHANGELOG.md
+  mv "$TEMP_CHANGELOG" docs/CHANGELOG.md
   echo "Added changelog entry for $NEW_VERSION"
 fi
 
-sed -i "s/^version=.*/version=$NEW_VERSION/" module.prop
-sed -i "s/^versionCode=.*/versionCode=$NEW_VERSION_CODE/" module.prop
+sed -i "s/^version=.*/version=$NEW_VERSION/" android/module/module.prop
+sed -i "s/^versionCode=.*/versionCode=$NEW_VERSION_CODE/" android/module/module.prop
 
 # The README carries the version twice, in the module badge and in the
 # install filename. Both used to drift several releases behind because no
@@ -76,14 +76,14 @@ jq --arg v "$NEW_VERSION" --arg vc "$NEW_VERSION_CODE" \
   '.version = $v
    | .versionCode = $vc
    | .zipUrl = "https://github.com/AISYLE5/tailscaled-reborn/releases/download/\($v)/Tailscaled-Reborn-\($v)-full.zip"
-   | .changelog = "https://raw.githubusercontent.com/AISYLE5/tailscaled-reborn/main/CHANGELOG.md"' \
+   | .changelog = "https://raw.githubusercontent.com/AISYLE5/tailscaled-reborn/main/docs/CHANGELOG.md"' \
   update.json > update.json.tmp
 mv update.json.tmp update.json
 
 echo "Bumped $BUMP_TYPE: v$CURRENT -> $NEW_VERSION (code: $NEW_VERSION_CODE)"
 echo ""
 echo "Next steps:"
-echo "  git add module.prop update.json CHANGELOG.md"
+echo "  git add android/module/module.prop update.json docs/CHANGELOG.md"
 echo "  git commit -m 'Bump version to $NEW_VERSION'"
 echo "  git tag $NEW_VERSION"
 echo "  git push && git push --tags"

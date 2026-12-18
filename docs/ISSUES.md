@@ -224,13 +224,13 @@ desktop receiver treats it as an ordinary file and drops it in
 puts it on the desktop's clipboard.
 
 The desktop already has `wl-copy`, `wl-paste`, `xclip` and `xsel`
-installed, so this is a small change to `desktop/taildrop-receiver`.
+installed, so this is a small change to `desktop/linux/taildrop-receiver`.
 
 ### 2. A new release never updates the app
 
 Every build signs the app with a key generated on the spot, so two releases
 have different signatures and Android refuses to replace one with the other.
-`customize.sh` now notices this, removes the old app and installs the new
+`android/module/customize.sh` now notices this, removes the old app and installs the new
 one, so a flash does the right thing — but the app loses nothing, because
 it holds nothing.
 

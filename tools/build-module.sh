@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build the installable module zip.
 #
-#   builder/build-module.sh            slim zip (installer downloads tailscaled)
-#   builder/build-module.sh --full     also bundle the daemon + jq, for offline installs
+#   tools/build-module.sh            slim zip (installer downloads tailscaled)
+#   tools/build-module.sh --full     also bundle the daemon + jq, for offline installs
 #
 # The app APK is always bundled and installed by customize.sh, so a flash gives
 # you a working interface with no second download.
@@ -10,6 +10,8 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(dirname "$here")"
+module="$root/android/module"
+app="$root/android/app"
 dist="$root/dist"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
@@ -17,7 +19,7 @@ trap 'rm -rf "$stage"' EXIT
 FULL=0
 [ "${1:-}" = "--full" ] && FULL=1
 
-version="$(sed -n 's/^version=//p' "$root/module.prop")"
+version="$(sed -n 's/^version=//p' "$module/module.prop")"
 name="Tailscaled-Reborn-${version}"
 arch="arm64"
 
@@ -31,12 +33,11 @@ say() { printf '%s\n' "$*"; }
 # APK built before a version bump reports the *previous* version: v1.0.21 was
 # released carrying an app that called itself v1.0.20. Nobody noticed for a
 # release because nothing compared the two.
-apk="$root/share-app/build/TailBridge.apk"
+apk="$app/build/TailBridge.apk"
 say "==> building TailBridge"
-"$root/share-app/build.sh" >/dev/null
+"$app/build.sh" >/dev/null
 [ -f "$apk" ] || { say "!! app APK missing"; exit 1; }
 
-mod_version="$(sed -n 's/^version=//p' "$root/module.prop" | head -1)"
 apk_version=""
 # Find aapt/aapt2 on PATH, or in the SDK build-tools. Neither is on PATH in
 # GitHub's android-actions setup, so this guard used to be skipped exactly
@@ -56,32 +57,28 @@ if [ -n "$_aapt" ]; then
 	apk_version="$("$_aapt" dump badging "$apk" 2>/dev/null |
 		sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)"
 fi
-if [ -n "$apk_version" ] && [ "$apk_version" != "$mod_version" ]; then
-	say "!! the app reports $apk_version but module.prop says $mod_version"
-	say "!! rebuild share-app/build.sh after changing the version, then retry"
+if [ -n "$apk_version" ] && [ "$apk_version" != "$version" ]; then
+	say "!! the app reports $apk_version but module.prop says $version"
+	say "!! rebuild android/app/build.sh after changing the version, then retry"
 	exit 1
 fi
 
 # --- stage -------------------------------------------------------------------
 say "==> staging"
-mkdir -p "$stage/app" "$stage/tailscale/scripts" "$stage/tailscale/clipboard" "$stage/META-INF/com/google/android"
-cp "$root/module.prop" "$root/customize.sh" "$root/service.sh" \
-   "$root/uninstall.sh" "$root/LICENSE" "$root/THIRD-PARTY-NOTICES.md" "$stage/"
-cp -r "$root/META-INF/com/google/android/." "$stage/META-INF/com/google/android/"
-cp "$root/tailscale/settings.sh" "$stage/tailscale/"
-cp "$root/tailscale/scripts/"*.sh "$root/tailscale/scripts/tailscaled.inotify" \
-   "$root/tailscale/scripts/tailscaled.service" "$root/tailscale/scripts/tailscaled.api" \
-   "$root/tailscale/scripts/tailscaled.update" "$root/tailscale/scripts/tailscaled.receive" \
-   "$root/tailscale/scripts/keepalive.sh" "$root/tailscale/scripts/tailscaled.clipboard" \
-   "$stage/tailscale/scripts/" 2>/dev/null || \
-cp "$root/tailscale/scripts/"* "$stage/tailscale/scripts/"
+# Shared with the Windows packager. Paths are relative to the ZIP root.
+while IFS= read -r file; do
+	mkdir -p "$stage/$(dirname "$file")"
+	cp "$module/$file" "$stage/$file"
+done < "$here/module-files.txt"
+cp "$root/LICENSE" "$root/docs/THIRD-PARTY-NOTICES.md" "$stage/"
+mkdir -p "$stage/app" "$stage/tailscale/clipboard"
 cp "$apk" "$stage/app/TailBridge.apk"
-cp "$root/share-app/build/module-dex/classes.dex" "$stage/tailscale/clipboard/bridge.dex"
+cp "$app/build/module-dex/classes.dex" "$stage/tailscale/clipboard/bridge.dex"
 
 # Both packages need the port-aware policy helper. The slim installer
 # only downloads tailscaled and jq.
 mkdir -p "$stage/tailscale/bin"
-( cd "$root/bypass" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
+( cd "$root/android/bypass" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
 	go build -trimpath -ldflags="-s -w" -o "$stage/tailscale/bin/ts-bypass-$arch" . )
 
 # --- sanity: never ship a package that cannot install -----------------------
@@ -151,14 +148,9 @@ if [ "$FULL" = 1 ]; then
 	# The slim zip above must stay slim: the installer downloads tailscaled and
 	# jq from the release feed so a version bump does not need a new module.
 	#
-	# Binaries may already be in tailscale/bin (CI downloads them there first)
-	# or in builder/seed-bin (local builds).
-	seed=""
-	for cand in "$root/tailscale/bin" "$here/seed-bin"; do
-		[ -n "$(find "$cand" -maxdepth 1 -name 'tailscaled*' 2>/dev/null)" ] && { seed="$cand"; break; }
-	done
-	[ -n "$seed" ] || { say "!! --full needs tailscaled + jq in tailscale/bin or builder/seed-bin"; exit 1; }
-	mkdir -p "$stage/tailscale/bin"
+	# CI downloads to a private directory. Local builds use the cached pair.
+	seed="${TS_SEED_DIR:-$root/build/seed-bin}"
+	[ -d "$seed" ] || { say "!! --full needs tailscaled + jq in $seed"; exit 1; }
 	cp "$seed/tailscaled-${arch}" "$stage/tailscale/bin/tailscaled-${arch}" 2>/dev/null ||
 		cp "$seed/tailscaled" "$stage/tailscale/bin/tailscaled-${arch}"
 	cp "$seed/jq-${arch}" "$stage/tailscale/bin/jq-${arch}" 2>/dev/null ||

@@ -156,7 +156,7 @@ SERVICE_DIR="/data/adb/service.d"
   # Release repo that hosts the Android tailscaled builds.
   #
   # These are built from upstream Tailscale with the Android port applied
-  # (see builder/ in this repo), so a fresh install gets a current binary
+  # (see tools/daemon/ in this repo), so a fresh install gets a current binary
   # instead of whatever the upstream module happened to bundle when it was
   # released.
   #

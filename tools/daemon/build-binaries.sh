@@ -2,9 +2,9 @@
 # build-binaries.sh — build Android tailscaled binaries for a given Tailscale
 # release.
 #
-#   ./builder/build-binaries.sh                 # latest upstream stable release
-#   ./builder/build-binaries.sh v1.104.1        # a specific tag
-#   ./builder/build-binaries.sh --with-arm v1.104.1
+#   ./tools/daemon/build-binaries.sh                 # latest upstream stable release
+#   ./tools/daemon/build-binaries.sh v1.104.1        # a specific tag
+#   ./tools/daemon/build-binaries.sh --with-arm v1.104.1
 #
 # Produces in dist/:
 #   tailscale_<ver>_arm64.tgz      (always)
@@ -26,7 +26,7 @@ while [ $# -gt 0 ]; do
 done
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$HERE/.." && pwd)"
+REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 UPSTREAM="https://github.com/tailscale/tailscale.git"
 TS_UPDATE_REPO="${TS_UPDATE_REPO:-AISYLE5/tailscaled-reborn}"
 

@@ -11,20 +11,15 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 
-VERSION="${1:-$(grep '^version=' module.prop | cut -d= -f2)}"
+VERSION="${1:-$(grep '^version=' android/module/module.prop | cut -d= -f2)}"
 DIST_DIR="dist"
-BIN_DIR="tailscale/bin"
+BIN_DIR="$(mktemp -d)"
 TS_BIN_REPO="${TS_BIN_REPO:-AISYLE5/tailscaled-reborn}"
 
-mkdir -p "$BIN_DIR" "$DIST_DIR"
+mkdir -p "$DIST_DIR"
 
-# Whatever happens, do not leave downloaded binaries behind. On a failed run
-# they used to sit in tailscale/bin and the next --full build would happily
-# embed them; on a successful run the explicit `rm -f` at the end was skipped
-# by any early exit.
-cleanup_bins() { rm -f "$BIN_DIR"/*; }
-trap cleanup_bins EXIT
-
+# Keep CI downloads separate from local seed binaries.
+export TS_SEED_DIR="$BIN_DIR"
 echo "Packaging Magisk-Tailscaled ${VERSION}"
 echo "========================================"
 
@@ -83,7 +78,7 @@ fi
 # ever disagree, the installer's download 404s and nobody finds out until a
 # phone tries to install it -- which is exactly what happened when the
 # binaries moved out of the archived second repository.
-INSTALLER_REPO="$(grep -oE '^TS_BIN_REPO="[^"]+"' customize.sh 2>/dev/null | head -1 | cut -d'"' -f2)" || INSTALLER_REPO=""
+INSTALLER_REPO="$(grep -oE '^TS_BIN_REPO="[^"]+"' android/module/customize.sh 2>/dev/null | head -1 | cut -d'"' -f2)" || INSTALLER_REPO=""
 if [ -n "$INSTALLER_REPO" ] && [ "${TS_BIN_REPO,,}" != "${INSTALLER_REPO,,}" ]; then
 	echo "!! The installer downloads from ${INSTALLER_REPO} but the builder uses ${TS_BIN_REPO}." >&2
 	echo "!! Every install of the small zip would fail with a download error." >&2
@@ -154,23 +149,16 @@ else
 	exit 1
 fi
 
-# Packaging lives in builder/build-module.sh so a CI build and a local build
-# produce the same package. It stages an explicit file list (rather than zipping
-# the whole tree, which used to ship share-app/ source but never the built APK),
-# bundles TailBridge.apk, and refuses to emit a package that would fail to
-# install.
-echo "- Building TailBridge"
-./share-app/build.sh
-
+# The module packager builds the APK and verifies its version.
 echo "- Packaging (slim + full)"
 if [ -n "$AVAILABLE_ARCH" ]; then
-	./builder/build-module.sh --full
+	./tools/build-module.sh --full
 else
-	./builder/build-module.sh
+	./tools/build-module.sh
 fi
 
 echo ""
-echo "TailBridge:  $(ls -lh share-app/build/TailBridge.apk 2>/dev/null | awk '{print $5}')"
+echo "TailBridge:  $(ls -lh android/app/build/TailBridge.apk 2>/dev/null | awk '{print $5}')"
 echo ""
 echo "Build completed successfully!"
 echo "========================================"

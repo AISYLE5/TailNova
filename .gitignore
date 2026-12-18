@@ -1,9 +1,16 @@
-dist/
+# Local tools, caches and release artifacts
 build/
-tailscale/bin/
-builder/seed-bin/
-share-app/keystore/
+dist/
 
-# Python bytecode from local test runs
+# Android signing material (including keys left by an older checkout)
+keystore/
+*.jks
+*.keystore
+
+# Prebuilt binaries left by older checkouts
+/tailscale/bin/
+/builder/seed-bin/
+
+# Python bytecode
 __pycache__/
 *.pyc

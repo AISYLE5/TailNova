@@ -1,0 +1,15 @@
+META-INF/com/google/android/update-binary
+META-INF/com/google/android/updater-script
+customize.sh
+module.prop
+service.sh
+tailscale/scripts/keepalive.sh
+tailscale/scripts/start.sh
+tailscale/scripts/tailscaled.api
+tailscale/scripts/tailscaled.clipboard
+tailscale/scripts/tailscaled.inotify
+tailscale/scripts/tailscaled.receive
+tailscale/scripts/tailscaled.service
+tailscale/scripts/tailscaled.update
+tailscale/settings.sh
+uninstall.sh

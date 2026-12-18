@@ -13,7 +13,7 @@ Everything lives in:
 
 ## Install
 
-Open PowerShell as a normal user and run:
+Copy the three PowerShell scripts in this directory to `%LOCALAPPDATA%\TailBridge\`. Open PowerShell as a normal user and run:
 
 ```powershell
 Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
@@ -45,7 +45,7 @@ With `-InstallReceiveWatcher` this happens automatically. To pull manually:
 To watch continuously without the task:
 
 ```powershell
-& "$env:LOCALAPPDATA\TailBridge\Receive-TailscaleFiles.ps1 -Watch"
+& "$env:LOCALAPPDATA\TailBridge\Receive-TailscaleFiles.ps1" -Watch
 ```
 
 Files land in `Received\`.

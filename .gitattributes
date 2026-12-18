@@ -1,0 +1,6 @@
+# Keep shell scripts, patches and packaged text usable on Unix and Android.
+* text=auto eol=lf
+*.cmd text eol=crlf
+
+*.ico binary
+*.ttf binary

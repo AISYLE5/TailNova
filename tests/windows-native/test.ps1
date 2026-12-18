@@ -8,7 +8,7 @@ New-Item -ItemType Directory -Path "$out/测试目录/空文件夹" -Force | Out
 [IO.File]::WriteAllBytes("$out/测试目录/随机.bin", [Security.Cryptography.RandomNumberGenerator]::GetBytes(400000))
 [IO.File]::WriteAllText("$out/测试目录/hidden", "")
 [IO.File]::SetAttributes("$out/测试目录/hidden", [IO.FileAttributes]::Hidden)
-javac -encoding UTF-8 -d $out "$root/share-app/java/com/paras/tailbridge/ClipWire.java" "$root/tests/clipboard/Interop.java"
+javac -encoding UTF-8 -d $out "$root/android/app/src/main/java/com/paras/tailbridge/ClipWire.java" "$root/tests/clipboard/Interop.java"
 & "$root/build/native/native-tests.exe" $out
 Push-Location $out
 try { & "$root/build/native/native-integration.exe" }

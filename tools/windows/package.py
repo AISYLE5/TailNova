@@ -13,7 +13,10 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 DIST = ROOT / "dist"
 BUILD = ROOT / "build"
-APP = ROOT / "share-app"
+ANDROID = ROOT / "android"
+MODULE = ANDROID / "module"
+APP = ANDROID / "app"
+SRC = APP / "src/main"
 
 
 def require(path):
@@ -51,7 +54,7 @@ def digest(path):
 
 
 def version_info():
-    props = dict(s.split("=", 1) for s in (ROOT / "module.prop").read_text("utf-8-sig").splitlines()
+    props = dict(s.split("=", 1) for s in (MODULE / "module.prop").read_text("utf-8-sig").splitlines()
                  if "=" in s and not s.startswith("#"))
     version, code = props["version"].strip(), props["versionCode"].strip()
     if not re.fullmatch(r"v?\d+(?:\.\d+){1,3}(?:[-+][\w.-]+)?", version):
@@ -79,20 +82,24 @@ def build_apk(work, version, code):
     if not jar.is_file():
         jar = sdk / "platforms/android-34/android.jar"
     require(jar)
-    key = require(APP / "keystore/tailbridge.jks")
+    key = APP / "keystore/tailbridge.jks"
+    legacy_key = ROOT / "share-app/keystore/tailbridge.jks"
+    if not key.is_file() and legacy_key.is_file():
+        key = legacy_key
+    require(key)
     java, javac = tool("java"), tool("javac")
-    manifest = (APP / "AndroidManifest.xml").read_text("utf-8-sig")
+    manifest = (SRC / "AndroidManifest.xml").read_text("utf-8-sig")
     for field, value in (("versionName", version), ("versionCode", code)):
         manifest, n = re.subn(fr'android:{field}="[^"]*"', f'android:{field}="{value}"', manifest)
         if n != 1:
             raise ValueError(f"Manifest 中 {field} 字段不唯一")
     (work / "AndroidManifest.xml").write_bytes(manifest.encode())
     aapt = require(bt / "aapt2.exe")
-    run(aapt, "compile", "--dir", APP / "res", "-o", "res.zip", cwd=work)
+    run(aapt, "compile", "--dir", SRC / "res", "-o", "res.zip", cwd=work)
     run(aapt, "link", "-o", "base.apk", "-I", jar, "--manifest", "AndroidManifest.xml",
         "--min-sdk-version", "26", "--target-sdk-version", "34", "-R", "res.zip",
         "--java", "gen", "--auto-add-overlay", cwd=work)
-    sources = [*(APP / "java").rglob("*.java"), *(work / "gen").rglob("*.java")]
+    sources = [*(SRC / "java").rglob("*.java"), *(work / "gen").rglob("*.java")]
     run(javac, "-parameters", "-encoding", "UTF-8", "--release", "11", "-classpath", jar,
         "-d", "classes", argfile(work, "sources.txt", sources), cwd=work)
     app_classes, module_classes = [], []
@@ -142,17 +149,14 @@ def build_modules(work, version, apk):
     go_env.pop("GOROOT", None)
     helper = work / "ts-bypass-arm64"
     run(go, "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w",
-        "-o", helper, ".", cwd=ROOT / "bypass", env=go_env)
-    files = ["module.prop", "customize.sh", "service.sh", "uninstall.sh", "LICENSE",
-             "THIRD-PARTY-NOTICES.md", "tailscale/settings.sh",
-             "META-INF/com/google/android/update-binary", "META-INF/com/google/android/updater-script"]
-    files.extend("tailscale/scripts/" + n for n in (
-        "keepalive.sh", "start.sh", "tailscaled.api", "tailscaled.inotify",
-        "tailscaled.clipboard", "tailscaled.receive", "tailscaled.service", "tailscaled.update"))
+        "-o", helper, ".", cwd=ANDROID / "bypass", env=go_env)
+    files = (ROOT / "tools/module-files.txt").read_text("utf-8").splitlines()
     sh = git_shell()
-    contents = {}
+    notices = ROOT / "docs/THIRD-PARTY-NOTICES.md"
+    contents = {path.name: require(path).read_text("utf-8-sig").encode()
+                for path in (ROOT / "LICENSE", notices)}
     for name in files:
-        data = require(ROOT / name).read_text("utf-8-sig").encode()
+        data = require(MODULE / name).read_text("utf-8-sig").encode()
         if data.startswith(b"#!") or name.startswith("tailscale/scripts/"):
             run(sh, "-n", data=data)
         contents[name] = data
@@ -164,8 +168,8 @@ def build_modules(work, version, apk):
         if full:
             for name, cached in (("tailscaled", "tailscaled"), ("jq", "jq-aarch64-linux-android")):
                 entry = f"tailscale/bin/{name}-arm64"
-                paths = [ROOT / entry, ROOT / "builder/seed-bin" / (name + "-arm64"),
-                         ROOT / "builder/seed-bin" / name, BUILD / cached]
+                paths = [BUILD / "seed-bin" / (name + "-arm64"), BUILD / "seed-bin" / name,
+                         BUILD / cached]
                 contents[entry] = arm64(next((p for p in paths if p.is_file()), paths[-1]))
         path = work / ("Tailscaled-Reborn-" + version + ("-full" if full else "") + ".zip")
         with zipfile.ZipFile(path, "w") as z:

@@ -5,7 +5,7 @@ $out = Join-Path $root ("build/interop-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $out | Out-Null
 & "$PSScriptRoot/../windows-native/test.ps1"
 
-$src = "$root/share-app/java/com/paras/tailbridge"
+$src = "$root/android/app/src/main/java/com/paras/tailbridge"
 $sdk = $env:ANDROID_SDK_ROOT ?? $env:ANDROID_HOME
 $jar = "$root/build/android-34/android.jar"
 if ($sdk -and (Test-Path "$sdk/platforms/android-34/android.jar")) {

@@ -5,13 +5,14 @@
 # libraries) so the raw SDK toolchain is enough. That keeps the build fast,
 # hermetic and free of network access.
 #
-#   ./build.sh            -> share-app/build/TailBridge.apk
+#   ./build.sh            -> android/app/build/TailBridge.apk
 #
-# The signing key is generated once and cached in share-app/keystore/. Keep it
+# The signing key is generated once and cached in android/app/keystore/. Keep it
 # if you want updates to install over each other.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+SRC="$HERE/src/main"
 OUT="$HERE/build"
 SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
 
@@ -50,6 +51,10 @@ echo "    build-tools $BT_VER, platform android-$PLATFORM_VER, target $TARGET_SD
 APK_NAME="TailBridge"
 KS_DIR="$HERE/keystore"
 KS="$KS_DIR/tailbridge.jks"
+# A checkout upgraded in place may still have an untracked key at the old path.
+if [ ! -f "$KS" ] && [ -f "$HERE/../../share-app/keystore/tailbridge.jks" ]; then
+	KS="$HERE/../../share-app/keystore/tailbridge.jks"
+fi
 KS_PASS="tailbridge"
 ALIAS="tailbridge"
 
@@ -91,22 +96,22 @@ mkdir -p "$OUT/compiled" "$OUT/classes" "$OUT/dex" "$OUT/module-dex"
 
 # ---------------------------------------------------------------- resources
 echo "==> compiling resources"
-"$BT/aapt2" compile --dir "$HERE/res" -o "$OUT/res.zip"
+"$BT/aapt2" compile --dir "$SRC/res" -o "$OUT/res.zip"
 
 echo "==> linking resources"
 # The manifest carries a placeholder version, because the app ships inside the
 # module and must agree with it. Without this the installed app reports 1.0.0
 # forever while the module is on v1.0.x, which makes "which version am I
 # running?" unanswerable.
-MOD_VERSION="$(sed -n 's/^version=//p' "$HERE/../module.prop" 2>/dev/null | head -1)"
+MOD_VERSION="$(sed -n 's/^version=//p' "$HERE/../module/module.prop" 2>/dev/null | head -1)"
 [ -n "$MOD_VERSION" ] || MOD_VERSION="0.0.0"
-MOD_VERSION_CODE="$(sed -n 's/^versionCode=//p' "$HERE/../module.prop" 2>/dev/null | head -1)"
+MOD_VERSION_CODE="$(sed -n 's/^versionCode=//p' "$HERE/../module/module.prop" 2>/dev/null | head -1)"
 [ -n "$MOD_VERSION_CODE" ] || MOD_VERSION_CODE="1"
 
 MANIFEST="$OUT/AndroidManifest.xml"
 sed -e "s/android:versionName=\"[^\"]*\"/android:versionName=\"$MOD_VERSION\"/" \
 	-e "s/android:versionCode=\"[^\"]*\"/android:versionCode=\"$MOD_VERSION_CODE\"/" \
-	"$HERE/AndroidManifest.xml" > "$MANIFEST"
+	"$SRC/AndroidManifest.xml" > "$MANIFEST"
 echo "    version $MOD_VERSION ($MOD_VERSION_CODE)"
 
 "$BT/aapt2" link \
@@ -121,7 +126,7 @@ echo "    version $MOD_VERSION ($MOD_VERSION_CODE)"
 
 # ------------------------------------------------------------------- code
 echo "==> compiling java"
-find "$HERE/java" "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
+find "$SRC/java" "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
 # --release rather than -source/-target/-bootclasspath: JDK 12+ rejects the
 # old bootclasspath form. android.jar still supplies every android.* and
 # org.json.* class the app uses.

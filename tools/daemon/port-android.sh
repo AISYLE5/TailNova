@@ -179,8 +179,8 @@ replace envknob/featureknob/featureknob.go \
 if [ "$FAILED" -ne 0 ]; then
 	echo >&2
 	echo "!! Transform step failed — upstream Tailscale changed shape." >&2
-	echo "!! Fix the relevant entry in builder/port-android.sh and bump" >&2
-	echo "!! builder/patches/android-core.patch accordingly." >&2
+	echo "!! Fix the relevant entry in tools/daemon/port-android.sh and bump" >&2
+	echo "!! tools/daemon/patches/android-core.patch accordingly." >&2
 	exit 1
 fi
 echo "    $APPLIED transform(s) OK"
@@ -188,7 +188,7 @@ echo "    $APPLIED transform(s) OK"
 echo "==> Core patch"
 if ! git apply --verbose "$HERE/patches/android-core.patch" 2>&1 | sed 's/^/    /'; then
 	echo "!! Core patch failed to apply — resolve conflicts and regenerate:" >&2
-	echo "   builder/patches/android-core.patch" >&2
+	echo "   tools/daemon/patches/android-core.patch" >&2
 	exit 1
 fi
 
@@ -236,12 +236,12 @@ echo "==> Android port complete"
 # reintroduce it — pointed at the BieHDC fork that carries the Android fix
 # (upstream wlynxg/anet v0.0.5 does not build on GOOS=android).
 #
-# Requires Go on PATH; builder/build-binaries.sh guarantees that.
+# Requires Go on PATH; tools/daemon/build-binaries.sh guarantees that.
 ANET_VERSION="v0.0.5"
 ANET_REPLACE="v0.0.6-0.20241226223613-d47f8b766b3c"
 if ! command -v go >/dev/null 2>&1; then
 	echo "!! go not on PATH — cannot restore the anet dependency." >&2
-	echo "!! Use builder/build-binaries.sh instead of calling this directly." >&2
+	echo "!! Use tools/daemon/build-binaries.sh instead of calling this directly." >&2
 	exit 1
 fi
 echo "==> Restoring github.com/wlynxg/anet dependency"

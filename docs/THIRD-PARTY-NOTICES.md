@@ -8,7 +8,7 @@ What the zip actually contains, and where each binary comes from:
 
 | Binary | Origin | Licence |
 | --- | --- | --- |
-| `tailscale/bin/tailscaled-arm64` | built by this repository from `tailscale/tailscale` via `builder/build-binaries.sh` | BSD 3-Clause, below |
+| `tailscale/bin/tailscaled-arm64` | built by this repository from `tailscale/tailscale` via `tools/daemon/build-binaries.sh` | BSD 3-Clause, below |
 | `tailscale/bin/jq-arm64` | prebuilt, from `theshoqanebi/jq-build-for-android` | MIT plus bundled notices, below |
 
 An earlier version of this file listed `hev-socks5-tunnel`. Nothing from it
@@ -176,7 +176,7 @@ OF THE POSSIBILITY OF SUCH DAMAGE.
 ## tailscaled
 
 Built from https://github.com/tailscale/tailscale with the Android port applied
-by `builder/` in this repository.
+by `tools/daemon/` in this repository.
 
 ```
 Copyright (c) 2020 Tailscale Inc & AUTHORS.
@@ -211,7 +211,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Outfit
 
-Bundled in the companion app: `share-app/res/font/outfit_*.ttf`, shipped
+Bundled in the companion app: `android/app/src/main/res/font/outfit_*.ttf`, shipped
 inside `TailBridge.apk`. The app's display type is set from these files, not
 from a downloadable font provider, so the typeface is present offline.
 

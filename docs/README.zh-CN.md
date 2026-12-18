@@ -1,8 +1,8 @@
 # Tailscaled Reborn
 
-[English](README.md) | 简体中文
+[English](../README.md) | 简体中文
 
-<!-- 请与 README.md 同步 -->
+<!-- 请与 ../README.md 同步 -->
 
 Tailscaled Reborn 让已 Root 的 Android 设备运行 Tailscale 守护进程。模块负责安装和监控守护进程，随附的 TailBridge 应用负责管理服务、收发文件和文本。TailBridge 使用现有的 Tailscale 账号，不依赖 Google Play 服务。应用和模块提示支持简体中文与英文。上游命令、日志和部分外部错误保留原文。
 
@@ -38,10 +38,10 @@ Tailscaled Reborn 让已 Root 的 Android 设备运行 Tailscale 守护进程。
 
 ### Android 与 Windows 文件和剪贴板互传
 
-- [TailBridge](desktop/windows/Native/README.md) 是 Windows x64 原生单文件版。运行 `TailBridge.exe` 并点击“安装插件”即可切换，保留默认设备和快捷键。多次拖放和快捷键发送按顺序排队。
+- [TailBridge](../desktop/windows/Native/README.md) 是 Windows x64 原生单文件版。运行 `TailBridge.exe` 并点击“安装插件”即可切换，保留默认设备和快捷键。多次拖放和快捷键发送按顺序排队。
 - **Android 接收文件：** Taildrop 文件默认存到 `Download/Tailscale`。在 **系统 → 接收文件夹** 中更换或打开目录。接收通知可打开文件或目录。
 - **Android 发送文本：** 在 **发送** 页选中一台在线 Windows 电脑，粘贴或输入文本，再点 **发送文本**。Windows 助手静默写入收到的文本，不弹通知，只在你明确发起发送时读取剪贴板。
-- **Windows 发送：** 打开 Windows 版 TailBridge 并点 **安装插件**。按可自定义的全局快捷键 **Ctrl+Shift+C** 发送剪贴板中的文本、图片、文件或文件夹，也能拖放文件、文件夹或选中的文本到官方 Tailscale 托盘图标。快捷键只读剪贴板，不读选区、不改写剪贴板；直接发给在线的 **默认发送设备**，不预览也不要求确认。未设默认设备或设备不可用时不发送、不弹设备列表。设置里的手动发送和托盘拖放保持不变。截图以 PNG 发送，文件夹自动打包为 ZIP。请同时更新两端，详见 [Windows 剪贴板安装及隐私说明](desktop/windows/Native/README.md)和[独立的 PowerShell 文件传输工具](desktop/windows/README-WINDOWS.md)。
+- **Windows 发送：** 打开 Windows 版 TailBridge 并点 **安装插件**。按可自定义的全局快捷键 **Ctrl+Shift+C** 发送剪贴板中的文本、图片、文件或文件夹，也能拖放文件、文件夹或选中的文本到官方 Tailscale 托盘图标。快捷键只读剪贴板，不读选区、不改写剪贴板；直接发给在线的 **默认发送设备**，不预览也不要求确认。未设默认设备或设备不可用时不发送、不弹设备列表。设置里的手动发送和托盘拖放保持不变。截图以 PNG 发送，文件夹自动打包为 ZIP。请同时更新两端，详见 [Windows 剪贴板安装及隐私说明](../desktop/windows/Native/README.md)和[独立的 PowerShell 文件传输工具](../desktop/windows/scripts/README.md)。
 
 **后台文本收发：** Windows → Android 的文本由 Root 模块收取、解密并写入手机剪贴板，TailBridge APK 被强行停止后仍可接收。手机 → Windows 仍在 APK 里点击发送；看到「文本已入队」后可强行停止 APK，模块会继续处理。任务和密钥只在模块进程内存中，不跨模块重启。接收时请保持手机主用户已解锁。Windows 互传协议不变；手机端应一起更新模块和 APK。
 
@@ -91,6 +91,8 @@ Tailscaled Reborn 让已 Root 的 Android 设备运行 Tailscale 守护进程。
 
 ## 从源码构建
 
+[开发指南](DEVELOPMENT.md)列出了源码目录和测试命令。以下命令均从仓库根目录运行。
+
 仓库内的发布流水线使用 Ubuntu 作为构建环境，这与支持 Linux 桌面端无关。
 
 ### 在 Windows 上打包
@@ -98,37 +100,37 @@ Tailscaled Reborn 让已 Root 的 Android 设备运行 Tailscale 守护进程。
 准备好 Windows 构建依赖后，在仓库根目录打开 PowerShell 并运行：
 
 ```powershell
-.\builder\windows\package.cmd android
+.\tools\windows\package.cmd android
 ```
 
-它可以签名 APK，并生成精简版和完整版模块 ZIP，不需要 WSL。重新克隆仓库会带上打包脚本，但不会带上本机 SDK、缓存的二进制文件或签名密钥。环境配置见 [Windows 打包指南](builder/windows/README.md)。
+它可以签名 APK，并生成精简版和完整版模块 ZIP，不需要 WSL。重新克隆仓库会带上打包脚本，但不会带上本机 SDK、缓存的二进制文件或签名密钥。环境配置见 [Windows 打包指南](../tools/windows/README.md)。
 
 ### 在 Linux 上使用预编译守护进程打包模块
 
-在 Linux 上准备 Bash、用于编译[绕行工具](bypass/go.mod)的 Go 1.22 或更高版本、JDK 17、Android SDK Platform 34 和 Build Tools 34.0.0，以及 `zip` 和 `unzip`。将 `ANDROID_SDK_ROOT` 指向本机 Android SDK。APK 直接使用 Android SDK 工具构建，不需要 Gradle。
+在 Linux 上准备 Bash、用于编译[绕行工具](../android/bypass/go.mod)的 Go 1.22 或更高版本、JDK 17、Android SDK Platform 34 和 Build Tools 34.0.0，以及 `zip` 和 `unzip`。将 `ANDROID_SDK_ROOT` 指向本机 Android SDK。APK 直接使用 Android SDK 工具构建，不需要 Gradle。
 
-1. 按[本分支的 Android 守护进程发布清单](https://raw.githubusercontent.com/AISYLE5/tailscaled-reborn/main/tailscale-latest.json)找到对应标签的 arm64 压缩包，核对发布页给出的 SHA-256 校验值，解出 `tailscaled` 并放到 `builder/seed-bin/tailscaled-arm64`。
-2. 从同一个 Android 预发布版本下载并校验 `jq-aarch64-linux-android`，另存为 `builder/seed-bin/jq-arm64`。使用干净的工作目录，避免 `tailscale/bin` 中的旧二进制文件被优先打包。
+1. 按[本分支的 Android 守护进程发布清单](https://raw.githubusercontent.com/AISYLE5/tailscaled-reborn/main/tailscale-latest.json)找到对应标签的 arm64 压缩包，核对发布页给出的 SHA-256 校验值，解出 `tailscaled` 并放到 `build/seed-bin/tailscaled-arm64`。
+2. 从同一个 Android 预发布版本下载并校验 `jq-aarch64-linux-android`，另存为 `build/seed-bin/jq-arm64`。
 3. 执行：
 
 ```sh
-./builder/build-module.sh --full
+./tools/build-module.sh --full
 ```
 
-打包脚本会重新构建 TailBridge，并检查其版本与 [`module.prop`](module.prop) 是否一致。ZIP 输出到 `dist/`，APK 输出到 `share-app/build/TailBridge.apk`。升级需要沿用同一把签名密钥：本地构建请备份 `share-app/keystore/tailbridge.jks`，GitHub Actions 发版请配置 `TAILBRIDGE_KEYSTORE_B64`。不要提交密钥。
+打包脚本会重新构建 TailBridge，并检查其版本与 [`module.prop`](../android/module/module.prop) 是否一致。ZIP 输出到 `dist/`，APK 输出到 `android/app/build/TailBridge.apk`。升级需要沿用同一把签名密钥：本地构建请备份 `android/app/keystore/tailbridge.jks`，GitHub Actions 发版请配置 `TAILBRIDGE_KEYSTORE_B64`。不要提交密钥。
 
 ### 从 Tailscale 源码重建 Android 守护进程
 
-使用所选 Tailscale 标签要求的 Go 版本。[`builder/go.mod`](builder/go.mod) 单独记录了守护进程的 CI 工具链版本，与模块打包所需版本不同。将 `TAILSCALE_TAG` 设为要构建的官方源码标签，然后执行：
+使用所选 Tailscale 标签要求的 Go 版本。[`tools/daemon/go.mod`](../tools/daemon/go.mod) 单独记录了守护进程的 CI 工具链版本，与模块打包所需版本不同。将 `TAILSCALE_TAG` 设为要构建的官方源码标签，然后执行：
 
 ```sh
-./builder/build-binaries.sh "$TAILSCALE_TAG"
+./tools/daemon/build-binaries.sh "$TAILSCALE_TAG"
 ```
 
-脚本在上游源码上应用 [Android 移植补丁](builder/)，并将 arm64 压缩包和校验值输出到 `dist/`。构建 arm64 不需要 Android NDK。打包模块时，可用构建出来的 `tailscaled` 替换预编译版本。
+脚本在上游源码上应用 [Android 移植补丁](../tools/daemon/)，并将 arm64 压缩包和校验值输出到 `dist/`。构建 arm64 不需要 Android NDK。打包模块时，可用构建出来的 `tailscaled` 替换预编译版本。
 
 ## 致谢与许可
 
-感谢 [paras-moharle/Tailscaled Reborn](https://github.com/paras-moharle/tailscaled-reborn)、[anasfanani/Magisk-Tailscaled](https://github.com/anasfanani/Magisk-Tailscaled)、[kxxt](https://github.com/kxxt) 的 Android 移植，以及 [Tailscale 项目](https://github.com/tailscale/tailscale)。也感谢 Magisk 与 libsu、KernelSU、jq 和 [Outfit 字体](share-app/OFL-Outfit.txt)的维护者。
+感谢 [paras-moharle/Tailscaled Reborn](https://github.com/paras-moharle/tailscaled-reborn)、[anasfanani/Magisk-Tailscaled](https://github.com/anasfanani/Magisk-Tailscaled)、[kxxt](https://github.com/kxxt) 的 Android 移植，以及 [Tailscale 项目](https://github.com/tailscale/tailscale)。也感谢 Magisk 与 libsu、KernelSU、jq 和 [Outfit 字体](../android/app/OFL-Outfit.txt)的维护者。
 
-本独立项目与 Tailscale Inc. 无关联。Tailscale 是 Tailscale Inc. 的商标。本项目采用 [BSD 3-Clause 许可](LICENSE)；随包组件的许可见[第三方声明](THIRD-PARTY-NOTICES.md)。
+本独立项目与 Tailscale Inc. 无关联。Tailscale 是 Tailscale Inc. 的商标。本项目采用 [BSD 3-Clause 许可](../LICENSE)；随包组件的许可见[第三方声明](THIRD-PARTY-NOTICES.md)。

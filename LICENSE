@@ -36,4 +36,5 @@ copyright above is retained, and the substantial changes this fork adds --
 including the TailBridge companion app -- are released under the same terms.
 
 The flashable zip also ships code and binaries this project does not own.
-Their licences are reproduced in full in THIRD-PARTY-NOTICES.md.
+Their licences are reproduced in docs/THIRD-PARTY-NOTICES.md in the source
+tree and in THIRD-PARTY-NOTICES.md at the root of the release zip.

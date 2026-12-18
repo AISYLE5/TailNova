@@ -1,8 +1,8 @@
 # Tailscaled Reborn
 
-English | [简体中文](README_zh.md)
+English | [简体中文](docs/README.zh-CN.md)
 
-<!-- Keep this README in sync with README_zh.md. -->
+<!-- Keep this README in sync with docs/README.zh-CN.md. -->
 
 Tailscaled Reborn runs the Tailscale daemon on rooted Android. The module installs and supervises the daemon; the bundled TailBridge app manages it and sends or receives files and text. TailBridge uses your existing Tailscale account and does not require Google Play Services. The app and module messages support English and Simplified Chinese. Upstream commands, logs, and some external errors remain in their original language.
 
@@ -41,7 +41,7 @@ Tailscaled Reborn runs the Tailscale daemon on rooted Android. The module instal
 - [TailBridge](desktop/windows/Native/README.md) is a single native Windows x64 executable. Open `TailBridge.exe` and choose **Install** to switch receivers while keeping your shortcut and default phone. Drops and shortcut sends share one FIFO queue.
 - **Receive on Android:** Incoming Taildrop files go to `Download/Tailscale` by default. Change or open it under **System → Receive folder**. A notification lets you open the file or folder.
 - **Send text from Android:** In **Send**, select an online Windows PC, paste or type text, then tap **Send text**. The Windows helper writes incoming text to the clipboard without a notification; it reads your clipboard only when you explicitly send from it.
-- **Send from Windows:** In TailBridge for Windows, select **Install plugin**. Send copied text, images, files or folders with the customizable global shortcut **Ctrl+Shift+C**, or drop files, folders or selected text on the official Tailscale tray icon. The shortcut reads only the clipboard and sends directly to an online **Default send device**, with no preview or confirmation. If no default is set or it is unavailable, the shortcut does not send or ask for another device. It does not read the active selection or change the clipboard. The settings button and tray drag-and-drop retain their existing behavior. Screenshots are sent as PNG files and each folder as a ZIP archive. Update both ends together. See the [Windows clipboard setup and privacy notes](desktop/windows/Native/README.md) and the [separate PowerShell file-transfer utilities](desktop/windows/README-WINDOWS.md).
+- **Send from Windows:** In TailBridge for Windows, select **Install plugin**. Send copied text, images, files or folders with the customizable global shortcut **Ctrl+Shift+C**, or drop files, folders or selected text on the official Tailscale tray icon. The shortcut reads only the clipboard and sends directly to an online **Default send device**, with no preview or confirmation. If no default is set or it is unavailable, the shortcut does not send or ask for another device. It does not read the active selection or change the clipboard. The settings button and tray drag-and-drop retain their existing behavior. Screenshots are sent as PNG files and each folder as a ZIP archive. Update both ends together. See the [Windows clipboard setup and privacy notes](desktop/windows/Native/README.md) and the [separate PowerShell file-transfer utilities](desktop/windows/scripts/README.md).
 
 **Clipboard in the background:** The Android root module receives Windows text and writes it to the unlocked owner's clipboard even if the TailBridge APK is force-stopped. To send from Android, still use TailBridge; once the app confirms the text is queued, the module can finish without it. Jobs and keys live only in module memory and do not survive a module restart. Update the Android module and APK together; the Windows wire protocol is unchanged.
 
@@ -87,9 +87,11 @@ Run these commands in a root shell on Android:
 /data/adb/tailscale/scripts/tailscaled.update status
 ```
 
-See [known issues](ISSUES.md) and the [changelog](CHANGELOG.md).
+See [known issues](docs/ISSUES.md) and the [changelog](docs/CHANGELOG.md).
 
 ## Build from source
+
+See the [development guide](docs/DEVELOPMENT.md) for the repository layout and test commands. Run the commands below from the repository root.
 
 The checked-in release workflow uses Ubuntu as a build host. This is separate from Linux desktop support.
 
@@ -98,37 +100,37 @@ The checked-in release workflow uses Ubuntu as a build host. This is separate fr
 After installing the Windows build dependencies, run this from the repository root in PowerShell:
 
 ```powershell
-.\builder\windows\package.cmd android
+.\tools\windows\package.cmd android
 ```
 
-It signs the APK and creates the slim and full module ZIPs without WSL. The script is included in a fresh clone, but the local SDKs, cached binaries, and signing key are not. See the [Windows packaging guide](builder/windows/README.md) for setup.
+It signs the APK and creates the slim and full module ZIPs without WSL. The script is included in a fresh clone, but the local SDKs, cached binaries, and signing key are not. See the [Windows packaging guide](tools/windows/README.md) for setup.
 
 ### Package the module with a prebuilt daemon on Linux
 
-Use Linux with Bash, Go 1.22 or later for the [bypass helper](bypass/go.mod), JDK 17, Android SDK Platform 34 and Build Tools 34.0.0, plus `zip` and `unzip`. Set `ANDROID_SDK_ROOT` to your Android SDK. The APK uses Android SDK tools directly, without Gradle.
+Use Linux with Bash, Go 1.22 or later for the [bypass helper](android/bypass/go.mod), JDK 17, Android SDK Platform 34 and Build Tools 34.0.0, plus `zip` and `unzip`. Set `ANDROID_SDK_ROOT` to your Android SDK. The APK uses Android SDK tools directly, without Gradle.
 
-1. Get the arm64 archive from the tag named in [this fork’s Android daemon feed](https://raw.githubusercontent.com/AISYLE5/tailscaled-reborn/main/tailscale-latest.json). Verify its SHA-256 against the release checksums and extract `tailscaled` to `builder/seed-bin/tailscaled-arm64`.
-2. Verify `jq-aarch64-linux-android` from the same Android prerelease and save it as `builder/seed-bin/jq-arm64`. Build in a clean checkout so an older binary in `tailscale/bin` does not take precedence.
+1. Get the arm64 archive from the tag named in [this fork’s Android daemon feed](https://raw.githubusercontent.com/AISYLE5/tailscaled-reborn/main/tailscale-latest.json). Verify its SHA-256 against the release checksums and extract `tailscaled` to `build/seed-bin/tailscaled-arm64`.
+2. Verify `jq-aarch64-linux-android` from the same Android prerelease and save it as `build/seed-bin/jq-arm64`.
 3. Run:
 
 ```sh
-./builder/build-module.sh --full
+./tools/build-module.sh --full
 ```
 
-The packaging script rebuilds TailBridge and checks that its version matches [`module.prop`](module.prop). It writes ZIPs to `dist/` and the APK to `share-app/build/TailBridge.apk`. Keep the same signing key for upgrades: back up `share-app/keystore/tailbridge.jks` for local builds and configure `TAILBRIDGE_KEYSTORE_B64` in GitHub Actions for releases. Never commit the key.
+The packaging script rebuilds TailBridge and checks that its version matches [`module.prop`](android/module/module.prop). It writes ZIPs to `dist/` and the APK to `android/app/build/TailBridge.apk`. Keep the same signing key for upgrades: back up `android/app/keystore/tailbridge.jks` for local builds and configure `TAILBRIDGE_KEYSTORE_B64` in GitHub Actions for releases. Never commit the key.
 
 ### Rebuild the Android daemon from Tailscale source
 
-Use the Go version required by the Tailscale tag you select. [`builder/go.mod`](builder/go.mod) records the daemon CI toolchain separately from the module packager. Set `TAILSCALE_TAG` to the official source tag you want and run:
+Use the Go version required by the Tailscale tag you select. [`tools/daemon/go.mod`](tools/daemon/go.mod) records the daemon CI toolchain separately from the module packager. Set `TAILSCALE_TAG` to the official source tag you want and run:
 
 ```sh
-./builder/build-binaries.sh "$TAILSCALE_TAG"
+./tools/daemon/build-binaries.sh "$TAILSCALE_TAG"
 ```
 
-The script applies the [Android port](builder/) to the upstream source and writes an arm64 archive and checksums in `dist/`. The arm64 build does not require an Android NDK. Use the resulting `tailscaled` in place of the prebuilt copy when packaging.
+The script applies the [Android port](tools/daemon/) to the upstream source and writes an arm64 archive and checksums in `dist/`. The arm64 build does not require an Android NDK. Use the resulting `tailscaled` in place of the prebuilt copy when packaging.
 
 ## Credits and license
 
-Thanks to [paras-moharle/Tailscaled Reborn](https://github.com/paras-moharle/tailscaled-reborn), [anasfanani/Magisk-Tailscaled](https://github.com/anasfanani/Magisk-Tailscaled), [kxxt](https://github.com/kxxt) for the Android port, and [the Tailscale project](https://github.com/tailscale/tailscale). Also thanks to the maintainers of Magisk and libsu, KernelSU, jq, and the [Outfit font](share-app/OFL-Outfit.txt).
+Thanks to [paras-moharle/Tailscaled Reborn](https://github.com/paras-moharle/tailscaled-reborn), [anasfanani/Magisk-Tailscaled](https://github.com/anasfanani/Magisk-Tailscaled), [kxxt](https://github.com/kxxt) for the Android port, and [the Tailscale project](https://github.com/tailscale/tailscale). Also thanks to the maintainers of Magisk and libsu, KernelSU, jq, and the [Outfit font](android/app/OFL-Outfit.txt).
 
-This independent project is not affiliated with Tailscale Inc. Tailscale is a trademark of Tailscale Inc. The project uses the [BSD 3-Clause License](LICENSE); see [third-party notices](THIRD-PARTY-NOTICES.md) for bundled components.
+This independent project is not affiliated with Tailscale Inc. Tailscale is a trademark of Tailscale Inc. The project uses the [BSD 3-Clause License](LICENSE); see [third-party notices](docs/THIRD-PARTY-NOTICES.md) for bundled components.

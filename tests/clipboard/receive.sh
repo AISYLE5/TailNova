@@ -2,8 +2,9 @@
 # Run from the repository root with sh tests/clipboard/receive.sh.
 # No su, clipboard, daemon or network. All fixture files stay under build/.
 set -eu
+mkdir -p build
 work=$(mktemp -d build/clip-test.XXXXXX)
-sed -n '/^receive_clip() {/,/^}/p' tailscale/scripts/tailscaled.receive > "$work/dispatch.sh"
+sed -n '/^receive_clip() {/,/^}/p' android/module/tailscale/scripts/tailscaled.receive > "$work/dispatch.sh"
 cd "$work"
 . ./dispatch.sh
 TS_RUN_DIR=.
