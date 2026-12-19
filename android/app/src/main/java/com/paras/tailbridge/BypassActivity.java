@@ -3,6 +3,7 @@ package com.paras.tailbridge;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.widget.ImageView;
@@ -18,9 +19,13 @@ public final class BypassActivity extends Activity {
 	private static final String INDEX = "index";
 	private static final String SNAPSHOT = "snapshot";
 
-	static Intent editorIntent(Activity activity, int index, JSONObject snapshot) {
-		return new Intent(activity, BypassActivity.class).putExtra(INDEX, index)
-				.putExtra(SNAPSHOT, snapshot.toString());
+	@SuppressWarnings("deprecation")
+	static void open(Activity activity, int index, JSONObject snapshot) {
+		activity.startActivity(new Intent(activity, BypassActivity.class).putExtra(INDEX, index)
+				.putExtra(SNAPSHOT, snapshot.toString()));
+		if (Build.VERSION.SDK_INT < 34) {
+			activity.overridePendingTransition(R.anim.editor_enter, R.anim.editor_hold);
+		}
 	}
 
 	@Override protected void attachBaseContext(android.content.Context base) {
@@ -77,6 +82,18 @@ public final class BypassActivity extends Activity {
 			return;
 		}
 		setContentView(page);
+		if (Build.VERSION.SDK_INT >= 34) {
+			overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, R.anim.editor_enter, R.anim.editor_hold);
+			overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, R.anim.editor_hold, R.anim.editor_exit);
+		}
+	}
+
+	@SuppressWarnings("deprecation")
+	@Override public void finish() {
+		super.finish();
+		if (Build.VERSION.SDK_INT < 34) {
+			overridePendingTransition(R.anim.editor_hold, R.anim.editor_exit);
+		}
 	}
 
 	private int dp(int value) { return Ui.dp(this, value); }

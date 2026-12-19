@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 package com.paras.tailbridge;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.util.AttributeSet;
 import android.view.HapticFeedbackConstants;
@@ -64,9 +65,9 @@ public final class FloatingNavHost extends FrameLayout {
 		float x = items.getLeft() + tab.getLeft() + (tab.getWidth() - lens.getWidth()) / 2f;
 		lens.animate().cancel();
 		lens.setVisibility(VISIBLE);
-		if (animate) {
-			lens.animate().x(x).scaleX(1f).scaleY(1f).setDuration(310)
-					.setInterpolator(Ui.SPRING).start();
+		if (animate && ValueAnimator.areAnimatorsEnabled()) {
+			lens.animate().x(x).scaleX(1f).scaleY(1f).setDuration(PageHost.TRANSITION_MS)
+					.setInterpolator(Ui.EMPHASIZED).start();
 		} else {
 			lens.setX(x);
 			lens.setScaleX(1f);

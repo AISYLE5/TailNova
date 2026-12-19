@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: BSD-3-Clause
 package com.paras.tailbridge;
 
+import android.animation.ObjectAnimator;
+import android.animation.PropertyValuesHolder;
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.util.AttributeSet;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.ViewConfiguration;
 import android.widget.FrameLayout;
 import android.widget.ScrollView;
 
 /** Observe DOWN before any clickable descendant, including a switch, can consume it. */
 public final class PageHost extends FrameLayout {
+	static final long TRANSITION_MS = 220;
 	private final PageGesture gesture;
 	private ScrollView page;
+	private ObjectAnimator pageMotion;
 	private MainActivity activity;
 	private boolean armed;
 	private final int trigger;
@@ -23,10 +29,44 @@ public final class PageHost extends FrameLayout {
 		trigger = Ui.dp(context, 64);
 	}
 
-	void bind(MainActivity activity, ScrollView page) {
-		if (this.page != page) cancelGesture();
+	void showPage(MainActivity activity, ScrollView[] pages, int selected, int direction) {
+		ScrollView next = pages[selected];
+		if (page == next) return;
+		ScrollView previous = page;
+		cancelGesture();
 		this.activity = activity;
-		this.page = page;
+		page = next;
+		if (pageMotion != null) {
+			pageMotion.cancel();
+			pageMotion = null;
+		}
+		// INVISIBLE pages keep their measured layout but cannot draw or receive
+		// touches. Switching visibility no longer remeasures the page hierarchy.
+		if (previous == null) {
+			for (ScrollView candidate : pages) {
+				candidate.setVisibility(candidate == next ? VISIBLE : INVISIBLE);
+			}
+		} else {
+			previous.setVisibility(INVISIBLE);
+			previous.animate().cancel();
+			previous.setAlpha(1f);
+			previous.setTranslationX(0f);
+			previous.setTranslationY(0f);
+			next.setVisibility(VISIBLE);
+		}
+		if (direction != 0 && ValueAnimator.areAnimatorsEnabled()) {
+			int offset = Ui.dp(getContext(), 12) * direction;
+			if (getLayoutDirection() == LAYOUT_DIRECTION_RTL) offset = -offset;
+			next.setAlpha(0.82f);
+			next.setTranslationX(offset);
+			// Use a separate animator so a pull-to-refresh can still animate Y.
+			pageMotion = ObjectAnimator.ofPropertyValuesHolder(next,
+					PropertyValuesHolder.ofFloat(View.ALPHA, 1f),
+					PropertyValuesHolder.ofFloat(View.TRANSLATION_X, 0f));
+			pageMotion.setDuration(TRANSITION_MS);
+			pageMotion.setInterpolator(Ui.EMPHASIZED);
+			pageMotion.start();
+		}
 	}
 
 	private void cancelGesture() {

@@ -22,6 +22,7 @@ final class BypassScreen {
 	private List<String> lines;
 	private boolean loading, saving, paused, supportsSwitches;
 	private JSONObject lastState;
+	private String renderedState;
 
 	private BypassScreen(Activity activity, LinearLayout rows, TextView action,
 			TextView statusLabel, boolean editing) {
@@ -111,12 +112,15 @@ final class BypassScreen {
 
 	private void edit(int index) {
 		if (saving || !action.isEnabled()) return;
-		activity.startActivity(BypassActivity.editorIntent(activity, index, lastState));
+		BypassActivity.open(activity, index, lastState);
 	}
 
 	private void save(String next) {
 		if (saving || !action.isEnabled()) {
-			if (!editing) render(lastState);
+			if (!editing) {
+				renderedState = null;
+				render(lastState);
+			}
 			return;
 		}
 		saving = true;
@@ -139,7 +143,10 @@ final class BypassScreen {
 					if (activity.isFinishing() || activity.isDestroyed()) return;
 					saving = false;
 					setBusy(false);
-					if (!editing) load();
+					if (!editing) {
+						renderedState = null;
+						load();
+					}
 					Sheet.info(activity, getString(R.string.bypass_failed), errorText(e));
 				});
 			}
@@ -163,7 +170,10 @@ final class BypassScreen {
 
 	private void showListMessage(int title, String detail, boolean retryable) {
 		rows.removeAllViews();
-		if (retryable) statusLabel.setText("");
+		if (retryable) {
+			renderedState = null;
+			statusLabel.setText("");
+		}
 		LinearLayout panel = col();
 		panel.setBackground(Ui.rounded(activity, Theme.surfaceContainerLow, 20));
 		panel.setPadding(dp(16), dp(16), dp(16), dp(16));
@@ -189,8 +199,14 @@ final class BypassScreen {
 
 	private void render(JSONObject state) {
 		bind(state);
-		rows.removeAllViews();
 		String error = state.optString("error");
+		// Re-entering the tab reads a fresh snapshot, but identical cards
+		// need not be inflated and measured again during the transition.
+		String signature = state.optString("config") + "\u0000" + error + "\u0000"
+				+ supportsSwitches + ":" + state.optInt("active") + ":" + state.optInt("total");
+		if (signature.equals(renderedState)) return;
+		renderedState = signature;
+		rows.removeAllViews();
 		statusLabel.setText(error.isEmpty()
 				? getString(R.string.bypass_status, state.optInt("active"), state.optInt("total")) : "");
 		if (lines.isEmpty()) {

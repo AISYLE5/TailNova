@@ -3,6 +3,7 @@
 
 package com.paras.tailbridge;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.res.ColorStateList;
@@ -45,7 +46,7 @@ public final class Sheet {
 	private static final int DANGER = 2;
 
 	private final Activity a;
-	private final Dialog d;
+	private final MotionDialog d;
 	private final boolean bottom;
 	private final LinearLayout card;
 	private final LinearLayout head;
@@ -57,10 +58,19 @@ public final class Sheet {
 
 	private boolean closing;
 
+	private final class MotionDialog extends Dialog {
+		MotionDialog(Activity activity) { super(activity); }
+		@Override public void cancel() { close(true); }
+		void finishClose(boolean canceled) {
+			if (canceled) super.cancel();
+			else super.dismiss();
+		}
+	}
+
 	Sheet(Activity a, boolean bottom) {
 		this.a = a;
 		this.bottom = bottom;
-		d = new Dialog(a);
+		d = new MotionDialog(a);
 		d.requestWindowFeature(Window.FEATURE_NO_TITLE);
 		d.setCanceledOnTouchOutside(true);
 
@@ -117,13 +127,14 @@ public final class Sheet {
 			w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
 		}
 		d.setContentView(card);
-		if (bottom) {
-			d.setOnShowListener(x -> card.animate()
-					.translationY(0f)
-					.setDuration(220)
-					.setInterpolator(Ui.EMPHASIZED)
-					.start());
-		}
+		d.setOnShowListener(x -> {
+			if (!closing && d.isShowing() && ValueAnimator.areAnimatorsEnabled()) {
+				card.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
+						.setDuration(220).setInterpolator(Ui.EMPHASIZED).start();
+			} else if (!closing) {
+				setEntryPose(false);
+			}
+		});
 	}
 
 	/** A centred card, the default popup. */
@@ -253,6 +264,7 @@ public final class Sheet {
 		b.setFocusable(true);
 
 		b.setOnClickListener(v -> {
+			if (closing) return;
 			if (keepOpen) {
 				if (after != null) {
 					after.run();
@@ -282,23 +294,31 @@ public final class Sheet {
 	}
 
 	public void dismiss() {
-		if (closing) {
-			return;
-		}
+		close(false);
+	}
+
+	private void close(boolean canceled) {
+		if (closing || !d.isShowing()) return;
 		closing = true;
-		if (a.isFinishing() || a.isDestroyed() || !d.isShowing()) {
+		card.animate().cancel();
+		if (a.isFinishing() || a.isDestroyed() || !ValueAnimator.areAnimatorsEnabled()) {
+			d.finishClose(canceled);
 			return;
 		}
-		card.animate()
-				.alpha(0f)
-				.setDuration(90)
-				.withEndAction(() -> {
-					try {
-						d.dismiss();
-					} catch (Exception ignored) {
-					}
-				})
+		card.animate().alpha(0f)
+				.translationY(dp(a, bottom ? 18 : 4))
+				.scaleX(bottom ? 1f : 0.985f).scaleY(bottom ? 1f : 0.985f)
+				.setDuration(120).setInterpolator(Ui.STANDARD)
+				.withEndAction(() -> d.finishClose(canceled))
 				.start();
+	}
+
+	private void setEntryPose(boolean animate) {
+		float scale = animate && !bottom ? 0.985f : 1f;
+		card.setScaleX(scale);
+		card.setScaleY(scale);
+		card.setTranslationY(animate ? dp(a, bottom ? 24 : 5) : 0f);
+		card.setAlpha(animate ? 0f : 1f);
 	}
 
 	public Sheet show() {
@@ -312,7 +332,7 @@ public final class Sheet {
 		// frame must have the final width, body spacing and animation origin.
 		boolean separated = head.getVisibility() == View.VISIBLE && body.getChildCount() > 0;
 		body.setPadding(0, separated ? dp(a, 18) : 0, 0, 0);
-		if (!d.isShowing()) {
+		if (!closing && !d.isShowing()) {
 			Window window = d.getWindow();
 			if (window != null) {
 				int screen = a.getResources().getDisplayMetrics().widthPixels;
@@ -320,7 +340,8 @@ public final class Sheet {
 						: Math.max(1, Math.min(screen - dp(a, 48), dp(a, 430)));
 				window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
 			}
-			if (bottom) card.setTranslationY(dp(a, 48));
+			// Only animate the card; never animate or resize its window on first draw.
+			setEntryPose(ValueAnimator.areAnimatorsEnabled());
 			try {
 				d.show();
 			} catch (Exception ignored) {

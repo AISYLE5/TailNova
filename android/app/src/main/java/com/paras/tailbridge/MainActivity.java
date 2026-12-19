@@ -15,6 +15,7 @@ import android.os.Bundle;
 import android.util.Log;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
@@ -109,8 +110,30 @@ public class MainActivity extends Activity {
 	private boolean refreshAgain;
 	/** Which tab bodies are stale. Only the visible one is rebuilt. */
 	private final boolean[] dirty = new boolean[TAB_COUNT];
-	/** Invalidates the tail of a tab animation when another tab is chosen. */
-	private int tabEpoch;
+	private final boolean[] built = new boolean[TAB_COUNT];
+	private final ScrollView[] pages = new ScrollView[TAB_COUNT];
+	private PageHost pageHost;
+	private FloatingNavHost navBar;
+	private int styledTab = -1;
+	private long pageMotionUntil;
+	private boolean resumed;
+
+	// Warm one unopened page at a time, never in the navigation callback.
+	private final Runnable preparePage = new Runnable() {
+		@Override public void run() {
+			if (!resumed || status == null) return;
+			long remaining = pageMotionUntil - SystemClock.uptimeMillis();
+			if (remaining > 0) {
+				ui.postDelayed(this, remaining);
+				return;
+			}
+			if (!buildTab(currentTab)) {
+				if (!built[TAB_SETTINGS]) buildTab(TAB_SETTINGS);
+				else if (!built[TAB_SYSTEM]) buildTab(TAB_SYSTEM);
+			}
+			schedulePagePreparation();
+		}
+	};
 	private volatile String latestVersion = "";
 	/** Whether adbd is listening for TCP connections. */
 	private volatile boolean adbWireless;
@@ -148,6 +171,12 @@ public class MainActivity extends Activity {
 		pSystem = findViewById(R.id.pSystem);
 		styleChrome();
 
+		pages[TAB_SEND] = findViewById(R.id.scrollSend);
+		pages[TAB_BYPASS] = findViewById(R.id.scrollBypass);
+		pages[TAB_SETTINGS] = findViewById(R.id.scrollSettings);
+		pages[TAB_SYSTEM] = findViewById(R.id.scrollSystem);
+		pageHost = findViewById(R.id.pageHost);
+		navBar = findViewById(R.id.navBar);
 		navs[TAB_SEND] = findViewById(R.id.navSend);
 		navs[TAB_BYPASS] = findViewById(R.id.navBypass);
 		navs[TAB_SETTINGS] = findViewById(R.id.navSettings);
@@ -157,8 +186,7 @@ public class MainActivity extends Activity {
 			navs[i].setOnClickListener(v -> tab(n));
 		}
 
-		FloatingNavHost bar = findViewById(R.id.navBar);
-		bar.setListener(new FloatingNavHost.Listener() {
+		navBar.setListener(new FloatingNavHost.Listener() {
 			@Override public void preview(int index) { styleTabs(tabAvailable(index) ? index : currentTab); }
 			@Override public void select(int index) { tab(index); }
 		});
@@ -180,7 +208,7 @@ public class MainActivity extends Activity {
 		if (savedInstanceState == null) {
 			captureShare(launch);
 		}
-		tab(restoreTab(savedInstanceState));
+		tab(restoreTab(savedInstanceState), false);
 		askNotificationPermission();
 		registerNetworkWatcher();
 		cleanCache();
@@ -288,6 +316,8 @@ public class MainActivity extends Activity {
 	@Override
 	protected void onResume() {
 		super.onResume();
+		resumed = true;
+		schedulePagePreparation();
 		refreshVisibleBypass();
 		refresh();
 		startPolling();
@@ -296,6 +326,8 @@ public class MainActivity extends Activity {
 	@Override
 	protected void onPause() {
 		super.onPause();
+		resumed = false;
+		ui.removeCallbacks(preparePage);
 		stopPolling();
 	}
 
@@ -389,88 +421,43 @@ public class MainActivity extends Activity {
 	}
 
 	private void tab(int n) {
+		tab(n, true);
+	}
+
+	private void tab(int n, boolean animate) {
 		if (n < 0 || n >= navs.length) {
 			n = TAB_SEND;
 		}
 		if (!tabAvailable(n)) {
-			FloatingNavHost bar = findViewById(R.id.navBar);
-			bar.select(currentTab, true);
+			navBar.select(currentTab, true);
 			styleTabs(currentTab);
 			return;
 		}
 		int prev = currentTab;
 		currentTab = n;
-		ScrollView[] scrolls = {
-				findViewById(R.id.scrollSend),
-				findViewById(R.id.scrollBypass),
-				findViewById(R.id.scrollSettings),
-				findViewById(R.id.scrollSystem),
-		};
-		PageHost host = findViewById(R.id.pageHost);
-		host.bind(this, scrolls[n]);
 		boolean moved = prev != n;
-
-		for (int i = 0; i < scrolls.length; i++) {
-			boolean on = i == n;
-			navs[i].setSelected(on);
-		}
-		styleTabs(n);
-		FloatingNavHost bar = findViewById(R.id.navBar);
-		bar.select(n, moved);
-
+		boolean motion = moved && animate && android.animation.ValueAnimator.areAnimatorsEnabled();
 		if (moved) {
-			// The old page leaves in the direction the gesture was going and
-			// the new one arrives from the opposite edge. A hard cut used to
-			// read as a flicker on a dark page; a short directional slide
-			// tells the eye where it just went.
-			final int epoch = ++tabEpoch;
-			final ScrollView old = scrolls[prev];
-			final ScrollView now = scrolls[n];
-			int dir = n > prev ? 1 : -1;
-			for (int i = 0; i < scrolls.length; i++) {
-				scrolls[i].animate().cancel();
-				scrolls[i].setTranslationY(0f);
-				if (i != n && i != prev) {
-					scrolls[i].setVisibility(View.GONE);
-					scrolls[i].setAlpha(1f);
-					scrolls[i].setTranslationX(0f);
-				}
-			}
-			old.setVisibility(View.VISIBLE);
-			old.setAlpha(1f);
-			old.setTranslationX(0f);
-			now.setVisibility(View.VISIBLE);
-			now.setAlpha(0f);
-			now.setTranslationX(dir * dp(34));
-			old.animate().alpha(0f).translationX(-dir * dp(20))
-					.setDuration(150).setInterpolator(Ui.STANDARD)
-					.withEndAction(() -> {
-						if (epoch != tabEpoch) {
-							return;
-						}
-						old.setVisibility(View.GONE);
-						old.setAlpha(1f);
-						old.setTranslationX(0f);
-					}).start();
-			now.animate().alpha(1f).translationX(0f)
-					.setStartDelay(60).setDuration(300)
-					.setInterpolator(Ui.EMPHASIZED).start();
-		} else {
-			tabEpoch++;
-			for (int i = 0; i < scrolls.length; i++) {
-				scrolls[i].animate().cancel();
-				scrolls[i].setAlpha(1f);
-				scrolls[i].setTranslationX(0f);
-				scrolls[i].setVisibility(i == n ? View.VISIBLE : View.GONE);
-			}
+			pageMotionUntil = motion ? SystemClock.uptimeMillis() + PageHost.TRANSITION_MS : 0;
+			navs[prev].setSelected(false);
 		}
+		navs[n].setSelected(true);
+		styleTabs(n);
+		navBar.select(n, motion);
+		pageHost.showPage(this, pages, n, motion ? Integer.compare(n, prev) : 0);
+
 		if (n == TAB_BYPASS && (moved || bypassScreen == null)) refreshVisibleBypass();
+		if (n == TAB_SETTINGS && status != null) checkReceivedCount();
 		buildVisible();
 	}
 
 	/** A scrub previews the selection without loading any intermediate page. */
 	private void styleTabs(int index) {
+		int previous = styledTab;
+		if (previous == index) return;
+		styledTab = index;
 		for (int i = 0; i < navs.length; i++) {
+			if (previous >= 0 && i != previous && i != index) continue;
 			boolean on = i == index;
 			int color = on ? Theme.primary : Theme.text;
 			ImageView icon = navs[i].findViewById(R.id.navIcon);
@@ -843,6 +830,7 @@ public class MainActivity extends Activity {
 		applyHeader(st);
 
 		indexPeers(st);
+		if (currentTab == TAB_SETTINGS) checkReceivedCount();
 
 		Arrays.fill(dirty, true);
 		buildVisible();
@@ -863,35 +851,36 @@ public class MainActivity extends Activity {
 		chosen.retainAll(onlinePeers);
 	}
 
-	/** Rebuild only the tab on screen, and only when it is stale. */
+	/** Show a cached body during motion and refresh it only once the page settles. */
 	private void buildVisible() {
-		if (status == null) {
-			return;
+		if (!built[currentTab] || SystemClock.uptimeMillis() >= pageMotionUntil) {
+			buildTab(currentTab);
 		}
-		switch (currentTab) {
-			case TAB_SEND:
-				if (dirty[TAB_SEND]) {
-					buildSend();
-					dirty[TAB_SEND] = false;
-				}
-				break;
-			case TAB_SETTINGS:
-				if (dirty[TAB_SETTINGS]) {
-					buildSettings(status);
-					dirty[TAB_SETTINGS] = false;
-				}
-				break;
-			case TAB_SYSTEM:
-				if (dirty[TAB_SYSTEM]) {
-					buildSystem(status);
-					dirty[TAB_SYSTEM] = false;
-				}
-				break;
-			default:
-				break;
-		}
+		schedulePagePreparation();
 	}
 
+	private boolean buildTab(int tab) {
+		if (status == null || !dirty[tab]) return false;
+		switch (tab) {
+			case TAB_SEND: buildSend(); break;
+			case TAB_SETTINGS: buildSettings(status); break;
+			case TAB_SYSTEM: buildSystem(status); break;
+			default: return false;
+		}
+		dirty[tab] = false;
+		built[tab] = true;
+		return true;
+	}
+
+	private void schedulePagePreparation() {
+		ui.removeCallbacks(preparePage);
+		if (!resumed || status == null) return;
+		boolean visibleDirty = currentTab != TAB_BYPASS && dirty[currentTab];
+		if (visibleDirty || !built[TAB_SETTINGS] || !built[TAB_SYSTEM]) {
+			long remaining = pageMotionUntil - SystemClock.uptimeMillis();
+			ui.postDelayed(preparePage, Math.max(96, remaining + 32));
+		}
+	}
 
 	private void refresh() {
 		if (refreshing) {
@@ -1112,6 +1101,8 @@ public class MainActivity extends Activity {
 		// Send hosts the recovery action. Keep the local Bypass tab available
 		// even when the daemon status cannot be read.
 		status = null;
+		ui.removeCallbacks(preparePage);
+		Arrays.fill(built, false);
 		setStatusRecovery(true);
 		if (!tabAvailable(currentTab)) tab(TAB_SEND);
 		pSend.removeAllViews();
@@ -2282,30 +2273,31 @@ public class MainActivity extends Activity {
 		note(pSystem, getString(R.string.credits_body));
 	}
 
-	private void buildTaildropSettings() {
-		// How many Taildrop files landed while the app was closed. One
-		// question per launch; the answer repaints this tab once.
+	private void checkReceivedCount() {
+		// A hidden Settings page can be prepared without a Root call.
 		if (!receivedChecked) {
 			receivedChecked = true;
 			new Thread(() -> {
 				try {
 					JSONObject got = Api.received();
 					final int n = got.optInt("count", 0);
-					receivedCount = n;
-					if (n > 0) {
-						ui.post(() -> {
+					ui.post(() -> {
+						receivedCount = n;
+						if (n > 0) {
 							dirty[TAB_SETTINGS] = true;
 							buildVisible();
-						});
-					}
+						}
+					});
 				} catch (Exception e) {
 					// Try again on the next visit rather than remembering a
 					// failure as an answer of zero.
-					receivedChecked = false;
+					ui.post(() -> receivedChecked = false);
 				}
 			}).start();
 		}
+	}
 
+	private void buildTaildropSettings() {
 		// Taildrop gets its own group: the receive folder is a real setting,
 		// not a footnote under software updates. Everything here is about
 		// where arriving files go and how to get to them.
