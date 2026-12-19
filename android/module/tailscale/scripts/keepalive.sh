@@ -8,11 +8,7 @@
 # socket was refused, which reads like a broken module rather than a process
 # that is simply not running.
 #
-# This loop is the missing supervisor. It restarts the daemon if it dies, and
-# the receiver with it, because the receiver is what collects files that
-# arrive from a desktop -- and the daemon reports a send as successful the
-# moment the file is handed over. A dead receiver therefore means sends that
-# look fine and arrive nowhere.
+# Supervision and delivery share one timed wait and one system watcher.
 #
 # Two things are respected, because the user asked for them:
 #
@@ -46,10 +42,6 @@ daemon_running() {
 	# false match here means the supervisor thinks a dead daemon is alive
 	# and never restarts it, which is the one thing it is for.
 	pid_matches tailscaled tailscaled || busybox pgrep -x tailscaled >/dev/null 2>&1
-}
-
-receiver_running() {
-	pid_matches receive tailscaled.rece || busybox pgrep -f '/tailscale/scripts/tailscaled.receive' >/dev/null 2>&1
 }
 
 log_keepalive() {
@@ -93,7 +85,7 @@ monitor_health() {
 						(
 							exec 9>"$TS_RUN_DIR/update.lock"
 							busybox flock -n 9 9>&9 || exit 0
-							"$TS_SCRIPTS_DIR/tailscaled.service" refresh
+							"$TS_SCRIPTS_DIR/tailscaled.service" refresh 6>&- 7>&-
 						) >>"$TS_RUN_LOG_FILE" 2>&1
 						_failures=0
 						_cooldown=20
@@ -107,16 +99,14 @@ monitor_health() {
 	fi
 }
 
-while true; do
-	sleep "$INTERVAL"
-
+supervise() {
 	wanted=running
 	if [ -f "$TS_RUN_DIR/daemon.wanted" ]; then read -r wanted < "$TS_RUN_DIR/daemon.wanted"; fi
 	_since_update=$((_since_update + 1))
 	if [ "$TS_UPDATE_AUTO" = true ] && [ "$_since_update" -ge "$_UPDATE_EVERY" ] && [ ! -f "$TS_MOD_DIR/disable" ] && [ "$wanted" = running ]; then
 		_since_update=0
 		log_keepalive "Info" "Checking for a newer daemon."
-		"${TS_SCRIPTS_DIR}/tailscaled.update" run --scheduled </dev/null >>"${TS_RUN_LOG_FILE}" 2>&1 &
+		"${TS_SCRIPTS_DIR}/tailscaled.update" run --scheduled 6>&- 7>&- </dev/null >>"${TS_RUN_LOG_FILE}" 2>&1 &
 	fi
 
 	# The module's own off switch.
@@ -130,7 +120,7 @@ while true; do
 			"${TS_SCRIPTS_DIR}/tailscaled.service" stop >>"${TS_RUN_LOG_FILE}" 2>&1
 		fi
 		ts_module_status stopped
-		continue
+		return
 	fi
 
 	# Whether the user wants the daemon up. A stopped daemon is not a
@@ -154,7 +144,7 @@ while true; do
 			ts_module_status stopped
 		else
 			log_keepalive "Warning" "tailscaled was not running; starting it again."
-			"${TS_SCRIPTS_DIR}/tailscaled.service" recover >>"${TS_RUN_LOG_FILE}" 2>&1
+			"${TS_SCRIPTS_DIR}/tailscaled.service" recover 6>&- 7>&- >>"${TS_RUN_LOG_FILE}" 2>&1
 			sleep 5
 			# Say plainly whether it came back. A restart that silently fails is
 			# the same invisible failure this whole script exists to prevent.
@@ -188,16 +178,6 @@ while true; do
 			ts_bypass clear
 		fi
 	fi
-
-	if ! receiver_running; then
-		log_keepalive "Warning" "The Taildrop receiver was not running; starting it again."
-		"${TS_SCRIPTS_DIR}/tailscaled.receive" stop >/dev/null 2>&1
-		"${TS_SCRIPTS_DIR}/tailscaled.receive" run >>"${TS_RUN_LOG_FILE}" 2>&1 &
-		sleep 2
-		if receiver_running; then
-			log_keepalive "Info" "The Taildrop receiver is running again."
-		else
-			log_keepalive "Error" "The Taildrop receiver did not come back up."
-		fi
-	fi
-done
+}
+. "$DIR/tailscaled.receive"
+run_receiver

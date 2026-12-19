@@ -669,11 +669,15 @@ api_version() {
 case "${1:-}" in
 diagnostics)
 	_rx=down
-	_clip=down
+	_clip=idle
 	if [ -r "$TS_RUN_DIR/receive.pid" ] && read -r pid < "$TS_RUN_DIR/receive.pid" &&
-		[ -r "/proc/$pid/comm" ] && [ "$(cat "/proc/$pid/comm")" = tailscaled.rece ]; then
+		[ -r "/proc/$pid/comm" ] && [ "$(cat "/proc/$pid/comm")" = keepalive.sh ]; then
 		_rx=poll
-		[ ! -p "$TS_RUN_DIR/receive.fifo" ] || [ ! "/proc/$pid/fd/7" -ef "$TS_RUN_DIR/receive.fifo" ] || _rx=event
+		if [ -p "$TS_RUN_DIR/receive.fifo" ] && [ "/proc/$pid/fd/7" -ef "$TS_RUN_DIR/receive.fifo" ] &&
+		   [ -r "$TS_RUN_DIR/watch.pid" ] && read -r watch < "$TS_RUN_DIR/watch.pid" &&
+		   [ -r "/proc/$watch/comm" ] && [ "$(cat "/proc/$watch/comm")" = inotifyd ]; then
+			_rx=event
+		fi
 	fi
 	if [ -r "$TS_RUN_DIR/clipboard.pid" ] && read -r pid < "$TS_RUN_DIR/clipboard.pid" &&
 		[ -r "/proc/$pid/cmdline" ] && [ "$(tr -d '\0 ' < "/proc/$pid/cmdline")" = tailbridge-clipd ]; then

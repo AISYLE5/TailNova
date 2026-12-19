@@ -19,6 +19,7 @@ final class ClipSession {
 	private static Process child;
 	private static BufferedReader input;
 	private static boolean paired;
+	private static long lastSend;
 
 	static synchronized boolean enabled() {
 		if (PEER.exists()) paired = true;
@@ -71,6 +72,11 @@ final class ClipSession {
 		CompletableFuture<String> ready = new CompletableFuture<>();
 		waiting.put(id, ready);
 		try {
+			// The peer may have retired its idle worker. Only the serial
+			// outbound queue advances this clock, never inbound traffic.
+			long now = SystemClock.elapsedRealtime();
+			if (now - lastSend >= 60000) command(route, "RESET " + id);
+			lastSend = now;
 			String start = command(route, "START " + id);
 			if (!start.equals("READY " + id)) {
 				transfer(ip, start);

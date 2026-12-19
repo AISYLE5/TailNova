@@ -10,6 +10,17 @@ struct Provider {
     Handle input,output,child;
     SRWLOCK lock=SRWLOCK_INIT;
 
+    ULONGLONG lastUse=0, lastSend=0;
+
+    void releaseIdle() {
+        if (!TryAcquireSRWLockExclusive(&lock)) return;
+        Finally release{[&]{ ReleaseSRWLockExclusive(&lock); }};
+        if (child && GetTickCount64()-lastUse>=150000) {
+            // EOF ends serve. No session state or payload is persisted.
+            input.close(); output.close(); child.close();
+        }
+    }
+
     void start() {
         SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};
         Handle read,write;
@@ -43,6 +54,7 @@ struct Provider {
         require(request.find_first_of("\r\n")==string::npos);
         AcquireSRWLockExclusive(&lock);
         Finally release{[&]{ReleaseSRWLockExclusive(&lock);}};
+        lastUse=GetTickCount64();
         if (!child || WaitForSingleObject(child,0)!=WAIT_TIMEOUT) {
             input.close(); output.close(); child.close();
             start();
@@ -99,6 +111,8 @@ void sendWire(const string& ip,const string& response) {
     transfer(ip,newId(),response.substr(5));
 }
 }
+void releaseIdleSession() { engine.releaseIdle(); }
+
 bool sessionEnabled() {
     static std::atomic_bool active=false;
     if (!active.load()) {
@@ -115,6 +129,11 @@ string sendSession(const Peer& peer,const string& text) {
     require(unlocked() && net.find(peer.key) && net.find(peer.key)->ip==peer.ip);
     try {
         signal.expect("READY "+id);
+        // Only the serialized text sender advances this deadline. Incoming
+        // traffic must not prolong a remote, outbound-only session.
+        auto now=GetTickCount64();
+        if (now-engine.lastSend>=60000) engine.command(route+"RESET "+id);
+        engine.lastSend=now;
         auto start=engine.command(route+"START "+id);
         if (start!="READY "+id) {
             sendWire(peer.ip,start);

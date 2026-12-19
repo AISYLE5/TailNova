@@ -21,29 +21,6 @@ start_service() {
   fi
   return 0
 }
-start_inotifyd() {
-  for PID in $(busybox pidof inotifyd); do
-    if grep -q "tailscaled.inotify" "/proc/$PID/cmdline"; then
-      kill -9 "$PID"
-    fi
-  done
-  # Append, not truncate: runs.log is rotated (2000 lines kept) rather than
-  # wiped, and this line used to erase that history on every boot.
-  echo "${CURRENT_TIME} [Info]: Starting tailscaled inotify service" >> "${TS_RUN_LOG_FILE}"
-  inotifyd "tailscaled.inotify" "${TS_MOD_DIR}" >> "/dev/null" 2>&1 &
-  return 0
-}
-
-# Taildrop is push on the sender and pull on the receiver, so nothing arrives
-# on the phone unless something pulls it. Start that alongside the daemon:
-# without it a file sent from a desktop sits in the inbox and the sender is
-# told it worked.
-start_receiver() {
-  tailscaled.receive stop >/dev/null 2>&1
-  tailscaled.receive run >> "/dev/null" 2>&1 &
-  return 0
-}
-
 # The supervisor. The boot script runs once; anything that kills the daemon
 # after that left the phone with no Tailscale and no error to explain it.
 # This is the thing that notices and puts it back.
@@ -52,12 +29,7 @@ start_receiver() {
 # checks the `disable` file and the wanted state itself, so it never undoes
 # a stop the user asked for.
 start_keepalive() {
-  # The supervisor runs under /system/bin/sh, so its process name is "sh"
-  # and pidof cannot find it. Match the full path instead.
-  for PID in $(pgrep -f '/tailscale/scripts/keepalive.sh' 2>/dev/null); do
-    [ "$PID" = "$$" ] && continue
-    kill -9 "$PID" 2>/dev/null
-  done
+  # The supervisor lock serializes concurrent boot/UI launches.
   nohup "${TS_SCRIPTS_DIR}/keepalive.sh" >> "/dev/null" 2>&1 &
   return 0
 }
@@ -103,6 +75,4 @@ rotate_log "${TS_RUN_LOG_FILE}" 2000 2097152
 # notices a dead daemon, so both matter even if the daemon itself refuses
 # to start.
 start_service || log Error "The daemon did not start."
-start_inotifyd || log Error "The inotify watcher did not start."
-start_receiver || log Error "The Taildrop receiver did not start."
 start_keepalive || log Error "The supervisor did not start."

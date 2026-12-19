@@ -56,6 +56,10 @@ final class ClipJobs {
 		return job == null ? "unknown" : job.result < 0 ? "pending" : "done " + job.result;
 	}
 
+	synchronized boolean active() {
+		return jobs.values().stream().anyMatch(job -> job.result < 0);
+	}
+
 	private void prune() {
 		long now = System.nanoTime();
 		Iterator<Job> it = jobs.values().iterator();

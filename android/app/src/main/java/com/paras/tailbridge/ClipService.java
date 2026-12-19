@@ -24,6 +24,22 @@ public final class ClipService {
 
 	private ClipService() {}
 
+	// The 150 s grace covers a full locked refresh and a pending exchange.
+	// Synchronize admission with retirement. Never replay a dispatched request.
+	private static final long GRACE = 150_000;
+	private static long lastUse = SystemClock.elapsedRealtime();
+	private static int active;
+	private static synchronized void enter() { active++; }
+	private static synchronized void leave() {
+		active--;
+		lastUse = SystemClock.elapsedRealtime();
+	}
+
+	private static synchronized void retire() {
+		if (active == 0 && !JOBS.active() && SystemClock.elapsedRealtime() - lastUse >= GRACE)
+			System.exit(0);
+	}
+
 	public static void main(String[] args) {
 		try {
 			if (args.length != 1 || Os.getuid() != 0) System.exit(2);
@@ -37,6 +53,9 @@ public final class ClipService {
 
 	private static void serve() throws Exception {
 		try (LocalServerSocket listener = new LocalServerSocket(SOCKET)) {
+			try (FileWriter pid = new FileWriter("/data/adb/tailscale/run/clipboard.pid")) {
+				pid.write(Integer.toString(Os.getpid()) + "\n");
+			}
 			new Deliveries().start();
 			ThreadPoolExecutor clients = new ThreadPoolExecutor(2, 2, 0, TimeUnit.SECONDS,
 					new ArrayBlockingQueue<>(8));
@@ -44,7 +63,15 @@ public final class ClipService {
 				LocalSocket client = listener.accept();
 				try {
 					if (client.getPeerCredentials().getUid() != 0) { client.close(); continue; }
-					clients.execute(() -> serveClient(client));
+					enter();
+					try {
+						clients.execute(() -> {
+							try { serveClient(client); } finally { leave(); }
+						});
+					} catch (RejectedExecutionException busy) {
+						leave();
+						throw busy;
+					}
 				} catch (Exception ignored) { client.close(); }
 			}
 		} finally {
@@ -73,28 +100,12 @@ public final class ClipService {
 		final java.util.Set<File> pending = ConcurrentHashMap.newKeySet();
 		final long[] inodes = new long[dirs.length];
 
-		final java.util.concurrent.atomic.AtomicBoolean signalled = new java.util.concurrent.atomic.AtomicBoolean();
-
-		void signalReceiver() {
-			if (!signalled.compareAndSet(false, true)) return;
-			worker.schedule(() -> {
-				signalled.set(false);
-				try {
-					FileDescriptor fd = Os.open("/data/adb/tailscale/run/receive.fifo",
-							OsConstants.O_WRONLY | OsConstants.O_NONBLOCK | OsConstants.O_NOFOLLOW, 0);
-					try {
-						if (OsConstants.S_ISFIFO(Os.fstat(fd).st_mode))
-							Os.write(fd, new byte[]{1, 10}, 0, 2);
-					} finally { Os.close(fd); }
-				} catch (Exception ignored) { /* receiver also sweeps on timeout */ }
-			}, 75, TimeUnit.MILLISECONDS);
-		}
-
 		void start() {
 			worker.scheduleWithFixedDelay(this::refresh, 0, 30, TimeUnit.SECONDS);
 		}
 
 		void refresh() {
+			retire();
 			for (int i = 0; i < dirs.length; i++) {
 				try {
 					long inode = Os.stat(dirs[i].getPath()).st_ino;
@@ -112,8 +123,7 @@ public final class ClipService {
 									pending.remove(file);
 									process(file);
 								});
-								signalReceiver();
-							} else if (!name.endsWith(".partial")) signalReceiver();
+							}
 						}
 					};
 					watches[i].startWatching();
@@ -139,6 +149,7 @@ public final class ClipService {
 		}
 
 		void process(File file) {
+			enter();
 			try {
 				FileDescriptor fd = Os.open(file.getPath(), OsConstants.O_RDONLY |
 						OsConstants.O_NOFOLLOW | OsConstants.O_NONBLOCK, 0);
@@ -150,6 +161,7 @@ public final class ClipService {
 						ClipDaemon.receive(raw, SystemClock.elapsedRealtime() + 7000, file.getName());
 				} finally { Os.close(fd); }
 			} catch (Exception ignored) { /* shell retries transient failures */ }
+			finally { leave(); }
 		}
 	}
 
@@ -203,6 +215,30 @@ public final class ClipService {
 		return buf.toByteArray();
 	}
 
+	// The abstract socket elects exactly one server even on simultaneous
+	// cold starts. Only retry before any client bytes have been written.
+	private static LocalSocket connect() throws IOException {
+		long until = SystemClock.elapsedRealtime() + 3500;
+		boolean started = false;
+		for (;;) {
+			LocalSocket socket = new LocalSocket();
+			try {
+				socket.connect(new LocalSocketAddress(SOCKET));
+				return socket;
+			} catch (IOException unavailable) {
+				socket.close();
+				if (SystemClock.elapsedRealtime() >= until) throw unavailable;
+				if (!started) {
+					File devNull = new File("/dev/null");
+					new ProcessBuilder("/system/bin/nohup", "/data/adb/tailscale/scripts/tailscaled.clipboard", "serve")
+							.redirectInput(devNull).redirectOutput(devNull).redirectError(devNull).start();
+					started = true;
+				}
+				SystemClock.sleep(40);
+			}
+		}
+	}
+
 	private static void client(String command) throws Exception {
 		int limit;
 		switch (command) {
@@ -212,8 +248,7 @@ public final class ClipService {
 		default: throw new IOException();
 		}
 		byte[] input = limited(System.in, limit);
-		try (LocalSocket socket = new LocalSocket()) {
-			socket.connect(new LocalSocketAddress(SOCKET));
+		try (LocalSocket socket = connect()) {
 			if (socket.getPeerCredentials().getUid() != 0) throw new IOException();
 			socket.setSoTimeout(SOCKET_TIMEOUT);
 			DataOutputStream out = new DataOutputStream(socket.getOutputStream());

@@ -188,7 +188,8 @@ ts_printf() {
 ts_module_desc() {
 	case "$1" in
 	running)
-		if busybox pgrep -f '/tailscale/scripts/tailscaled.receive' >/dev/null 2>&1; then
+		if [ -r "$TS_RUN_DIR/receive.pid" ] && read -r _rxpid < "$TS_RUN_DIR/receive.pid" &&
+		   [ -r "/proc/$_rxpid/comm" ] && [ "$(cat "/proc/$_rxpid/comm")" = keepalive.sh ]; then
 			ts_text '[ ✔ tailscaled running · Taildrop ready ] ' '[ ✔ tailscaled 运行中 · Taildrop 已就绪 ] '
 		else
 			ts_text '[ ✔ tailscaled running · receiver down ] ' '[ ✔ tailscaled 运行中 · 接收服务已停止 ] '

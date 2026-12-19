@@ -107,6 +107,7 @@ void watch(HWND owner,ClipboardSink sink) {
         Handle folder(CreateFileW(dir.c_str(),FILE_LIST_DIRECTORY,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
             nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OVERLAPPED,nullptr));
         if (!folder || !event) {
+            releaseIdleSession();
             if (unlocked()) inbox.scan(owner,dir);
             WaitForSingleObject(stopping,5000);
             continue;
@@ -131,6 +132,7 @@ void watch(HWND owner,ClipboardSink sink) {
                 if (!pending) break;
             }
             if (GetTickCount64()>=nextScan) {
+                releaseIdleSession();
                 bool open=unlocked();
                 bool retry=open && inbox.scan(owner,dir);
                 nextScan=GetTickCount64()+(!open?5000:retry?retryDelay:30000);
@@ -158,6 +160,7 @@ void watch(HWND owner,ClipboardSink sink) {
             }
         }
         if (!stopped()) {
+            releaseIdleSession();
             if (unlocked()) inbox.scan(owner,dir);
             WaitForSingleObject(stopping,5000);
         }

@@ -4,19 +4,12 @@
 #
 # tailscaled.receive — pull Taildrop deliveries onto the phone and notify.
 #
-# The module's FileObserver handles clipboard messages at close/rename.
-# The shell owns cleanup, ordinary files and compatibility pulls for daemons
-# that need file get. It is also the fallback when filesystem events are lost.
-
-DIR=$(dirname "$(realpath "$0")")
-# shellcheck source=../settings.sh
-. "$DIR"/../settings.sh
-
-# settings.sh runs under `set -e`. This is a long-lived loop whose every
-# non-zero exit is ordinary: killing a stale pid, an inbox with nothing in it,
-# a `[ ]` test that is false. Any of those would tear the receiver down and
-# silently stop delivery notification, which is the one thing it exists to do.
-set +e
+# Shared with keepalive.sh. Only a pending delivery needs a drain child.
+if [ "${0##*/}" != keepalive.sh ]; then
+	DIR=$(dirname "$(realpath "$0")")
+	. "$DIR"/../settings.sh
+	set +e
+fi
 
 INBOX="${TS_DIR}/inbox"
 DEST="${TS_TAILDROP_DIR}"
@@ -75,6 +68,12 @@ notify() {
 	fi
 }
 
+clip_active() {
+	local pid
+	[ -r "$TS_RUN_DIR/clipboard.pid" ] && read -r pid < "$TS_RUN_DIR/clipboard.pid" &&
+		[ -r "/proc/$pid/cmdline" ] && [ "$(tr -d '\0 ' < "/proc/$pid/cmdline")" = tailbridge-clipd ]
+}
+
 # A single drain owns this slot until the module IPC replies.
 # Stage public requests, wrapped challenges or ciphertext, never plaintext.
 receive_clip() {
@@ -90,7 +89,20 @@ receive_clip() {
 	if [ -f "$receipts" ] && [ "${#digest}" = 64 ] && grep -qxF "$digest" "$receipts"; then
 		reply=72
 	else
-		reply="$(timeout 12 "$DIR/tailscaled.clipboard" receive < "$slot" 2>/dev/null)"
+		# Start just the server on a cold delivery. Its initial scan can
+		# acknowledge the file without booting another VM for the client.
+		reply=
+		if [ -x "$DIR/tailscaled.clipboard" ] && ! clip_active; then
+			nohup "$DIR/tailscaled.clipboard" serve 8>&- </dev/null >/dev/null 2>&1 &
+			for wait_ms in 0.25 0.5 1; do
+				sleep "$wait_ms"
+				if [ "${#digest}" = 64 ] && grep -qxF "$digest" "$receipts" 2>/dev/null; then
+					reply=72
+					break
+				fi
+			done
+		fi
+		[ -n "$reply" ] || reply="$(timeout 12 "$DIR/tailscaled.clipboard" receive < "$slot" 2>/dev/null)"
 	fi
 	case "$reply" in
 		71|72)
@@ -324,107 +336,6 @@ report_ok() {
 	FAIL_STREAK=0
 }
 
-# ------------------------------------------------------------- clipboard child --
-CLIP_PIDFILE="$TS_RUN_DIR/clipboard.pid"
-
-clip_running() {
-	[ -n "$1" ] && [ -r "/proc/$1/cmdline" ] &&
-		case "$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null)" in
-			tailbridge-clipd\ *|*/tailscaled.clipboard\ serve\ *|*--nice-name=tailbridge-clipd\ *\ serve\ *) return 0 ;;
-			*) return 1 ;;
-		esac
-}
-
-clip_stop() {
-	clip_pid="$(cat "$CLIP_PIDFILE" 2>/dev/null)"
-	rm -f "$CLIP_PIDFILE"
-	if clip_running "$clip_pid"; then kill "$clip_pid" 2>/dev/null; fi
-}
-
-clip_start() {
-	clip_pid="$(cat "$CLIP_PIDFILE" 2>/dev/null)"
-	clip_running "$clip_pid" && return 0
-	"$DIR/tailscaled.clipboard" serve 7>&- </dev/null >/dev/null 2>&1 &
-	echo "$!" > "$CLIP_PIDFILE"
-}
-
-# ---------------------------------------------------------------- singleton --
-stop() {
-	[ -f "$PIDFILE" ] || return 0
-	_pid="$(cat "$PIDFILE" 2>/dev/null)"
-	rm -f "$PIDFILE" || true
-	[ -n "$_pid" ] || return 0
-
-	# Only ever kill the receiver.
-	#
-	# The pid file outlives the process: if the receiver is killed, the file
-	# stays, and the kernel is free to hand that process number to something
-	# else entirely. A later `stop` would then kill that unrelated process --
-	# which on a phone is how you take out an app the user never asked you
-	# to touch. So the process is checked before it is signalled.
-	if [ ! -r "/proc/${_pid}/cmdline" ]; then
-		return 0
-	fi
-	case "$(tr '\0' ' ' < "/proc/${_pid}/cmdline" 2>/dev/null)" in
-	*tailscaled.receive*) kill "$_pid" 2>/dev/null || true ;;
-	*) : # not ours; leave it alone ;;
-	esac
-	return 0
-}
-
-case "${1:-run}" in
-stop)
-	stop
-	clip_stop
-	exit 0
-	;;
-status)
-	if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
-		echo "receiving: yes (pid $(cat "$PIDFILE"))"
-	else
-		echo "receiving: no"
-	fi
-	exit 0
-	;;
-esac
-
-stop
-clip_stop
-mkdir -p "$TS_RUN_DIR"
-
-# Only one receiver may run.
-#
-# Two of them race for the same deliveries: one moves a file out of the
-# inbox and the other finds it gone, and both announce it. The pid file only
-# remembers one of them, so a receiver left over from an earlier start is not
-# stopped by it and the two go on fighting over the same files.
-#
-# The match is on the full path so that nothing else on the device is
-# touched.
-for _p in $(pgrep -f '/tailscale/scripts/tailscaled.receive' 2>/dev/null); do
-	[ "$_p" = "$$" ] && continue
-	case "$(tr '\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null)" in
-		"/system/bin/sh $DIR/tailscaled.receive run "*|"sh $DIR/tailscaled.receive run "*)
-			kill -9 "$_p" 2>/dev/null ;;
-	esac
-done
-sleep 1
-
-echo $$ > "$PIDFILE"
-
-# Take the pid file with us. A stale one is how a later stop ends up
-# signalling a process number the kernel has since handed to somebody else.
-cleanup_pidfile() {
-	[ -f "$PIDFILE" ] || return 0
-	[ "$(cat "$PIDFILE" 2>/dev/null)" = "$$" ] || return 0
-	clip_stop
-	rm -f "$PIDFILE" 2>/dev/null || true
-}
-trap cleanup_pidfile EXIT
-trap 'exit 0' INT TERM
-
-log_line "receiver started (pid $$, destination ${DEST})"
-
 # Older daemons queue completed transfers under files/<user>. Check only
 # names here. The CLI still owns reading and acknowledging that queue.
 private_pending() {
@@ -436,35 +347,115 @@ private_pending() {
 	return 1
 }
 
-# Android mksh opens both ends so the reader never blocks on a missing
-# writer. Only the existing clipd sends hints. A missed hint costs one sweep.
-fifo="$TS_RUN_DIR/receive.fifo"
-events=0
-[ -p "$fifo" ] || busybox mkfifo -m 600 "$fifo"
-if [ -p "$fifo" ] && [ ! -L "$fifo" ] && (exec 7<> "$fifo"); then
-	exec 7<> "$fifo"
-	events=1
-fi
-clip_start
-drain pull
-while :; do
-	deadline=$((SECONDS + TS_RECEIVE_INTERVAL))
-	if [ "$events" = 1 ] && clip_running "$clip_pid"; then
-		while [ "$SECONDS" -lt "$deadline" ]; do
-			wait_for=$((deadline - SECONDS))
-			[ "$wait_for" -gt 0 ] || break
-			# Builtins only on idle ticks. Recover clipd and service older
-			# queues within the handshake window without launching a CLI.
-			[ "$wait_for" -le 5 ] || wait_for=5
-			if IFS= read -r -t "$wait_for" hint <&7; then
-				drain event
-			fi
-			kill -0 "$clip_pid" 2>/dev/null || break
-			private_pending && break
-		done
-	else
-		sleep 2
+watch_start() {
+	export TS_MOD_DIR
+	mkdir -p "$INBOX"
+	set -- "$TS_MOD_DIR:ndmy" "$INBOX:wmDM"
+	watched_drop=0
+	if [ -d "$DROP_DIR" ]; then
+		set -- "$@" "$DROP_DIR:wmDM"
+		watched_drop=1
 	fi
-	clip_start
-	drain pull
-done
+	/system/bin/inotifyd "$DIR/tailscaled.inotify" "$@" 6>&- 7>&- </dev/null >/dev/null 2>&1 &
+	watcher=$!
+	echo "$watcher" > "$TS_RUN_DIR/watch.pid"
+}
+
+watch_stop() {
+	[ -n "$watcher" ] && [ -r "/proc/$watcher/cmdline" ] || return 0
+	case "$(tr '\0' ' ' < "/proc/$watcher/cmdline")" in
+		"/system/bin/inotifyd $DIR/tailscaled.inotify "*|"inotifyd $DIR/tailscaled.inotify "*) kill "$watcher" 2>/dev/null ;;
+	esac
+}
+
+# A slow file get must not delay supervision. Keep one pending sweep at
+# most during a burst. A compatibility pull includes an ordinary sweep.
+run_receiver() {
+	mkdir -p "$TS_RUN_DIR"
+	exec 6>"$TS_RUN_DIR/supervisor.lock"
+	busybox flock -n 6 6>&6 || return 1
+	echo $$ > "$PIDFILE"
+	fifo="$TS_RUN_DIR/receive.fifo"
+	events=0
+	[ -p "$fifo" ] || busybox mkfifo -m 600 "$fifo"
+	if [ -p "$fifo" ] && [ ! -L "$fifo" ] && (exec 7<> "$fifo"); then
+		exec 7<> "$fifo"
+		events=1
+	fi
+	watcher=
+	if [ -r "$TS_RUN_DIR/watch.pid" ]; then
+		read -r watcher < "$TS_RUN_DIR/watch.pid"
+		watch_stop
+	fi
+	disabled=0
+	[ ! -e "$TS_MOD_DIR/disable" ] || disabled=1
+	trap 'watch_stop' EXIT
+	trap 'exit 0' INT TERM
+	watch_start
+	next_health=$((SECONDS + INTERVAL))
+	next_pull=$((SECONDS + TS_RECEIVE_INTERVAL))
+	pending=pull
+	worker=
+	while :; do
+		if [ "$SECONDS" -ge "$next_health" ]; then
+			supervise
+			next_health=$((SECONDS + INTERVAL))
+		fi
+		if [ "$SECONDS" -ge "$next_pull" ] || private_pending; then
+			pending=pull
+			next_pull=$((SECONDS + TS_RECEIVE_INTERVAL))
+		fi
+		if [ -n "$pending" ] && { [ -z "$worker" ] || ! kill -0 "$worker" 2>/dev/null; }; then
+			( exec 8>"$TS_RUN_DIR/drain.lock"
+			  busybox flock -n 8 8>&8 && drain "$pending"
+			) 6>&- 7>&- </dev/null &
+			worker=$!
+			pending=
+		fi
+		wait_for=5
+		[ -z "$pending" ] || wait_for=1
+		for due in "$next_health" "$next_pull"; do
+			remaining=$((due - SECONDS))
+			[ "$remaining" -ge "$wait_for" ] || wait_for="$remaining"
+		done
+		[ "$wait_for" -gt 0 ] || continue
+		hint=
+		if [ "$events" = 1 ]; then
+			IFS= read -r -t "$wait_for" hint <&7 2>/dev/null || hint=
+		else
+			sleep 2
+			pending=pull
+		fi
+		if [ -e "$TS_MOD_DIR/disable" ]; then
+			if [ "$disabled" = 0 ]; then
+				disabled=1
+				"$DIR/tailscaled.service" stop 6>&- 7>&- >>"$TS_RUN_LOG_FILE" 2>&1
+			fi
+		elif [ "$disabled" = 1 ]; then
+			disabled=0
+			"$DIR/tailscaled.service" start 6>&- 7>&- >>"$TS_RUN_LOG_FILE" 2>&1
+		fi
+		if [ "$hint" = reset ] || ! kill -0 "$watcher" 2>/dev/null ||
+		   { [ "$watched_drop" = 0 ] && [ -d "$DROP_DIR" ]; }; then
+			watch_stop
+			watch_start
+			pending=pull
+		elif [ "$hint" = event ] && [ -z "$pending" ]; then
+			pending=event
+		fi
+	done
+}
+
+if [ "${0##*/}" != keepalive.sh ]; then
+	case "${1:-run}" in
+		run) exec "$DIR/keepalive.sh" ;;
+		status)
+			if [ -r "$PIDFILE" ] && read -r pid < "$PIDFILE" &&
+			   [ -r "/proc/$pid/comm" ] && [ "$(cat "/proc/$pid/comm")" = keepalive.sh ]; then
+				echo "receiving: yes (pid $pid)"
+			else
+				echo "receiving: no"
+			fi ;;
+		*) exit 1 ;;
+	esac
+fi
