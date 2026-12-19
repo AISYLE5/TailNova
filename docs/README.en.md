@@ -21,13 +21,13 @@ Tailscaled Reborn runs the Tailscale daemon on rooted Android. The module instal
 ## Install and upgrade
 
 - **Requirements:** Android 8.0 or later, an arm64 device, and Magisk or KernelSU (version code 10670 or later for KernelSU). 32-bit devices are not supported. Installing the APK alone does not install the daemon.
-- **Package:** Download a `-full.zip` from [this fork’s releases](https://github.com/AISYLE5/tailscaled-reborn/releases), or use the ZIP in `dist/` if building locally. The full ZIP includes TailBridge, `tailscaled`, and `jq` for offline installation. The slim ZIP downloads the daemon and `jq` from this fork during setup. Use the full ZIP if the corresponding Android prerelease is not available yet or the phone cannot reach it.
+- **Package:** Download a `-full.zip` from [this fork’s releases](https://github.com/AISYLE5/tailscaled-reborn/releases), or use the ZIP in `dist/` if building locally. The full ZIP includes TailBridge, `tailscaled`, and `jq` for offline installation. The slim ZIP downloads the daemon and `jq` from this fork during setup. Online installation and daemon updates require curl with HTTPS certificate verification and matching SHA256SUMS entries. Use the full ZIP if the corresponding Android prerelease is not available yet or the phone cannot reach it.
 
 1. In Magisk or KernelSU, open **Modules → Install from storage**, select the ZIP, and reboot. Do not flash it from recovery.
 2. Open **TailBridge** and grant root access. On Android 13 or later, allow notifications if you want alerts for incoming files.
 3. Go to **System → Run tailscaled**, then select **Sign in** and finish authentication in the browser.
 
-**Upgrading:** Flash over the old module. Uninstalling the module can remove your daemon login. If you are switching from the upstream project or a separately signed build, Android may refuse to replace the installed TailBridge. The installer keeps the existing app in that case. Before removing just the app, note your receive folder and preferences. Removing the app deletes its local settings. The replacement APK is at `app/TailBridge.apk` inside the ZIP.
+**Upgrading:** Flash over the old module. Your custom receive folder is preserved. Download/Taildrop is reserved for incoming transfers. Uninstalling the module can remove your daemon login. If you are switching from the upstream project or a separately signed build, Android may refuse to replace the installed TailBridge. The installer keeps the existing app in that case. Before removing just the app, note your receive folder and preferences. Removing the app deletes its local settings. The replacement APK is at `app/TailBridge.apk` inside the ZIP.
 
 ## Use TailBridge
 

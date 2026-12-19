@@ -9,7 +9,7 @@ final class ClipRefresh {
 		long now();
 		boolean owner() throws Exception;
 		boolean locked() throws Exception;
-		void put(String text, String token, String expected) throws Exception;
+		boolean put(String text, String token, String expected, long deadline) throws Exception;
 		void schedule(Runnable task, long delay);
 	}
 
@@ -27,18 +27,20 @@ final class ClipRefresh {
 		authorized = null;
 	}
 
-	synchronized void write(String value, String marker, long remaining, Callable<Boolean> check) throws Exception {
-		clear();
+	synchronized boolean write(String value, String marker, long remaining, Callable<Boolean> check) throws Exception {
 		long deadline = platform.now() + Math.min(remaining, 120000L);
 		boolean locked = false;
 		try { locked = platform.locked(); } catch (Exception ignored) { /* direct write only */ }
-		platform.put(value, locked ? marker : null, null);
-		if (!locked || deadline <= platform.now()) return;
+		if (deadline <= platform.now()) return false;
+		if (!platform.put(value, locked ? marker : null, null, deadline)) return false;
+		clear();
+		if (!locked || deadline <= platform.now()) return true;
 		text = value;
 		token = marker;
 		expires = deadline;
 		authorized = check;
 		schedule(generation);
+		return true;
 	}
 
 	private void schedule(long id) {
@@ -62,7 +64,7 @@ final class ClipRefresh {
 				if (id != generation) return;
 				try {
 					if (allowed && platform.owner() && !platform.locked() && platform.now() < expires)
-						platform.put(text, null, token);
+						platform.put(text, null, token, expires);
 				} finally { clear(); }
 			}
 		} catch (Exception ignored) {

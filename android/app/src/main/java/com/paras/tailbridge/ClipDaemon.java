@@ -265,9 +265,10 @@ final class ClipDaemon {
 		if (!pending.node.equals(windowsPeer(deadline, wire))) return 72;
 		String node = pending.node;
 		String sender = wire.sender;
-		SystemClipboard.write(text, wire.time, () -> !ClipSession.enabled()
+		boolean written = SystemClipboard.write(text, wire.time, () -> !ClipSession.enabled()
 				&& sender.equals(peerById(status(SystemClock.elapsedRealtime() + 4000), node)));
 		issued.remove(wire.id);
+		if (!written) return 72;
 		history.delivered(pending.node, wire.time);
 		return 71;
 	}

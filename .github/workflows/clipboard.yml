@@ -17,6 +17,7 @@ jobs:
           cache-dependency-path: clipboard/go.sum
       - run: sh tests/android.sh
       - run: sh tests/clipboard/receive.sh
+      - run: sh tests/module.sh
       - run: go -C android/bypass test ./...
       - run: go -C clipboard test -race ./...
       - run: GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go -C clipboard build -o ../build/tbclip3-arm64 .

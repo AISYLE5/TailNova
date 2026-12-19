@@ -245,24 +245,7 @@ ensure_cli_symlink() {
 	return 0
 }
 
-# ts_fetch <url> — print a URL to stdout.
-#
-# A stock Android kernel has no standalone wget/curl; busybox provides one.
-# IMPORTANT: this busybox build does NOT validate TLS certificates. Only use
-# this for unauthenticated, non-sensitive reads such as the version feed.
-# Never use it to download binaries — those go through the Go updater inside
-# tailscaled, which does verify certificates.
-ts_fetch() {
-	if command -v curl >/dev/null 2>&1; then
-		timeout 30 curl -fsSL "$1" 2>/dev/null
-	elif command -v wget >/dev/null 2>&1; then
-		timeout 30 wget -qO- "$1" 2>/dev/null
-	elif command -v busybox >/dev/null 2>&1; then
-		timeout 30 busybox wget -qO- "$1" 2>/dev/null
-	else
-		return 1
-	fi
-}
+. "$TS_SCRIPTS_DIR/release.sh"
 
 # latest_version — newest published Android build, or empty if unreachable.
 latest_version() {

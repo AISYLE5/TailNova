@@ -6,20 +6,21 @@ import java.util.ArrayDeque;
 public class ClipRefreshTest implements ClipRefresh.Platform {
 	private final ArrayDeque<Runnable> tasks = new ArrayDeque<>();
 	private final ClipRefresh refresh = new ClipRefresh(this);
-	private long now;
+	private long now, lockDelay;
 	private boolean owner = true, locked = true;
 	private int writes;
 	private String value, marker;
 
 	public long now() { return now; }
 	public boolean owner() { return owner; }
-	public boolean locked() { return locked; }
+	public boolean locked() { now += lockDelay; return locked; }
 	public void schedule(Runnable task, long delay) { tasks.add(task); }
-	public void put(String text, String token, String expected) {
-		if (expected != null && !expected.equals(marker)) return;
+	public boolean put(String text, String token, String expected, long deadline) {
+		if (expected != null && !expected.equals(marker)) return false;
 		writes++;
 		value = text;
 		marker = token;
+		return true;
 	}
 	private void check(int count, String text) {
 		if (writes != count || !text.equals(value)) throw new AssertionError("unexpected clipboard change");
@@ -30,6 +31,15 @@ public class ClipRefreshTest implements ClipRefresh.Platform {
 		while (!tasks.isEmpty()) tasks.remove().run();
 	}
 	public static void main(String[] args) throws Exception {
+		for (long ttl : new long[]{-100, 0, 10}) {
+			ClipRefreshTest expired = new ClipRefreshTest();
+			expired.initial();
+			expired.lockDelay = 20;
+			if (expired.refresh.write("late","two",ttl,()->true)) throw new AssertionError();
+			expired.check(1,"a");
+			expired.unlock();
+			expired.check(2,"a");
+		}
 		ClipRefreshTest normal = new ClipRefreshTest();
 		normal.initial();
 		normal.check(1,"a");
@@ -44,7 +54,7 @@ public class ClipRefreshTest implements ClipRefresh.Platform {
 
 		ClipRefreshTest local = new ClipRefreshTest();
 		local.initial();
-		local.put("local",null,null);
+		local.put("local",null,null,Long.MAX_VALUE);
 		local.unlock();
 		local.check(2,"local");
 

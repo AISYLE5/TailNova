@@ -7,19 +7,8 @@
 # installed module slowly falls behind and Tailscale's own health check nags
 # about it ("This machine is N versions out of date").
 #
-# Rather than reimplementing a downloader in shell, this drives the updater
-# that is compiled INTO our tailscaled build. That matters for two reasons:
-#
-#   1. It is written in Go, so it verifies TLS certificates. On a rooted phone
-#      there is no other TLS-capable HTTP client — busybox wget on a stock
-#      kernel is built without CA validation, so a shell downloader would be
-#      trivially interceptable.
-#   2. It already knows our release layout and installs atomically
-#      (writes tailscaled.new, then renames over the running binary).
-#
-# What this script adds on top: scheduling, supervision and rollback. If the
-# daemon does not come back healthy after an update, we put the previous
-# binary back.
+# Fetch the archive and mandatory checksum list over verified HTTPS.
+# Keep a local snapshot until the replacement passes its health check.
 #
 # Commands:
 #   tailscaled.update status     current + latest version, last check, backup
@@ -53,7 +42,7 @@ STATE="${TS_RUN_DIR}/update.state"
 # exactly the version we are moving away from.
 snapshot() {
 	[ -f "${TS_BIN_DIR}/tailscaled" ] || return 0
-	cp -f "${TS_BIN_DIR}/tailscaled" "$BACKUP" 2>/dev/null || true
+	cp -f "${TS_BIN_DIR}/tailscaled" "$BACKUP.new" && mv -f "$BACKUP.new" "$BACKUP" || return 1
 	chmod 0755 "$BACKUP" 2>/dev/null || true
 }
 
@@ -208,27 +197,9 @@ cmd_check() {
 
 # --------------------------------------------------------------------- run --
 #
-# The daemon must be running when any of this returns.
-#
-# An update that fails is not a rare thing: the feed can be unreachable, the
-# download can be cut short, the write can fail. What is not acceptable is an
-# update that leaves the phone with no daemon -- the symptom of which is the
-# app reporting a refused socket, with nothing in any log to say the update
-# was the reason. On a device this happened to, the update failed at boot and
-# the daemon never came up again until the next reboot.
-ensure_daemon_running() {
-	if busybox pgrep -x tailscaled >/dev/null 2>&1; then
-		return 0
-	fi
-	log Warning "The daemon is not running; starting it." "守护进程未运行，正在启动。"
-	"${TS_SCRIPTS_DIR}/tailscaled.service" start >>"${TS_RUN_LOG_FILE}" 2>&1 || true
-	sleep 3
-	if busybox pgrep -x tailscaled >/dev/null 2>&1; then
-		log Info "The daemon is running again." "守护进程已恢复运行。"
-		return 0
-	fi
-	log Error "The daemon could not be started. Check: tailscaled.service log daemon" "启动失败，请执行 tailscaled.service log daemon"
-	return 1
+wanted() {
+	[ ! -f "$TS_MOD_DIR/disable" ] &&
+		{ [ ! -f "$TS_RUN_DIR/daemon.wanted" ] || [ "$(cat "$TS_RUN_DIR/daemon.wanted")" = running ]; }
 }
 
 cmd_run() {
@@ -241,6 +212,7 @@ cmd_run() {
 		return 0
 	fi
 
+	[ "${1:-}" != --scheduled ] || wanted || return 0
 	_cur="$(current_version)"
 
 	# Wait for the feed rather than giving up on it.
@@ -258,14 +230,17 @@ cmd_run() {
 	# whatever it was flashed with until the next attempt.
 	_attempt=0
 	while [ "$_attempt" -lt "${TS_UPDATE_ATTEMPTS:-30}" ]; do
-		feed_reachable && break
+		[ "${1:-}" != --scheduled ] || wanted || return 0
+		fetch_feed && feed_reachable && break
+		FEED_JSON=""
+		[ "${1:-}" = --scheduled ] || break
 		_attempt=$((_attempt + 1))
 		[ "$_attempt" -ge "${TS_UPDATE_ATTEMPTS:-30}" ] && break
 		log Info "The release feed is not reachable yet; the network is probably not up. Waiting." "暂时无法访问发布清单，正在等待网络连接。"
 		sleep "${TS_UPDATE_RETRY_WAIT:-30}"
 	done
 
-	if ! feed_reachable; then
+	if [ -z "$FEED_JSON" ]; then
 		# Nobody knows whether there is an update. Say so, and do not
 		# stamp: this is tried again rather than being skipped for a day.
 		# This is a race with the network coming up, not a failure of the
@@ -273,7 +248,6 @@ cmd_run() {
 		# the log looking for a problem with the release.
 		log Error "Still no network after waiting; there is no way to tell whether there is an update. Will try again later." "仍无法连接网络，稍后将重试检查更新。"
 		write_state "feed-unreachable"
-		ensure_daemon_running || true
 		return 1
 	fi
 
@@ -287,31 +261,25 @@ cmd_run() {
 	fi
 
 	log Info "Updating tailscaled (${_cur})..." "正在更新 tailscaled（${_cur}）…"
-	snapshot
 
 	if ! _fetch_new_binary; then
 		log Error "Could not obtain the new binary; keeping ${_cur}." "获取新版本失败，保留 ${_cur}。"
 		write_state "failed-update"
-		ensure_daemon_running || true
 		return 1
 	fi
 
-	# Replace it. `cp` onto the running inode is fine on Linux; the daemon is
-	# restarted immediately afterwards either way.
-	if ! cp -f "${dl_work}/tailscaled" "${TS_BIN_DIR}/tailscaled" 2>/dev/null; then
-		log Error "Could not write the new binary; keeping ${_cur}." "写入新版本失败，保留 ${_cur}。"
+	[ "${1:-}" != --scheduled ] || wanted || return 0
+	snapshot || return 1
+	if ! mv -f "$dl_work/tailscaled" "$TS_BIN_DIR/tailscaled"; then
 		write_state "failed-update"
-		ensure_daemon_running || true
 		return 1
 	fi
-	rm -rf "$dl_work"
 
 	# The updater renames over the binary; make sure it is still sane.
 	if [ ! -x "${TS_BIN_DIR}/tailscaled" ]; then
 		log Error "tailscaled missing after update; rolling back." "更新后未找到 tailscaled，正在回滚。"
 		cmd_rollback
 		write_state "rolled-back"
-		ensure_daemon_running || true
 		return 1
 	fi
 	chmod 0755 "${TS_BIN_DIR}/tailscaled" 2>/dev/null || true
@@ -323,18 +291,16 @@ cmd_run() {
 		log Error "tailscaled will not report a version after update; rolling back." "更新后无法获取版本号，正在回滚。"
 		cmd_rollback
 		write_state "rolled-back"
-		ensure_daemon_running || true
 		return 1
 	fi
 
-	tailscaled.service restart >/dev/null 2>&1 || true
+	"$TS_SCRIPTS_DIR/tailscaled.service" refresh 9>&- >/dev/null 2>&1 || true
 	sleep 8
 
-	if ! healthy; then
+	if wanted && ! healthy; then
 		log Error "Daemon unhealthy after update to ${_new}; rolling back." "更新至 ${_new} 后守护进程异常，正在回滚。"
 		cmd_rollback
 		write_state "rolled-back"
-		ensure_daemon_running || true
 		return 1
 	fi
 
@@ -383,50 +349,13 @@ _fetch_new_binary() {
 	[ -n "$_repo" ] || _repo="${TS_UPDATE_REPO}"
 
 	_asset="tailscale_${_ver}_${_arch}.tgz"
-	_url="https://github.com/${_repo}/releases/download/${_tag}/${_asset}"
-
-	rm -rf "$dl_work"
+	case "$_tag" in ''|.*|*[!a-zA-Z0-9_.-]*) return 1 ;; esac
 	mkdir -p "$dl_work" || return 1
-	log Info "Downloading ${_asset}" "正在下载 ${_asset}"
-
-	if ! ts_fetch "$_url" > "${dl_work}/bin.tgz" 2>/dev/null; then
-		# ts_fetch returns text, so a binary needs the raw path.
-		if ! timeout 300 busybox wget -q -O "${dl_work}/bin.tgz" "$_url"; then
-			log Error "Download failed: ${_url}" "下载失败：${_url}"
-			return 1
-		fi
+	if ! verified_asset "https://github.com/$_repo/releases/download/$_tag" "$_asset" "$dl_work/bin.tgz"; then
+		log Error "Download or checksum verification failed." "下载或校验失败。"
+		return 1
 	fi
-
-	[ -s "${dl_work}/bin.tgz" ] || { log Error "Downloaded archive is empty." "下载的压缩包为空。"; return 1; }
-
-	# SHA256SUMS ships beside the assets. Verify before installing anything:
-	# a truncated or corrupted binary that is only discovered after it has
-	# replaced a working daemon is a bad afternoon.
-	_sum_url="https://github.com/${_repo}/releases/download/${_tag}/SHA256SUMS"
-	if timeout 60 busybox wget -q -O "${dl_work}/SHA256SUMS" "$_sum_url" 2>/dev/null; then
-		_want="$(grep " ${_asset}\$" "${dl_work}/SHA256SUMS" 2>/dev/null | head -1 | awk '{print $1}')"
-		if [ -n "$_want" ]; then
-			# toybox has sha256sum on modern Android, but a stripped ROM may
-			# only carry busybox's. Without a fallback the check silently
-			# produced an empty hash and accepted the download unverified.
-			if command -v sha256sum >/dev/null 2>&1; then
-				_got="$(sha256sum "${dl_work}/bin.tgz" 2>/dev/null | awk '{print $1}')"
-			else
-				_got="$(busybox sha256sum "${dl_work}/bin.tgz" 2>/dev/null | awk '{print $1}')"
-			fi
-			if [ -n "$_got" ] && [ "$_got" != "$_want" ]; then
-				log Error "Checksum mismatch for ${_asset}; refusing to install." "${_asset} 校验失败，已拒绝安装。"
-				return 1
-			fi
-			log Info "Checksum verified." "校验通过。"
-		else
-			log Warning "No checksum listed for ${_asset}; installing without verification." "未列出 ${_asset} 的校验值，将跳过校验继续安装。"
-		fi
-	else
-		log Warning "SHA256SUMS unavailable; installing without verification." "无法获取 SHA256SUMS，将跳过校验继续安装。"
-	fi
-
-	if ! tar -xzf "${dl_work}/bin.tgz" -C "$dl_work" 2>/dev/null; then
+	if ! tar -xzf "$dl_work/bin.tgz" -C "$dl_work" tailscaled 2>/dev/null; then
 		log Error "Could not extract ${_asset}." "无法解压 ${_asset}。"
 		return 1
 	fi
@@ -449,22 +378,28 @@ cmd_rollback() {
 	fi
 	_old="$(backup_version)"
 	log Warning "Rolling back to ${_old}" "正在回滚至 ${_old}"
-	cp -f "$BACKUP" "${TS_BIN_DIR}/tailscaled"
+	cp -f "$BACKUP" "$TS_BIN_DIR/tailscaled.new" && mv -f "$TS_BIN_DIR/tailscaled.new" "$TS_BIN_DIR/tailscaled" || return 1
 	chmod 0755 "${TS_BIN_DIR}/tailscaled"
 	chown 0:0 "${TS_BIN_DIR}/tailscaled" 2>/dev/null || true
 	ensure_cli_symlink
-	tailscaled.service restart >/dev/null 2>&1 || true
+	"$TS_SCRIPTS_DIR/tailscaled.service" refresh 9>&- >/dev/null 2>&1 || true
 	sleep 6
-	if healthy; then
+	if ! wanted || healthy; then
 		log Success "Rollback complete; running ${_old}" "回滚完成，当前运行 ${_old}"
 		return 0
 	fi
 	log Error "Still unhealthy after rollback." "回滚后仍然异常。"
 	log Error "Inspect with: tailscaled.service log daemon" "请执行 tailscaled.service log daemon 查看日志"
-	# Even a failed rollback must not be the reason the phone has no daemon.
-	ensure_daemon_running || true
 	return 1
 }
+
+case "$1" in
+run|rollback)
+	mkdir -p "$TS_RUN_DIR"
+	exec 9>"$TS_RUN_DIR/update.lock"
+	busybox flock -n 9 9>&9 || exit 75
+	;;
+esac
 
 case "$1" in
 status) cmd_status ;;

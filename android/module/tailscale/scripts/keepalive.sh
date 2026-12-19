@@ -83,10 +83,10 @@ while true; do
 	CURRENT_TIME=$(date +"%H:%M:%S" 2>/dev/null || echo "--:--:--")
 
 	_since_update=$((_since_update + 1))
-	if [ "$_since_update" -ge "$_UPDATE_EVERY" ]; then
+	if [ "$_since_update" -ge "$_UPDATE_EVERY" ] && [ ! -f "$TS_MOD_DIR/disable" ] && [ "$(wanted_state)" = running ]; then
 		_since_update=0
 		log_keepalive "Info" "Checking for a newer daemon."
-		"${TS_SCRIPTS_DIR}/tailscaled.update" run --scheduled >>"${TS_RUN_LOG_FILE}" 2>&1 || true
+		"${TS_SCRIPTS_DIR}/tailscaled.update" run --scheduled </dev/null >>"${TS_RUN_LOG_FILE}" 2>&1 &
 	fi
 
 	# The module's own off switch.
@@ -122,7 +122,7 @@ while true; do
 			ts_module_status stopped
 		else
 			log_keepalive "Warning" "tailscaled was not running; starting it again."
-			"${TS_SCRIPTS_DIR}/tailscaled.service" start >>"${TS_RUN_LOG_FILE}" 2>&1
+			"${TS_SCRIPTS_DIR}/tailscaled.service" recover >>"${TS_RUN_LOG_FILE}" 2>&1
 			sleep 5
 			# Say plainly whether it came back. A restart that silently fails is
 			# the same invisible failure this whole script exists to prevent.

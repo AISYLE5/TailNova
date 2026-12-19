@@ -26,116 +26,30 @@ install_fail() {
 	if [ "$TS_ZH" = 1 ]; then abort "$2"; else abort "$1"; fi
 }
 
-# GitHub download helpers.
-#
-# These deliberately do NOT use api.github.com. The unauthenticated API allows
-# only 60 requests/hour per IP, and module installs are exactly when that limit
-# is most likely to be exhausted (everyone installing from the same CGNAT
-# range). /releases/latest/download/<asset> is a plain 302 redirect with no
-# rate limit.
-GH_LATEST="https://github.com"
-
-# The feed.
-#
-# It is a file in the repository, and it names the release the binaries are
-# in. That release is a pre-release, and GitHub's /releases/latest/ never
-# points at a pre-release: it points at the newest module zip instead,
-# where the binaries are not. So the tag in the feed has to be used, and
-# "latest" cannot.
-#
-# Asking for /releases/latest/download/latest.json fails for the same
-# reason, which is why the feed is read from the repository itself.
-GH_RAW="https://raw.githubusercontent.com"
-
-# fetch_feed <repo> — the feed, as text.
-#
-# It is fetched once and kept. The version, the tag and the asset name all
-# come out of it, and asking for it three times meant three chances for a
-# hiccup on a small file to stop the install. A hiccup is worth a retry,
-# but not three chances at it.
-FEED_JSON=""
-fetch_feed() {
-	_REPO="$1"
-	if [ -n "$FEED_JSON" ]; then
-		printf '%s' "$FEED_JSON"
-		return 0
-	fi
-	_i=0
-	while [ $_i -lt 3 ]; do
-		FEED_JSON="$(busybox wget --no-check-certificate --timeout=20 -qO- \
-			"${GH_RAW}/${_REPO}/main/tailscale-latest.json" 2>/dev/null)"
-		[ -n "$FEED_JSON" ] && break
-		_i=$((_i + 1))
-		sleep 2
-	done
-	printf '%s' "$FEED_JSON"
-}
-
-# fetch_latest_version <repo> — newest published Android build version.
-fetch_latest_version() {
-	_REPO="$1"
-	fetch_feed "$_REPO" |
-		grep -oE '"version"[[:space:]]*:[[:space:]]*"[^"]+"' |
-		cut -d'"' -f4 |
-		head -1
-}
-
-# fetch_bin_tag <repo> — the release the binaries are in.
-fetch_bin_tag() {
-	_REPO="$1"
-	fetch_feed "$_REPO" |
-		grep -oE '"tag"[[:space:]]*:[[:space:]]*"[^"]+"' |
-		cut -d'"' -f4 |
-		head -1
-}
-
-# fetch_asset_name <repo> <arch> — the name of the asset for an arch.
-fetch_asset_name() {
-	_REPO="$1"
-	_ARCH="$2"
-	fetch_feed "$_REPO" |
-		tr '{}[],' '\n\n\n\n' |
-		grep -E "\"$_ARCH\"[[:space:]]*:" |
-		head -1 |
-		sed 's/.*:[[:space:]]*"//; s/".*//'
-}
-
-# gh_download <repo> <filename> [tag] — fetch a named asset.
-#
-# The tag is the release the asset is in. Without it the asset is looked
-# for in the newest release, which is right for a repository that does not
-# use pre-releases and wrong for one that does.
-gh_download() {
-	_REPO="$1"
-	_FILENAME="$2"
-	_TAG="${3:-}"
-	if [ -n "$_TAG" ]; then
-		_URL="${GH_LATEST}/${_REPO}/releases/download/${_TAG}/${_FILENAME}"
-	else
-		_URL="${GH_LATEST}/${_REPO}/releases/latest/download/${_FILENAME}"
-	fi
-	install_msg "- Downloading $_FILENAME..." "- 正在下载 $_FILENAME…"
-	# Twice, because a binary that is a few megabytes over a phone's
-	# network is worth a second try before giving up on the install.
-	_ok=0
-	_i=0
-	while [ $_i -lt 2 ]; do
-		if busybox wget --no-check-certificate --timeout=100 -qO "$TMPDIR/$_FILENAME" "$_URL"; then
-			_ok=1
-			break
+# Verify all online dependencies before touching the installed module.
+prepare_binaries() {
+	local feed tag repo asset base
+	[ -s "$stage/tbclip3" ] && [ -s "$stage/ts-bypass" ] || return 1
+	if [ ! -s "$stage/tailscaled" ] || [ ! -s "$stage/jq" ]; then
+		unzip -p "$ZIPFILE" tailscale/scripts/release.sh > "$stage/release.sh" || return 1
+		. "$stage/release.sh" || return 1
+		feed="$(ts_fetch "https://raw.githubusercontent.com/$TS_BIN_REPO/main/tailscale-latest.json")" || return 1
+		repo="$(printf '%s' "$feed" | grep -oE '"repo"[[:space:]]*:[[:space:]]*"[^"]+"' | cut -d'"' -f4)"
+		[ "$(echo "$repo" | tr A-Z a-z)" = "$(echo "$TS_BIN_REPO" | tr A-Z a-z)" ] || return 1
+		tag="$(printf '%s' "$feed" | grep -oE '"tag"[[:space:]]*:[[:space:]]*"[^"]+"' | cut -d'"' -f4)"
+		case "$tag" in ''|.*|*[!a-zA-Z0-9_.-]*) return 1 ;; esac
+		base="https://github.com/$TS_BIN_REPO/releases/download/$tag"
+		if [ ! -s "$stage/tailscaled" ]; then
+			asset="$(printf '%s' "$feed" | grep -oE '"arm64"[[:space:]]*:[[:space:]]*"[^"]+"' | cut -d'"' -f4)"
+			verified_asset "$base" "$asset" "$stage/bin.tgz" || return 1
+			tar -xzf "$stage/bin.tgz" -C "$stage" tailscaled || return 1
 		fi
-		_i=$((_i + 1))
-		sleep 3
-	done
-	if [ "$_ok" != "1" ]; then
-		install_msg "! Download failed: $_URL" "! 下载失败：$_URL"
-		return 1
+		if [ ! -s "$stage/jq" ]; then
+			verified_asset "$base" jq-aarch64-linux-android "$stage/jq" || return 1
+		fi
 	fi
-	if [ ! -s "$TMPDIR/$_FILENAME" ]; then
-		install_msg "! Downloaded file was empty: $_URL" "! 下载的文件为空：$_URL"
-		return 1
-	fi
-	FILENAME="$_FILENAME"
+	chmod 0755 "$stage/tailscaled" "$stage/jq" || return 1
+	"$stage/tailscaled" --version >/dev/null && "$stage/jq" --version >/dev/null
 }
 
 # shellcheck disable=SC2034
@@ -175,15 +89,13 @@ TS_DIR="/data/adb/tailscale"
 TS_BIN_DIR="$TS_DIR/bin"
 TS_SCRIPTS_DIR="$TS_DIR/scripts"
 
-case $ARCH in
-arm) F_ARCH="armv7a" ;;
-arm64) F_ARCH="aarch64" ;;
-*)
-	install_msg "Unsupported architecture: $ARCH" "不支持的架构：$ARCH"
-	abort
-	;;
-esac
-install_msg "- Detected architecture: $ARCH" "- 检测到架构：$ARCH"
+[ "$ARCH" = arm64 ] || install_fail "Only arm64 is supported" "仅支持 arm64"
+stage="$(mktemp -d "$TMPDIR/tailbridge.XXXXXX")" || install_fail "Cannot stage binaries" "创建临时目录失败"
+unzip -qqjo "$ZIPFILE" "tailscale/bin/*-$ARCH" -d "$stage" || install_fail "Missing binaries" "缺少组件"
+for f in "$stage"/*-"$ARCH"; do
+	mv "$f" "${f%-$ARCH}" || install_fail "Cannot stage binaries" "准备组件失败"
+done
+prepare_binaries || install_fail "Could not verify binaries. Use the full ZIP." "无法验证组件，请使用完整包。"
 
 if [ -d "$TS_DIR" ]; then
 	[ -f "$TS_DIR/tmp/tailscaled.state" ] && mv -f "$TS_DIR/tmp/tailscaled.state" "$TS_DIR/tailscaled.state"
@@ -192,96 +104,25 @@ if [ -d "$TS_DIR" ]; then
 	[ ! -f "$PROP_FILE" ] && PROP_FILE="$MODPATH/module.prop"
 	versionCode=$(grep '^versionCode=' "$PROP_FILE" | cut -d= -f2)
 	# shellcheck disable=SC2154
-	rm -rf "$TS_DIR/backups/$versionCode/" && mkdir -p "$TS_DIR/backups/$versionCode/"
+	mkdir -p "$TS_DIR/backups"
+	backup="$(mktemp -d "$TS_DIR/backups/${versionCode:-unknown}.XXXXXX")" || install_fail "Backup failed" "备份失败"
 	# Everything a new version replaces is set aside, so a flash does not
 	# leave a half-written file behind. State that belongs to the user is
 	# not replaced: it survives the flash in place.
 	for p in "$TS_DIR"/*; do
 		case "$(basename "$p")" in
-		ssh | certs | tbclip3 | backups | tailscaled.state | bypass.conf) ;;
+		ssh | certs | tbclip3 | backups | tailscaled.state | taildrop.dir | bypass.conf) ;;
 		*)
-			mv -f -- "$p" "$TS_DIR/backups/$versionCode/"
+			mv -- "$p" "$backup/" || install_fail "Backup failed" "备份失败"
 			;;
 		esac
 	done
 fi
 
 mkdir -p "$TS_BIN_DIR"
-unzip -qqjo "$ZIPFILE" "tailscale/bin/*-$ARCH" -d "$TS_BIN_DIR" 2>/dev/null || true
-for f in "$TS_BIN_DIR"/*-"$ARCH"; do
-	[ -f "$f" ] && mv "$f" "${f%-"$ARCH"}"
+for name in tailscaled jq ts-bypass tbclip3; do
+	cp "$stage/$name" "$TS_BIN_DIR/$name" || install_fail "Cannot install $name" "无法安装 $name"
 done
-
-[ -s "$TS_BIN_DIR/tbclip3" ] || install_fail "Missing tbclip3" "缺少剪贴板会话组件"
-[ -s "$TS_BIN_DIR/ts-bypass" ] || install_fail "Missing ts-bypass" "缺少流量绕行组件"
-if [ ! -f "$TS_BIN_DIR/tailscaled" ] || [ ! -f "$TS_BIN_DIR/jq" ]; then
-	FEED_JSON="$(fetch_feed "$TS_BIN_REPO")"
-	_FEED_REPO="$(printf '%s' "$FEED_JSON" |
-		grep -oE '"repo"[[:space:]]*:[[:space:]]*"[^"]+"' | cut -d'"' -f4 | head -1)"
-	[ "$(printf '%s' "$_FEED_REPO" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$TS_BIN_REPO" | tr '[:upper:]' '[:lower:]')" ] ||
-		install_fail "Missing or invalid release feed for $TS_BIN_REPO. Use the full ZIP." "此仓库的发布清单未就绪，请使用完整包。"
-	TS_BIN_TAG="$(fetch_bin_tag "$TS_BIN_REPO")"
-	[ -n "$TS_BIN_TAG" ] ||
-		install_fail "The release feed does not name a release. Use the full ZIP." "发布清单未指定版本，请使用完整包。"
-fi
-[ -f "$TS_BIN_DIR/tailscaled" ] || {
-	TS_LATEST_VER="$(fetch_latest_version "$TS_BIN_REPO")"
-	TS_ASSET="$(fetch_asset_name "$TS_BIN_REPO" "$ARCH")"
-	if [ -z "$TS_LATEST_VER" ] || [ -z "$TS_ASSET" ]; then
-		install_msg "! Could not read the release feed for $TS_BIN_REPO" "! 无法读取 $TS_BIN_REPO 的发布清单"
-		ui_print "!   $GH_RAW/$TS_BIN_REPO/main/tailscale-latest.json"
-		install_msg "! Install the -full.zip instead if you are offline or rate limited." "! 离线或请求受限时，请安装 -full.zip 完整包。"
-		install_fail "error: Unable to determine the latest tailscaled version." "错误：无法确定最新的 tailscaled 版本。"
-	fi
-	if [ -z "$TS_BIN_TAG" ]; then
-		install_msg "! The release feed does not say which release the binaries are" "! 发布清单未指定二进制文件所属的版本。"
-		install_msg "! in, and 'latest' cannot be used: they are in a pre-release." "! 文件位于预发布版本中，无法使用 latest 链接。"
-		install_fail "error: Unable to determine where the tailscaled binaries are." "错误：无法确定 tailscaled 下载位置。"
-	fi
-	install_msg "- Latest published tailscaled: $TS_LATEST_VER (${TS_BIN_TAG})" "- 最新发布的 tailscaled：$TS_LATEST_VER (${TS_BIN_TAG})"
-	gh_download "$TS_BIN_REPO" "$TS_ASSET" "$TS_BIN_TAG" ||
-		install_fail "error: Unable to download tailscaled ${TS_LATEST_VER} (${ARCH})." "错误：无法下载 tailscaled ${TS_LATEST_VER} (${ARCH})。"
-	tar -xzf "$TMPDIR/$FILENAME" -C "$TS_BIN_DIR" || install_fail "error: Unable extract archive." "错误：无法解压文件。"
-	chmod 0755 "$TS_BIN_DIR/tailscaled"
-}
-
-# Fail early and loudly rather than shipping a module that cannot run: a binary
-# that does not execute here will not execute on the device either.
-if [ -f "$TS_BIN_DIR/tailscaled" ]; then
-	chmod 0755 "$TS_BIN_DIR/tailscaled"
-	if ! "$TS_BIN_DIR/tailscaled" --version >/dev/null 2>&1; then
-		install_msg "! Downloaded tailscaled will not run on this device." "! 下载的 tailscaled 无法在本机运行。"
-		install_msg "! Check that your kernel supports the required syscalls." "! 请检查内核是否支持所需的系统调用。"
-		install_fail "error: unusable tailscaled binary." "错误：tailscaled 无法运行。"
-	fi
-	ui_print "- tailscaled: $("$TS_BIN_DIR/tailscaled" --version 2>/dev/null | head -1)"
-else
-	install_fail "error: tailscaled binary missing after download." "错误：下载后未找到 tailscaled。"
-fi
-
-[ -f "$TS_BIN_DIR/jq" ] || {
-	# jq is required by tailscaled.api and tailscaled.update.
-	# Upstream only publishes a working aarch64 build; the armv7a asset it
-	# lists 404s, so say so plainly instead of failing with a cryptic error.
-	if [ "$ARCH" = "arm" ]; then
-		install_msg "! jq has no working 32-bit ARM Android build upstream." "! jq 上游未提供可用的 32 位 ARM Android 版本。"
-		install_msg "! This module therefore supports arm64 devices only." "! 本模块仅支持 arm64 设备。"
-		install_msg "! (32-bit Android is below 0.5% of active devices.)" "! 32 位 Android 设备占活跃设备的比例不足 0.5%。"
-		install_fail "error: unsupported architecture arm." "错误：不支持 32 位 ARM。"
-	fi
-	# The asset is named for the architecture upstream publishes it for:
-	# aarch64 and armv7a, not arm64 and arm. Asking for the wrong name
-	# gives a 404 with nothing to say about it.
-	if [ "$ARCH" = "arm" ]; then
-		_JQ_ASSET="jq-armv7a-linux-androideabi"
-	else
-		_JQ_ASSET="jq-aarch64-linux-android"
-	fi
-	gh_download "$TS_BIN_REPO" "$_JQ_ASSET" "$TS_BIN_TAG" ||
-		install_fail "error: Unable to download jq." "错误：无法下载 jq。"
-	mv -f "$TMPDIR/$FILENAME" "$TS_BIN_DIR/jq" || install_fail "error: Unable to move file." "错误：无法移动文件。"
-	chmod 0755 "$TS_BIN_DIR/jq"
-}
 
 install_msg "- Extracting files..." "- 正在解压文件…"
 unzip -qqo "$ZIPFILE" -x 'META-INF/*' 'tailscale/*' -d "$MODPATH"

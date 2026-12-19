@@ -210,9 +210,11 @@ drain() {
 	exported=""
 	first=""
 	count=0
-	# What has just been exported, as "name size" per line, so that the
-	# same delivery found in the other directory is not exported again.
-	fresh=""
+	# Aliases such as /sdcard and /storage/emulated/0 can name the same directory.
+	if [ "$DEST" -ef "$DROP_DIR" ] || [ "$DEST" -ef "$INBOX" ]; then
+		DEST=/sdcard/Download/Tailscale
+		if [ "$DEST" -ef "$DROP_DIR" ] || [ "$DEST" -ef "$INBOX" ]; then return 1; fi
+	fi
 
 	# $1 = directory.
 	#
@@ -253,11 +255,8 @@ drain() {
 			case "$base" in
 				*.partial) continue ;;
 			esac
-			# The size is read before the file is moved out of the
-			# directory it is in.
-			_size="$(wc -c < "$f" 2>/dev/null || echo 0)"
 			case "$base" in
-				TBCLIP[23]-*.tbclip) receive_clip "$f" "$_size" && continue ;;
+				TBCLIP[23]-*.tbclip) receive_clip "$f" "$(wc -c < "$f")" && continue ;;
 			esac
 			out="$(copy_out "$f")"
 			if [ -z "$out" ]; then
@@ -270,35 +269,15 @@ drain() {
 			names="${names}${names:+, }$base"
 			exported="${exported}${exported:+, }$(basename "$out")"
 			[ -n "$first" ] || first="$out"
-			# Remember what this was, so that the same delivery found in
-			# the other directory is not exported a second time. The newline
-			# must be a real one: a literal backslash-n made every entry one
-			# long line, so `grep -x` never matched and the inbox copy was
-			# exported again.
-			fresh="${fresh}${base} ${_size}
-"
+			# Compare against the actual export, including any collision suffix.
+			if [ "$_dir" = "$DROP_DIR" ] && [ -f "$INBOX/$base" ] &&
+				[ ! -L "$INBOX/$base" ] && busybox cmp -s "$out" "$INBOX/$base"; then
+				rm -f "$INBOX/$base"
+			fi
 		done
 	}
 
-	# The daemon's own delivery folder is swept first.
-	#
-	# On a current daemon the same delivery is in two places: the daemon
-	# puts it in the delivery folder, and `tailscale file get` copies it
-	# into the inbox as well. Sweeping both exported every file twice, and
-	# the second copy landed beside the first under a name with a number
-	# on the end. The delivery folder holds the daemon's own copy, so that
-	# is the one kept, and the pull's copy of it is removed.
 	sweep "$DROP_DIR"
-	if [ -n "$fresh" ]; then
-		for f in "$INBOX"/*; do
-			[ -f "$f" ] || continue
-			base="$(basename "$f")"
-			_size="$(wc -c < "$f" 2>/dev/null || echo 0)"
-			if printf '%s' "$fresh" | grep -qxF "$base $_size"; then
-				rm -f "$f" 2>/dev/null
-			fi
-		done
-	fi
 	sweep "$INBOX"
 
 	if [ "$count" -gt 0 ]; then

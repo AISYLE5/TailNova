@@ -69,7 +69,7 @@ func main() {
 		fields := strings.SplitN(input.Text(), " ", 3)
 		profile, err := os.ReadFile(filepath.Join(dir, "peer"))
 		cfg := strings.Fields(string(profile))
-		if err != nil || len(cfg) != 3 || len(fields) != 3 || cfg[0] != fields[0] || cfg[1] != fields[1] || !nodePattern.MatchString(cfg[0]) || !nodePattern.MatchString(cfg[1]) {
+		if err != nil || len(cfg) != 3 || !nodePattern.MatchString(cfg[0]) || !nodePattern.MatchString(cfg[1]) {
 			e = nil
 			fmt.Println("ERR")
 			continue
@@ -83,6 +83,14 @@ func main() {
 		if e == nil || e.local != cfg[0] || e.peer != cfg[1] || string(e.remote) != string(remote) {
 			e = &engine{local: cfg[0], peer: cfg[1], key: key, remote: remote}
 		}
-		fmt.Println(e.command(fields[2], time.Now()))
+		fmt.Println(e.dispatch(fields, time.Now()))
 	}
+}
+
+// Reject a different selection without discarding the configured session.
+func (e *engine) dispatch(fields []string, now time.Time) string {
+	if len(fields) != 3 || fields[0] != e.local || fields[1] != e.peer {
+		return "ERR"
+	}
+	return e.command(fields[2], now)
 }

@@ -641,7 +641,7 @@ api_update() {
 	# worked, the version pair says whether anything actually changed.
 	#
 	_before="$(current_version)"
-	timeout 900 "${TS_SCRIPTS_DIR}/tailscaled.update" run >/dev/null 2>&1 || true
+	timeout 900 "${TS_SCRIPTS_DIR}/tailscaled.update" run >/dev/null 2>&1 || err "$(ts_text 'Update failed, timed out or already running' '更新失败、超时或已有更新任务正在运行')"
 	_after="$(current_version)"
 	_state="$(cat "${TS_RUN_DIR}/update.state" 2>/dev/null || echo unknown)"
 

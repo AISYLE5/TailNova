@@ -652,6 +652,9 @@ public class MainActivity extends Activity {
 				base = "/storage/" + volume;
 			}
 			String path = new java.io.File(base, rel).getCanonicalPath();
+			java.io.File drop = new java.io.File(android.os.Environment.getExternalStorageDirectory(),
+					"Download/Taildrop");
+			if (path.equalsIgnoreCase(drop.getCanonicalPath())) return null;
 			return path.startsWith("/storage/") ? path : null;
 		} catch (Exception e) {
 			return null;

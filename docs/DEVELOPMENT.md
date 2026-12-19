@@ -32,11 +32,12 @@
 
 ## 运行测试
 
-安装 JDK 17 或更高版本后，在 Bash 或 Git Bash 下运行以下命令。第一条运行应用单元测试，第二条使用本地样例测试模块的剪贴板接收逻辑。
+安装 JDK 17 或更高版本后，在 Bash 或 Git Bash 下运行以下命令。第一条运行应用单元测试，第二条使用本地样例测试模块的剪贴板接收逻辑，第三条测试下载校验、文件去重与更新策略。
 
 ```sh
 sh tests/android.sh
 sh tests/clipboard/receive.sh
+sh tests/module.sh
 ```
 
 在 Linux 上使用 Go 1.22 或更高版本运行绕行工具测试。

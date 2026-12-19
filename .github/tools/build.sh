@@ -85,6 +85,8 @@ if [ -n "$INSTALLER_REPO" ] && [ "${TS_BIN_REPO,,}" != "${INSTALLER_REPO,,}" ]; 
 	exit 1
 fi
 
+. android/module/tailscale/scripts/release.sh
+release_base="https://github.com/$TS_BIN_REPO/releases/download/$FEED_TAG"
 AVAILABLE_ARCH=""
 # arm64 is the only architecture the module ships. The old loop also asked
 # for `arm`, whose jq build does not exist upstream; the module aborts on
@@ -104,23 +106,9 @@ for ARCH in arm64; do
 		continue
 	fi
 
-	URL="$(jq -r --arg n "$NAME" \
-		'if (.assets|type)=="array" then
-		   (.assets[] | select(.name == $n) | .browser_download_url)
-		 else empty end' <<<"$FEED_JSON" 2>/dev/null | head -1)" || URL=""
-
-	if [ -z "$URL" ]; then
-		# The pinned feed gives us the exact release tag: use it so we do
-		# not guess against /releases/latest, which resolves to the module
-		# zip and holds no daemon archive.
-		URL="https://github.com/${TS_BIN_REPO}/releases/download/${FEED_TAG}/${NAME}"
-	fi
-
 	echo "- Downloading ${NAME}..."
-	if ! curl -fsSL "$URL" | tar -xz -C "$BIN_DIR"; then
-		echo "!! failed to fetch ${NAME}" >&2
-		exit 1
-	fi
+	verified_asset "$release_base" "$NAME" "$BIN_DIR/daemon.tgz" || exit 1
+	tar -xzf "$BIN_DIR/daemon.tgz" -C "$BIN_DIR" tailscaled
 	# The tgz holds a single file named `tailscaled`.
 	if [ ! -f "$BIN_DIR/tailscaled" ]; then
 		echo "!! archive for ${ARCH} did not contain tailscaled" >&2
@@ -141,8 +129,7 @@ rm -f "$DIST_DIR"/Magisk-Tailscaled-*.zip "$DIST_DIR"/Tailscaled-Reborn-*.zip
 # publishes jq-aarch64-linux-android, not jq-arm64-*. armv7a is spelled
 # "...androideabi" upstream as well.
 echo "- Downloading jq (aarch64) from ${TS_BIN_REPO}@${FEED_TAG}"
-if curl -fsSL "https://github.com/${TS_BIN_REPO}/releases/download/${FEED_TAG}/jq-aarch64-linux-android" \
-		-o "$BIN_DIR/jq-arm64"; then
+if verified_asset "$release_base" jq-aarch64-linux-android "$BIN_DIR/jq-arm64"; then
 	chmod 0755 "$BIN_DIR/jq-arm64"
 else
 	echo "!! could not fetch jq; -full would not install offline" >&2

@@ -48,17 +48,17 @@ final class SystemClipboard {
 				return (Boolean) trust.getMethod("isDeviceLocked", int.class).invoke(manager, 0);
 			}
 		}
-		public void put(String text, String token, String expected) throws Exception {
-			writeClip(text, token, expected);
+		public boolean put(String text, String token, String expected, long deadline) throws Exception {
+			return writeClip(text, token, expected, deadline);
 		}
 		public void schedule(Runnable task, long delay) {
 			timer.schedule(task, delay, TimeUnit.MILLISECONDS);
 		}
 	});
 
-	static void write(String text, long sent, Callable<Boolean> authorized) throws Exception {
+	static boolean write(String text, long sent, Callable<Boolean> authorized) throws Exception {
 		long remaining = Math.min(120000L, sent + 120000L - System.currentTimeMillis());
-		refresh.write(text, UUID.randomUUID().toString(), remaining, authorized);
+		return refresh.write(text, UUID.randomUUID().toString(), remaining, authorized);
 	}
 
 	private static boolean matches(Class<?> type, Object manager, String expected) throws Exception {
@@ -76,7 +76,7 @@ final class SystemClipboard {
 		return false;
 	}
 
-	private static void writeClip(String text, String token, String expected) throws Exception {
+	private static boolean writeClip(String text, String token, String expected, long deadline) throws Exception {
 		Class<?> type = Class.forName("android.content.IClipboard");
 		Object manager = service(Context.CLIPBOARD_SERVICE, type);
 		ClipData clip = ClipData.newPlainText("TailBridge", text);
@@ -106,9 +106,10 @@ final class SystemClipboard {
 			System.arraycopy(values[i], 0, args, head.length, values[i].length);
 			if (!ownerReady()) throw new SecurityException();
 			// Perform this check last. Android has no atomic compare-and-set for clips.
-			if (expected != null && !matches(type, manager, expected)) return;
+			if (expected != null && !matches(type, manager, expected)) return false;
+			if (SystemClock.elapsedRealtime() >= deadline) return false;
 			method.invoke(manager, args);
-			return;
+			return true;
 		}
 		throw new NoSuchMethodException("IClipboard.setPrimaryClip");
 	}

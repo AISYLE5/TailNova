@@ -73,7 +73,7 @@ program(){
     if [ -f "${log_file}" ]; then mv "${log_file}" "${log_file}.bak"; fi
     if [ ! -z "${pre_up}" ];then $pre_up  2>&1; fi
     # shellcheck disable=SC2086
-    nohup $command > "${logdir}/${program_name}.log" 2>&1 &
+    nohup $command 8>&- 9>&- > "${logdir}/${program_name}.log" 2>&1 &
     PID=$!
     # log Debug "Command: ${command}"
     sleep 3 # waiting for program really started
@@ -192,7 +192,7 @@ _tailscaled(){
       program is_running
     ;;
     start)
-      record_wanted running
+      [ "${2:-}" = automatic ] || record_wanted running
       if ! program is_running && ! program start; then
         log Warning "Got unfriendly response after start tailscaled !" "tailscaled 启动后响应异常！"
         return 1
@@ -203,15 +203,15 @@ _tailscaled(){
     ;;
     restart)
       log Info "Stopping !" "正在停止…"
-      _tailscaled stop
+      _tailscaled stop "$2"
       log Info "Stop success !" "已停止！"
       sleep 1
       log Info "Restarting !" "正在重启…"
-      _tailscaled start
+      _tailscaled start "$2"
       log Info "Restart success !" "重启成功！"
     ;;
     stop)
-      record_wanted stopped
+      [ "${2:-}" = automatic ] || record_wanted stopped
       ts_bypass clear
       if ! program stop; then
         log Error "Got unfriendly response after stop tailscaled !" "tailscaled 停止后响应异常！"
@@ -540,7 +540,20 @@ EOF
     done < "$0"
 }
 
+# Serialize user actions and supervisor restarts. Never inherit locks in the daemon.
 case "$1" in
+  start|restart|stop|recover|refresh)
+    mkdir -p "$TS_RUN_DIR"
+    exec 8>"$TS_RUN_DIR/service.lock"
+    busybox flock -x 8 8>&8 || exit 1
+    ;;
+esac
+case "$1" in
+  recover|refresh)
+    [ ! -f "$TS_MOD_DIR/disable" ] || exit 0
+    [ ! -f "$TS_RUN_DIR/daemon.wanted" ] || [ "$(cat "$TS_RUN_DIR/daemon.wanted")" = running ] || exit 0
+    if [ "$1" = recover ]; then _tailscaled start automatic; else _tailscaled restart automatic; fi
+    ;;
   start)
     _tailscaled start
     ;;

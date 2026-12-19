@@ -33,6 +33,9 @@ func TestRoundTrip(t *testing.T) {
 	if b.command(deliver(hello), now.Add(2*time.Second)) != "ERR" {
 		t.Fatal("replay")
 	}
+	if b.dispatch([]string{b.local, "1:secondPC", "START " + mid}, now) != "ERR" {
+		t.Fatal("accepted unpaired destination")
+	}
 	for _, p := range []string{"中文\n🌐", strings.Repeat("x", 262144)} {
 		data := b64.EncodeToString([]byte(p))
 		wire := a.command("DATA "+mid+" "+data, now)
