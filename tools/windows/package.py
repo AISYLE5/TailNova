@@ -82,11 +82,7 @@ def build_apk(work, version, code):
     if not jar.is_file():
         jar = sdk / "platforms/android-34/android.jar"
     require(jar)
-    key = APP / "keystore/tailbridge.jks"
-    legacy_key = ROOT / "share-app/keystore/tailbridge.jks"
-    if not key.is_file() and legacy_key.is_file():
-        key = legacy_key
-    require(key)
+    key = require(Path(os.getenv("TAILBRIDGE_KEYSTORE") or APP / "keystore/tailbridge.jks").resolve())
     java, javac = tool("java"), tool("javac")
     manifest = (SRC / "AndroidManifest.xml").read_text("utf-8-sig")
     for field, value in (("versionName", version), ("versionCode", code)):
@@ -99,15 +95,14 @@ def build_apk(work, version, code):
     run(aapt, "link", "-o", "base.apk", "-I", jar, "--manifest", "AndroidManifest.xml",
         "--min-sdk-version", "26", "--target-sdk-version", "34", "-R", "res.zip",
         "--java", "gen", "--auto-add-overlay", cwd=work)
-    sources = [*(SRC / "java").rglob("*.java"), *(work / "gen").rglob("*.java")]
-    run(javac, "-parameters", "-encoding", "UTF-8", "--release", "11", "-classpath", jar,
-        "-d", "classes", argfile(work, "sources.txt", sources), cwd=work)
-    app_classes, module_classes = [], []
-    module_names = {"ClipDaemon", "ClipJobs", "ClipRefresh", "ClipSession", "ClipService", "ClipWire", "SystemClipboard"}
-    for cls in (work / "classes").rglob("*.class"):
-        target = module_classes if cls.stem.split("$", 1)[0] in module_names else app_classes
-        target.append(cls)
-    for folder, classes in (("dex", app_classes), ("module-dex", module_classes)):
+    shared = list((APP / "src/shared/java").rglob("*.java"))
+    for folder, roots in (("dex", (SRC / "java", work / "gen")),
+                          ("module-dex", (APP / "src/module/java",))):
+        sources = shared + [file for root in roots for file in root.rglob("*.java")]
+        output = work / (folder + "-classes")
+        run(javac, "-parameters", "-encoding", "UTF-8", "--release", "11", "-classpath", jar,
+            "-d", output, argfile(work, folder + "-sources.txt", sources), cwd=work)
+        classes = output.rglob("*.class")
         (work / folder).mkdir()
         run(java, "-cp", require(bt / "lib/d8.jar"), "com.android.tools.r8.D8",
             "--release", "--min-api", "26", "--lib", jar, "--output", folder,
@@ -150,9 +145,6 @@ def build_modules(work, version, apk):
     helper = work / "ts-bypass-arm64"
     run(go, "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w",
         "-o", helper, ".", cwd=ANDROID / "bypass", env=dict(go_env, GOPROXY="off"))
-    session = work / "tbclip3-arm64"
-    run(go, "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w",
-        "-o", session, ".", cwd=ROOT / "clipboard", env=go_env)
     files = (ROOT / "tools/module-files.txt").read_text("utf-8").splitlines()
     sh = git_shell()
     notices = ROOT / "docs/THIRD-PARTY-NOTICES.md"
@@ -165,16 +157,12 @@ def build_modules(work, version, apk):
         contents[name] = data
     contents["app/TailBridge.apk"] = apk.read_bytes()
     contents["tailscale/clipboard/bridge.dex"] = require(work / "module-dex/classes.dex").read_bytes()
-    contents["tailscale/bin/tbclip3-arm64"] = arm64(session)
     contents["tailscale/bin/ts-bypass-arm64"] = arm64(helper)
     modules = []
     for full in (False, True):
         if full:
-            for name, cached in (("tailscaled", "tailscaled"), ("jq", "jq-aarch64-linux-android")):
-                entry = f"tailscale/bin/{name}-arm64"
-                paths = [BUILD / "seed-bin" / (name + "-arm64"), BUILD / "seed-bin" / name,
-                         BUILD / cached]
-                contents[entry] = arm64(next((p for p in paths if p.is_file()), paths[-1]))
+            for name in ("tailscaled-arm64", "jq-arm64"):
+                contents["tailscale/bin/" + name] = arm64(BUILD / "seed-bin" / name)
         path = work / ("Tailscaled-Reborn-" + version + ("-full" if full else "") + ".zip")
         with zipfile.ZipFile(path, "w") as z:
             for name, data in contents.items():
@@ -242,9 +230,6 @@ def main():
             products.extend(build_modules(work, version, apk))
     if target in ("windows", "all"):
         products.append(build_windows(work, version))
-        engine = work / "tbclip3.exe"
-        shutil.copy2(require(BUILD / "native/tbclip3.exe"), engine)
-        products.append(engine)
     publish(work, products, version, target)
 
 

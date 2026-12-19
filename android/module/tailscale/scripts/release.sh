@@ -28,3 +28,22 @@ verified_asset() {
 	[ "${actual%% *}" = "$expected" ] || return 1
 	ASSET_ERROR=""
 }
+
+# Compare up to four numeric components, ignoring the daemon build suffix.
+version_is_newer() {
+	local a b left right i value
+	left=${1%%[-+]*}
+	right=${2%%[-+]*}
+	for value in "$left" "$right"; do
+		case "$value" in ''|.*|*.|*..*|*[!0-9.]*) return 1 ;; esac
+	done
+	for i in 1 2 3 4; do
+		a=${left%%.*}
+		b=${right%%.*}
+		[ "$a" -gt "$b" ] && return 0
+		[ "$a" -lt "$b" ] && return 1
+		case "$left" in *.*) left=${left#*.} ;; *) left=0 ;; esac
+		case "$right" in *.*) right=${right#*.} ;; *) right=0 ;; esac
+	done
+	return 1
+}

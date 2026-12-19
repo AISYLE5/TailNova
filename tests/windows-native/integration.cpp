@@ -1,20 +1,28 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Link the real tray, clipboard parser, watcher, transport and wire modules
-// against an isolated inbox and a stand-in for tailscale.exe.
-#include "wire.hpp"
+// A real loopback HTTP exchange with the Android JVM transport and a mock CLI.
+#include "native.hpp"
+#include <iphlpapi.h>
 #include "queue.hpp"
 #include <cstdio>
 using namespace tb;
 namespace {
 wstring root;
-const string pc="100.64.0.1",phone="100.64.0.2",key="123:phone";
+const string phone="127.0.0.2",key="123:phone";
 SendQueue pending;
 std::atomic_int writes=0;
 void sink(HWND,const wstring& value) {
     require(value==L"手机 → Windows\r\n");
     ++writes;
 }
-wstring filename(const string& id) { return L"TBCLIP2-"+wide(id)+L".tbclip"; }
+string readFile(const wstring& path,DWORD limit) {
+    Handle file(CreateFileW(path.c_str(),GENERIC_READ,0,nullptr,OPEN_EXISTING,0,nullptr));
+    require(file);
+    DWORD n=GetFileSize(file,nullptr),got=0;
+    require(n && n<=limit);
+    string raw(n,0);
+    require(ReadFile(file,raw.data(),n,&got,nullptr) && got==n);
+    return raw;
+}
 void write(const wstring& name,const string& text) {
     Handle h(CreateFileW((root+L"\\"+name).c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,0,nullptr));
     require(h);
@@ -29,7 +37,7 @@ string read(const wstring& name) {
 }
 int mock(int argc,wchar_t** argv) {
     if (argc==3 && wstring(argv[1])==L"status") {
-        string data=R"({"Self":{"UserID":123,"TailscaleIPs":["100.64.0.1"]},"Peer":{"p":{"UserID":123,"ID":"phone","HostName":"Test","OS":"android","Online":true,"TailscaleIPs":["100.64.0.2"]}}})";
+        string data=R"({"BackendState":"Running","Self":{"ID":"pc","Online":true,"UserID":123,"TailscaleIPs":["127.0.0.1"]},"Peer":{"p":{"UserID":123,"ID":"phone","HostName":"Test","OS":"android","Online":true,"TailscaleIPs":["127.0.0.2"]}}})";
         writeAll(GetStdHandle(STD_OUTPUT_HANDLE),data.data(),data.size());
         return 0;
     }
@@ -53,15 +61,7 @@ int mock(int argc,wchar_t** argv) {
     while (ReadFile(GetStdHandle(STD_INPUT_HANDLE),buf,sizeof buf,&n,nullptr) && n) raw.append(buf,n);
     if (name.ends_with(L".zip")) { write(L"stream.zip",raw); return 0; }
     if (name.ends_with(L".png")) { write(L"stream.png",raw); return 0; }
-    Packet p(raw,utf8(name.substr(8,32)));
-    require(p.from==pc && p.to==phone);
-    if (p.kind==Packet::Ask) {
-        auto id=newId(),secret=randomBytes(32);
-        write(L"secret",secret);
-        write(L"in\\"+name,header(p.id,phone,pc)+"KEY:"+id+":"+base64(wrap(p.content,secret)));
-    } else if (p.kind==Packet::Reply) write(L"mockReply",raw);
-    else write(L"result",p.open(read(L"secret")));
-    return 0;
+    throw Error{};
 }
 void addData(IDataObject* obj,UINT type,const wstring& s) {
     FORMATETC fmt{CLIPFORMAT(type),nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};
@@ -172,13 +172,7 @@ void shortcuts() {
     auto pick=[&](const Payload&) { ++pickers; return key; };
     auto deliver=[&](const string& target) {
         ++attempts;
-        auto net=status();
-        auto peer=net.find(target);
-        if (!peer) return false;
-        require(target==key);
-        if (job.item.text.empty()) return sendFiles(job.item,target);
-        sendText(*peer,net.pc,job.item.text);
-        return true;
+        return job.item.text.empty()?sendFiles(job.item,target):sendText(target,job.item.text);
     };
     require(pending.pop(job) && job.item.text==utf8(text));
     routeJob(job,deliver,confirm,pick);
@@ -248,26 +242,13 @@ void drops() {
     require(read(L"file-ok")=="ok" && read(L"stream.zip")==read(L"sample.zip"));
     require(!pending.pop(job));
 }
-void incoming() {
+void clipboardExchange() {
     Handle stop(CreateEventW(nullptr,TRUE,FALSE,nullptr));
     stopping=stop;
     auto thread=worker([]{watch(nullptr,sink);});
     Finally finish{[&]{SetEvent(stop); WaitForSingleObject(thread,INFINITE); stopping=nullptr;}};
-    Rsa pair;
-    auto id=newId();
-    write(L"in\\"+filename(id),header(id,phone,pc)+"ASK:"+base64(pair.modulus()));
-    Packet reply(read(L"mockReply"),id);
-    require(reply.kind==Packet::Reply);
-    auto secret=pair.unwrap(reply.content);
-    auto data=seal(header(reply.dataId,phone,pc),secret,"手机 → Windows\r\n");
-    auto name=L"in\\"+filename(reply.dataId);
-    write(name,data);
-    for (int i=0;i<100 && !writes;++i) Sleep(50);
-    require(writes==1);
-    for (int i=0;i<100 && GetFileAttributesW((root+L"\\"+name).c_str())!=INVALID_FILE_ATTRIBUTES;++i) Sleep(20);
-    write(name,data);
-    Sleep(300);
-    require(writes==1);
+    shortcuts();
+    require(read(L"finish")=="ok" && writes==1);
 }
 }
 namespace tb {
@@ -279,9 +260,11 @@ wstring cli() {
     require(GetModuleFileNameW(nullptr,path,MAX_PATH)>0);
     return path;
 }
-wstring sessionProfile() { return root+L"\\profile"; }
-wstring inboxDirectory() { return root+L"\\in"; }
-wstring recoveryDirectory() { return root+L"\\consumed"; }
+Adapter tailAdapter() {
+    ULONG index=0;
+    require(GetBestInterface(htonl(INADDR_LOOPBACK),&index)==NO_ERROR && index);
+    return {"127.0.0.1",index};
+}
 void enqueue(Payload item) { pending.push({std::move(item),key}); }
 void notify(const wchar_t*) {}
 }
@@ -296,12 +279,14 @@ int wmain(int argc,wchar_t** argv) {
         require(GetCurrentDirectoryW(32768,path)>0);
         root=path;
         require(SetEnvironmentVariableW(L"TB_NATIVE_FIXTURE",root.c_str()));
-        require(CreateDirectoryW(inboxDirectory().c_str(),nullptr) && CreateDirectoryW(recoveryDirectory().c_str(),nullptr));
+        WSADATA sockets{};
+        require(!WSAStartup(MAKEWORD(2,2),&sockets));
+        Finally cleanup{[]{WSACleanup();}};
         write(L"test & 文本.txt","test");
         check(OleInitialize(nullptr));
-        step="OLE clipboard shortcut snapshot"; shortcuts(); puts("Clipboard shortcut: direct to default only, no preview or picker; text, files and PNG mocked sends: PASS");
+        step="direct clipboard"; clipboardExchange(); puts("Clipboard shortcut: direct to default only, no preview or picker; text, files and PNG mocked sends: PASS");
         step="OLE and mocked send"; drops(); puts("OLE drop, text, files and ZIP pipe: PASS");
-        step="watcher"; incoming(); puts("Inbox challenge, delivery and replay: PASS");
+        puts("Direct clipboard HTTP exchange with Android: PASS");
         OleUninitialize();
         return 0;
     } catch (...) { fprintf(stderr,"Failed: %s\n",step); return 1; }

@@ -22,29 +22,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$Script:TBDir   = "$env:LOCALAPPDATA\TailBridge"
+. "$PSScriptRoot\TailBridge.Common.ps1"
 $Script:LogFile = "$Script:TBDir\logs\send.log"
-
-if (-not (Test-Path -Path $Script:TBDir)) { New-Item -ItemType Directory -Path $Script:TBDir -Force | Out-Null }
-if (-not (Test-Path -Path (Split-Path -Parent $Script:LogFile))) { New-Item -ItemType Directory -Path (Split-Path -Parent $Script:LogFile) -Force | Out-Null }
-
-function Write-Log {
-    param([string]$Message)
-    $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
-    "$stamp  $Message" | Out-File -FilePath $Script:LogFile -Append -Encoding UTF8
-}
-
-function Find-TailscaleExe {
-    $candidates = @(
-        (Get-Command 'tailscale' -ErrorAction SilentlyContinue).Source,
-        "$env:ProgramFiles\Tailscale\tailscale.exe",
-        "$env:ProgramFiles(x86)\Tailscale\tailscale.exe"
-    )
-    foreach ($c in $candidates) {
-        if ($c -and (Test-Path -Path $c -PathType Leaf)) { return $c }
-    }
-    return $null
-}
 
 function Show-PeerPicker {
     param([pscustomobject[]]$Peers)
@@ -93,43 +72,25 @@ function Show-PeerPicker {
 }
 
 try {
-    $tailscale = Find-TailscaleExe
-    if (-not $tailscale) {
-        Write-Log 'ERROR: tailscale.exe not found in PATH or default install locations.'
-        Add-Type -AssemblyName System.Windows.Forms
-        [System.Windows.Forms.MessageBox]::Show('Tailscale is not installed or cannot be found.', 'TailBridge', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error)
-        exit 1
-    }
-
+    $tailscale = Get-TailBridgeCli
     $raw = & $tailscale status --json 2>&1
     if ($LASTEXITCODE -ne 0) {
-        Write-Log "ERROR: tailscale status failed: $raw"
+        Write-TailBridgeLog "ERROR: tailscale status failed: $raw"
         throw 'tailscale status failed'
     }
 
     $status = $raw | ConvertFrom-Json -ErrorAction Stop
-    $peerList = @()
-
-    # tailscale status --json may expose Peer as an array or as a map keyed by node ID.
-    $peerContainer = $status.Peer
-    if ($null -ne $peerContainer) {
-        if ($peerContainer -is [array]) {
-            $peerItems = $peerContainer
-        } else {
-            $peerItems = $peerContainer.psobject.Properties | ForEach-Object { $_.Value }
+    $peerList = @(
+        foreach ($entry in $status.Peer.psobject.Properties) {
+            $peer = $entry.Value
+            if (!$peer.Online -or !$peer.TailscaleIPs) { continue }
+            $name = if ($peer.DNSName) { $peer.DNSName.TrimEnd('.') } else { $peer.HostName }
+            [pscustomobject]@{ Name = $name; IP = $peer.TailscaleIPs[0] }
         }
-        foreach ($p in $peerItems) {
-            if ($null -eq $p.Online) { continue }
-            if ($p.Online -eq $true) {
-                $name = if ($p.DNSName) { $p.DNSName -replace '\.$','' } else { 'unknown' }
-                $ip   = if ($p.TailscaleIPs -and $p.TailscaleIPs.Count -gt 0) { $p.TailscaleIPs[0] } else { '' }
-                $peerList += [pscustomobject]@{ Name = $name; IP = $ip }
-            }
-        }
-    }
+    )
 
     if ($peerList.Count -eq 0) {
-        Write-Log 'ERROR: no online Tailscale peers found.'
+        Write-TailBridgeLog 'ERROR: no online Tailscale peers found.'
         Add-Type -AssemblyName System.Windows.Forms
         [System.Windows.Forms.MessageBox]::Show('No online Tailscale peers found.', 'TailBridge', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning)
         exit 1
@@ -137,28 +98,28 @@ try {
 
     $chosen = if ($peerList.Count -eq 1) { $peerList[0] } else { Show-PeerPicker -Peers $peerList }
     if (-not $chosen) {
-        Write-Log 'User cancelled peer selection.'
+        Write-TailBridgeLog 'User cancelled peer selection.'
         exit 0
     }
 
-    Write-Log "Selected peer: $($chosen.Name) ($($chosen.IP))"
+    Write-TailBridgeLog "Selected peer: $($chosen.Name) ($($chosen.IP))"
 
     foreach ($target in $Path) {
-        if (-not (Test-Path -Path $target)) {
-            Write-Log "SKIP: path does not exist: $target"
+        if (-not (Test-Path -LiteralPath $target)) {
+            Write-TailBridgeLog "SKIP: path does not exist: $target"
             continue
         }
-        Write-Log "Sending: $target  ->  $($chosen.Name)"
-        & $tailscale file cp $target "$($chosen.Name):" 2>&1
+        Write-TailBridgeLog "Sending: $target  ->  $($chosen.Name)"
+        & $tailscale file cp -- $target "$($chosen.IP):" 2>&1
         if ($LASTEXITCODE -eq 0) {
-            Write-Log "OK: $target"
+            Write-TailBridgeLog "OK: $target"
         } else {
-            Write-Log "FAILED: $target"
+            Write-TailBridgeLog "FAILED: $target"
         }
     }
 }
 catch {
-    Write-Log "FATAL: $($_.Exception.Message)"
+    Write-TailBridgeLog "FATAL: $($_.Exception.Message)"
     Add-Type -AssemblyName System.Windows.Forms
     [System.Windows.Forms.MessageBox]::Show("TailBridge error:`n`n$($_.Exception.Message)", 'TailBridge', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error)
     exit 1

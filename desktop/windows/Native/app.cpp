@@ -2,18 +2,32 @@
 #include "queue.hpp"
 #include "archive.hpp"
 #include <wtsapi32.h>
+#include <iphlpapi.h>
 namespace tb {
 std::atomic_bool locked=false;
 HANDLE stopping=nullptr;
 wstring cli() { return known(FOLDERID_ProgramFiles)+L"\\Tailscale\\tailscale.exe"; }
-wstring sessionProfile() { return known(FOLDERID_LocalAppData)+L"\\TailBridge\\TBCLIP3"; }
-wstring inboxDirectory() { return known(FOLDERID_Downloads); }
-wstring recoveryDirectory() {
-    const wstring dir=known(FOLDERID_LocalAppData)+L"\\TailBridge\\Consumed";
-    SHCreateDirectoryExW(nullptr,dir.c_str(),nullptr);
-    const auto attributes=GetFileAttributesW(dir.c_str());
-    require(attributes!=INVALID_FILE_ATTRIBUTES && (attributes&FILE_ATTRIBUTE_DIRECTORY));
-    return dir;
+Adapter tailAdapter() {
+    ULONG size=16384;
+    vector<BYTE> storage(size);
+    auto flags=GAA_FLAG_SKIP_ANYCAST|GAA_FLAG_SKIP_MULTICAST|GAA_FLAG_SKIP_DNS_SERVER;
+    for (;;) {
+        auto list=reinterpret_cast<IP_ADAPTER_ADDRESSES*>(storage.data());
+        auto result=GetAdaptersAddresses(AF_INET,flags,nullptr,list,&size);
+        if (result==ERROR_BUFFER_OVERFLOW) { storage.resize(size); continue; }
+        if (result!=NO_ERROR) return {};
+        for (auto a=list;a;a=a->Next) {
+            if (!a->IfIndex || a->OperStatus!=IfOperStatusUp || !a->FriendlyName ||
+                _wcsicmp(a->FriendlyName,L"Tailscale")) continue;
+            for (auto p=a->FirstUnicastAddress;p;p=p->Next) {
+                auto addr=reinterpret_cast<sockaddr_in*>(p->Address.lpSockaddr);
+                if (addr->sin_family!=AF_INET || (ntohl(addr->sin_addr.s_addr)>>22)!=0x191) continue;
+                char ip[INET_ADDRSTRLEN];
+                if (InetNtopA(AF_INET,&addr->sin_addr,ip,sizeof ip)) return {ip,a->IfIndex};
+            }
+        }
+        return {};
+    }
 }
 bool unlocked() {
     if (stopped() || locked) return false;
@@ -23,7 +37,7 @@ bool unlocked() {
     return true;
 }
 namespace {
-constexpr auto settings=L"Software\\TailBridge\\Clipboard2";
+constexpr auto settings=L"Software\\TailBridge\\Clipboard";
 constexpr auto runPath=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr auto runName=L"TailBridge Clipboard";
 constexpr auto hotName=L"sendHotKey";
@@ -43,11 +57,6 @@ wstring readString(LPCWSTR path,LPCWSTR name) {
 }
 void writeString(LPCWSTR path,LPCWSTR name,const wstring& value) {
     require(RegSetKeyValueW(HKEY_CURRENT_USER,path,name,REG_SZ,value.c_str(),(value.size()+1)*2)==ERROR_SUCCESS);
-}
-void removeMenus() {
-    for (auto key:{L"Software\\Classes\\Directory\\Background\\shell\\TailBridgeClip2",
-                   L"Software\\Classes\\DesktopBackground\\Shell\\TailBridgeClip2"})
-        RegDeleteTreeW(HKEY_CURRENT_USER,key);
 }
 void stopReceiver() {
     Handle stop(OpenEventW(EVENT_MODIFY_STATE,FALSE,stopName));
@@ -72,12 +81,7 @@ void send(Job& job) {
     if (!item.png.empty() || item.bitmap) encodeImage(item);
     auto deliver=[&](const string& key) {
         require(unlocked());
-        if (item.text.empty()) return sendFiles(item,key);
-        auto net=status();
-        auto phone=net.find(key);
-        if (!phone) return false;
-        sendText(*phone,net.pc,item.text);
-        return true;
+        return item.text.empty()?sendFiles(item,key):sendText(key,item.text);
     };
     routeJob(job,deliver,[&](const string& key)->std::optional<bool> {
         auto net=status();
@@ -197,7 +201,6 @@ bool requestClipboard(HWND owner) {
 }
 bool installed() { return !_wcsicmp(readString(runPath,runName).c_str(),receiverCommand().c_str()); }
 void install(bool enable) {
-    removeMenus();
     if (enable) {
         stopReceiver();
         auto cmd=receiverCommand();
@@ -235,7 +238,6 @@ int receive() {
     Handle stop(CreateEventW(nullptr,TRUE,FALSE,stopName));
     require(guard && stop);
     stopping=stop;
-    removeMenus();
     WNDCLASSW cls{};
     cls.lpfnWndProc=messages; cls.hInstance=GetModuleHandleW(nullptr); cls.lpszClassName=L"TailBridge.Receiver";
     RegisterClassW(&cls);
@@ -271,6 +273,9 @@ int receive() {
     return 0;
 }
 int run(int argc,wchar_t** argv) {
+    WSADATA sockets{};
+    if (WSAStartup(MAKEWORD(2,2),&sockets)) return 1;
+    Finally cleanup{[]{WSACleanup();}};
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if (FAILED(OleInitialize(nullptr))) return 1;
     Finally ole{[]{OleUninitialize();}};
@@ -282,9 +287,8 @@ int run(int argc,wchar_t** argv) {
         else if (mode==L"--stop") { require(installed()); stopReceiver(); }
         else if (mode==L"--menu") dialog();
         else if (mode==L"--check") {
-            auto dir=known(FOLDERID_Downloads);
-            DWORD a=GetFileAttributesW(dir.c_str());
-            require(a!=INVALID_FILE_ATTRIBUTES && (a&FILE_ATTRIBUTE_DIRECTORY) && !status().pc.empty());
+            auto adapter=tailAdapter();
+            require(adapter.index && status().pc==adapter.ip);
         } else if (mode==L"--sendfiles" && argc>2) {
             Job job;
             job.destination=defaultPeer();

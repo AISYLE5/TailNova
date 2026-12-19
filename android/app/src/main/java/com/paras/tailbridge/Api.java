@@ -7,9 +7,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 /** Client for the module's tailscaled.api. Every call runs as root. */
 final class Api {
@@ -20,12 +18,7 @@ final class Api {
 
 	/** Root works, but the module could not be reached. Distinct from no root. */
 	static final class ApiBroken extends Exception {
-		final boolean modulePresent;
-
-		ApiBroken(String msg, boolean modulePresent) {
-			super(msg);
-			this.modulePresent = modulePresent;
-		}
+		ApiBroken(String msg) { super(msg); }
 	}
 
 	/**
@@ -56,13 +49,6 @@ final class Api {
 		return call(DEFAULT_TIMEOUT_MS, args);
 	}
 
-	/**
-	 * Run one API command and return its raw output.
-	 *
-	 * <p>For the commands that answer with a JSON array rather than an
-	 * object. The same root handling and the same timeout rules apply; only
-	 * the shape of the answer differs.
-	 */
 	private static String callRaw(long timeoutMs, String... args) throws Exception {
 		return callRaw(Root::sh, timeoutMs, args);
 	}
@@ -85,7 +71,7 @@ final class Api {
 			throw new Slow(t.getMessage());
 		} catch (Exception e) {
 			throw new ApiBroken("root is available but the module is not installed or "
-					+ "is broken: " + e, false);
+					+ "is broken: " + e);
 		}
 	}
 
@@ -93,7 +79,7 @@ final class Api {
 		return parseObject(callRaw(timeoutMs, args));
 	}
 
-	private static JSONObject parseObject(String out) throws Exception {
+	static JSONObject parseObject(String out) throws Exception {
 		int i = out.indexOf('{');
 		if (i < 0) {
 			// The command ran, so root works. Something else is wrong, and
@@ -103,7 +89,7 @@ final class Api {
 			if (why.length() > 200) {
 				why = why.substring(0, 200) + "…";
 			}
-			throw new ApiBroken("the module is installed but not answering: " + why, true);
+			throw new ApiBroken("the module is installed but not answering: " + why);
 		}
 		JSONObject o = new JSONObject(out.substring(i));
 		if (!o.optBoolean("ok", false)) {
@@ -112,9 +98,16 @@ final class Api {
 		return o;
 	}
 
-	static JSONObject bypass(String config) throws Exception {
-		String[] args = config == null ? new String[]{"bypass"} : new String[]{"bypass", config};
-		return parseObject(callRaw(Root::shBypass, DEFAULT_TIMEOUT_MS, args));
+	static void setReceiveDir(String path) throws Exception {
+		call("receive-dir", path);
+	}
+
+	static JSONObject bypass() throws Exception {
+		return parseObject(callRaw(Root::shBypass, DEFAULT_TIMEOUT_MS, "bypass"));
+	}
+
+	static JSONObject saveBypass(String config, String expected) throws Exception {
+		return parseObject(callRaw(Root::shBypass, DEFAULT_TIMEOUT_MS, "bypass", config, expected));
 	}
 
 	static final class Peer {
@@ -122,39 +115,24 @@ final class Api {
 		final String name;
 		final String ip;
 		final String os;
-		final boolean exitNode;
-		/** Reachability. Carried rather than filtered: the list should show a
-		 *  device that is known but down, so it is obvious it is down instead
-		 *  of appearing to have been removed. */
 		final boolean online;
-		/** When this peer was last seen, as the daemon reports it. */
-		final String lastSeen;
-		/** Offers itself as an exit node. */
-		final boolean exitNodeOption;
-		final String link;
-		final String relay;
-		/** True when peers talk to each other without a relay. */
-		final boolean direct;
-		/** The endpoint in use, e.g. "192.168.1.5:41641". Empty until connected. */
-		final String curAddr;
+		final String lastSeen, link, relay;
 
-		Peer(String id, String name, String ip, String os, boolean exitNode, boolean online,
-				String lastSeen, boolean exitNodeOption, String relay,
-				boolean direct, String curAddr, String link) {
-			this.link = link;
+		Peer(String id, String name, String ip, String os, boolean online,
+				String lastSeen, String relay, String link) {
 			this.id = id;
 			this.name = name;
 			this.ip = ip;
 			this.os = os;
-			this.exitNode = exitNode;
 			this.online = online;
 			this.lastSeen = lastSeen;
-			this.exitNodeOption = exitNodeOption;
 			this.relay = relay;
-			this.direct = direct;
-			this.curAddr = curAddr;
+			this.link = link;
 		}
+	}
 
+	static String statusDocument() throws Exception {
+		return callRaw(DEFAULT_TIMEOUT_MS, "status");
 	}
 
 	/**
@@ -165,7 +143,7 @@ final class Api {
 	 * the screen instant.
 	 */
 	static JSONObject status() throws Exception {
-		return call("status");
+		return parseObject(statusDocument());
 	}
 
 	static List<Peer> peersFrom(JSONObject st) {
@@ -186,13 +164,9 @@ final class Api {
 					p.optString("host", ip.isEmpty() ? "peer" : ip),
 					ip,
 					p.optString("os", ""),
-					p.optBoolean("exitNode", false),
 					p.optBoolean("online", false),
 					p.optString("lastSeen", ""),
-					p.optBoolean("exitNodeOption", false),
-					p.optString("relay", ""),
-					p.optBoolean("direct", false),
-					p.optString("curAddr", ""), p.optString("link", "unknown")));
+					p.optString("relay", ""), p.optString("link", "unknown")));
 		}
 		return out;
 	}
@@ -279,9 +253,8 @@ final class Api {
 	 * because cutting this call short kills the CLI mid-transfer and leaves the
 	 * daemon's partial file behind while the app reports success.
 	 */
-	static boolean send(String peerIp, String path) throws Exception {
+	static void send(String peerIp, String path) throws Exception {
 		call(600_000, "send", peerIp, path);
-		return true;
 	}
 
 	/** Apply a preference. Returns the refreshed status document. */
@@ -291,7 +264,7 @@ final class Api {
 
 	/** start | stop | restart | status */
 	static JSONObject service(String action) throws Exception {
-		return call("service", action);
+		return call(120_000, "service", action);
 	}
 
 	/**
@@ -307,8 +280,7 @@ final class Api {
 
 	/** Restore the previous daemon. Also restarts and health-checks. */
 	static JSONObject rollback() throws Exception {
-		JSONObject o = call(600_000, "rollback");
-		return o;
+		return call(150_000, "rollback");
 	}
 
 	static String logs(int lines) throws Exception {
@@ -326,20 +298,4 @@ final class Api {
 		return call("logout");
 	}
 
-	/** Prefs keyed the way the UI needs them. */
-	static Map<String, Boolean> flagsFrom(JSONObject st) {
-		JSONObject p = st.optJSONObject("prefs");
-		Map<String, Boolean> m = new LinkedHashMap<>();
-		if (p == null) {
-			return m;
-		}
-		m.put("accept-dns", p.optBoolean("acceptDNS", false));
-		m.put("accept-routes", p.optBoolean("routeAll", false));
-		m.put("shields-up", p.optBoolean("shieldsUp", false));
-		m.put("run-ssh", p.optBoolean("runSSH", false));
-		m.put("run-webclient", p.optBoolean("runWebClient", false));
-		m.put("advertise-exit-node", p.optBoolean("advertiseExitNode", false));
-		m.put("snat-subnet-routes", p.optBoolean("snatSubnetRoutes", false));
-		return m;
-	}
 }

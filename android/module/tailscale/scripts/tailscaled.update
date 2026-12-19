@@ -26,12 +26,6 @@ DIR=$(dirname "$(realpath "$0")")
 # shellcheck source=../settings.sh
 . "$DIR"/../settings.sh
 
-# settings.sh defines these, but a stale settings.sh from an older module
-# version would silently resolve paths against "/" — so pin them here.
-TS_DIR="${TS_DIR:-/data/adb/tailscale}"
-TS_BIN_DIR="${TS_BIN_DIR:-${TS_DIR}/bin}"
-TS_RUN_DIR="${TS_RUN_DIR:-${TS_DIR}/run}"
-
 BACKUP="${TS_BIN_DIR}/tailscaled.prev"
 SETTLE_MARK="${TS_RUN_DIR}/update-settling"
 STAMP_FILE="${TS_RUN_DIR}/last_update_check"
@@ -46,33 +40,7 @@ snapshot() {
 	chmod 0755 "$BACKUP" 2>/dev/null || true
 }
 
-current_version() { tailscaled --version 2>/dev/null | head -1 | tr -d ' \r'; }
 backup_version() { "$BACKUP" --version 2>/dev/null | head -1 | tr -d ' \r'; }
-
-# version_is_newer <a> <b> -- true when <a> is strictly newer than <b>.
-#
-# Read that carefully: the FIRST argument is the one being tested. Every call
-# site below wants "is the published version newer than what is installed?", so
-# it passes the published version first. Getting that backwards is invisible
-# while installed == published, which is exactly the state the updater spends
-# all its time in -- and catastrophic the day they differ, because it would
-# report a newer release as up to date, and downgrade a phone whose feed moved
-# backwards.
-version_is_newer() {
-	[ -n "$1" ] && [ -n "$2" ] || return 1
-	[ "$1" != "$2" ] || return 1
-	_i=1
-	while [ "$_i" -le 3 ]; do
-		_a=$(echo "$1" | cut -d. -f"$_i" | tr -dc '0-9')
-		_b=$(echo "$2" | cut -d. -f"$_i" | tr -dc '0-9')
-		_a=${_a:-0}
-		_b=${_b:-0}
-		[ "$_a" -gt "$_b" ] 2>/dev/null && return 0
-		[ "$_b" -gt "$_a" ] 2>/dev/null && return 1
-		_i=$((_i + 1))
-	done
-	return 1
-}
 
 # up_to_date — true when nothing newer is published.
 #
@@ -347,19 +315,13 @@ _fetch_new_binary() {
 	_tag="$(latest_release_tag)"
 	_repo="$(latest_repo)"
 	_ver="$(latest_version)"
-	_arch="$(uname -m)"
-	case "$_arch" in
-	aarch64 | arm64) _arch="arm64" ;;
-	armv7l | arm) _arch="arm" ;;
-	esac
-
 	if [ -z "$_tag" ] || [ -z "$_ver" ]; then
 		log Error "Feed does not name a release to install (tag='${_tag}' version='${_ver}')." "清单缺少有效的发布信息（标签 ${_tag}，版本 ${_ver}）。"
 		return 1
 	fi
 	[ -n "$_repo" ] || _repo="${TS_UPDATE_REPO}"
 
-	_asset="tailscale_${_ver}_${_arch}.tgz"
+	_asset="tailscale_${_ver}_arm64.tgz"
 	case "$_tag" in ''|.*|*[!a-zA-Z0-9_.-]*) return 1 ;; esac
 	mkdir -p "$dl_work" || return 1
 	if ! verified_asset "https://github.com/$_repo/releases/download/$_tag" "$_asset" "$dl_work/bin.tgz"; then

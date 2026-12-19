@@ -15,12 +15,12 @@ foreach(src IN ITEMS adler32 crc32 deflate trees zutil)
     target_sources(deflate PRIVATE "${ZLIB_SOURCE}/${src}.c")
 endforeach()
 target_include_directories(deflate PUBLIC "${ZLIB_SOURCE}")
-add_library(bridge STATIC wire.cpp status.cpp archive.cpp transport.cpp clipboard.cpp
-    session.cpp receiver.cpp selection.cpp legacy_selection.cpp tray.cpp ui.cpp app.cpp)
+add_library(bridge STATIC status.cpp archive.cpp transport.cpp clipboard.cpp
+    receiver.cpp tray.cpp ui.cpp app.cpp)
 target_compile_definitions(bridge PUBLIC UNICODE _UNICODE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
 target_include_directories(bridge PUBLIC .)
-target_link_libraries(bridge PUBLIC deflate ole32 oleaut32 oleacc uuid shell32 user32 advapi32
-    gdi32 windowscodecs bcrypt crypt32 ws2_32 shlwapi d2d1 dwrite dwmapi wtsapi32)
+target_link_libraries(bridge PUBLIC deflate ole32 oleaut32 uuid shell32 user32 advapi32
+    gdi32 windowscodecs bcrypt iphlpapi ws2_32 shlwapi d2d1 dwrite dwmapi wtsapi32)
 add_executable(TailBridge WIN32 main.cpp native.rc)
 target_link_libraries(TailBridge PRIVATE bridge)
 if(MINGW)

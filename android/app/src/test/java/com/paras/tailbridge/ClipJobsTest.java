@@ -33,9 +33,7 @@ public final class ClipJobsTest {
 			check("busy".equals(jobs.enqueue("overflow", () -> 0)), "bounded queue");
 			check("unknown".equals(jobs.status("overflow")), "no phantom job");
 			release.countDown();
-			long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-			while ("pending".equals(jobs.status("one")) && System.nanoTime() < end) Thread.sleep(5);
-			check("done 1".equals(jobs.status("one")), "job survives caller returning");
+			check("done 1".equals(jobs.await("one")), "job survives caller returning");
 			check(sends.get() == 1, "retry must not send twice");
 		} finally {
 			release.countDown();

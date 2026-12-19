@@ -31,10 +31,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: clipboard/go.mod
-          cache-dependency-path: clipboard/go.sum
       - uses: ilammy/msvc-dev-cmd@v1
       - run: ./tests/clipboard/test.ps1
         shell: pwsh
@@ -47,7 +43,6 @@ jobs:
           if-no-files-found: error
           path: |
             build/native/TailBridge.exe
-            build/native/tbclip3.exe
 
   release:
     needs: windows
@@ -90,7 +85,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: clipboard/go.mod
+          go-version-file: android/bypass/go.mod
           cache: false
       - name: Test bypass configuration
         working-directory: android/bypass
@@ -126,9 +121,6 @@ jobs:
           test -s "$KEY"
           echo "TAILBRIDGE_KEYSTORE=$KEY" >> "$GITHUB_ENV"
 
-      - name: Test Android clipboard receive dispatch
-        run: sh tests/clipboard/receive.sh
-
       - name: Build
         run: ./.github/tools/build.sh
 
@@ -146,7 +138,7 @@ jobs:
           mv dist/TailBridge.exe "dist/TailBridge-$VERSION.exe"
           (
             cd dist
-            sha256sum "TailBridge-$VERSION.apk" "TailBridge-$VERSION.exe" tbclip3.exe \
+            sha256sum "TailBridge-$VERSION.apk" "TailBridge-$VERSION.exe" \
               "Tailscaled-Reborn-$VERSION.zip" "Tailscaled-Reborn-$VERSION-full.zip" > SHA256SUMS
           )
           git config user.name "github-actions[bot]"
@@ -186,7 +178,6 @@ jobs:
 
             - **TailBridge-${{ steps.version.outputs.version }}.apk** - Android companion app
             - **TailBridge-${{ steps.version.outputs.version }}.exe** - Windows x64 client
-            - **tbclip3.exe** - Windows helper for paired clipboard sessions
 
       - name: Attach release notes for module managers
         env:

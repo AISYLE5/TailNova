@@ -2,16 +2,7 @@
 DIR=$(dirname "$(realpath "$0")")
 # shellcheck source=../settings.sh
 . "$DIR"/../settings.sh
-case "$1" in
-    postinstall)
-      # Reset the run directory and then carry on into the normal start
-      # sequence below. This used to restart only the daemon and exit, so a
-      # freshly flashed phone had no Taildrop receiver and no supervisor until
-      # its next reboot: files sent in that window were never announced, and a
-      # daemon crash was never noticed.
-      rm -rf "$TS_RUN_DIR" && mkdir -p "$TS_RUN_DIR"
-    ;;
-esac
+mkdir -p "$TS_RUN_DIR"
 start_service() {
   if [ ! -f "${TS_MOD_DIR}/disable" ]; then
     ensure_cli_symlink

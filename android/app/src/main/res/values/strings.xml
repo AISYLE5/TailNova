@@ -256,18 +256,16 @@
 	<string name="err_name">Invalid device name</string>
 
 	<string name="clip_title">Clipboard</string>
-	<string name="clip_received">Copied text from %1$s</string>
 	<string name="clip_hint">Type or paste text here</string>
 	<string name="clip_send">Send text</string>
 	<string name="clip_paste">Paste</string>
 	<string name="clip_empty">No readable text on the clipboard</string>
-	<string name="clip_choose">Select online Windows PCs with TailBridge running</string>
+	<string name="clip_choose">Select one online Windows PC on the same account</string>
 	<string name="clip_queued">Text queued. You can close TailBridge.</string>
 	<string name="clip_busy">The text send queue is full. Try again shortly.</string>
-	<string name="clip_too_many">Select up to 8 devices for a text send.</string>
-	<string name="clip_failed">Could not send. Check Taildrop and the Windows receiver.</string>
+	<string name="clip_failed">Write unconfirmed. Check the PC clipboard and Tailscale TCP port 43821.</string>
 	<string name="clip_size">Enter 1 to 262144 UTF-8 bytes without NUL</string>
-	<string name="clip_result">Text sent to %1$d of %2$d devices</string>
+	<string name="clip_result">Text copied to the PC clipboard</string>
 	<string name="bypass_title">Custom bypass rules</string>
 	<string name="bypass_sub">Manage destinations, ports and outbound interfaces</string>
 	<string name="bypass_empty_title">No bypass rules yet</string>
@@ -303,7 +301,6 @@
 	<string name="bypass_disabled">Disabled</string>
 	<string name="bypass_paused">Paused</string>
 	<string name="bypass_pause_hint">Paused. Individual switch settings are preserved.</string>
-	<string name="bypass_update">Update the full module to use switches</string>
 	<string name="bypass_delete_rule">Delete rule</string>
 	<string name="bypass_back">Back</string>
 	<string name="bypass_changed">Rules changed. Go back and reopen the rule.</string>

@@ -56,9 +56,8 @@ final class SystemClipboard {
 		}
 	});
 
-	static boolean write(String text, long sent, Callable<Boolean> authorized) throws Exception {
-		long remaining = Math.min(120000L, sent + 120000L - System.currentTimeMillis());
-		return refresh.write(text, UUID.randomUUID().toString(), remaining, authorized);
+	static boolean write(String text, Callable<Boolean> authorized) throws Exception {
+		return refresh.write(text, UUID.randomUUID().toString(), 120000L, authorized);
 	}
 
 	private static boolean matches(Class<?> type, Object manager, String expected) throws Exception {

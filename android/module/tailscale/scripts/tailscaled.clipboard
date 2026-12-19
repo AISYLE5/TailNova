@@ -6,4 +6,6 @@ umask 077
 export CLASSPATH=/data/adb/tailscale/clipboard/bridge.dex
 [ -r "$CLASSPATH" ] || exit 2
 # A separate nice name also lets the receiver track and stop its own child.
-exec /system/bin/app_process /system/bin --nice-name=tailbridge-clipd com.paras.tailbridge.ClipService "$1"
+name=tailbridge-ipc
+[ "$1" != serve ] || name=tailbridge-clip
+exec /system/bin/app_process /system/bin --nice-name="$name" com.paras.tailbridge.ClipService "$@"

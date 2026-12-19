@@ -23,13 +23,12 @@ using std::wstring;
 using std::vector;
 using Microsoft::WRL::ComPtr;
 using PathList = vector<wstring>;
-using Clock = long long;
 constexpr size_t textLimit = 256*1024, imageLimit = 64*1024*1024;
 constexpr auto title = L"TailBridge";
-constexpr auto guardName = L"Local\\TailBridge.Clipboard2";
-constexpr auto stopName = L"Local\\TailBridge.Clipboard2.Stop";
-constexpr auto shortcutName = L"TailBridge.Clipboard2.Shortcut";
-constexpr auto fieldName = L"TailBridge.Clipboard2.ShortcutField";
+constexpr auto guardName = L"Local\\TailBridge.Clipboard";
+constexpr auto stopName = L"Local\\TailBridge.Clipboard.Stop";
+constexpr auto shortcutName = L"TailBridge.Clipboard.Shortcut";
+constexpr auto fieldName = L"TailBridge.Clipboard.ShortcutField";
 constexpr DWORD defaultKey = ('C' << 16) | MOD_CONTROL | MOD_SHIFT;
 inline bool chinese = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE;
 inline const wchar_t* tr(const wchar_t* zh, const wchar_t* en) { return chinese ? zh : en; }
@@ -39,8 +38,9 @@ inline void check(HRESULT hr) { require(SUCCEEDED(hr)); }
 template<class F> struct Finally { F fn; ~Finally() { fn(); } };
 template<class F> Finally(F) -> Finally<F>;
 struct Handle {
-    HANDLE h;
-    explicit Handle(HANDLE h=nullptr) : h(h == INVALID_HANDLE_VALUE ? nullptr : h) {}
+    HANDLE h=nullptr;
+    Handle()=default;
+    explicit Handle(HANDLE h) : h(h == INVALID_HANDLE_VALUE ? nullptr : h) {}
     Handle(const Handle&) = delete;
     Handle(Handle&& other) noexcept : h(std::exchange(other.h,nullptr)) {}
     Handle& operator=(Handle&& other) noexcept {
@@ -102,6 +102,15 @@ inline bool validKey(DWORD code) {
 struct Peer { string key, ip; wstring name; };
 struct Network {
     string pc,identity;
+    bool online=false;
+    const Peer* byAddress(const string& ip) const {
+        const Peer* found=nullptr;
+        for (const auto& peer:phones) if (peer.ip==ip) {
+            if (found) return nullptr;
+            found=&peer;
+        }
+        return found;
+    }
     vector<Peer> phones;
     const Peer* find(const string& key) const {
         for (auto& p:phones) if (p.key==key) return &p;
@@ -125,15 +134,14 @@ extern std::atomic_bool locked;
 extern HANDLE stopping;
 inline bool stopped() { return stopping && WaitForSingleObject(stopping,0)==WAIT_OBJECT_0; }
 bool unlocked();
-string readFile(const wstring&, DWORD);
 Network parseStatus(const string&);
 Network status();
-void transfer(const string& ip,const string& id,const string& wire);
-void sendText(const Peer&,const string&,const string&);
+bool sendText(const string& key,const string& text);
 bool sendFiles(const Payload&,const string&);
 wstring cli();
-wstring inboxDirectory();
-wstring recoveryDirectory();
+struct Adapter { string ip; ULONG index=0; };
+Adapter tailAdapter();
+constexpr unsigned short clipPort=43821;
 using ClipboardSink=void(*)(HWND,const wstring&);
 void watch(HWND,ClipboardSink);
 void tray();
@@ -144,11 +152,6 @@ void enqueue(Payload);
 void notify(const wchar_t*);
 wstring clipboardLabel(const Payload&);
 using ClipboardObject=HRESULT (WINAPI*)(IDataObject**);
-PathList selectionPaths(IShellItemArray*);
-HWND selectionFocus(HWND foreground);
-bool explorerWindow(HWND foreground);
-std::optional<Payload> activeSelection(HWND foreground,HWND focus,const POINT* cursor=nullptr);
-std::optional<Payload> legacyTextSelection(HWND foreground,HWND focus,const POINT* cursor);
 bool requestClipboard(HWND owner);
 void encodeImage(Payload&);
 Payload extract(IDataObject*);

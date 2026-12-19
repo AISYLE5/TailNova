@@ -11,8 +11,7 @@
 
 .PARAMETER InstallReceiveWatcher
     Register a Scheduled Task that runs Receive-TailscaleFiles.ps1 -Watch
-    at logon. The watcher polls tailscale every few seconds so incoming
-    files are fetched without opening anything by hand.
+    at logon. The CLI waits for incoming transfers.
 #>
 [CmdletBinding()]
 param(
@@ -38,20 +37,22 @@ function Write-Log {
 # --- registry helper ---------------------------------------------------------
 function Set-ShellCommand {
     param([string]$RootKey, [string]$MenuName, [string]$Command)
-    $base = "HKCR:\$RootKey\shell\$MenuName"
-    if (-not (Test-Path -Path $base)) { New-Item -Path $base -Force | Out-Null }
-    Set-ItemProperty -Path $base -Name '' -Value 'Send to Tailscale peer' -Force
-    Set-ItemProperty -Path $base -Name 'FriendlyName' -Value 'Send to Tailscale peer' -Force
-    Set-ItemProperty -Path $base -Name 'MultiSelectModel' -Value 'DocumentList' -Force
-
-    $cmd = Join-Path $base 'command'
-    if (-not (Test-Path -Path $cmd)) { New-Item -Path $cmd -Force | Out-Null }
-    Set-ItemProperty -Path $cmd -Name '' -Value $Command -Force
+    $path = "Software\Classes\$RootKey\shell\$MenuName"
+    $menu = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($path)
+    try {
+        $menu.SetValue('', $MenuName)
+        $menu.SetValue('MultiSelectModel', 'Document')
+        $cmdKey = $menu.CreateSubKey('command')
+        try { $cmdKey.SetValue('', $Command) } finally { $cmdKey.Dispose() }
+    } finally { $menu.Dispose() }
 }
 
 try {
     $ps1 = "$Script:TBDir\Send-ToTailscalePeer.ps1"
-    $cmd = "powershell.exe -ExecutionPolicy Bypass -NoProfile -File `"$ps1`" `"%*`""
+    foreach ($script in 'TailBridge.Common.ps1','Send-ToTailscalePeer.ps1','Receive-TailscaleFiles.ps1') {
+        if (!(Test-Path -LiteralPath "$Script:TBDir\$script" -PathType Leaf)) { throw "Missing $script in $Script:TBDir" }
+    }
+    $cmd = "powershell.exe -WindowStyle Hidden -NoProfile -File `"$ps1`" `"%1`""
 
     Write-Log 'Registering File Explorer context menu for files (*)...'
     Set-ShellCommand -RootKey '*' -MenuName 'Send to Tailscale peer' -Command $cmd
@@ -60,12 +61,12 @@ try {
     Set-ShellCommand -RootKey 'Directory' -MenuName 'Send to Tailscale peer' -Command $cmd
 
     if ($InstallReceiveWatcher) {
-        Write-Log 'Registering receive watcher scheduled task (2 s poll)...'
+        Write-Log 'Registering receive watcher scheduled task...'
         $receive  = "$Script:TBDir\Receive-TailscaleFiles.ps1"
-        $action   = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-ExecutionPolicy Bypass -NoProfile -File `"$receive`" -Watch"
+        $action   = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-WindowStyle Hidden -NoProfile -File `"$receive`" -Watch"
         $trigger  = New-ScheduledTaskTrigger -AtLogOn
         $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RunOnlyIfNetworkAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
-        $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType S4U -RunLevel Limited
+        $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
         $task = New-ScheduledTask -Action $action -Trigger $trigger -Principal $principal -Settings $settings
         Register-ScheduledTask -TaskName 'TailBridge Receive Watcher' -InputObject $task -Force | Out-Null
         Write-Log 'Scheduled task "TailBridge Receive Watcher" registered.'

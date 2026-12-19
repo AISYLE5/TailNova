@@ -20,7 +20,7 @@ final class BypassScreen {
 	private final boolean editing;
 	private String wifi;
 	private List<String> lines;
-	private boolean loading, saving, paused, supportsSwitches;
+	private boolean loading, saving, paused;
 	private JSONObject lastState;
 	private String renderedState;
 
@@ -84,7 +84,7 @@ final class BypassScreen {
 		setBusy(true);
 		new Thread(() -> {
 			try {
-				JSONObject state = Api.bypass(null);
+				JSONObject state = Api.bypass();
 				activity.runOnUiThread(() -> {
 					loading = false;
 					if (activity.isFinishing() || activity.isDestroyed()) return;
@@ -104,7 +104,6 @@ final class BypassScreen {
 	private void bind(JSONObject state) {
 		lastState = state;
 		wifi = state.optString("wifi");
-		supportsSwitches = state.optBoolean("switches");
 		String config = state.optString("config");
 		lines = BypassRule.lines(config);
 		paused = BypassRule.paused(config);
@@ -128,9 +127,7 @@ final class BypassScreen {
 		final String expected = lastState.optString("config");
 		new Thread(() -> {
 			try {
-				if (!Api.bypass(null).optString("config").equals(expected))
-					throw new IllegalStateException(getString(R.string.bypass_changed));
-				JSONObject result = Api.bypass(next);
+				JSONObject result = Api.saveBypass(next, expected);
 				activity.runOnUiThread(() -> {
 					if (activity.isFinishing() || activity.isDestroyed()) return;
 					saving = false;
@@ -156,6 +153,7 @@ final class BypassScreen {
 	private int dp(int value) { return Ui.dp(activity, value); }
 	private void toast(String message) { Snack.show(activity, message); }
 	private String errorText(Exception e) {
+		if ("config-changed".equals(e.getMessage())) return getString(R.string.bypass_changed);
 		if (e instanceof Root.Denied) return getString(R.string.err_root);
 		return e.getMessage() == null ? getString(R.string.unknown_error) : e.getMessage();
 	}
@@ -203,7 +201,7 @@ final class BypassScreen {
 		// Re-entering the tab reads a fresh snapshot, but identical cards
 		// need not be inflated and measured again during the transition.
 		String signature = state.optString("config") + "\u0000" + error + "\u0000"
-				+ supportsSwitches + ":" + state.optInt("active") + ":" + state.optInt("total");
+				+ state.optInt("active") + ":" + state.optInt("total");
 		if (signature.equals(renderedState)) return;
 		renderedState = signature;
 		rows.removeAllViews();
@@ -218,7 +216,6 @@ final class BypassScreen {
 			return;
 		}
 		String warning = !error.isEmpty() ? error : paused ? getString(R.string.bypass_pause_hint) : "";
-		if (!supportsSwitches) warning += (warning.isEmpty() ? "" : "\n") + getString(R.string.bypass_update);
 		if (!warning.isEmpty()) {
 			TextView summary = Ui.label(activity, warning, 13f, Theme.warn);
 			summary.setPadding(dp(4), dp(3), dp(4), 0);
@@ -243,12 +240,12 @@ final class BypassScreen {
 		boolean valid = r.validFields();
 		Ui.Toggle sw = Ui.toggle(activity, r.enabled);
 		sw.setContentDescription(getString(R.string.bypass_enabled) + " " + r.destination);
-		if (!supportsSwitches || !valid) {
+		if (!valid) {
 			sw.setEnabled(false);
 			sw.setAlpha(0.55f);
 		}
 		sw.setOnCheckedChangeListener(on -> {
-			if (saving || !action.isEnabled() || !supportsSwitches || !valid) {
+			if (saving || !action.isEnabled() || !valid) {
 				sw.setChecked(r.enabled);
 				return;
 			}

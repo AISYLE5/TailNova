@@ -4,7 +4,7 @@ Windows x64 原生客户端，支持 Windows 10 1703 及以上版本和 Windows 
 
 ## 安装与使用
 
-把 `TailBridge.exe` 放在固定目录，打开后点「安装插件」。可直接从旧版切换，保留默认设备和快捷键。替换同一路径的程序前，先等传输结束，再运行 `TailBridge.exe --stop`。点「卸载」会停止后台并清除默认设备和快捷键设置。
+把 `TailBridge.exe` 放在固定目录，打开后点「安装插件」。首次使用请重新选择默认设备和快捷键。替换同一路径的程序前，先等传输结束，再运行 `TailBridge.exe --stop`。点「卸载」会停止后台并清除默认设备和快捷键设置。
 
 - **快捷键：** 在设置中选定默认设备后，按 **Ctrl+Shift+C** 直接发送当前剪贴板里的文字、图片、文件或文件夹。不读选区、不改写剪贴板，也不预览或确认。默认设备未设置或离线时不发送。
 - **手动发送：** 设置中的「发送剪贴板」会预览内容和目标，按 Enter 发送、Esc 取消。也可把文件、文件夹或选中文字拖到官方 Tailscale 托盘图标。
@@ -14,15 +14,17 @@ Windows x64 原生客户端，支持 Windows 10 1703 及以上版本和 Windows 
 
 图片以 PNG、文件夹以 ZIP 通过 Taildrop 发送，不会写入手机剪贴板或移动源文件。文本与文件分别排队，队内按顺序发送，排队时请勿移动或修改源文件；退出后队列不会保留。
 
-文本限 256 KiB（UTF-8），默认通过 TBCLIP2 加密传输，[显式配对](../../../docs/DEVELOPMENT.md#配对与撤销)后只接收配对设备的 TBCLIP3 文本，不新增监听端口。验证超时后不会自动重试。有效的入站文本会直接覆盖本机剪贴板；请确保同账号设备可信。已处理的协议文件移至 `%LOCALAPPDATA%\TailBridge\Consumed`。
+文本限 256 KiB（UTF-8），通过 Tailscale TCP 43821 直传。无需额外程序或配对。接收端仅在 Tailscale 网卡上监听，电脑锁屏时拒绝写入。若防火墙阻止连接，请仅允许对应应用、Tailscale 接口及受信任的对端地址，不要向公网开放端口。
+
+同账号且可以访问端口的在线 Android 设备都能写入本机剪贴板。默认设备只影响发送。超时后不会自动重发，请先核对对方剪贴板。[连接与权限](../../../docs/DEVELOPMENT.md#剪贴板直传)
 
 ## 构建与验证
 
-在仓库根目录用 PowerShell 7 运行。需要 Go 1.26+、CMake 3.25+、Ninja、带 Windows UI Automation 头文件的 x64 MinGW-w64；测试另需 JDK 17+。
+在仓库根目录用 PowerShell 7 运行。需要 CMake 3.25+、Ninja、带 Windows UI Automation 头文件的 x64 MinGW-w64。
 
 ```powershell
 ./desktop/windows/Native/build.ps1 -Publish
 ./tests/windows-native/test.ps1
 ```
 
-产物为 `dist/TailBridge.exe`；发布时被替换的旧文件备份到 `dist/_history/`。可用 `TailBridge.exe --check` 检查本机 Tailscale 和下载目录，退出码为 0 表示通过。该检查不注册快捷键、不访问剪贴板、不发送内容。
+产物为 `dist/TailBridge.exe`。发布时被替换的旧文件备份到 `dist/_history/`。可用 `TailBridge.exe --check` 检查本机 Tailscale 网卡和节点地址，退出码为 0 表示通过。该检查不注册快捷键、不访问剪贴板、不发送内容。

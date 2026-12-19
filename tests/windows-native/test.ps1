@@ -8,10 +8,14 @@ New-Item -ItemType Directory -Path "$out/测试目录/空文件夹" -Force | Out
 [IO.File]::WriteAllBytes("$out/测试目录/随机.bin", [Security.Cryptography.RandomNumberGenerator]::GetBytes(400000))
 [IO.File]::WriteAllText("$out/测试目录/hidden", "")
 [IO.File]::SetAttributes("$out/测试目录/hidden", [IO.FileAttributes]::Hidden)
-javac -encoding UTF-8 -d $out "$root/android/app/src/main/java/com/paras/tailbridge/ClipWire.java" "$root/tests/clipboard/Interop.java"
 & "$root/build/native/native-tests.exe" $out
 Push-Location $out
-try { & "$root/build/native/native-integration.exe" }
+try {
+    $java = "$root/android/app/src"
+    javac -encoding UTF-8 --release 11 -d $out "$java/shared/java/com/paras/tailbridge/ClipRequest.java" `
+        "$java/module/java/com/paras/tailbridge/ClipHttp.java" "$PSScriptRoot/DirectPeer.java"
+    java -cp $out com.paras.tailbridge.DirectPeer "$root/build/native/native-integration.exe"
+}
 finally { Pop-Location }
 [IO.Compression.ZipFile]::ExtractToDirectory("$out/sample.zip","$out/extracted")
 foreach ($file in @('中文.txt','随机.bin','hidden')) {

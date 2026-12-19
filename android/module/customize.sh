@@ -29,7 +29,7 @@ install_fail() {
 # Verify all online dependencies before touching the installed module.
 prepare_binaries() {
 	local feed tag repo asset base
-	[ -s "$stage/tbclip3" ] && [ -s "$stage/ts-bypass" ] || return 1
+	[ -s "$stage/ts-bypass" ] || return 1
 	if [ ! -s "$stage/tailscaled" ] || [ ! -s "$stage/jq" ]; then
 		unzip -p "$ZIPFILE" tailscale/scripts/release.sh > "$stage/release.sh" || return 1
 		. "$stage/release.sh" || return 1
@@ -65,24 +65,6 @@ elif [ "$KSU" = true ] && [ "$KSU_VER_CODE" -lt 10670 ]; then
 	install_fail "error: Please update your KernelSU and KernelSU Manager" "错误：请更新 KernelSU 及其管理器"
 fi
 
-SERVICE_DIR="/data/adb/service.d"
-
-  # Release repo that hosts the Android tailscaled builds.
-  #
-  # These are built from upstream Tailscale with the Android port applied
-  # (see tools/daemon/ in this repo), so a fresh install gets a current binary
-  # instead of whatever the upstream module happened to bundle when it was
-  # released.
-  #
-  # They used to be published in a second repository, paras-moharle/
-  # tailscale-android-cli, which has been archived: this repository's own
-  # workflow builds them now, and publishes them here as a pre-release.
-  # The old name 404s, which is what stopped the small zip from installing.
-  #
-  # The on-device updater reads tailscale-latest.json, whose "repo" field
-  # names this repository, so the installer and the updater fetch the same
-  # byte-identical binary.
-
 TS_BIN_REPO="AISYLE5/tailscaled-reborn"
 
 TS_DIR="/data/adb/tailscale"
@@ -98,7 +80,6 @@ done
 prepare_binaries || install_fail "Could not verify binaries. Use the full ZIP." "无法验证组件，请使用完整包。"
 
 if [ -d "$TS_DIR" ]; then
-	[ -f "$TS_DIR/tmp/tailscaled.state" ] && mv -f "$TS_DIR/tmp/tailscaled.state" "$TS_DIR/tailscaled.state"
 	install_msg "- Backup old files" "- 正在备份旧文件"
 	PROP_FILE="$(echo "$MODPATH" | sed 's/_update//')/module.prop"
 	[ ! -f "$PROP_FILE" ] && PROP_FILE="$MODPATH/module.prop"
@@ -110,8 +91,8 @@ if [ -d "$TS_DIR" ]; then
 	# leave a half-written file behind. State that belongs to the user is
 	# not replaced: it survives the flash in place.
 	for p in "$TS_DIR"/*; do
-		case "$(basename "$p")" in
-		ssh | certs | tbclip3 | backups | tailscaled.state | taildrop.dir | udp.port | runtime.conf | bypass.conf) ;;
+		case "${p##*/}" in
+		ssh | certs | backups | tailscaled.state | taildrop.dir | udp.port | runtime.conf | bypass.conf) ;;
 		*)
 			mv -- "$p" "$backup/" || install_fail "Backup failed" "备份失败"
 			;;
@@ -120,7 +101,7 @@ if [ -d "$TS_DIR" ]; then
 fi
 
 mkdir -p "$TS_BIN_DIR"
-for name in tailscaled jq ts-bypass tbclip3; do
+for name in tailscaled jq ts-bypass; do
 	cp "$stage/$name" "$TS_BIN_DIR/$name" || install_fail "Cannot install $name" "无法安装 $name"
 done
 
@@ -131,7 +112,7 @@ if [ "$TS_ZH" = 1 ]; then
 	sed -i 's/^description=.*/description=在已获取 Root 权限的手机上运行 Tailscale 守护进程，支持通过应用发送文件和桌面集成。/' "$MODPATH/module.prop"
 fi
 
-mkdir -p "$TS_DIR" "$TS_SCRIPTS_DIR" "$SERVICE_DIR" "$MODPATH/system/bin/"
+mkdir -p "$TS_DIR" "$TS_SCRIPTS_DIR" "$MODPATH/system/bin/"
 unzip -qqjo "$ZIPFILE" 'tailscale/scripts/*' -d "$TS_SCRIPTS_DIR"
 unzip -qqjo "$ZIPFILE" 'tailscale/settings.sh' -d "$TS_DIR"
 mkdir -p "$TS_DIR/clipboard"
@@ -163,39 +144,6 @@ set_perm "$MODPATH/service.sh" 0 0 0755 "u:object_r:system_file:s0"
 # everything it installed, including the app, stays behind.
 set_perm "$MODPATH/uninstall.sh" 0 0 0755 "u:object_r:system_file:s0"
 
-# The boot script stays inside the module directory.
-#
-# It used to be moved into /data/adb/service.d -- KernelSU's "general scripts"
-# directory -- so the manager app could switch the service on and off. That
-# turned out to be a trap, and it cost a phone its Tailscale for a day.
-#
-# The manager's toggle works by truncating the script to zero bytes and
-# removing its execute permission. A script in that state is skipped at boot
-# with a single line in the log that nobody reads:
-#
-#   ksud::module: /data/adb/service.d/tailscaled_service.sh is not executable, skip
-#
-# The phone then came up with no daemon and no complaint anywhere. The only
-# symptom was the app reporting that the local socket was refused, which reads
-# like a broken module rather than a boot script that was switched off.
-#
-# KernelSU and Magisk both run a module's own service.sh at boot -- the boot
-# log shows it executing service.sh for every module that has one -- so
-# keeping the script here is both safer and simpler.
-install_msg "- Keeping the boot script inside the module." "- 开机脚本将保留在模块内。"
-
-# Remove a general script left behind by an earlier install. It is a copy of
-# what used to live here, and while it is still executable it would start a
-# second daemon alongside the module's own.
-if [ -f "$SERVICE_DIR/tailscaled_service.sh" ]; then
-	rm -f "$SERVICE_DIR/tailscaled_service.sh" 2>/dev/null || true
-	install_msg "- Removed the old general script (it would start a second daemon)." "- 已清理旧的通用脚本，避免重复启动守护进程。"
-fi
-
-# The boot script is the only thing that starts the daemon when the phone
-# boots, so a missing or non-executable copy means a phone with no Tailscale
-# and no way to tell why. Check it here, where someone is still watching,
-# rather than finding out at the next reboot.
 if [ ! -s "$MODPATH/service.sh" ]; then
 	install_fail "error: the boot script did not install correctly." "错误：开机脚本未正确安装。"
 fi
@@ -206,18 +154,7 @@ if [ ! -x "$MODPATH/service.sh" ]; then
 	install_fail "error: the boot script is not executable." "错误：开机脚本不可执行。"
 fi
 
-# The module directory is named after the id in module.prop, so the scripts
-# cannot know it in advance. Write it down for them: hardcoding it meant that
-# a build installed under a different id could not find its own module.prop,
-# and the version read as empty.
-# The path the module will LIVE at, not $MODPATH.
-#
-# The manager unpacks a module into modules_update/<id> and moves it to
-# modules/<id> only after the install has finished, so $MODPATH is a
-# temporary path. Writing that down left every later read of module.prop
-# pointing at a directory that no longer existed, and under `set -e` that
-# took the boot script down with it -- so the daemon, the receiver and the
-# supervisor silently failed to start.
+# Managers stage updates under modules_update. Record the final boot path.
 _ts_id="$(sed -n 's/^id=//p' "$MODPATH/module.prop" 2>/dev/null | head -1)"
 [ -n "$_ts_id" ] || _ts_id="paras-tailscaled"
 echo "/data/adb/modules/${_ts_id}" > "$TS_DIR/module-dir" 2>/dev/null || true
@@ -243,7 +180,7 @@ if [ -f "$APP_APK" ]; then
 		# A different signature cannot replace the app without losing its private data.
 		install_msg "! TailBridge install failed. Any existing app was kept." "! TailBridge 安装失败。若已安装旧版，旧版已保留。"
 		install_msg "  If signatures differ, back up settings, then manually uninstall only TailBridge." "  若签名冲突，请先备份设置，再手动卸载旧版 TailBridge。"
-		install_msg "  This clears the local DNS token and app preferences. Then install with:" "  卸载应用会清除本地 DNS 令牌和应用偏好。之后可执行以下命令安装："
+		install_msg "  This clears app preferences. Then install with:" "  卸载应用会清除应用偏好。之后可执行以下命令安装："
 		ui_print "    pm install -r $APP_APK"
 	fi
 else
@@ -255,35 +192,6 @@ install_msg "  KernelSU Manager -> Superuser -> TailBridge -> allow." "  KernelS
 install_msg "  Without it TailBridge cannot reach the daemon and will say so." "  未授权时 TailBridge 无法连接守护进程。"
 
 install_msg "- Starting service in background." "- 正在后台启动服务。"
-${TS_SCRIPTS_DIR}/start.sh postinstall 2>&1 &
-if [ ! -f "/system/bin/tailscale" ] || ! cmp --silent "/system/bin/tailscale" "$MODPATH/system/bin/tailscale"; then
-	install_msg "- Link file to /dev/." "- 正在创建指向 /dev/ 的链接。"
-	ln -sf "$TS_SCRIPTS_DIR/tailscaled.service" /dev/tailscaled.service
-	ln -sf "$TS_BIN_DIR/tailscaled" /dev/tailscaled
-	ln -sf "$TS_BIN_DIR/tailscaled" /dev/tailscale
-	ui_print "-----------------------------------------------------------"
-	install_msg " Instructions       " " 使用说明"
-	ui_print "-----------------------------------------------------------"
-	install_msg "- If you not reboot, execute with /dev/tailscale or /dev/tailscaled.service." "- 重启前请使用 /dev/tailscale 或 /dev/tailscaled.service。"
-	install_msg "- After reboot, you can use tailscale and tailscaled.service directly." "- 重启后可直接使用 tailscale 和 tailscaled.service。"
-	if [ ! -f "$TS_DIR/tailscaled.state" ]; then
-		install_msg "- Quickstart to new user :" "- 新用户快速入门："
-		ui_print "  su -c '/dev/tailscale login'"
-		ui_print "  su -c '/dev/tailscaled.service status'"
-		install_msg "- Read the README.md" "- 请阅读 README_zh.md"
-	else
-		install_msg "- Tailscaled service manager :" "- 管理 tailscaled 服务："
-		ui_print "  su -c '/dev/tailscaled.service'"
-	fi
-else
-	if [ ! -f "$TS_DIR/tailscaled.state" ]; then
-		install_msg "- Quickstart to login :" "- 快速登录："
-		ui_print "  su -c 'tailscale login'"
-		ui_print "  su -c 'tailscaled.service status'"
-		install_msg "- Read the README.md" "- 请阅读 README_zh.md"
-	else
-		install_msg "- Tailscaled service manager :" "- 管理 tailscaled 服务："
-		ui_print "  su -c 'tailscaled.service'"
-	fi
-fi
+${TS_SCRIPTS_DIR}/start.sh 2>&1 &
+install_msg "- Before reboot, use /data/adb/tailscale/bin/tailscale." "- 重启前可使用 /data/adb/tailscale/bin/tailscale。"
 [ -n "${DEBUG:-}" ] && { set +ue; } || true

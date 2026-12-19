@@ -111,6 +111,7 @@ supervise() {
 
 	# The module's own off switch.
 	if [ -f "${TS_MOD_DIR}/disable" ]; then
+		ts_clip_sync ""
 		ts_bypass clear
 		# Also stop a daemon that is still up. The inotify watcher normally
 		# does this the moment the file appears, but it is a separate process
@@ -132,6 +133,7 @@ supervise() {
 	fi
 
 	if ! daemon_running; then
+		ts_clip_sync ""
 		_next_probe=0
 		_failures=0
 		# Say so before trying to fix it. The root manager shows this state in
@@ -151,10 +153,6 @@ supervise() {
 			if daemon_running; then
 				ts_module_status running
 				log_keepalive "Info" "tailscaled is running again."
-				# Tell the app, if it is open: the daemon came back without
-				# anybody asking it to, and the screen should say so.
-				am broadcast -a com.paras.tailbridge.action.STATE_CHANGED \
-					-p com.paras.tailbridge >/dev/null 2>&1 || true
 			else
 				ts_module_status stopped
 				log_keepalive "Error" "tailscaled did not come back up."
@@ -163,6 +161,7 @@ supervise() {
 	else
 		# Check address changes even between full local API / route probes.
 		network="$(ip -o addr show up 2>/dev/null | awk '{print $2,$3,$4}')"
+		if [ "$_want_daemon" = 1 ]; then ts_clip_sync "$network"; else ts_clip_sync ""; fi
 		if [ "$network" != "$_network" ]; then
 			_network="$network"
 			_next_probe=0

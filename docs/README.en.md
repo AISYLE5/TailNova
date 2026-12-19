@@ -24,10 +24,12 @@ Install the new ZIP over the existing module to update both the module and app. 
 
 Keep the official Tailscale client installed. Open [TailBridge for Windows](../desktop/windows/Native/README.md), select **Install plugin** and set your phone as the default send device.
 
-- **PC → Phone** — Press **Ctrl+Shift+C** to send clipboard text, images, files or folders immediately without confirmation. You can also drag items onto the Tailscale tray icon.
-- **Phone → PC** — Under **Send**, select an online PC, type or paste text and tap **Send text**.
+Text travels directly over Tailscale. Use the same account on both devices and allow TCP 43821 between them. Any eligible device on that account with port access can write to the clipboard. Files, images and folders use Taildrop.
 
-**Incoming text replaces your clipboard.** After the first unlock following a reboot, your phone can receive text while locked. All online devices on the same account are trusted by default. [Pair devices](DEVELOPMENT.md#配对与撤销) to restrict incoming text to one peer.
+- **PC → Phone** — Press **Ctrl+Shift+C** to send clipboard text, images, files or folders immediately without confirmation. You can also drag items onto the Tailscale tray icon.
+- **Phone → PC** — Under **Send**, select one online PC, type or paste text and tap **Send text**.
+
+**Incoming text replaces your clipboard.** After the first unlock following a reboot, your phone can receive text while locked.
 
 **Developers** · [Development guide](DEVELOPMENT.md) · [Windows packaging](../tools/windows/README.md)
 

@@ -13,13 +13,12 @@ import (
 )
 
 type result struct {
-	Switches bool   `json:"switches"`
-	WiFi     string `json:"wifi,omitempty"`
-	OK       bool   `json:"ok"`
-	Error    string `json:"error,omitempty"`
-	Config   string `json:"config"`
-	Active   int    `json:"active"`
-	Total    int    `json:"total"`
+	WiFi   string `json:"wifi,omitempty"`
+	OK     bool   `json:"ok"`
+	Error  string `json:"error,omitempty"`
+	Config string `json:"config"`
+	Active int    `json:"active"`
+	Total  int    `json:"total"`
 }
 
 func reconcile(want map[rule]string) error {
@@ -63,9 +62,9 @@ func read(path string) (string, error) {
 }
 
 func run(dir, names string, args []string) (result, error) {
-	res := result{Switches: true}
-	if len(args) == 0 || len(args) > 2 || (args[0] == "set") != (len(args) == 2) {
-		return res, errors.New("usage: ts-bypass show | set TEXT | sync | clear")
+	var res result
+	if len(args) == 0 || len(args) > 3 || (args[0] == "set") != (len(args) >= 2) {
+		return res, errors.New("usage: ts-bypass show | set TEXT [EXPECTED] | sync | clear")
 	}
 	lock, err := os.Open(dir)
 	if err != nil {
@@ -85,7 +84,11 @@ func run(dir, names string, args []string) (result, error) {
 	case "clear":
 		return res, reconcile(nil)
 	case "set":
-		res.Config = strings.TrimSpace(args[1])
+		// Compare under the policy lock, before touching kernel state.
+		res.Config, err = editConfig(old, args)
+		if err != nil {
+			return res, err
+		}
 	case "show", "sync":
 	default:
 		return res, errors.New("unknown command")
@@ -129,7 +132,7 @@ func run(dir, names string, args []string) (result, error) {
 	if err == nil {
 		err = reconcile(want)
 	}
-	if err == nil && args[0] == "set" {
+	if err == nil && args[0] == "set" && res.Config != old {
 		// Same filesystem rename, after both kernel operations succeeded.
 		if err = os.WriteFile(path+".new", []byte(res.Config), 0600); err == nil {
 			err = os.Rename(path+".new", path)

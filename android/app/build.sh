@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# build.sh — build the "Tailscale Share" companion APK.
+# build.sh — build the TailBridge APK and root clipboard bridge.
 #
 # Deliberately avoids Gradle: the app has zero dependencies (no AndroidX, no
 # libraries) so the raw SDK toolchain is enough. That keeps the build fast,
@@ -51,23 +51,10 @@ echo "    build-tools $BT_VER, platform android-$PLATFORM_VER, target $TARGET_SD
 APK_NAME="TailBridge"
 KS_DIR="$HERE/keystore"
 KS="$KS_DIR/tailbridge.jks"
-# A checkout upgraded in place may still have an untracked key at the old path.
-if [ ! -f "$KS" ] && [ -f "$HERE/../../share-app/keystore/tailbridge.jks" ]; then
-	KS="$HERE/../../share-app/keystore/tailbridge.jks"
-fi
-KS_PASS="tailbridge"
+KS_PASS="${TAILBRIDGE_KS_PASS:-tailbridge}"
 ALIAS="tailbridge"
 
-# A key supplied from outside wins over the local one.
-#
-# This is what makes a release update the app in place. A build signs the app
-# with a key generated on the spot, so two builds have different signatures
-# and Android refuses to replace one with the other -- the symptom being a
-# module flash that updates the daemon but leaves the old app installed.
-#
-# CI passes a key in through TAILBRIDGE_KEYSTORE, which keeps the key out of
-# the repository. A local build without one uses the cached key, so a
-# developer's own builds keep updating each other.
+# CI supplies the release key. A missing external key must fail the build.
 if [ -n "${TAILBRIDGE_KEYSTORE:-}" ]; then
 	[ -f "${TAILBRIDGE_KEYSTORE}" ] || {
 		echo "!! TAILBRIDGE_KEYSTORE is set but ${TAILBRIDGE_KEYSTORE} does not exist" >&2
@@ -92,7 +79,7 @@ if [ ! -f "$KS" ]; then
 fi
 
 rm -rf "$OUT"
-mkdir -p "$OUT/compiled" "$OUT/classes" "$OUT/dex" "$OUT/module-dex"
+mkdir -p "$OUT"
 
 # ---------------------------------------------------------------- resources
 echo "==> compiling resources"
@@ -124,31 +111,20 @@ echo "    version $MOD_VERSION ($MOD_VERSION_CODE)"
 	--java "$OUT/gen" \
 	--auto-add-overlay
 
-# ------------------------------------------------------------------- code
-echo "==> compiling java"
-find "$SRC/java" "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
-# --release rather than -source/-target/-bootclasspath: JDK 12+ rejects the
-# old bootclasspath form. android.jar still supplies every android.* and
-# org.json.* class the app uses.
-javac -nowarn -parameters -encoding UTF-8 \
-	--release 11 \
-	-classpath "$JAR" \
-	-d "$OUT/classes" \
-	@"$OUT/sources.txt"
-
-echo "==> dexing"
-find "$OUT/classes" -name '*.class' | grep -Ev '/(ClipDaemon|ClipJobs|ClipRefresh|ClipSession|ClipService|ClipWire|SystemClipboard)(\$[^/]*)?\.class$' > "$OUT/classes.txt"
-find "$OUT/classes" -name '*.class' | grep -E '/(ClipDaemon|ClipJobs|ClipRefresh|ClipSession|ClipService|ClipWire|SystemClipboard)(\$[^/]*)?\.class$' > "$OUT/module-classes.txt"
-"$BT/d8" --release --min-api 26 --lib "$JAR" \
-	--output "$OUT/module-dex" \
-	@"$OUT/module-classes.txt"
-[ -s "$OUT/module-dex/classes.dex" ] || { echo "!! module clipboard dex missing"; exit 1; }
-[ -s "$OUT/classes.txt" ] || { echo "!! javac produced no classes" >&2; exit 1; }
-"$BT/d8" --release --min-api 26 --lib "$JAR" \
-	--output "$OUT/dex" \
-	@"$OUT/classes.txt"
-
-[ -f "$OUT/dex/classes.dex" ] || { echo "!! d8 produced no classes.dex" >&2; exit 1; }
+# Compile the UI and root bridge separately to catch cross-process dependencies.
+compile_dex() {
+	local name="$1"
+	shift
+	local classes="$OUT/$name-classes"
+	mkdir -p "$classes" "$OUT/$name"
+	find "$@" "$HERE/src/shared/java" -name '*.java' -print0 |
+		xargs -0 javac -nowarn -parameters -encoding UTF-8 --release 11 -classpath "$JAR" -d "$classes"
+	find "$classes" -name '*.class' > "$OUT/$name.txt"
+	"$BT/d8" --release --min-api 26 --lib "$JAR" --output "$OUT/$name" @"$OUT/$name.txt"
+	[ -s "$OUT/$name/classes.dex" ] || { echo "!! missing $name/classes.dex" >&2; exit 1; }
+}
+compile_dex dex "$SRC/java" "$OUT/gen"
+compile_dex module-dex "$HERE/src/module/java"
 
 # ------------------------------------------------------------------ package
 echo "==> packaging"
@@ -159,11 +135,6 @@ echo "==> aligning"
 "$BT/zipalign" -f -p 4 "$OUT/$APK_NAME-unsigned.apk" "$OUT/$APK_NAME-aligned.apk"
 
 # ------------------------------------------------------------------ signing
-# The key is guaranteed to exist here: it was generated above, before any
-# compilation. This block used to repeat that generation with a different
-# -dname, so a build that somehow reached it would have produced an APK
-# signed with a different key than the cached one -- exactly the update
-# failure the comments above describe.
 echo "==> signing"
 "$BT/apksigner" sign \
 	--ks "$KS" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" \

@@ -9,15 +9,6 @@
 	<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
 	<!--
-  The DNS screen talks to api.tailscale.com with an access token the user
-  supplies, because tailnet-wide DNS is control-plane state the daemon cannot
-  change. Everything else in the app still goes through root and the module's
-  API; this is the one outbound connection, and it is only made when a token
-  is stored.
--->
-<uses-permission android:name="android.permission.INTERNET" />
-
-	<!--
   Package visibility (API 30+). Without this, getLaunchIntentForPackage() returns
   null for every root manager and the "grant root permission" gate silently
   falls through to Android app settings, which is not where superuser
@@ -63,20 +54,6 @@
 			android:windowSoftInputMode="adjustResize"
 			android:configChanges="orientation|screenSize|keyboardHidden" />
 
-		<!--
-		  The launcher and share target share the same activity.
-
-		  It is both the launcher icon and the share target, so "Share to
-		  Tailscale" from Gallery, Files or a browser lands on the same Send
-		  screen the app already uses — there is no separate share UI and no
-		  intermediate dialog.
-
-		  This is the whole point of the app: the Play Store Tailscale app
-		  registers this share entry, but it owns the VpnService slot. This
-		  module deliberately does NOT use VpnService (tailscaled runs in
-		  userspace mode so another VPN app can run alongside), so without a
-		  share-target app there is no way to send a file at all.
-		-->
 		<activity
 			android:name=".MainActivity"
 			android:exported="true"

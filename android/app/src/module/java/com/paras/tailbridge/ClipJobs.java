@@ -13,7 +13,8 @@ import java.util.concurrent.TimeUnit;
 final class ClipJobs {
 	private static final int MAX_JOBS = 8;
 	private static final int MAX_HISTORY = 64;
-	private static final long HISTORY_MS = TimeUnit.MINUTES.toMillis(10);
+	private static final long HISTORY_NS = TimeUnit.MINUTES.toNanos(10);
+	private int pending;
 
 	private static final class Job {
 		int result = -1;
@@ -28,7 +29,7 @@ final class ClipJobs {
 	synchronized String enqueue(String id, Work work) {
 		prune();
 		if (jobs.containsKey(id)) return "queued";
-		if (jobs.values().stream().filter(j -> j.result < 0).count() >= MAX_JOBS) return "busy";
+		if (pending >= MAX_JOBS) return "busy";
 		Job job = new Job();
 		jobs.put(id, job);
 		try {
@@ -40,9 +41,12 @@ final class ClipJobs {
 					synchronized (this) {
 						job.finished = System.nanoTime();
 						job.result = result;
+						pending--;
+						notifyAll();
 					}
 				}
 			});
+			pending++;
 		} catch (RejectedExecutionException saturated) {
 			jobs.remove(id);
 			return "busy";
@@ -56,8 +60,16 @@ final class ClipJobs {
 		return job == null ? "unknown" : job.result < 0 ? "pending" : "done " + job.result;
 	}
 
-	synchronized boolean active() {
-		return jobs.values().stream().anyMatch(job -> job.result < 0);
+	// Complete on delivery. Bound the wait below the local socket timeout.
+	synchronized String await(String id) throws InterruptedException {
+		long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(6);
+		Job job = jobs.get(id);
+		while (job != null && job.result < 0) {
+			long left = until - System.nanoTime();
+			if (left <= 0) break;
+			TimeUnit.NANOSECONDS.timedWait(this, left);
+		}
+		return status(id);
 	}
 
 	private void prune() {
@@ -66,7 +78,7 @@ final class ClipJobs {
 		while (it.hasNext()) {
 			Job job = it.next();
 			if (job.result >= 0 && (jobs.size() >= MAX_HISTORY
-					|| now - job.finished >= TimeUnit.MILLISECONDS.toNanos(HISTORY_MS))) it.remove();
+					|| now - job.finished >= HISTORY_NS)) it.remove();
 		}
 	}
 

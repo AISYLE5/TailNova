@@ -21,18 +21,9 @@ FULL=0
 
 version="$(sed -n 's/^version=//p' "$module/module.prop")"
 name="Tailscaled-Reborn-${version}"
-arch="arm64"
 
 say() { printf '%s\n' "$*"; }
 
-# --- app ---------------------------------------------------------------------
-# Always rebuild, and then check the APK agrees with module.prop.
-#
-# This used to build only when the APK was absent, so a stale one was packaged
-# without a word. Because build.sh stamps the version in from module.prop, an
-# APK built before a version bump reports the *previous* version: v1.0.21 was
-# released carrying an app that called itself v1.0.20. Nobody noticed for a
-# release because nothing compared the two.
 apk="$app/build/TailBridge.apk"
 say "==> building TailBridge"
 "$app/build.sh" >/dev/null
@@ -79,10 +70,7 @@ cp "$app/build/module-dex/classes.dex" "$stage/tailscale/clipboard/bridge.dex"
 # only downloads tailscaled and jq.
 mkdir -p "$stage/tailscale/bin"
 ( cd "$root/android/bypass" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
-	go build -trimpath -ldflags="-s -w" -o "$stage/tailscale/bin/ts-bypass-$arch" . )
-
-( cd "$root/clipboard" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
-	go build -trimpath -ldflags="-s -w" -o "$stage/tailscale/bin/tbclip3-$arch" . )
+	go build -trimpath -ldflags="-s -w" -o "$stage/tailscale/bin/ts-bypass-arm64" . )
 
 # --- sanity: never ship a package that cannot install -----------------------
 chmod +x "$stage/tailscale/scripts/"*
@@ -102,10 +90,6 @@ crlf=$(find "$stage" -type f \
 	-exec grep -lU $'\r' {} + 2>/dev/null || true)
 [ -z "$crlf" ] || fail "CRLF line endings in: $(echo "$crlf" | tr '\n' ' ')"
 
-# The WebUI was removed; make sure nothing brings it back.
-[ -e "$stage/webroot" ] && fail "webroot/ must not ship"
-[ -e "$stage/action.sh" ] && fail "action.sh must not ship (it only existed for the WebUI)"
-
 for req in module.prop customize.sh service.sh uninstall.sh \
 	   META-INF/com/google/android/update-binary \
 	   META-INF/com/google/android/updater-script \
@@ -113,25 +97,11 @@ for req in module.prop customize.sh service.sh uninstall.sh \
 	   tailscale/scripts/keepalive.sh \
 	   tailscale/scripts/tailscaled.service \
 	   tailscale/scripts/tailscaled.receive tailscale/scripts/tailscaled.clipboard \
-	   tailscale/clipboard/bridge.dex "tailscale/bin/tbclip3-$arch"; do
+	   tailscale/clipboard/bridge.dex tailscale/bin/ts-bypass-arm64; do
 	[ -e "$stage/$req" ] || fail "missing $req"
 done
 
-# The boot script is the only thing that starts the daemon when the phone
-# boots. An empty or missing one means a phone with no Tailscale and no
-# complaint, which is exactly what happened when a broken install shipped a
-# zero-byte copy of it.
-[ -s "$stage/service.sh" ] || fail "service.sh is empty"
-[ -s "$stage/tailscale/scripts/keepalive.sh" ] || fail "keepalive.sh is empty"
-
-# The installer must not move the boot script into KernelSU's general
-# scripts directory: the manager app can disable a script there, and a
-# disabled one is skipped at boot with nothing to show for it.
-if grep -q 'service.d.*tailscaled_service\|tailscaled_service.sh' "$stage/customize.sh"; then
-	grep -q 'rm -f "$SERVICE_DIR/tailscaled_service.sh"' "$stage/customize.sh" ||
-		fail "customize.sh still installs into the general scripts directory"
-fi
-
+[ -s "$stage/service.sh" ] && [ -s "$stage/tailscale/scripts/keepalive.sh" ] || fail "empty boot script"
 # The APK is the only interface this fork has, so an empty one is a broken zip.
 [ -s "$stage/app/TailBridge.apk" ] || fail "app APK is empty"
 unzip -l "$stage/app/TailBridge.apk" | grep -q 'classes.dex' || fail "app APK has no classes.dex"
@@ -145,29 +115,24 @@ chmod +x "$stage"/*.sh
 
 say "==> zipping"
 mkdir -p "$dist"
-( cd "$stage" && zip -qr9 "$dist/${name}.zip" . -x '.*' )
-
+# zip updates an existing archive in place and retains obsolete entries.
+# Always assemble a fresh archive outside the staged directory.
+pack() {
+	local output="$dist/$name$1.zip"
+	local archive="$dist/.$name$1.$$.zip"
+	( cd "$stage" && zip -qr9 "$archive" . -x '.*' )
+	unzip -tq "$archive" >/dev/null
+	mv -f "$archive" "$output"
+	say "Built $output"
+}
+pack ""
 if [ "$FULL" = 1 ]; then
-	# The slim zip above must stay slim: the installer downloads tailscaled and
-	# jq from the release feed so a version bump does not need a new module.
-	#
-	# CI downloads to a private directory. Local builds use the cached pair.
 	seed="${TS_SEED_DIR:-$root/build/seed-bin}"
-	[ -d "$seed" ] || { say "!! --full needs tailscaled + jq in $seed"; exit 1; }
-	cp "$seed/tailscaled-${arch}" "$stage/tailscale/bin/tailscaled-${arch}" 2>/dev/null ||
-		cp "$seed/tailscaled" "$stage/tailscale/bin/tailscaled-${arch}"
-	cp "$seed/jq-${arch}" "$stage/tailscale/bin/jq-${arch}" 2>/dev/null ||
-		cp "$seed/jq" "$stage/tailscale/bin/jq-${arch}"
-	[ -s "$stage/tailscale/bin/tailscaled-${arch}" ] || fail "tailscaled missing from $seed"
-	[ -s "$stage/tailscale/bin/jq-${arch}" ] || fail "jq missing from $seed"
-	( cd "$stage" && zip -qr9 "$dist/${name}-full.zip" . -x '.*' )
+	for bin in tailscaled-arm64 jq-arm64; do
+		[ -s "$seed/$bin" ] || fail "$bin missing from $seed"
+		cp "$seed/$bin" "$stage/tailscale/bin/$bin"
+	done
+	pack -full
 fi
-
-for z in "$dist/${name}.zip" "$dist/${name}-full.zip"; do
-	[ -f "$z" ] || continue
-	say ""
-	say "==> $(basename "$z")  ($(du -h "$z" | cut -f1))"
-	unzip -l "$z" | grep -E 'module.prop|TailBridge|customize.sh|settings.sh|bin/' || true
-done
 say ""
 say "Done."

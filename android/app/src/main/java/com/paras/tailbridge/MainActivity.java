@@ -7,9 +7,6 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.net.ConnectivityManager;
-import android.net.Network;
-import android.net.NetworkRequest;
-import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.Log;
@@ -20,7 +17,6 @@ import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -68,9 +64,17 @@ public class MainActivity extends Activity {
 
 	private final Handler ui = new Handler(Looper.getMainLooper());
 
-	/** Wakes the peer list when wifi or mobile data flips, so a toggle reflects
-	 *  online/offline without restarting the app. */
-	private ConnectivityManager.NetworkCallback networkCallback;
+	private final StatusMonitor monitor = new StatusMonitor(ui, new StatusMonitor.Listener() {
+		@Override public void updated(JSONObject st) {
+			hidePullSpinner();
+			render(st);
+			checkForUpdates(st.optString("version"));
+		}
+		@Override public void failed(Exception error) {
+			hidePullSpinner();
+			renderOffline(error);
+		}
+	});
 
 	/** Stable node ID -> peer. Host names may be duplicated. */
 	private final Map<String, Api.Peer> peers = new LinkedHashMap<>();
@@ -80,8 +84,6 @@ public class MainActivity extends Activity {
 	private final Set<String> onlinePeers = new LinkedHashSet<>();
 	/** peers ticked as send targets. */
 	private final Set<String> chosen = new LinkedHashSet<>();
-	/** pref key -> the switch showing it, so a failed write can be undone. */
-	private final Map<String, Ui.Toggle> switches = new LinkedHashMap<>();
 
 	private TextView statusView;
 	private View dotView;
@@ -101,13 +103,7 @@ public class MainActivity extends Activity {
 	private TextView updateSub;
 
 	private JSONObject status;
-	private boolean polling;
-	private static final long POLL_MS = 15000;
-	/** A refresh is already running. A second one would only race it. */
-	private boolean refreshing;
 	private boolean statusRecovery;
-	/** Something asked for a refresh while one was running. */
-	private boolean refreshAgain;
 	/** Which tab bodies are stale. Only the visible one is rebuilt. */
 	private final boolean[] dirty = new boolean[TAB_COUNT];
 	private final boolean[] built = new boolean[TAB_COUNT];
@@ -139,10 +135,6 @@ public class MainActivity extends Activity {
 	private volatile boolean adbWireless;
 
 	private final List<Uri> pendingUris = new ArrayList<>();
-	/** Started from a share sheet rather than the launcher. */
-	private boolean shareLaunch;
-	/** The share-sheet device picker has already been offered this launch. */
-	private boolean pickerShown;
 	/** Destinations of the in-flight picker, handed straight to dispatch. */
 	private final List<String> lastPick = new ArrayList<>();
 	private String defaultTargets = "";
@@ -195,11 +187,6 @@ public class MainActivity extends Activity {
 
 		defaultTargets = getPreferences(0).getString("targetNodeIds", "");
 		android.content.Intent launch = getIntent();
-		if (launch != null && launch.getAction() != null
-				&& (android.content.Intent.ACTION_SEND.equals(launch.getAction())
-					|| android.content.Intent.ACTION_SEND_MULTIPLE.equals(launch.getAction()))) {
-			shareLaunch = true;
-		}
 		// A recreated activity (process death, not rotation: the manifest
 		// handles those) already restores its staged files in
 		// onRestoreInstanceState. Capturing the launch intent again would
@@ -208,7 +195,6 @@ public class MainActivity extends Activity {
 			captureShare(launch);
 		}
 		tab(restoreTab(savedInstanceState), false);
-		registerNetworkWatcher();
 		cleanCache();
 	}
 
@@ -253,12 +239,6 @@ public class MainActivity extends Activity {
 	protected void onNewIntent(android.content.Intent intent) {
 		super.onNewIntent(intent);
 		setIntent(intent);
-		if (intent != null && intent.getAction() != null
-				&& (android.content.Intent.ACTION_SEND.equals(intent.getAction())
-					|| android.content.Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction()))) {
-			shareLaunch = true;
-			pickerShown = false;
-		}
 		captureShare(intent);
 		tab(TAB_SEND);
 	}
@@ -300,8 +280,7 @@ public class MainActivity extends Activity {
 		resumed = true;
 		schedulePagePreparation();
 		refreshVisibleBypass();
-		refresh();
-		startPolling();
+		monitor.start(getSystemService(ConnectivityManager.class));
 	}
 
 	@Override
@@ -309,17 +288,12 @@ public class MainActivity extends Activity {
 		super.onPause();
 		resumed = false;
 		ui.removeCallbacks(preparePage);
-		stopPolling();
+		monitor.stop();
 	}
 
 	@Override
 	protected void onDestroy() {
 		super.onDestroy();
-		if (networkCallback != null) {
-			ConnectivityManager cm = getSystemService(ConnectivityManager.class);
-			cm.unregisterNetworkCallback(networkCallback);
-			networkCallback = null;
-		}
 		ui.removeCallbacksAndMessages(null);
 	}
 
@@ -330,18 +304,7 @@ public class MainActivity extends Activity {
 		String a = in.getAction();
 		if (android.content.Intent.ACTION_SEND.equals(a)) {
 			android.net.Uri u = in.getParcelableExtra(android.content.Intent.EXTRA_STREAM);
-			if (u == null) {
-				Object raw = in.getExtras() == null ? null
-						: in.getExtras().get(android.content.Intent.EXTRA_STREAM);
-				if (raw instanceof String && !((String) raw).isEmpty()) {
-					try {
-						u = android.net.Uri.parse((String) raw);
-					} catch (Exception ignored) {
-						u = null;
-					}
-				}
-			}
-			if (u != null) {
+			if (u != null && "content".equals(u.getScheme())) {
 				pendingUris.add(u);
 			} else {
 				addSharedText(in.getStringExtra(android.content.Intent.EXTRA_TEXT));
@@ -350,7 +313,7 @@ public class MainActivity extends Activity {
 			ArrayList<android.net.Uri> list =
 					in.getParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM);
 			if (list != null) {
-				pendingUris.addAll(list);
+				for (Uri uri : list) if (uri != null && "content".equals(uri.getScheme())) pendingUris.add(uri);
 			}
 			addSharedText(in.getStringExtra(android.content.Intent.EXTRA_TEXT));
 		}
@@ -378,27 +341,9 @@ public class MainActivity extends Activity {
 	}
 
 	private static int restoreTab(Bundle saved) {
-		if (saved == null) {
-			return TAB_SEND;
-		}
-		if (saved.containsKey(STATE_TAB)) {
-			int tab = Arrays.asList(TAB_KEYS).indexOf(saved.getString(STATE_TAB));
-			return tab >= 0 ? tab : TAB_SEND;
-		}
-		if (saved.containsKey("mainTabIndex")) {
-			switch (saved.getInt("mainTabIndex", 0)) {
-				case 1: return TAB_SETTINGS;
-				case 2: return TAB_SYSTEM;
-				default: return TAB_SEND;
-			}
-		}
-		// Map a saved DNS tab from the old layout to Settings.
-		switch (saved.getInt("tab", 0)) {
-			case 1:
-			case 2: return TAB_SETTINGS;
-			case 3: return TAB_SYSTEM;
-			default: return TAB_SEND;
-		}
+		if (saved == null) return TAB_SEND;
+		int tab = Arrays.asList(TAB_KEYS).indexOf(saved.getString(STATE_TAB));
+		return tab >= 0 ? tab : TAB_SEND;
 	}
 
 	private void tab(int n) {
@@ -556,59 +501,30 @@ public class MainActivity extends Activity {
 			// The path is still usable: the receiver writes as root, and the
 			// stored tree URI is only for opening the folder in Files.
 		}
-		Store.setReceive(this, path, tree.toString());
-		writeReceiveDir(path, true);
+		writeReceiveDir(path, tree);
 	}
 
 	private void resetReceiveFolder() {
-		Store.clearReceive(this);
-		writeReceiveDir(Store.defaultDir().getAbsolutePath(), false);
-		toast(getString(R.string.receive_folder_reset_done));
-		dirty[TAB_SETTINGS] = true;
-		buildVisible();
+		writeReceiveDir(Store.defaultDir().getAbsolutePath(), null);
 	}
 
-	/**
-	 * Tell the module where to put files, then restart only the receiver.
-	 *
-	 * <p>The daemon keeps running: the destination is read by
-	 * {@code tailscaled.receive} when it starts, so a restart of that one
-	 * script is enough. The supervisor would notice the dead receiver within
-	 * thirty seconds, but waiting half a minute after choosing a folder
-	 * makes the choice look ignored.
-	 */
-	private void writeReceiveDir(final String path, final boolean announce) {
-		final String label = Store.receiveLabel(this);
+	private void writeReceiveDir(String path, Uri tree) {
 		new Thread(() -> {
-			String fail = null;
 			try {
-				if (announce) {
-					String q = shQuote(path);
-					Root.sh("mkdir -p " + q
-							+ " && printf '%s\\n' " + q
-							+ " > /data/adb/tailscale/taildrop.dir"
-							+ " && chmod 600 /data/adb/tailscale/taildrop.dir");
-				} else {
-					Root.sh("rm -f /data/adb/tailscale/taildrop.dir");
-				}
-				Root.sh("( /data/adb/tailscale/scripts/tailscaled.receive stop"
-						+ " >/dev/null 2>&1;"
-						+ " /data/adb/tailscale/scripts/tailscaled.receive run"
-						+ " </dev/null >>/data/adb/tailscale/run/runs.log 2>&1 & )");
-			} catch (Exception e) {
-				fail = errorText(e);
+				Api.setReceiveDir(path);
+				if (tree == null) Store.clearReceive(this);
+				else Store.setReceive(this, path, tree.toString());
+				ui.post(() -> {
+					if (isDestroyed()) return;
+					toast(tree == null ? getString(R.string.receive_folder_reset_done)
+							: getString(R.string.receive_folder_changed, Store.receiveLabel(this)));
+					dirty[TAB_SETTINGS] = true;
+					buildVisible();
+				});
+			} catch (Exception error) {
+				ui.post(() -> toast(getString(R.string.receive_folder_failed, errorText(error))));
 			}
-			final String why = fail;
-			ui.post(() -> {
-				if (why != null) {
-					toast(getString(R.string.receive_folder_failed, why));
-				} else if (announce) {
-					toast(getString(R.string.receive_folder_changed, label));
-				}
-				dirty[TAB_SETTINGS] = true;
-				buildVisible();
-			});
-		}).start();
+		}, "tailbridge-receive-dir").start();
 	}
 
 	/** Turn a SAF tree into a filesystem path the root receiver can write. */
@@ -635,14 +551,11 @@ public class MainActivity extends Activity {
 			java.io.File drop = new java.io.File(android.os.Environment.getExternalStorageDirectory(),
 					"Download/Taildrop");
 			if (path.equalsIgnoreCase(drop.getCanonicalPath())) return null;
-			return path.startsWith("/storage/") ? path : null;
+			return path.startsWith("/storage/") && path.indexOf('\n') < 0 && path.indexOf('\r') < 0
+					? path : null;
 		} catch (Exception e) {
 			return null;
 		}
-	}
-
-	private static String shQuote(String s) {
-		return "'" + s.replace("'", "'\\''") + "'";
 	}
 
 	void drawPull(ScrollView page, float distance, int trigger) {
@@ -802,11 +715,13 @@ public class MainActivity extends Activity {
 
 	private void manualRefresh() {
 		refreshVisibleBypass();
-		startPolling();
 		refresh();
 	}
 
 	private void render(JSONObject st) {
+		monitor.invalidate();
+		status = st;
+		adbWireless = Api.adbWirelessOn(st);
 		((ScrollView) findViewById(R.id.scrollSend)).setFillViewport(false);
 		pSend.setGravity(Gravity.NO_GRAVITY);
 		setStatusRecovery(false);
@@ -864,69 +779,25 @@ public class MainActivity extends Activity {
 		}
 	}
 
-	private void refresh() {
-		if (refreshing) {
-			refreshAgain = true;
-			return;
-		}
-		refreshing = true;
+	private void refresh() { monitor.refresh(); }
+
+	private long nextUpdateCheck;
+
+	private void checkForUpdates(String current) {
+		long now = SystemClock.elapsedRealtime();
+		if (now < nextUpdateCheck) return;
+		nextUpdateCheck = now + 3_600_000;
 		new Thread(() -> {
-			JSONObject st = null;
-			String err = null;
 			try {
-				st = Api.status();
-			} catch (Api.ApiBroken e) {
-				err = "module: " + e.getMessage();
-			} catch (Api.Slow e) {
-				err = "timeout: " + e.getMessage();
-			} catch (Root.Denied e) {
-				err = getString(R.string.need_root_short);
-			} catch (Exception e) {
-				err = "module: " + e.getMessage();
-			}
-
-			final JSONObject fSt = st;
-			final String fErr = err;
-			ui.post(() -> {
-				refreshing = false;
-				status = fSt;
-				adbWireless = Api.adbWirelessOn(fSt);
-				hidePullSpinner();
-				if (fSt == null) {
-					renderOffline(fErr);
-				} else {
-					render(fSt);
-				}
-				if (refreshAgain) {
-					refreshAgain = false;
-					refresh();
-				}
-			});
-
-			if (st == null) {
-				return;
-			}
-			final JSONObject stFinal = st;
-			if (System.currentTimeMillis() - lastUpdateCheck < UPDATE_CHECK_MIN_MS) {
-				return;
-			}
-			lastUpdateCheck = System.currentTimeMillis();
-			new Thread(() -> {
-				try {
-					final String latest = Api.updateCheck();
-					final String cur = stFinal.optString("version", "");
-					if (latest != null && !latest.isEmpty() && !latest.equals(cur)) {
-						latestVersion = latest;
-						ui.post(this::paintUpdateRow);
-					}
-				} catch (Exception ignored) {
-				}
-			}).start();
-		}).start();
+				String latest = Api.updateCheck();
+				ui.post(() -> {
+					if (isDestroyed() || status == null || !current.equals(status.optString("version"))) return;
+					latestVersion = latest.equals(current) ? "" : latest;
+					paintUpdateRow();
+				});
+			} catch (Exception ignored) { /* Manual checks report failures. */ }
+		}, "tailbridge-update-check").start();
 	}
-
-	private static final long UPDATE_CHECK_MIN_MS = 3600_000L;
-	private long lastUpdateCheck;
 
 	private void applyHeader(JSONObject st) {
 		String backend = st.optString("backend", "");
@@ -957,125 +828,15 @@ public class MainActivity extends Activity {
 		dotView.getBackground().mutate().setTint(color);
 	}
 
-	private final Runnable poll = new Runnable() {
-		@Override
-		public void run() {
-			if (polling) {
-				ui.postDelayed(this, POLL_MS);
-				return;
-			}
-			polling = true;
-			new Thread(() -> {
-				JSONObject st = null;
-				try {
-					st = Api.status();
-				} catch (Exception ignored) {
-				}
-				final JSONObject fSt = st;
-				final String sig = bodySignature(st);
-				ui.post(() -> {
-					polling = false;
-					if (fSt != null) {
-						if (statusRecovery) {
-							status = fSt;
-							adbWireless = Api.adbWirelessOn(fSt);
-							lastBodySignature = sig;
-							render(fSt);
-							return;
-						}
-						applyHeader(fSt);
-						if (!sig.equals(lastBodySignature)) {
-							lastBodySignature = sig;
-							status = fSt;
-							indexPeers(fSt);
-							Arrays.fill(dirty, true);
-							buildVisible();
-						}
-					}
-				});
-			}).start();
-			ui.postDelayed(this, POLL_MS);
-		}
-	};
-
-	private String lastBodySignature = "\u0000none";
-
-	private String bodySignature(JSONObject st) {
-		if (st == null) {
-			return "";
-		}
-		StringBuilder sb = new StringBuilder();
-		sb.append(st.optString("backend")).append('|');
-		sb.append(st.optString("daemon")).append('|');
-		sb.append(st.optString("health"));
-		sb.append(st.optString("supervisor")).append('|');
-		sb.append(st.optString("version")).append('|');
-		sb.append(st.optString("module")).append('|');
-		JSONObject self = st.optJSONObject("self");
-		if (self != null) {
-			sb.append(self.optString("host")).append('|')
-					.append(self.optJSONArray("tailscaleIPs")).append('|');
-		}
-		JSONObject tailnet = st.optJSONObject("tailnet");
-		sb.append(tailnet == null ? "" : tailnet.optString("name")).append('|');
-		JSONObject exitNode = st.optJSONObject("exitNode");
-		if (exitNode != null) {
-			sb.append(exitNode.optString("ip")).append('|')
-					.append(exitNode.optBoolean("online")).append('|');
-		}
-		for (Api.Peer p : Api.peersFrom(st)) {
-			sb.append(p.id).append(':').append(p.os).append(':').append(p.name).append(':').append(p.ip).append(':')
-					.append(p.online).append(':').append(p.link).append(':').append(p.relay).append(',');
-		}
-		return sb.toString();
-	}
-
 	private void rebuildVisible() {
 		dirty[currentTab] = true;
 		buildVisible();
 	}
 
-	private void registerNetworkWatcher() {
-		if (networkCallback != null) {
-			return;
-		}
-		ConnectivityManager cm = getSystemService(ConnectivityManager.class);
-		if (cm == null) {
-			return;
-		}
-		NetworkRequest req = new NetworkRequest.Builder()
-				.addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-				.addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
-				.build();
-		networkCallback = new ConnectivityManager.NetworkCallback() {
-			@Override public void onAvailable(Network network) {
-				ui.post(MainActivity.this::manualRefresh);
-			}
-			@Override public void onLost(Network network) {
-				ui.post(MainActivity.this::manualRefresh);
-			}
-		};
-		cm.registerNetworkCallback(req, networkCallback);
-	}
-
-	private void startPolling() {
-		ui.removeCallbacks(poll);
-		ui.postDelayed(poll, POLL_MS);
-	}
-
-	private void stopPolling() {
-		ui.removeCallbacks(poll);
-	}
-
-	private void renderOffline(String err) {
-		// Three different failures, three different screens. A command that
-		// timed out is neither "no root" nor "module broken": root works and
-		// the module is installed, the daemon was simply too slow to answer.
-		// Saying "reflash the module" for that sends people to fix something
-		// that is not broken.
-		boolean slow = err != null && err.startsWith("timeout:");
-		String detail = slow ? err.substring("timeout:".length()).trim() : err;
-		boolean noRoot = !slow && !(detail != null && detail.startsWith("module"));
+	private void renderOffline(Exception error) {
+		boolean slow = error instanceof Api.Slow;
+		boolean noRoot = error instanceof Root.Denied;
+		String detail = noRoot ? null : error.getMessage();
 
 		setHeaderStatus(slow ? R.string.daemon_slow_short
 				: noRoot ? R.string.need_root_short : R.string.module_broken_short,
@@ -1091,7 +852,6 @@ public class MainActivity extends Activity {
 		pSend.removeAllViews();
 		pSettings.removeAllViews();
 		pSystem.removeAllViews();
-		switches.clear();
 		sendBtn = null;
 		updateRow = null;
 		updateTitle = null;
@@ -1196,7 +956,6 @@ public class MainActivity extends Activity {
 
 	private void buildSend() {
 		pSend.removeAllViews();
-		switches.clear();
 
 		if (chosen.isEmpty() && !defaultTargets.isEmpty()) {
 			for (String n : defaultTargets.split(",")) {
@@ -1245,7 +1004,7 @@ public class MainActivity extends Activity {
 		content.addView(sendBtn, slp);
 		if (signedIn(status)) {
 			line(content);
-			addClipboard(content);
+			clipboard.attach(content);
 		}
 
 		updateSendButton();
@@ -1679,131 +1438,8 @@ public class MainActivity extends Activity {
 		}
 	}
 
-	private EditText clipInput;
-	private boolean clipSending;
-
-	private void addClipboard(LinearLayout panel) {
-		if (clipInput == null) {
-			clipInput = new EditText(this);
-			clipInput.setSaveEnabled(false);
-			clipInput.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-			clipInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-			clipInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-					| android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
-					| android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-			clipInput.setMinLines(2);
-			clipInput.setMaxLines(6);
-			clipInput.setGravity(Gravity.TOP | Gravity.START);
-			clipInput.setPadding(dp(16), dp(12), dp(16), dp(12));
-			clipInput.setHint(R.string.clip_hint);
-		}
-		if (clipInput.getParent() != null) ((ViewGroup) clipInput.getParent()).removeView(clipInput);
-		clipInput.setTextColor(Theme.text);
-		clipInput.setHintTextColor(Theme.hint);
-		clipInput.setBackground(Ui.fieldBg(this));
-		LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		inputLp.topMargin = dp(10);
-		panel.addView(clipInput, inputLp);
-		LinearLayout buttons = new LinearLayout(this);
-		TextView paste = Ui.tonal(this, getString(R.string.clip_paste));
-		paste.setOnClickListener(v -> pasteClipboard());
-		TextView send = Ui.tonal(this, getString(R.string.clip_send));
-		send.setBackground(Ui.primaryButton(this, true));
-		send.setTextColor(Theme.onPrimary);
-		send.setOnClickListener(v -> sendClipboard());
-		buttons.setBaselineAligned(false);
-		for (View button : new View[]{paste, send}) {
-			button.setMinimumHeight(dp(48));
-			LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
-			lp.setMargins(dp(3), dp(10), dp(3), 0);
-			buttons.addView(button, lp);
-		}
-		panel.addView(buttons);
-	}
-
-	private void pasteClipboard() {
-		try {
-			android.content.ClipboardManager manager = getSystemService(android.content.ClipboardManager.class);
-			android.content.ClipData data = manager.getPrimaryClip();
-			CharSequence value = data == null || data.getItemCount() == 0 ? null : data.getItemAt(0).getText();
-			if (value != null && value.length() > 0) {
-				String text = value.toString();
-				if (text.indexOf(0) >= 0 || text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > ClipSubmit.LIMIT) {
-					toast(getString(R.string.clip_size));
-					return;
-				}
-				clipInput.setText(text);
-				clipInput.setSelection(text.length());
-				return;
-			}
-		} catch (SecurityException ignored) { }
-		toast(getString(R.string.clip_empty));
-	}
-
-	private void sendClipboard() {
-		if (clipSending) return;
-		List<String> targets = currentTargets();
-		if (targets.isEmpty()) { toast(getString(R.string.pick_a_device)); return; }
-		for (String id : targets) {
-			if (!"windows".equalsIgnoreCase(peers.get(id).os)) {
-				toast(getString(R.string.clip_choose));
-				return;
-			}
-		}
-		String text = clipInput.getText().toString();
-		if (text.isEmpty() || text.indexOf(0) >= 0
-				|| text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > ClipSubmit.LIMIT) {
-			toast(getString(R.string.clip_size));
-			return;
-		}
-		if (targets.size() > ClipSubmit.MAX_TARGETS) {
-			toast(getString(R.string.clip_too_many));
-			return;
-		}
-		clipSending = true;
-		new Thread(() -> {
-			String id;
-			try {
-				id = ClipSubmit.enqueue(targets, text);
-			} catch (Exception error) {
-				ui.post(() -> {
-					clipSending = false;
-					toast(getString(error instanceof ClipSubmit.Busy ? R.string.clip_busy : R.string.clip_failed));
-				});
-				return;
-			}
-			ui.post(() -> {
-				clipSending = false;
-				toast(getString(R.string.clip_queued));
-			});
-			pollClipboard(id, text, targets.size(), android.os.SystemClock.elapsedRealtime() + 360_000);
-		}, "tailbridge-clip-submit").start();
-	}
-
-	private void pollClipboard(String id, String text, int total, long until) {
-		ui.postDelayed(() -> {
-			if (isFinishing() || isDestroyed() || android.os.SystemClock.elapsedRealtime() >= until) return;
-			new Thread(() -> {
-				try {
-					String status = ClipSubmit.status(id);
-					if ("pending".equals(status)) {
-						pollClipboard(id, text, total, until);
-						return;
-					}
-					int sent = status.startsWith("done ") ? Integer.parseInt(status.substring(5)) : 0;
-					ui.post(() -> {
-						if (isFinishing() || isDestroyed()) return;
-						if (sent == total && text.contentEquals(clipInput.getText())) clipInput.setText("");
-						toast(sent == 0 ? getString(R.string.clip_failed)
-								: getString(R.string.clip_result, sent, total));
-					});
-				} catch (Exception unavailable) {
-					pollClipboard(id, text, total, until);
-				}
-			}, "tailbridge-clip-status").start();
-		}, 2000);
-	}
+	private final ClipboardPanel clipboard = new ClipboardPanel(this, ui, () ->
+			chosen.size() == 1 ? peers.get(chosen.iterator().next()) : null);
 
 	private void onSendPressed() {
 		List<String> to = currentTargets();
@@ -1820,14 +1456,7 @@ public class MainActivity extends Activity {
 	}
 
 	private void saveTargets() {
-		StringBuilder b = new StringBuilder();
-		for (String n : chosen) {
-			if (b.length() > 0) {
-				b.append(',');
-			}
-			b.append(n);
-		}
-		defaultTargets = b.toString();
+		defaultTargets = String.join(",", chosen);
 		getPreferences(0).edit().putString("targetNodeIds", defaultTargets).apply();
 	}
 
@@ -1943,7 +1572,7 @@ public class MainActivity extends Activity {
 						files.add(Stage.copy(this, u, dir));
 					} catch (Exception e) {
 						failed++;
-						Log.w(TAG, "could not stage " + u + ": " + e);
+						Log.w(TAG, "Could not stage shared content: " + e.getClass().getSimpleName());
 					}
 				}
 
@@ -2006,8 +1635,8 @@ public class MainActivity extends Activity {
 				// cache/share. It is spent once the send is done.
 				for (Uri u : uris) {
 					if ("file".equals(u.getScheme()) && u.getPath() != null) {
-						//noinspection ResultOfMethodCallIgnored
-						new java.io.File(u.getPath()).delete();
+						java.io.File source = new java.io.File(u.getPath());
+						if (new java.io.File(getCacheDir(), "share").equals(source.getParentFile())) source.delete();
 					}
 				}
 
@@ -2033,8 +1662,7 @@ public class MainActivity extends Activity {
 
 	private void buildSettings(JSONObject st) {
 		pSettings.removeAllViews();
-		switches.clear();
-		Map<String, Boolean> flags = Api.flagsFrom(st);
+		JSONObject flags = st.optJSONObject("prefs");
 		boolean online = daemonUp(st);
 
 		LinearLayout c1 = group(pSettings, getString(R.string.connectivity));
@@ -2124,15 +1752,13 @@ public class MainActivity extends Activity {
 				});
 	}
 
-	private Ui.Toggle addToggle(LinearLayout g, int icon, String key, String label,
-			String desc, Map<String, Boolean> flags, boolean online) {
+	private void addToggle(LinearLayout g, int icon, String key, String label,
+			String desc, JSONObject flags, boolean online) {
 		Ui.Toggle sw = addSwitch(g, icon, label,
 				online ? desc : desc + "  ·  " + getString(R.string.needs_daemon),
-				flags.getOrDefault(key, false),
+				flags != null && flags.optBoolean(key),
 				checked -> applyPref(key, String.valueOf(checked), label));
 		setRowEnabled(sw, online);
-		switches.put(key, sw);
-		return sw;
 	}
 
 	/** Dim the whole row, not just the 52dp switch, when a control is unavailable. */
@@ -2150,17 +1776,9 @@ public class MainActivity extends Activity {
 			try {
 				final JSONObject st = Api.set(key, value);
 				ui.post(() -> {
-					if ("hostname".equals(key)) {
-						toast(getString(R.string.hostname_saved));
-					} else if ("advertise-routes".equals(key)) {
-						toast(getString(R.string.routes_saved));
-					} else {
-						toast(getString(isTrue(value) ? R.string.turned_on
-								: R.string.turned_off, label));
-					}
-					status = st;
-					dirty[TAB_SETTINGS] = true;
-					buildVisible();
+					toast(getString(Boolean.parseBoolean(value) ? R.string.turned_on
+							: R.string.turned_off, label));
+					render(st);
 				});
 			} catch (Root.Denied e) {
 				ui.post(() -> toast(getString(R.string.need_root_short)));
@@ -2178,10 +1796,6 @@ public class MainActivity extends Activity {
 				});
 			}
 		}).start();
-	}
-
-	private static boolean isTrue(String v) {
-		return "true".equals(v);
 	}
 
 	private String backendLabel(String state) {
@@ -2473,7 +2087,6 @@ public class MainActivity extends Activity {
 				final JSONObject st = Api.service(action);
 				ui.post(() -> {
 					toast(getString(R.string.done));
-					status = st;
 					latestVersion = "";
 					render(st);
 				});

@@ -1,13 +1,6 @@
 #!/system/bin/sh
 # tailscaled.api — JSON backend for the companion app.
 #
-# The companion app has no filesystem or network access of its own; everything it shows
-# or changes goes through this script. Keeping the command construction here
-# rather than in JavaScript means:
-#   - every privileged call is auditable in one place
-#   - inputs are validated before they reach a root shell
-#   - it can be tested with plain `adb shell su -c` without the WebView
-#
 # Usage: tailscaled.api <command> [args]
 # Output: a single JSON object on stdout. Never exits non-zero for an expected
 # error — errors are reported as {"ok":false,"error":"..."}.
@@ -15,12 +8,6 @@ set -e
 DIR=$(dirname "$(realpath "$0")")
 # shellcheck source=../settings.sh
 . "$DIR"/../settings.sh
-
-TS_DIR="${TS_DIR:-/data/adb/tailscale}"
-TS_BIN_DIR="${TS_BIN_DIR:-${TS_DIR}/bin}"
-TS_RUN_DIR="${TS_RUN_DIR:-${TS_DIR}/run}"
-TS_LOG_FILE="${TS_LOG_FILE:-${TS_RUN_DIR}/tailscaled.log}"
-TS_SCRIPTS_DIR="${TS_SCRIPTS_DIR:-${TS_DIR}/scripts}"
 
 JQ="${TS_BIN_DIR}/jq"
 TS_CLI="${TS_BIN_DIR}/tailscale"
@@ -47,10 +34,6 @@ valid_token() {
 	printf '%s' "$1" | grep -qE '^[A-Za-z0-9._:@/+-]+$'
 }
 
-valid_hostname() {
-	printf '%s' "$1" | grep -qE '^[A-Za-z0-9][A-Za-z0-9-]{0,62}$'
-}
-
 valid_bool() {
 	case "$1" in
 	true | false) return 0 ;;
@@ -59,25 +42,6 @@ valid_bool() {
 }
 
 ts_json() { timeout 15 "$TS_CLI" "$@" 2>/dev/null; }
-
-current_version() { "$TS_BIN_DIR/tailscaled" --version 2>/dev/null | head -1 | tr -d ' \r'; }
-
-# version_is_newer <a> <b> — dotted numeric compare, ignoring any -pre/-dev suffix
-version_is_newer() {
-	[ -n "$1" ] && [ -n "$2" ] || return 1
-	[ "$1" != "$2" ] || return 1
-	_i=1
-	while [ "$_i" -le 3 ]; do
-		_a=$(echo "$1" | cut -d. -f"$_i" | tr -dc '0-9')
-		_b=$(echo "$2" | cut -d. -f"$_i" | tr -dc '0-9')
-		_a=${_a:-0}
-		_b=${_b:-0}
-		[ "$_a" -gt "$_b" ] 2>/dev/null && return 0
-		[ "$_b" -gt "$_a" ] 2>/dev/null && return 1
-		_i=$((_i + 1))
-	done
-	return 1
-}
 
 module_version() {
 	_mv="$(grep '^version=' "${TS_MOD_DIR}/module.prop" 2>/dev/null | cut -d= -f2)"
@@ -99,11 +63,8 @@ supervisor_running() {
 
 ensure_supervisor() {
 	supervisor_running && return 0
-	# Only while the daemon is meant to be up. A daemon the user switched off
-	# does not need a supervisor, and starting one would be rude.
-	[ "$(cat "${TS_RUN_DIR}/daemon.wanted" 2>/dev/null || echo running)" = "running" ] || return 0
-	[ -f "${TS_MOD_DIR}/disable" ] && return 0
-	[ -f "${TS_SCRIPTS_DIR}/keepalive.sh" ] || return 0
+	[ "$(cat "${TS_RUN_DIR}/daemon.wanted" 2>/dev/null || echo running)" = running ] || return 1
+	[ ! -f "${TS_MOD_DIR}/disable" ] && [ -f "${TS_SCRIPTS_DIR}/keepalive.sh" ] || return 1
 	nohup "${TS_SCRIPTS_DIR}/keepalive.sh" >>"/dev/null" 2>&1 &
 	sleep 1
 	supervisor_running
@@ -111,62 +72,34 @@ ensure_supervisor() {
 
 api_status() {
 	need_cli
-	_ver="$("$TS_BIN_DIR/tailscaled" --version 2>/dev/null | head -1 | tr -d ' \r')"
+	_ver="$(current_version)"
 	[ -n "$_ver" ] || _ver=unknown
-
 	_daemon=stopped
-	# The process name, not the whole command line.
-	#
-	# `pgrep -f 'tailscaled -no-logs'` matches any process whose command
-	# line happens to contain that text -- a shell running a command that
-	# mentions the daemon, for instance. That is not a rare thing to
-	# happen, and when it does the API reports a daemon that is not
-	# running as running, and the supervisor believes the same and never
-	# restarts it. `pgrep -x` matches the name exactly, and the daemon's
-	# name is exactly "tailscaled".
-	busybox pgrep -x tailscaled >/dev/null 2>&1 && _daemon=running
-
-	ensure_supervisor
 	_supervisor=stopped
-	supervisor_running && _supervisor=running
-
-	# A stopped daemon is a normal state, not an error: the app shows a toggle
-	# for it, so report "Stopped" instead of failing the whole request.
-	if [ "$_daemon" = running ]; then
-		if ! _st="$(ts_json status --json)"; then
-			_st='{}'
-		fi
-	else
-		_st='{}'
-	fi
-	[ -n "$_st" ] || _st='{}'
-
-	if ! _pfx="$(timeout 10 "$TS_CLI" debug prefs 2>/dev/null)"; then
-		_pfx='{}'
-	fi
-	[ -n "$_pfx" ] || _pfx='{}'
-
 	_health=stopped
-	if [ "$_daemon" = running ]; then
+	_st='{}'
+	_pfx='{}'
+	ensure_supervisor && _supervisor=running
+	if busybox pgrep -x tailscaled >/dev/null 2>&1; then
+		_daemon=running
+		_st="$(ts_json status --json)" || _st='{}'
+		_pfx="$(timeout 10 "$TS_CLI" debug prefs 2>/dev/null)" || _pfx='{}'
 		_health="$(ts_health "$_st")"
 	fi
-	_latest=""
-	_feed_state="unchecked"
 
-	"$JQ" -n \
-		--argjson st "$_st" \
-		--argjson pf "$_pfx" \
+	# Stream large tailnets over stdin. Only return fields the UI renders.
+	[ -n "$_st" ] || _st='{}'
+	[ -n "$_pfx" ] || _pfx='{}'
+	printf '%s\n%s\n' "$_st" "$_pfx" | "$JQ" -cs \
 		--arg ver "$_ver" \
 		--arg mod "$(module_version)" \
 		--arg daemon "$_daemon" \
 		--arg health "$_health" --arg port "$TS_PORT" \
 		--arg supervisor "$_supervisor" \
-		--arg latest "$_latest" \
-		--arg feed "$_feed_state" \
 		--arg adbport "$(getprop persist.adb.tcp.port 2>/dev/null)" \
 		'
 	  def arr(x): x // [];
-	  ($st) as $s | ($pf) as $p |
+	  .[0] as $s | .[1] as $p |
 	  {
 	    ok: true,
 	    daemon: $daemon, health: $health, udpPort: $port,
@@ -174,38 +107,13 @@ api_status() {
 	    backend: (if $daemon == "running" then ($s.BackendState // "NoState") else "Stopped" end),
 	    version: $ver,
 	    module: $mod,
-	    latest: $latest,
-	    feed: $feed,
-	    # Whether adbd is listening for TCP connections, and on what port.
-	    #
-	    # It is here so that the app can read it without asking for root a
-	    # second time on every refresh. A root call is a process, a pipe and
-	    # the root manager, and the app was making two of them every fifteen
-	    # seconds for one number.
 	    adbPort: $adbport,
-	    tailnet: {
-	      name: ($s.CurrentTailnet.Name // ""),
-	      magicDNS: ($s.CurrentTailnet.MagicDNSEnabled // false),
-	      magicDNSSuffix: ($s.MagicDNSSuffix // ""),
-	      domain: ($s.CurrentTailnet.Domain // "")
-	    },
+	    tailnet: {name: ($s.CurrentTailnet.Name // "")},
 	    self: {
-	      # HostName is the local pref and lags behind a rename made in the admin
-	      # console; DNSName reflects the control plane immediately, so prefer its
-	      # first label.
-	      host: (if ((($s.Self.DNSName // "") | sub("\\.$"; "") | split(".")[0]) | length) > 0
-	              then (($s.Self.DNSName // "") | sub("\\.$"; "") | split(".")[0])
-	              else ($s.Self.HostName // "")
-	              end),
-	      os: ($s.Self.OS // ""),
+	      host: (($s.Self.DNSName // "" | split(".")[0]) as $dns |
+	        if ($dns // "") != "" then $dns else ($s.Self.HostName // "") end),
 	      online: ($s.Self.Online // false),
-	      relay: ($s.Self.Relay // ""),
-	      direct: false,
-	      curAddr: ($s.Self.CurAddr // ""),
-	      tailscaleIPs: arr($s.Self.TailscaleIPs),
-	      addrs: arr($s.Self.Addrs),
-	      exitNodeOption: ($s.Self.ExitNodeOption // false),
-	      tags: arr($s.Self.Tags)
+	      tailscaleIPs: arr($s.Self.TailscaleIPs)
 	    },
 	    exitNode: (
 	      if ($s.ExitNodeStatus.ID // "") != "" then {
@@ -215,19 +123,10 @@ api_status() {
 	      } else null end
 	    ),
 	    prefs: {
-	      wantRunning: ($p.WantRunning // false),
-	      shieldsUp: ($p.ShieldsUp // false),
-	      acceptDNS: ($p.CorpDNS // false),
-	      routeAll: ($p.RouteAll // false),
-	      advertiseExitNode: (arr($p.AdvertiseRoutes) | index("0.0.0.0/0") != null),
-	      advertiseRoutes: arr($p.AdvertiseRoutes),
-	      exitNodeID: ($p.ExitNodeID // ""),
-	      runSSH: ($p.RunSSH // false),
-	      runWebClient: ($p.RunWebClient // false),
-	      netfilterMode: ($p.NetfilterMode // ""),
-	      snatSubnetRoutes: ($p.NoSNAT | not),
-	      hostname: ($p.Hostname // ""),
-	      loggedOut: ($p.LoggedOut // false)
+	      "accept-routes": ($p.RouteAll // false),
+	      "shields-up": ($p.ShieldsUp // false),
+	      "run-ssh": ($p.RunSSH // false),
+	      "run-webclient": ($p.RunWebClient // false)
 	    },
 	    peers: [
 	      ($s.Peer // {} | to_entries[]) |
@@ -248,13 +147,7 @@ api_status() {
 	        direct: ($link == "direct"),
 	        relay: (if $link=="derp" then .Relay elif $link=="peer" then .PeerRelay else "" end),
 	        ips: arr(.TailscaleIPs),
-	        rx: (.RxBytes // 0),
-	        tx: (.TxBytes // 0),
-	        lastSeen: (.LastSeen // ""),
-        curAddr: (.CurAddr // ""),
-	        exitNode: (.ExitNodeOption // false),
-	        active: (.Active // false),
-	        tags: arr(.Tags)
+	        lastSeen: (if .Online then "" else (.LastSeen // "") end)
 	      }
 	    ]
 	  }
@@ -263,60 +156,17 @@ api_status() {
 
 # --- prefs / toggles --------------------------------------------------------
 
-api_prefs() { api_status; }
-
-# set <key> <value>
 api_set() {
 	need_cli
 	_k="${1:-}"
 	_v="${2:-}"
-	[ -n "$_k" ] || err "set: missing key"
-
+	valid_bool "$_v" || err "set: expected true or false"
 	case "$_k" in
-	accept-dns | shields-up | accept-routes | advertise-exit-node | run-ssh | run-webclient | snat-subnet-routes)
-		valid_bool "$_v" || err "set: $_k expects true or false, got '$_v'"
-		case "$_k" in
-		accept-dns) _flag="--accept-dns=$_v" ;;
-		shields-up) _flag="--shields-up=$_v" ;;
-		accept-routes) _flag="--accept-routes=$_v" ;;
-		advertise-exit-node) _flag="--advertise-exit-node=$_v" ;;
-		run-ssh) _flag="--ssh=$_v" ;;
-		run-webclient) _flag="--webclient=$_v" ;;
-		snat-subnet-routes) _flag="--snat-subnet-routes=$_v" ;;
-		esac
-		;;
-	netfilter-mode)
-		valid_token "$_v" || err "set: invalid netfilter-mode '$_v'"
-		_flag="--netfilter-mode=$_v"
-		;;
-	hostname)
-		valid_hostname "$_v" || err "set: invalid hostname '$_v'"
-		_flag="--hostname=$_v"
-		;;
-	exit-node)
-		if [ "$_v" = "none" ]; then
-			_flag="--exit-node=none"
-		else
-			valid_token "$_v" || err "set: invalid exit node '$_v'"
-			_flag="--exit-node=$_v"
-		fi
-		;;
-	advertise-routes)
-		# comma-separated CIDRs, e.g. "192.168.1.0/24" or "" to clear
-		if [ -n "$_v" ]; then
-			printf '%s' "$_v" | grep -qE '^[0-9a-fA-F.:/]+(,[0-9a-fA-F.:/]+)*$' \
-				|| err "set: invalid routes '$_v'"
-		fi
-		_flag="--advertise-routes=$_v"
-		;;
-	*)
-		err "set: unknown key '$_k'"
-		;;
+	accept-routes|shields-up) _flag="--$_k=$_v" ;;
+	run-ssh) _flag="--ssh=$_v" ;;
+	run-webclient) _flag="--webclient=$_v" ;;
+	*) err "set: unknown key" ;;
 	esac
-
-	# _flag is built only from validated pieces; still guard the empty case.
-	[ -n "$_flag" ] || err "set: nothing to do for '$_k'"
-
 	_out="$(timeout 20 "$TS_CLI" set "$_flag" 2>&1)" || {
 		printf '{"ok":false,"error":%s}\n' "$("$JQ" -Rn --arg e "${_out:-set failed}" '$e')"
 		return 0
@@ -411,35 +261,22 @@ api_logout() {
 	api_status
 }
 
-# --- files (Taildrop) --------------------------------------------------------
-
-DEFAULT_ROOTS='["/sdcard/Download","/sdcard/Documents","/data/adb/tailscale/inbox"]'
-
-api_files() {
-	need_cli
-	_dir="${1:-/sdcard/Download}"
-	# allow only real, existing directories under user-writable storage
-	case "$_dir" in
-	/sdcard/* | /storage/emulated/0/* | /data/adb/tailscale/*) ;;
-	*) err "files: directory not allowed: $_dir" ;;
-	esac
-	[ -d "$_dir" ] || err "files: no such directory: $_dir"
-
-	_entries="$(ls -la "$_dir" 2>/dev/null || true)"
-	printf '%s' "$_entries" | "$JQ" -R -s --arg dir "$_dir" --argjson roots "$DEFAULT_ROOTS" '
-	  split("\n") | map(select(length > 0)) |
-	  map(
-	    (.|split(" ")) as $f |
-	    select(($f|length) > 6) |
-	    {
-	      name: ($f[-1] | sub(" ->.*$";"")),
-	      size: (($f[4] // "0") | tonumber? // 0),
-	      dir: (($f[0] | startswith("d")) or ($f[0] | startswith("l")))
-	    }
-	  ) |
-	  { ok: true, dir: $dir, roots: $roots, entries: . }
-	'
+# Publish only complete paths. The next receiver sweep reads the setting.
+api_receive_dir() {
+	local path file tmp
+	path="$1"
+	case "$path" in /storage/*) ;; *) err "invalid storage path" ;; esac
+	case "$path/" in *'/../'*|*'
+'*) err "invalid storage path" ;; esac
+	mkdir -p "$path" && [ -d "$path" ] || err "cannot create directory"
+	[ ! "$path" -ef /sdcard/Download/Taildrop ] || err "reserved delivery folder"
+	file="$TS_DIR/taildrop.dir"
+	tmp="$file.$$"
+	printf '%s\n' "$path" > "$tmp" && mv -f "$tmp" "$file" || err "cannot save directory"
+	echo '{"ok":true}'
 }
+
+# --- files (Taildrop) --------------------------------------------------------
 
 # send <peer-ip-or-host> <abs-path>
 api_send() {
@@ -454,7 +291,7 @@ api_send() {
 	esac
 	[ -f "$_path" ] || err "send: no such file: $_path"
 
-	_dest="$(printf '%s:' "$_peer" | sed 's/^\([^:]*\):$/\1:/')"
+	_dest="$_peer:"
 
 	# `tailscale file cp` exits 0 even when the transfer never happens. A peer
 	# that cannot receive files -- because the tailnet does not grant the
@@ -529,47 +366,7 @@ api_send() {
 		return 0
 	fi
 
-	printf '{"ok":true,"sent":%s,"to":%s}\n' \
-		"$("$JQ" -Rn --arg p "$_path" '$p')" \
-		"$("$JQ" -Rn --arg d "$_dest" '$d')"
-}
-
-# receive [wait_seconds] — move whatever is waiting in the Taildrop inbox.
-#
-# `tailscale file get` takes a target DIRECTORY and pulls from every peer at
-# once; it has no per-peer argument. Use --wait to block for new arrivals.
-api_receive() {
-	need_cli
-	_wait="${1:-0}"
-	printf '%s' "$_wait" | grep -qE '^[0-9]{1,4}$' || _wait=0
-
-	_inbox="${TS_DIR}/inbox"
-	mkdir -p "$_inbox"
-	chmod 0700 "$_inbox"
-
-	if [ "$_wait" -gt 0 ]; then
-		# `set -e` is on and this is an assignment: without `set +e` a
-		# non-zero timeout or `file get` would abort the whole script before
-		# the JSON below is printed, and the app would report the module as
-		# broken instead of showing the delivery result.
-		set +e
-		_out="$(timeout $((_wait + 10)) "$TS_CLI" file get --wait "$_inbox" 2>&1)"
-		_rc=$?
-		set -e
-	else
-		set +e
-		_out="$(timeout 60 "$TS_CLI" file get "$_inbox" 2>&1)"
-		_rc=$?
-		set -e
-	fi
-
-	printf '{"ok":%s,"dir":%s,"output":%s}\n' \
-		"$([ "$_rc" -eq 0 ] && echo true || echo false)" \
-		"$("$JQ" -Rn --arg d "$_inbox" '$d')" \
-		"$("$JQ" -Rs '.' <<-EOF
-			$_out
-		EOF
-		)"
+	echo '{"ok":true}'
 }
 
 # --- service logs -------------------------------------------------------------
@@ -654,21 +451,15 @@ api_update() {
 	esac
 }
 
-api_version() {
-	printf '{"ok":true,"module":%s,"binary":%s}\n' \
-		"$("$JQ" -Rn --arg m "$(module_version)" '$m')" \
-		"$("$JQ" -Rn --arg b "$("$TS_BIN_DIR/tailscaled" --version 2>/dev/null | head -1 | tr -d ' \r')" '$b')"
-}
-
 case "${1:-}" in
 status) api_status ;;
-prefs) api_prefs ;;
+receive-dir) api_receive_dir "$2" ;;
 bypass)
 	[ -x "$TS_BIN_DIR/ts-bypass" ] || err "missing ts-bypass"
 	case "$#" in
 	1) "$TS_BIN_DIR/ts-bypass" show || true ;;
-	2) "$TS_BIN_DIR/ts-bypass" set "$2" || true ;;
-	*) err "bypass: expected a single configuration" ;;
+	3) "$TS_BIN_DIR/ts-bypass" set "$2" "$3" || true ;;
+	*) err "bypass: expected new and previous configurations" ;;
 	esac
 	;;
 set)
@@ -678,42 +469,9 @@ set)
 update-check) api_update_check ;;
 login) api_login ;;
 logout) api_logout ;;
-files) shift; api_files "$@" ;;
 send)
 	shift
 	api_send "$@"
-	;;
-receive)
-	shift
-	api_receive "$@"
-	;;
-received)
-	# Return what the receive loop recorded last.
-	# tailscaled.receive writes ${TS_RUN_DIR}/last-received every time new
-	# arrivals are exported. Return its content so the app can show
-	# "N files arrived while you were away".
-	#
-	# last-received is written by tailscaled.receive as `key=value` lines
-	# (at=, count=, names=, dir=), not as JSON. Reading it with `jq .` fails,
-	# and because that failure was swallowed the count read as zero forever.
-	_LR="${TS_RUN_DIR}/last-received"
-	_lr_val() { grep -m1 "^$1=" "$_LR" 2>/dev/null | cut -d= -f2-; }
-	_at=$(_lr_val at | tr -dc '0-9')
-	_count=$(_lr_val count | tr -dc '0-9')
-	_names=$(_lr_val names)
-	_dir=$(_lr_val dir)
-	case "${_at:-}" in '' | *[!0-9]*) _at=0 ;; esac
-	case "${_count:-}" in '' | *[!0-9]*) _count=0 ;; esac
-	# jq does the quoting, so names with spaces or quotes survive; an empty
-	# list has to stay [] and not null.
-	_json_names=$(printf '%s' "${_names:-}" | tr ',' '\n' |
-		"$JQ" -R -n '[inputs | select(length > 0)]' 2>/dev/null)
-	case "${_json_names:-}" in '' | null) _json_names='[]' ;; esac
-	# Flat, because the app reads count off the top level.
-	printf '{"ok":true,"count":%s,"at":%s,"dir":%s,"names":%s}\n' \
-		"${_count:-0}" "${_at:-0}" \
-		"$("$JQ" -Rn --arg d "${_dir:-${TS_TAILDROP_DIR}}" '$d')" \
-		"${_json_names:-[]}"
 	;;
 logs)
 	shift
@@ -725,7 +483,6 @@ service)
 	;;
 update) api_update ;;
 rollback) api_rollback ;;
-version) api_version ;;
 *)
 	err "unknown command: ${1:-<none>}"
 	;;

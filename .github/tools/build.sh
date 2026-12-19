@@ -1,154 +1,31 @@
 #!/usr/bin/env bash
-# build.sh — package the flashable module zips.
-#
-#   Tailscaled-Reborn-<ver>.zip       downloads tailscaled at install time
-#   Tailscaled-Reborn-<ver>-full.zip  embeds tailscaled, no download needed
-#
-# The second form only differs when a binary for every requested architecture
-# is actually published; otherwise it is skipped rather than shipping a zip
-# that fails to install.
+# Package both module variants using the same release feed as the installer.
 set -euo pipefail
-
 cd "$(dirname "$0")/../.."
-
-VERSION="${1:-$(grep '^version=' android/module/module.prop | cut -d= -f2)}"
-DIST_DIR="dist"
-BIN_DIR="$(mktemp -d)"
-TS_BIN_REPO="${TS_BIN_REPO:-AISYLE5/tailscaled-reborn}"
-
-mkdir -p "$DIST_DIR"
-
-# Keep CI downloads separate from local seed binaries.
-export TS_SEED_DIR="$BIN_DIR"
-echo "Packaging Magisk-Tailscaled ${VERSION}"
-echo "========================================"
-
-# Discover binaries through the release-asset feed, not the GitHub API.
-# Unauthenticated api.github.com allows 60 requests/hour per IP, and CI plus a
-# phone behind CGNAT can easily exhaust that; /releases/latest/download/ is a
-# plain redirect with no limit.
-FEED_URL="${TS_BIN_FEED:-https://raw.githubusercontent.com/${TS_BIN_REPO}/main/tailscale-latest.json}"
-
-echo "- Querying ${FEED_URL}"
-FEED_JSON="$(curl -fsSL "$FEED_URL" 2>/dev/null)" || FEED_JSON=""
-if [ -z "$FEED_JSON" ]; then
-	echo "!! Could not reach the pinned feed (${FEED_URL})" >&2
-	echo "!! Falling back to the GitHub API (rate limited)." >&2
-	# /releases/latest is useless here now that the module zip is the
-	# repository's latest release: that release holds no daemon archive.
-	# List recent releases and pick the first one that actually carries an
-	# arm64 daemon, then reshape it to the same object the feed provides.
-	API_JSON="$(curl -fsSL "https://api.github.com/repos/${TS_BIN_REPO}/releases?per_page=30" 2>/dev/null)" || API_JSON=""
-	if [ -z "$API_JSON" ]; then
-		echo "!! Both feed and API unreachable; cannot embed binaries." >&2
-		exit 1
-	fi
-	FEED_JSON="$(printf '%s' "$API_JSON" | jq -c --arg repo "$TS_BIN_REPO" '
-		[.[] | select((.assets | length) > 0)
-		     | select(any(.assets[]; .name | endswith("_arm64.tgz")))
-		     | {tag: .tag_name, repo: $repo,
-		        assets: [.assets[] | {name: .name,
-		                               browser_download_url: .browser_download_url}]}]
-		| first // empty' 2>/dev/null)" || FEED_JSON=""
-	if [ -z "$FEED_JSON" ]; then
-		echo "!! No release with an arm64 daemon was found through the API." >&2
-		exit 1
-	fi
-fi
-# The feed names the release the binaries actually live in, and optionally the
-# repo that release belongs to. Guessing is what broke this: the daemon build
-# and the module zip share a repo, so /releases/latest is whichever one was
-# published last, and a hardcoded repo points at a tag that may not exist.
-FEED_TAG="$(printf '%s' "$FEED_JSON" | jq -r '.tag // empty' 2>/dev/null)" || FEED_TAG=""
-FEED_REPO="$(printf '%s' "$FEED_JSON" | jq -r '.repo // empty' 2>/dev/null)" || FEED_REPO=""
-if [ -n "$FEED_REPO" ] && [ "${FEED_REPO,,}" != "${TS_BIN_REPO,,}" ]; then
-	echo "!! Refusing release feed for $FEED_REPO; expected $TS_BIN_REPO." >&2
-	exit 1
-fi
-echo "    tag: ${FEED_TAG:-<none>}  repo: ${TS_BIN_REPO}"
-
-if [ -z "$FEED_TAG" ]; then
-	echo "!! The feed does not name the release the binaries are in." >&2
-	echo "!! Daemon builds are pre-releases, so /releases/latest cannot be used." >&2
-	exit 1
-fi
-
-# The installer has this repository hardcoded in customize.sh, and it is
-# the installer that a person runs when they flash the module. If the two
-# ever disagree, the installer's download 404s and nobody finds out until a
-# phone tries to install it -- which is exactly what happened when the
-# binaries moved out of the archived second repository.
-INSTALLER_REPO="$(grep -oE '^TS_BIN_REPO="[^"]+"' android/module/customize.sh 2>/dev/null | head -1 | cut -d'"' -f2)" || INSTALLER_REPO=""
-if [ -n "$INSTALLER_REPO" ] && [ "${TS_BIN_REPO,,}" != "${INSTALLER_REPO,,}" ]; then
-	echo "!! The installer downloads from ${INSTALLER_REPO} but the builder uses ${TS_BIN_REPO}." >&2
-	echo "!! Every install of the small zip would fail with a download error." >&2
-	exit 1
-fi
-
 . android/module/tailscale/scripts/release.sh
-release_base="https://github.com/$TS_BIN_REPO/releases/download/$FEED_TAG"
-AVAILABLE_ARCH=""
-# arm64 is the only architecture the module ships. The old loop also asked
-# for `arm`, whose jq build does not exist upstream; the module aborts on
-# arm during install anyway.
-for ARCH in arm64; do
-	# latest.json lists asset names; the GitHub API lists objects with URLs.
-	# Accept either, and never let a jq hiccup abort the build under pipefail.
-	NAME="$(jq -r --arg a "$ARCH" \
-		'if (.assets|type)=="array" then
-		   (.assets[] | select(.name | endswith("_" + $a + ".tgz")) | .name)
-		 elif (.assets|type)=="object" then
-		   (.assets | to_entries[] | select(.value | endswith("_" + $a + ".tgz")) | .value)
-		 else empty end' <<<"$FEED_JSON" 2>/dev/null | head -1)" || NAME=""
 
-	if [ -z "$NAME" ]; then
-		echo "  ! no ${ARCH} binary published; skipping"
-		continue
-	fi
-
-	echo "- Downloading ${NAME}..."
-	verified_asset "$release_base" "$NAME" "$BIN_DIR/daemon.tgz" || exit 1
-	tar -xzf "$BIN_DIR/daemon.tgz" -C "$BIN_DIR" tailscaled
-	# The tgz holds a single file named `tailscaled`.
-	if [ ! -f "$BIN_DIR/tailscaled" ]; then
-		echo "!! archive for ${ARCH} did not contain tailscaled" >&2
-		exit 1
-	fi
-	mv -f "$BIN_DIR/tailscaled" "$BIN_DIR/tailscaled-${ARCH}"
-	chmod 0755 "$BIN_DIR/tailscaled-${ARCH}"
-	AVAILABLE_ARCH="$AVAILABLE_ARCH $ARCH"
-done
-
-rm -f "$DIST_DIR"/Magisk-Tailscaled-*.zip "$DIST_DIR"/Tailscaled-Reborn-*.zip
-
-# jq is as necessary as tailscaled: customize.sh aborts without it, and
-# "full" has to mean offline-installable. It was never fetched here, so the
-# -full zip shipped without it and the install fell back to a download that
-# fails on devices with no HTTPS-capable wget.
-# Asset names are the Android ABI names, not the module's arch names: the repo
-# publishes jq-aarch64-linux-android, not jq-arm64-*. armv7a is spelled
-# "...androideabi" upstream as well.
-echo "- Downloading jq (aarch64) from ${TS_BIN_REPO}@${FEED_TAG}"
-if verified_asset "$release_base" jq-aarch64-linux-android "$BIN_DIR/jq-arm64"; then
-	chmod 0755 "$BIN_DIR/jq-arm64"
-else
-	echo "!! could not fetch jq; -full would not install offline" >&2
+installer=$(sed -n 's/^TS_BIN_REPO="\([^"]*\)"$/\1/p' android/module/customize.sh)
+repo="${TS_BIN_REPO:-$installer}"
+[[ -n "$repo" && "${installer,,}" == "${repo,,}" ]] || {
+	echo "Installer and build must use the same release repository" >&2
 	exit 1
-fi
+}
+feed=$(ts_fetch "${TS_BIN_FEED:-https://raw.githubusercontent.com/$repo/main/tailscale-latest.json}")
+version=$(jq -er --arg repo "$repo" '
+	select((.repo | ascii_downcase) == ($repo | ascii_downcase)) |
+	select(.version | test("^[0-9]+(\\.[0-9]+){2,3}$")) |
+	select(.tag == ("v"+.version+"-android") and .assets.arm64 == ("tailscale_"+.version+"_arm64.tgz")) |
+	.version' <<<"$feed") || {
+	echo "Missing or invalid ARM64 release in the pinned feed" >&2
+	exit 1
+}
 
-# The module packager builds the APK and verifies its version.
-echo "- Packaging (slim + full)"
-if [ -n "$AVAILABLE_ARCH" ]; then
-	./tools/build-module.sh --full
-else
-	./tools/build-module.sh
-fi
-
-echo ""
-echo "TailBridge:  $(ls -lh android/app/build/TailBridge.apk 2>/dev/null | awk '{print $5}')"
-echo ""
-echo "Build completed successfully!"
-echo "========================================"
-ls -lh "$DIST_DIR"
-echo "========================================"
-echo "Binaries embedded in full zip:${AVAILABLE_ARCH:- none}"
+export TS_SEED_DIR
+TS_SEED_DIR=$(mktemp -d)
+base="https://github.com/$repo/releases/download/v$version-android"
+verified_asset "$base" "tailscale_${version}_arm64.tgz" "$TS_SEED_DIR/daemon.tgz"
+tar -xzf "$TS_SEED_DIR/daemon.tgz" -C "$TS_SEED_DIR" tailscaled
+mv "$TS_SEED_DIR/tailscaled" "$TS_SEED_DIR/tailscaled-arm64"
+verified_asset "$base" jq-aarch64-linux-android "$TS_SEED_DIR/jq-arm64"
+chmod 0755 "$TS_SEED_DIR/"*-arm64
+./tools/build-module.sh --full

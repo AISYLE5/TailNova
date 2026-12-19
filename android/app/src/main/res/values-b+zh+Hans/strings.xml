@@ -256,18 +256,16 @@
 	<string name="err_name">设备名称无效</string>
 
 	<string name="clip_title">剪贴板</string>
-	<string name="clip_received">已将来自 %1$s 的文本写入剪贴板</string>
 	<string name="clip_hint">输入或粘贴多行文本</string>
 	<string name="clip_send">发送文本</string>
 	<string name="clip_paste">粘贴</string>
 	<string name="clip_empty">剪贴板中没有可读取的文本</string>
-	<string name="clip_choose">请选择已运行 TailBridge 的在线 Windows 电脑</string>
+	<string name="clip_choose">请选择一台同账号的在线 Windows 电脑</string>
 	<string name="clip_queued">文本已入队，可以关闭 TailBridge。</string>
 	<string name="clip_busy">文本发送队列已满，请稍后再试。</string>
-	<string name="clip_too_many">一次最多可向 8 台设备发送文本。</string>
-	<string name="clip_failed">发送失败，请检查 Taildrop 和电脑端接收程序</string>
+	<string name="clip_failed">未确认写入，请检查电脑剪贴板和 Tailscale TCP 43821 连接</string>
 	<string name="clip_size">请输入 1 至 262144 字节的 UTF-8 文本，不能含空字符</string>
-	<string name="clip_result">已向 %2$d 台设备中的 %1$d 台发送文本</string>
+	<string name="clip_result">已写入电脑剪贴板</string>
 	<string name="bypass_title">自定义绕行规则管理</string>
 	<string name="bypass_sub">按目标地址、端口和出口接口管理流量绕行</string>
 	<string name="bypass_empty_title">暂无绕行规则</string>
@@ -303,7 +301,6 @@
 	<string name="bypass_disabled">已停用</string>
 	<string name="bypass_paused">已暂停</string>
 	<string name="bypass_pause_hint">已暂停，保留各条规则的开关状态</string>
-	<string name="bypass_update">请先更新完整模块以支持开关</string>
 	<string name="bypass_delete_rule">删除此规则</string>
 	<string name="bypass_back">返回</string>
 	<string name="bypass_changed">规则已变化，请返回后重新打开。</string>

@@ -1,88 +1,29 @@
-<#
-.SYNOPSIS
-    Pull pending Tailscale file transfers.
-
-.DESCRIPTION
-    Runs `tailscale file get` to fetch any files peers have sent to this
-    machine into %LOCALAPPDATA%\TailBridge\Received.
-
-    Safe location: %LOCALAPPDATA%\TailBridge\
-
-    Single-shot mode (default): fetch once and exit.
-    Watch mode (-Watch): loop forever, fetching every $IntervalSeconds
-    seconds (default 5).
-
-.PARAMETER Watch
-    Keep running and re-poll for incoming transfers until stopped.
-
-.PARAMETER IntervalSeconds
-    Seconds between polls in watch mode. Default 5 — quick delivery while
-    keeping the `tailscale file get` process spawn light.
-#>
+# Receive once, or let the CLI block until files arrive.
 [CmdletBinding()]
-param(
-    [switch]$Watch,
-    [int]$IntervalSeconds = 5
-)
+param([switch]$Watch)
 
 $ErrorActionPreference = 'Stop'
-$Script:TBDir     = "$env:LOCALAPPDATA\TailBridge"
-$Script:LogFile   = "$Script:TBDir\logs\receive.log"
-$Script:Received  = "$Script:TBDir\Received"
-
-if (-not (Test-Path -Path $Script:TBDir)) { New-Item -ItemType Directory -Path $Script:TBDir -Force | Out-Null }
-if (-not (Test-Path -Path $Script:Received)) { New-Item -ItemType Directory -Path $Script:Received -Force | Out-Null }
-if (-not (Test-Path -Path (Split-Path -Parent $Script:LogFile))) { New-Item -ItemType Directory -Path (Split-Path -Parent $Script:LogFile) -Force | Out-Null }
-
-function Write-Log {
-    param([string]$Message)
-    $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
-    "$stamp  $Message" | Out-File -FilePath $Script:LogFile -Append -Encoding UTF8
-}
-
-function Find-TailscaleExe {
-    $candidates = @(
-        (Get-Command 'tailscale' -ErrorAction SilentlyContinue).Source,
-        "$env:ProgramFiles\Tailscale\tailscale.exe",
-        "$env:ProgramFiles(x86)\Tailscale\tailscale.exe"
-    )
-    foreach ($c in $candidates) {
-        if ($c -and (Test-Path -Path $c -PathType Leaf)) { return $c }
-    }
-    return $null
-}
-
-function Do-OnePull {
-    param([string]$Tailscale)
-
-    Push-Location $Script:Received
-    & $Tailscale file get 2>&1 | Out-Null
-    Pop-Location
-}
+. "$PSScriptRoot\TailBridge.Common.ps1"
+$Script:LogFile = "$Script:TBDir\logs\receive.log"
+$received = "$Script:TBDir\Received"
 
 try {
-    $tailscale = Find-TailscaleExe
-    if (-not $tailscale) { Write-Log 'ERROR: tailscale.exe not found.'; throw }
-
-    if ($Watch) {
-        Write-Log "Receive watcher started (poll every $IntervalSeconds s)."
-        while ($true) {
-            try {
-                Do-OnePull -Tailscale $tailscale
-            }
-            catch {
-                # A transient tailscale error must not kill the watcher.
-                Write-Log "Pull error: $($_.Exception.Message)"
-            }
-            Start-Sleep -Seconds $IntervalSeconds
+    $tailscale = Get-TailBridgeCli
+    New-Item -ItemType Directory -Path $received -Force | Out-Null
+    $options = @('--conflict=rename')
+    if ($Watch) { $options += '--loop' }
+    do {
+        try {
+            & $tailscale file get @options $received
+            if ($LASTEXITCODE -ne 0) { throw "tailscale file get exited with $LASTEXITCODE" }
+        } catch {
+            if (!$Watch) { throw }
+            Write-TailBridgeLog "Receive error: $($_.Exception.Message)"
         }
-    }
-    else {
-        Do-OnePull -Tailscale $tailscale
-        exit 0
-    }
-}
-catch {
-    Write-Log "FATAL: $($_.Exception.Message)"
+        # A stopped daemon can cause --loop to return immediately.
+        if ($Watch) { Start-Sleep -Seconds 10 }
+    } while ($Watch)
+} catch {
+    Write-TailBridgeLog "FATAL: $($_.Exception.Message)"
     exit 1
 }

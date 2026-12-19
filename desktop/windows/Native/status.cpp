@@ -65,19 +65,32 @@ struct Reader {
         else primitive();
     }
 };
+bool validNodeId(const string& id) {
+    return !id.empty() && id.size()<=96 &&
+        id.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")==string::npos;
+}
+
 struct Node {
     string id,user,os,ip;
     wstring name;
-    bool online=false;
+    bool online=false,tagged=false;
     explicit Node(Reader& r) {
         r.object([&](const string& key) {
             if (key=="ID") id=r.str();
             else if (key=="HostName") name=wide(r.str());
             else if (key=="OS") os=r.str();
             else if (key=="Online") online=r.primitive()=="true";
+            else if (key=="Tags" && r.peek()=='[') {
+                r.take('[');
+                if (!r.take(']')) {
+                    tagged=true;
+                    do { r.skip(); } while (r.take(','));
+                    require(r.take(']'));
+                }
+            }
             else if (key=="UserID") {
                 user=r.primitive();
-                if (user.front()=='0' || user.find_first_not_of("0123456789")!=string::npos) user.clear();
+                if (user.size()>20 || user.front()=='0' || user.find_first_not_of("0123456789")!=string::npos) user.clear();
             } else if (key=="TailscaleIPs" && r.take('[')) {
                 if (r.take(']')) return;
                 do {
@@ -94,18 +107,24 @@ Network parseStatus(const string& s) {
     Reader r{s};
     string owner;
     Network net;
+    bool running=false;
     vector<Node> peers;
     r.object([&](const string& field) {
-        if (field=="Self") {
-            Node me(r); net.pc=me.ip; owner=me.user; net.identity=owner+":"+me.id;
+        if (field=="BackendState") running=r.str()=="Running";
+        else if (field=="Self") {
+            Node me(r);
+            require(validNodeId(me.id));
+            net.online=me.online && !me.tagged;
+            net.pc=me.ip; owner=me.user; net.identity=owner+":"+me.id;
         } else if (field=="Peer" && r.peek()=='{') {
             r.object([&](const string&){peers.emplace_back(r);});
         } else r.skip();
     });
     require(s.find_first_not_of(" \t\r\n",r.p)==string::npos && !net.pc.empty() && !owner.empty());
+    net.online=net.online && running;
     for (auto& p:peers) {
-        if (p.user==owner && p.online && p.os=="android" && !p.ip.empty() && p.ip!=net.pc &&
-            !p.id.empty() && p.id.find_first_of(" \t\r\n:")==string::npos && p.id.find('\0')==string::npos)
+        if (p.user==owner && !p.tagged && p.online && p.os=="android" && !p.ip.empty() && p.ip!=net.pc &&
+            validNodeId(p.id) && owner+":"+p.id!=net.identity)
             net.phones.push_back({owner+":"+p.id,p.ip,p.name.empty()?wide(p.id):p.name});
     }
     std::sort(net.phones.begin(),net.phones.end(),[](auto& a,auto& b){return _wcsicmp(a.name.c_str(),b.name.c_str())<0;});

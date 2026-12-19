@@ -33,9 +33,15 @@ $sum  asset"; do
 	sha256sum() { return 1; }
 	if verified_asset https://fixture asset output; then exit 1; fi
 )
-echo "Mandatory release checks: PASS"
+version_is_newer 1.10.0 1.9.99
+version_is_newer 1.10.0.1 1.10.0
+for ver in 1.10.0 1.10.0-dev123 1.10.0.0 1.11.1 invalid ""; do
+	if version_is_newer 1.10.0 "$ver"; then exit 1; fi
+done
+echo "Mandatory release checks and version ordering: PASS"
 
 mkdir inbox drop dest run module
+TS_DIR=.
 TS_RUN_DIR=run
 TS_MOD_DIR=module
 TS_CLI=mock
@@ -63,18 +69,27 @@ printf item > drop/item
 drain
 test "$(cat dest/item)" = item
 if drain; then exit 1; fi
-echo "File collision and aliased folder: PASS"
+(
+    mkdir custom
+    printf './custom\n' > taildrop.dir
+    sed 's|/storage/|./|g' drain.sh > custom-drain.sh
+    . ./custom-drain.sh
+    printf fresh > drop/changed
+    drain event
+    test "$(cat custom/changed)" = fresh
+)
+echo "File collision, aliased folder and destination changes: PASS"
 
 (
 	_STUCK_FILE=run/stuck.list
 	log_line() { printf '%s\n' "$1" >> run/export.log; }
-	cp run/last-received run/previous
+	printf unchanged > run/previous
 	printf data > drop/retry.txt
 	DEST=run/previous
 	if drain event; then exit 1; fi
 	if drain event; then exit 1; fi
 	test -f drop/retry.txt
-	cmp run/previous run/last-received
+	test "$(cat run/previous)" = unchanged
 	test "$(grep -c 'could not export retry.txt' run/export.log)" -eq 1
 	DEST=dest
 	drain event
@@ -164,14 +179,29 @@ mv files/user/transfer.partial files/user/ready
 private_pending
 echo "Runtime configuration, private queue and event sweep: PASS"
 
-sed -n '/^clip_pending() {/,/^}/p' "$scripts/tailscaled.receive" > clip-pending.sh
-. ./clip-pending.sh
-id=0123456789abcdef0123456789abcdef
-touch drop/ordinary drop/TBCLIP3-$id.tbclip.partial inbox/TBCLIP2-short.tbclip \
-	drop/TBCLIP3-0123456789abcdef0123456789abcdeg.tbclip
-if clip_pending; then exit 1; fi
-touch "drop/TBCLIP3-$id.tbclip"
-clip_pending
-mv "drop/TBCLIP3-$id.tbclip" "inbox/TBCLIP2-$id.tbclip"
-clip_pending
-echo "Clipboard fallback names and delivery directories: PASS"
+# Simulate TUN replacement and stale PIDs without signalling any real process.
+sed -n '/^ts_clip_sync() {/,/^}/p' "$scripts/../settings.sh" |
+	sed 's|/sys/class/net/tailscale0/|device/|g; s|/proc/|proc/|g' > clip-sync.sh
+. ./clip-sync.sh
+mkdir -p device proc/42
+printf '9\n' > device/ifindex
+printf '42 100.64.0.2 9\n' > run/clipboard.pid
+printf 'tailbridge-clip\n' > proc/42/comm
+printf 'tailbridge-clip\0' > proc/42/cmdline
+TS_SCRIPTS_DIR=scripts
+kill() { printf '%s\n' "$1" >> signals; }
+nohup() { printf '%s\n' "$*" >> launches; }
+network="tailscale0 inet 100.64.0.2/32"
+ts_clip_sync "$network"
+wait
+test ! -e launches && test ! -e signals
+printf '10\n' > device/ifindex
+ts_clip_sync "$network"
+wait
+test "$(cat signals)" = 42 && test "$(cat launches)" = 'scripts/tailscaled.clipboard serve'
+ts_clip_sync ""
+test "$(wc -l < signals)" -eq 2
+printf 'other\0' > proc/42/cmdline
+ts_clip_sync ""
+test "$(wc -l < signals)" -eq 2
+echo "Clipboard listener lifecycle and PID ownership: PASS"

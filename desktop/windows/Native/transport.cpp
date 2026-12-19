@@ -1,49 +1,26 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "archive.hpp"
-#include "wire.hpp"
+#include "process.hpp"
+#include <bcrypt.h>
 #include <shlwapi.h>
 namespace tb {
 namespace {
-struct Pipe {
-    Handle read,write;
-    Pipe(bool childReads) {
-        SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};
-        require(CreatePipe(&read.h,&write.h,&sa,0) &&
-            SetHandleInformation(childReads?write.h:read.h,HANDLE_FLAG_INHERIT,0));
+wstring imageName() {
+    unsigned char random[16];
+    require(!BCryptGenRandom(nullptr,random,sizeof random,BCRYPT_USE_SYSTEM_PREFERRED_RNG));
+    wstring result=L"Clipboard-";
+    for (auto c:random) {
+        constexpr auto hex=L"0123456789abcdef";
+        result+=hex[c>>4]; result+=hex[c&15];
     }
-};
+    return result+L".png";
+}
 struct Input {
     const string* data=nullptr;
     Folder* folder=nullptr;
 };
 string call(wstring args,DWORD timeout,Input input={},bool query=false) {
-    auto exe=cli();
-    auto command=L"\""+exe+L"\" "+args;
-    require(command.size()<32767 && !stopped());
-    Pipe in(true),out(false);
-    SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};
-    Handle null(CreateFileW(L"NUL",GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,&sa,OPEN_EXISTING,0,nullptr));
-    STARTUPINFOEXW si{};
-    si.StartupInfo.cb=sizeof(si);
-    si.StartupInfo.dwFlags=STARTF_USESTDHANDLES;
-    si.StartupInfo.hStdInput=in.read;
-    si.StartupInfo.hStdOutput=out.write;
-    si.StartupInfo.hStdError=query?null.h:out.write.h;
-    // Never inherit another concurrent transfer's pipe or the receiver stop event.
-    SIZE_T size=0;
-    InitializeProcThreadAttributeList(nullptr,1,0,&size);
-    vector<BYTE> storage(size);
-    si.lpAttributeList=(LPPROC_THREAD_ATTRIBUTE_LIST)storage.data();
-    require(InitializeProcThreadAttributeList(si.lpAttributeList,1,0,&size));
-    Finally release{[&]{DeleteProcThreadAttributeList(si.lpAttributeList);}};
-    HANDLE handles[]={in.read,out.write,null};
-    require(null && UpdateProcThreadAttribute(si.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-        handles,sizeof handles,nullptr,nullptr));
-    PROCESS_INFORMATION pi{};
-    require(CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,TRUE,
-        EXTENDED_STARTUPINFO_PRESENT|CREATE_NO_WINDOW,nullptr,nullptr,&si.StartupInfo,&pi));
-    Handle process(pi.hProcess),thread(pi.hThread);
-    in.read.close(); out.write.close();
+    auto [inputPipe,outputPipe,process]=launch(cli(),std::move(args),query);
     string output;
     bool overflow=false;
     Handle reader,writer;
@@ -55,7 +32,7 @@ string call(wstring args,DWORD timeout,Input input={},bool query=false) {
     reader=worker([&] {
         char buffer[8192];
         DWORD n;
-        while (ReadFile(out.read,buffer,sizeof buffer,&n,nullptr) && n) {
+        while (ReadFile(outputPipe,buffer,sizeof buffer,&n,nullptr) && n) {
             if (output.size()+n>32*1024*1024) overflow=true;
             else output.append(buffer,n);
         }
@@ -63,16 +40,16 @@ string call(wstring args,DWORD timeout,Input input={},bool query=false) {
     if (input.data || input.folder) {
         writer=worker([&] {
             try {
-                if (input.folder) input.folder->write(in.write);
-                else writeAll(in.write,input.data->data(),input.data->size());
+                if (input.folder) input.folder->write(inputPipe);
+                else writeAll(inputPipe,input.data->data(),input.data->size());
             } catch (...) {
                 // Never signal successful EOF after a partial stream.
                 TerminateProcess(process,1);
                 throw;
             }
-            in.write.close();
+            inputPipe.close();
         });
-    } else in.write.close();
+    } else inputPipe.close();
     HANDLE wait[]={process,stopping};
     require(WaitForMultipleObjects(stopping?2:1,wait,FALSE,timeout)==WAIT_OBJECT_0);
     DWORD code=1;
@@ -84,10 +61,6 @@ string call(wstring args,DWORD timeout,Input input={},bool query=false) {
 }
 }
 Network status() { return parseStatus(call(L"status --json",30000,{},true)); }
-void transfer(const string& ip,const string& id,const string& wire) {
-    require(validIp(ip) && id.size()==32 && id.find_first_not_of("0123456789abcdef")==string::npos);
-    call(wstring(L"file cp --name ")+(wire.starts_with("TBCLIP3|")?L"TBCLIP3-":L"TBCLIP2-")+wide(id)+L".tbclip - "+wide(ip)+L":",30000,{&wire});
-}
 bool sendFiles(const Payload& item,const string& key) {
     struct Batch { wstring args; std::unique_ptr<Folder> folder; };
     vector<Batch> batches;
@@ -104,7 +77,7 @@ bool sendFiles(const Payload& item,const string& key) {
         }
     }
     if (!item.png.empty())
-        batches.push_back({L"--name Clipboard-"+wide(newId())+L".png -",nullptr});
+        batches.push_back({L"--name "+imageName()+L" -",nullptr});
     require(!batches.empty());
     for (auto& b:batches) {
         auto net=status();

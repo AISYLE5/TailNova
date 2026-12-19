@@ -13,14 +13,13 @@ jobs:
           java-version: '17'
       - uses: actions/setup-go@v5
         with:
-          go-version-file: clipboard/go.mod
-          cache-dependency-path: clipboard/go.sum
+          go-version-file: android/bypass/go.mod
+          cache: false
       - run: sh tests/android.sh
-      - run: sh tests/clipboard/receive.sh
       - run: sh tests/module.sh
+      - run: sh tests/android-network.sh
+      - run: bash tests/linux-receiver.sh
       - run: go -C android/bypass test ./...
-      - run: go -C clipboard test -race ./...
-      - run: GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go -C clipboard build -o ../build/tbclip3-arm64 .
       - uses: android-actions/setup-android@v3
         with:
           packages: 'build-tools;34.0.0 platforms;android-34'
@@ -33,10 +32,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: clipboard/go.mod
-          cache-dependency-path: clipboard/go.sum
       - uses: ilammy/msvc-dev-cmd@v1
       - run: ./tests/clipboard/test.ps1
         shell: pwsh

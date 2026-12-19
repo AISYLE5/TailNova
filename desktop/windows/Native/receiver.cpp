@@ -1,220 +1,188 @@
 // SPDX-License-Identifier: BSD-3-Clause
-#include "wire.hpp"
-#include "session.hpp"
-#include <map>
+#include "native.hpp"
+#include <iphlpapi.h>
+#include <charconv>
+
 namespace tb {
-string readFile(const wstring& path,DWORD limit) {
-    Handle file(CreateFileW(path.c_str(),GENERIC_READ,0,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-    BY_HANDLE_FILE_INFORMATION info{};
-    require(file && GetFileInformationByHandle(file,&info) && !(info.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)
-        && !info.nFileSizeHigh && info.nFileSizeLow && info.nFileSizeLow<=limit);
-    string raw(info.nFileSizeLow,0);
-    DWORD read=0;
-    require(ReadFile(file,raw.data(),info.nFileSizeLow,&read,nullptr) && read==info.nFileSizeLow);
-    return raw;
-}
 namespace {
-void archive(const wstring& path) {
-    wstring dir=recoveryDirectory();
-    require(MoveFileExW(path.c_str(),(dir+L"\\"+path.substr(path.size()-47,8)+wide(newId())+L".used").c_str(),MOVEFILE_COPY_ALLOWED));
+constexpr auto ready="HTTP/1.1 100 Continue\r\n\r\n";
+constexpr auto written="HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n";
+constexpr auto accepted="HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+sockaddr_in address(const string& ip,unsigned short port) {
+    sockaddr_in addr{};
+    addr.sin_family=AF_INET;
+    addr.sin_port=htons(port);
+    require(validIp(ip) && InetPtonA(AF_INET,ip.c_str(),&addr.sin_addr)==1);
+    return addr;
 }
-struct Challenge {
-    string phone,pc,request,secret,node;
-    Clock time;
-    ~Challenge() { SecureZeroMemory(secret.data(),secret.size()); }
-};
-struct Inbox {
-    ClipboardSink sink;
-    std::map<string,Challenge> issued;
-    std::map<string,Clock> delivered;
-    Clock next=0;
-    void process(HWND owner,const wstring& path,const string& id) {
-        auto time=now();
-        auto raw=readFile(path,350000);
-        if (raw.starts_with("TBCLIP3|")) {
-            if (sessionEnabled()) receiveSession(raw,owner,sink);
-            archive(path);
-            return;
+
+struct Socket {
+    SOCKET fd;
+    explicit Socket(SOCKET s):fd(s) { require(fd!=INVALID_SOCKET); }
+    Socket(const Socket&)=delete;
+    ~Socket() { closesocket(fd); }
+    void option(int level,int name,DWORD value) {
+        require(!setsockopt(fd,level,name,reinterpret_cast<char*>(&value),sizeof value));
+    }
+    void bindTo(const Adapter& local,unsigned short port) {
+        require(local.index!=0);
+        auto addr=address(local.ip,port);
+        option(IPPROTO_IP,IP_UNICAST_IF,htonl(local.index));
+        if (port) {
+            option(SOL_SOCKET,SO_EXCLUSIVEADDRUSE,TRUE);
+            option(IPPROTO_IP,IP_IFLIST,TRUE);
+            option(IPPROTO_IP,IP_ADD_IFLIST,local.index);
         }
-        if (sessionEnabled()) return;
-        Packet packet(raw,id);
-        if (packet.kind==Packet::Reply) return; // Belongs to the outgoing worker.
-        if (packet.kind==Packet::Ask) {
-            require(issued.size()<64 && time>=next);
-            for (auto& pair:issued) require(pair.second.request!=id);
-            next=time+1000;
-            auto net=status();
-            require(net.pc==packet.to && unlocked());
-            string node;
-            for (auto& p:net.phones) if (p.ip==packet.from) node=p.key;
-            require(!node.empty());
-            auto dataId=newId();
-            auto& c=issued[dataId];
-            c={packet.from,net.pc,id,randomBytes(32),node,time};
-            try {
-                auto encrypted=wrap(packet.content,c.secret);
-                transfer(c.phone,id,header(id,c.pc,c.phone)+"KEY:"+dataId+":"+base64(encrypted));
-            } catch (...) { issued.erase(dataId); throw; }
-        } else {
-            auto it=issued.find(id);
-            require(it!=issued.end());
-            auto& c=it->second;
-            require(packet.from==c.phone && packet.to==c.pc && fresh(c.time,0,time) && packet.time<=time+15000);
-            auto value=packet.open(c.secret);
-            if (fresh(packet.time,delivered[c.node],time)) {
-                require(unlocked());
-                sink(owner,wide(value));
-                delivered[c.node]=packet.time;
+        require(!bind(fd,reinterpret_cast<sockaddr*>(&addr),sizeof addr));
+    }
+};
+
+// One HTTP PUT per connection. A single deadline bounds partial reads and writes.
+struct Stream {
+    SOCKET fd;
+    ULONGLONG until=GetTickCount64()+12000;
+    string pending;
+    explicit Stream(SOCKET s):fd(s) {
+        u_long nonblock=1;
+        require(!ioctlsocket(fd,FIONBIO,&nonblock));
+    }
+    void wait(short events) {
+        auto now=GetTickCount64();
+        require(!stopped() && now<until);
+        WSAPOLLFD poll{fd,events,0};
+        require(WSAPoll(&poll,1,int(until-now))==1 && (poll.revents&events) && !stopped());
+    }
+    void sendAll(const string& data) {
+        size_t pos=0;
+        while (pos<data.size()) {
+            wait(POLLWRNORM);
+            int n=send(fd,data.data()+pos,int(data.size()-pos),0);
+            require(n>0);
+            pos+=n;
+        }
+    }
+    void fill() {
+        wait(POLLRDNORM);
+        char buf[8192];
+        int n=recv(fd,buf,sizeof buf,0);
+        require(n>0);
+        pending.append(buf,n);
+    }
+    string header() {
+        for (;;) {
+            auto end=pending.find("\r\n\r\n");
+            if (end!=string::npos) {
+                require(end<=512);
+                auto result=pending.substr(0,end+4);
+                pending.erase(0,end+4);
+                return result;
             }
-            issued.erase(it);
+            require(pending.size()<516);
+            fill();
         }
-        archive(path);
-    }
-    bool scan(HWND owner,const wstring& dir) {
-        auto time=now();
-        std::erase_if(issued,[&](auto& entry){return !fresh(entry.second.time,0,time);});
-        WIN32_FIND_DATAW data{};
-        auto h=FindFirstFileW((dir+L"\\TBCLIP?-*.tbclip").c_str(),&data);
-        if (h==INVALID_HANDLE_VALUE) return false;
-        Finally close{[&]{FindClose(h);}};
-        vector<std::pair<ULONGLONG,wstring>> files;
-        do {
-            wstring name=data.cFileName;
-            if (name.size()!=47 || !name.starts_with(sessionEnabled()?L"TBCLIP3-":L"TBCLIP2-") || !name.ends_with(L".tbclip") ||
-                name.substr(8,32).find_first_not_of(L"0123456789abcdef")!=wstring::npos ||
-                (data.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))) continue;
-            ULARGE_INTEGER stamp{};
-            stamp.LowPart=data.ftLastWriteTime.dwLowDateTime;
-            stamp.HighPart=data.ftLastWriteTime.dwHighDateTime;
-            files.emplace_back(stamp.QuadPart,std::move(name));
-        } while (FindNextFileW(h,&data));
-        std::sort(files.rbegin(),files.rend());
-        bool retry=false;
-        for (auto& [stamp,name]:files) {
-            if (!unlocked()) break;
-            try { process(owner,dir+L"\\"+name,utf8(name.substr(8,32))); }
-            catch (...) { if (Clock(stamp/10000)-11644473600000LL>=time-120000) retry=true; }
-        }
-        return retry;
     }
 };
+
+string prefix(const string& id,const string& ip) {
+    return "PUT /clipboard/"+id+" HTTP/1.1\r\nHost: "+ip+":"+std::to_string(clipPort)+
+        "\r\nContent-Type: text/plain; charset=utf-8\r\nExpect: 100-continue\r\nConnection: close\r\nContent-Length: ";
 }
+void receiveText(SOCKET fd,const string& local,const string& remote,HWND owner,ClipboardSink sink) {
+    require(unlocked() && remote!=local);
+    Stream io(fd);
+    auto header=io.header();
+    require(header.starts_with("PUT /clipboard/") && io.pending.empty());
+    auto net=status();
+    require(net.pc==local && net.online);
+    auto sender=net.byAddress(remote);
+    require(sender);
+    auto start=prefix(net.identity,local);
+    require(header.starts_with(start));
+    size_t size=0;
+    auto end=header.data()+header.size()-4;
+    require(std::from_chars(header.data()+start.size(),end,size).ptr==end &&
+        size && size<=textLimit && header==start+std::to_string(size)+"\r\n\r\n");
+    io.sendAll(ready);
+    while (io.pending.size()<size) io.fill();
+    require(io.pending.size()==size && io.pending.find('\0')==string::npos);
+    auto text=wide(io.pending);
+    auto current=status();
+    auto peer=current.byAddress(remote);
+    require(current.online && current.pc==local && current.identity==net.identity &&
+        peer && peer->key==sender->key && unlocked() && GetTickCount64()<io.until);
+    sink(owner,text);
+    io.sendAll(written);
+}
+void CALLBACK changed(void* event,PMIB_UNICASTIPADDRESS_ROW,MIB_NOTIFICATION_TYPE) {
+    SetEvent(event);
+}
+}
+
+bool sendText(const string& key,const string& text) {
+    require(!text.empty() && text.size()<=textLimit && text.find('\0')==string::npos);
+    auto net=status();
+    auto peer=net.find(key);
+    if (!peer) return false;
+    auto local=tailAdapter();
+    require(net.online && net.pc==local.ip && net.byAddress(peer->ip)==peer && unlocked());
+    try {
+        Socket client(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));
+        client.bindTo(local,0);
+        Stream io(client.fd);
+        auto addr=address(peer->ip,clipPort);
+        if (connect(client.fd,reinterpret_cast<sockaddr*>(&addr),sizeof addr)) {
+            require(WSAGetLastError()==WSAEWOULDBLOCK);
+            io.wait(POLLWRNORM);
+            int error=0,len=sizeof error;
+            require(!getsockopt(client.fd,SOL_SOCKET,SO_ERROR,reinterpret_cast<char*>(&error),&len) && !error);
+        }
+        io.sendAll(prefix(peer->key,peer->ip)+std::to_string(text.size())+"\r\n\r\n");
+        require(io.header()==ready && io.pending.empty() && unlocked());
+        io.sendAll(text);
+        require(io.header()==accepted);
+        return true;
+    } catch (...) {
+        throw Error{tr(L"未确认写入，请核对手机剪贴板和 Tailscale TCP 43821 连接。",
+            L"Write unconfirmed. Check the phone clipboard and Tailscale TCP port 43821.")};
+    }
+}
+
 void watch(HWND owner,ClipboardSink sink) {
-    auto dir=inboxDirectory();
-    Inbox inbox{sink};
-    Handle event(CreateEventW(nullptr,TRUE,FALSE,nullptr));
+    Handle changes(CreateEventW(nullptr,FALSE,FALSE,nullptr));
+    HANDLE subscription=nullptr;
+    require(changes && !NotifyUnicastIpAddressChange(AF_INET,changed,changes,FALSE,&subscription));
+    Finally cancel{[&]{CancelMibChangeNotify2(subscription);}};
+    HANDLE events[]={stopping,changes,nullptr};
     while (!stopped()) {
-        Handle folder(CreateFileW(dir.c_str(),FILE_LIST_DIRECTORY,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
-            nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OVERLAPPED,nullptr));
-        if (!folder || !event) {
-            releaseIdleSession();
-            if (unlocked()) inbox.scan(owner,dir);
-            WaitForSingleObject(stopping,5000);
+        auto local=tailAdapter();
+        if (!local.index) {
+            WaitForMultipleObjects(2,events,FALSE,INFINITE);
             continue;
         }
-        OVERLAPPED op{};
-        op.hEvent=event;
-        DWORD buffer[4096];
-        bool pending=false;
-        Finally cancel{[&] {
-            if (pending) {
-                DWORD n;
-                CancelIoEx(folder,&op); GetOverlappedResult(folder,&op,&n,TRUE);
+        try {
+            Socket server(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));
+            server.bindTo(local,clipPort);
+            Handle incoming(CreateEventW(nullptr,TRUE,FALSE,nullptr));
+            events[2]=incoming;
+            require(incoming && !WSAEventSelect(server.fd,incoming,FD_ACCEPT|FD_CLOSE) && !listen(server.fd,8));
+            while (WaitForMultipleObjects(3,events,FALSE,INFINITE)==WAIT_OBJECT_0+2) {
+                WSANETWORKEVENTS flags{};
+                require(!WSAEnumNetworkEvents(server.fd,incoming,&flags) && (flags.lNetworkEvents&FD_ACCEPT));
+                sockaddr_in src{};
+                int len=sizeof src;
+                SOCKET fd=accept(server.fd,reinterpret_cast<sockaddr*>(&src),&len);
+                if (fd==INVALID_SOCKET) continue;
+                Socket connection(fd);
+                try {
+                    char ip[INET_ADDRSTRLEN];
+                    require(!WSAEventSelect(fd,nullptr,0) && InetNtopA(AF_INET,&src.sin_addr,ip,sizeof ip));
+                    receiveText(fd,local.ip,ip,owner,sink);
+                } catch (...) { /* Close rejected requests without echoing clipboard data. */ }
             }
-        }};
-        ULONGLONG nextScan=0;
-        DWORD retryDelay=20;
-        while (!stopped()) {
-            if (!pending) {
-                ResetEvent(event);
-                pending=ReadDirectoryChangesW(folder,buffer,sizeof buffer,FALSE,
-                    FILE_NOTIFY_CHANGE_FILE_NAME|FILE_NOTIFY_CHANGE_SIZE|FILE_NOTIFY_CHANGE_LAST_WRITE,nullptr,&op,nullptr)!=0;
-                if (!pending) break;
-            }
-            if (GetTickCount64()>=nextScan) {
-                releaseIdleSession();
-                bool open=unlocked();
-                bool retry=open && inbox.scan(owner,dir);
-                nextScan=GetTickCount64()+(!open?5000:retry?retryDelay:30000);
-                retryDelay=retry?std::min<DWORD>(retryDelay*2,5000):20;
-            }
-            HANDLE wait[]={stopping,event};
-            auto nowTick=GetTickCount64();
-            DWORD r=WaitForMultipleObjects(2,wait,FALSE,nextScan>nowTick?DWORD(nextScan-nowTick):0);
-            if (r==WAIT_TIMEOUT) continue;
-            if (r!=WAIT_OBJECT_0+1) break;
-            DWORD n;
-            pending=false;
-            if (!GetOverlappedResult(folder,&op,&n,FALSE)) break;
-            // Ignore unrelated downloads without postponing the safety scan.
-            if (!n) nextScan=0;
-            for (DWORD i=0;i<n;) {
-                auto f=reinterpret_cast<FILE_NOTIFY_INFORMATION*>((BYTE*)buffer+i);
-                if ((f->Action==FILE_ACTION_ADDED || f->Action==FILE_ACTION_RENAMED_NEW_NAME || f->Action==FILE_ACTION_MODIFIED)
-                    && f->FileNameLength==47*sizeof(wchar_t) && !wmemcmp(f->FileName,L"TBCLIP",6)) {
-                    nextScan=0;
-                    retryDelay=20;
-                }
-                if (!f->NextEntryOffset) break;
-                i+=f->NextEntryOffset;
-            }
-        }
-        if (!stopped()) {
-            releaseIdleSession();
-            if (unlocked()) inbox.scan(owner,dir);
-            WaitForSingleObject(stopping,5000);
+        } catch (...) {
+            WaitForMultipleObjects(2,events,FALSE,30000);
         }
     }
-}
-void sendText(const Peer& peer,const string& pc,const string& text) {
-    if (sessionEnabled()) {
-        auto outcome=sendSession(peer,text);
-        if (outcome=="UNVERIFIED") {
-            OutputDebugStringW(L"TailBridge: clipboard write unverified.\\n");
-            return;
-        }
-        require(outcome=="WRITTEN",tr(L"手机未接受写入。",L"The phone rejected the write."));
-        return;
-    }
-    auto id=newId();
-    auto path=inboxDirectory()+L"\\TBCLIP2-"+wide(id)+L".tbclip";
-    auto changes=FindFirstChangeNotificationW(inboxDirectory().c_str(),FALSE,
-        FILE_NOTIFY_CHANGE_FILE_NAME|FILE_NOTIFY_CHANGE_LAST_WRITE|FILE_NOTIFY_CHANGE_SIZE);
-    Finally closeChanges{[&]{if (changes!=INVALID_HANDLE_VALUE) FindCloseChangeNotification(changes);}};
-    Rsa rsa;
-    try { transfer(peer.ip,id,header(id,pc,peer.ip)+"ASK:"+base64(rsa.modulus())); }
-    catch (const Error&) {
-        throw Error{tr(L"文本未发送：Taildrop 未能把验证请求送到手机。",
-            L"Text not sent: Taildrop could not deliver the verification request to the phone.")};
-    }
-    auto until=GetTickCount64()+30000;
-    while (GetTickCount64()<until && unlocked()) {
-        string raw;
-        try { raw=readFile(path,512); } catch (Error&) {
-            HANDLE events[]={changes,stopping};
-            DWORD ms=GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES?25:1000;
-            if (changes==INVALID_HANDLE_VALUE) Sleep(200);
-            else if (WaitForMultipleObjects(stopping?2:1,events,FALSE,ms)==WAIT_OBJECT_0 &&
-                    !FindNextChangeNotification(changes)) {
-                FindCloseChangeNotification(changes);
-                changes=INVALID_HANDLE_VALUE;
-            }
-            continue;
-        }
-        Packet p(raw,id);
-        require(p.kind==Packet::Reply && p.from==peer.ip && p.to==pc);
-        auto key=rsa.unwrap(p.content);
-        Finally clear{[&]{SecureZeroMemory(key.data(),key.size());}};
-        archive(path);
-        auto net=status();
-        auto current=net.find(peer.key);
-        require(current && current->ip==peer.ip && net.pc==pc && unlocked());
-        transfer(peer.ip,p.dataId,seal(header(p.dataId,pc,peer.ip),key,text));
-        return;
-    }
-    if (!unlocked()) throw Error{tr(L"文本未发送：电脑已锁定或接收器已停止。",
-        L"Text not sent: the PC locked or the receiver stopped.")};
-    throw Error{tr(L"文本未发送：等待 30 秒未收到手机验证回复。请确认手机重启后已首次解锁、Tailscaled Reborn 模块正在运行，再重试。",
-        L"Text not sent: no verification reply within 30 seconds. Make sure the phone has been unlocked since boot and the Tailscaled Reborn module is running, then retry.")};
 }
 }

@@ -51,8 +51,6 @@ func parse(text string) ([]entry, error) {
 			continue
 		}
 		bad := func(reason string) ([]entry, error) { return nil, fmt.Errorf("line %d: %s", n+1, reason) }
-		// Legacy four-field entries default to enabled. Pause is orthogonal
-		// to each entry so resuming never enables a disabled rule.
 		if n == 0 && len(f) == 1 && f[0] == "paused" {
 			paused = true
 			continue
@@ -114,4 +112,11 @@ func parse(text string) ([]entry, error) {
 		return nil, nil
 	}
 	return out, nil
+}
+
+func editConfig(old string, args []string) (string, error) {
+	if len(args) == 3 && args[2] != old {
+		return "", fmt.Errorf("config-changed")
+	}
+	return strings.TrimSpace(args[1]), nil
 }

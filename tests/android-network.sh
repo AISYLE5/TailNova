@@ -1,18 +1,29 @@
 #!/system/bin/sh
-# On-device fixture checks, run with sh after installing the matching scripts.
-# No live service or route changes. All input and output stay in memory.
+# Simulate the local API, preferences, routes and update feed. No device required.
 set -e
-cd /data/adb/tailscale
-. ./settings.sh
+if [ -d android/module/tailscale ]; then
+	cd android/module/tailscale
+	TS_BIN_DIR=$(dirname "$(command -v jq)")
+else
+	cd /data/adb/tailscale
+	TS_BIN_DIR=$PWD/bin
+fi
 JQ="$TS_BIN_DIR/jq"
-eval "$(sed -n '/^api_status() {/,/^}/p; /^api_update_check() {/,/^}/p; /^version_is_newer() {/,/^}/p' scripts/tailscaled.api)"
+TS_UPDATE_REPO=AISYLE5/tailscaled-reborn
+TS_PORT=41641
+. ./scripts/release.sh
+eval "$(sed -n '/^ts_health() {/,/^}/p; /^latest_version() {/,/^}/p; /^fetch_feed() {/,/^}/p; /^feed_field() {/,/^}/p' settings.sh)"
+eval "$(sed -n '/^api_status() {/,/^}/p; /^api_update_check() {/,/^}/p' scripts/tailscaled.api)"
 need_cli() { :; }
 module_version() { echo fixture; }
 ensure_supervisor() { :; }
-supervisor_running() { return 0; }
-timeout() { echo '{}'; }
+running=true
+busybox() { [ "$1 $2 $3" = "pgrep -x tailscaled" ] && [ "$running" = true ]; }
+current_version() { echo 1.106.6; }
+getprop() { echo 5555; }
+timeout() { echo '{"RouteAll":true,"ShieldsUp":false,"RunSSH":true,"RunWebClient":false}'; }
 ts_json() {
-	echo '{"Peer":{
+	echo '{"Self":{"DNSName":"phone.example."},"Peer":{
 		"a":{"Online":true,"Active":true,"CurAddr":"direct","Relay":"home"},
 		"b":{"Online":true,"Active":true,"PeerRelay":"device","Relay":"home"},
 		"c":{"Online":true,"Active":true,"Relay":"home"},
@@ -21,10 +32,16 @@ ts_json() {
 		"f":{"Online":true,"Active":true}}}'
 }
 api_status | "$JQ" -e '
+	.self.host == "phone" and .adbPort == "5555" and
+	.prefs == {"accept-routes":true,"shields-up":false,"run-ssh":true,"run-webclient":false} and
 	[.peers[].link]==["direct","peer","derp","idle","offline","unknown"] and
 	[.peers[].direct]==[true,false,false,false,false,false] and
 	[.peers[].relay]==["","device","home","","",""]' >/dev/null
-echo "Peer paths: PASS"
+running=false
+api_status | "$JQ" -e '
+	.daemon=="stopped" and .backend=="Stopped" and .health=="stopped" and
+	.peers==[] and (.prefs | all(. == false))' >/dev/null
+echo "Peer paths, preferences and stopped daemon: PASS"
 test "$(ts_health '{}')" = localapi
 test "$(ts_health '{"BackendState":"NeedsLogin"}')" = inactive
 test "$(ts_health '{"BackendState":"Running","Self":{"Online":false}}')" = offline
@@ -41,7 +58,6 @@ ip() {
 for fault in tun route4 route6 ok; do test "$(ts_health "$both")" = "$fault"; done
 echo "LocalAPI, TUN and dual-stack routing: PASS"
 ts_fetch() { [ -n "$fixture" ] && echo "$fixture"; }
-current_version() { echo 1.106.6; }
 err() { echo "$1"; exit 0; }
 fixture=''
 test "$(api_update_check)" = feed-unreachable

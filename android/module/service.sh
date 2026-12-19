@@ -1,16 +1,4 @@
 #!/system/bin/sh
-#
-# Start the Tailscale daemon at boot.
-#
-# This file must stay inside the module directory. It used to be moved to
-# /data/adb/service.d, KernelSU's "general scripts" directory, so the manager
-# app could switch the service on and off. That turned out to be a trap: the
-# manager's toggle works by truncating the script to zero bytes and removing
-# its execute permission, and a script in that state is skipped at boot with
-# one line in the log that nobody reads. The phone then came up with no
-# daemon at all and no complaint. KernelSU and Magisk both run a module's own
-# service.sh, so there is never a reason to move it.
-
 TS_SCRIPTS="/data/adb/tailscale/scripts"
 TS_RUN_DIR="/data/adb/tailscale/run"
 

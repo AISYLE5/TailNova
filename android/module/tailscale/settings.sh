@@ -23,40 +23,11 @@ TS_DIR="/data/adb/tailscale"
 TS_BIN_DIR="${TS_DIR}/bin"
 TS_SCRIPTS_DIR="${TS_SCRIPTS_DIR:-${TS_DIR}/scripts}"
 
-# Set Magisk Tailscale module variables
-# The module directory is named after `id` in module.prop, so it cannot be
-# hardcoded: the id has changed over the life of this project, and a build
-# installed under a different id then could not find its own module.prop.
-#
-# The installer writes the path down, but it has to write the path the module
-# will LIVE at, not the one it is unpacked into: the manager unpacks a module
-# into modules_update/ and only moves it to modules/ once the install is
-# finished. Recording the temporary path meant that every later read of
-# module.prop looked at a directory that no longer existed -- and because
-# those reads happen under `set -e`, a failing read took the whole boot
-# script down with it. The daemon, the receiver and the supervisor all
-# failed to start, silently, on a phone that had been working the day before.
-#
-# So: trust the recorded path only if module.prop is actually there, and
-# otherwise go looking for the module.
-TS_MOD_DIR=""
-if [ -f "${TS_DIR}/module-dir" ]; then
-	TS_MOD_DIR="$(cat "${TS_DIR}/module-dir" 2>/dev/null)"
+# Magisk and KernelSU move modules_update/<id> to modules/<id> at boot.
+TS_MOD_DIR=/data/adb/modules/paras-tailscaled
+if [ -r "$TS_DIR/module-dir" ] && IFS= read -r installed < "$TS_DIR/module-dir"; then
+	case "$installed" in /data/adb/modules/*) TS_MOD_DIR="$installed" ;; esac
 fi
-if [ -n "$TS_MOD_DIR" ] && [ ! -f "${TS_MOD_DIR}/module.prop" ]; then
-	TS_MOD_DIR=""
-fi
-if [ -z "$TS_MOD_DIR" ]; then
-	# Find it by the one thing every copy of this module has: the update
-	# feed in its module.prop.
-	for _prop in /data/adb/modules/*/module.prop; do
-		[ -f "$_prop" ] || continue
-		grep -q 'tailscaled-reborn' "$_prop" 2>/dev/null || continue
-		TS_MOD_DIR="${_prop%/module.prop}"
-		break
-	done
-fi
-[ -n "$TS_MOD_DIR" ] || TS_MOD_DIR="/data/adb/modules/paras-tailscaled"
 export TS_MOD_DIR
 export TS_MOD_PROP="${TS_MOD_DIR}/module.prop"
 
@@ -84,12 +55,12 @@ export HOME="/data/adb/tailscale/" # Because tailscaled will write log to $HOME
 export TMPDIR="${TS_DIR}/tmp"
 # Not fatal if it fails: a missing TMPDIR is reported by the daemon
 # itself, which is a better place for the news than a silent exit here.
-mkdir -p "$TMPDIR" 2>/dev/null || true
+[ -d "$TMPDIR" ] || mkdir -p "$TMPDIR" 2>/dev/null || true
 
 # Set tailscaled & tailscale configuration
 # A zero port requests automatic binding. Never source user-controlled text.
 if [ -z "${TS_PORT:-}" ] && [ -f "$TS_DIR/udp.port" ]; then
-	TS_PORT="$(head -n 1 "$TS_DIR/udp.port" 2>/dev/null || true)"
+	IFS= read -r TS_PORT < "$TS_DIR/udp.port" || true
 fi
 case "${TS_PORT:-}" in
 	0) ;;
@@ -110,22 +81,6 @@ export TS_RUN_LOG_FILE="${TS_RUN_DIR}/runs.log"
 # nothing and turns "tailscale" into a no-op that silently succeeds.
 export TS_CLI="${TS_BIN_DIR}/tailscale"
 
-# Where Taildrop deliveries are placed so they show up in the Files app.
-export TS_TAILDROP_DIR="${TS_TAILDROP_DIR:-/sdcard/Download/Tailscale}"
-
-# The app can move the receive folder. It writes the chosen absolute path to
-# taildrop.dir when the user picks one, and removes the file to go back to the
-# default. Read here, at source time, because the receiver learns its
-# destination once when it starts. Only an absolute path is trusted: a blank
-# or mangled line must not turn the destination into "/".
-if [ -f "${TS_DIR}/taildrop.dir" ]; then
-	_ts_chosen="$(head -n 1 "${TS_DIR}/taildrop.dir" 2>/dev/null || true)"
-	case "${_ts_chosen}" in
-	/*) TS_TAILDROP_DIR="${_ts_chosen}" ;;
-	esac
-	unset _ts_chosen
-fi
-export TS_TAILDROP_DIR
 
 # Module status in the root manager
 # ---------------------------------------------------------------------------
@@ -256,6 +211,8 @@ ensure_cli_symlink() {
 }
 
 . "$TS_SCRIPTS_DIR/release.sh"
+
+current_version() { "$TS_BIN_DIR/tailscaled" --version 2>/dev/null | head -1 | tr -d ' \r'; }
 
 # Reuse status already read by the UI. Only test address families assigned to
 # this node with an online peer. An empty tailnet may have no peer routes.
@@ -434,3 +391,23 @@ log() {
 }
 
 [ -n "${DEBUG:-}" ] && set -u && set -x && PS4='+ ${0##*/}:${LINENO}: ' || true
+# Reuse the supervisor's network snapshot. A recreated TUN may keep its IP
+# but has a new ifindex, invalidating sockets bound to the old device.
+ts_clip_sync() {
+	local network index pid bound oldindex comm
+	network="$1"
+	index=
+	case "$network" in
+		*"tailscale0 inet 100."*) read -r index < /sys/class/net/tailscale0/ifindex 2>/dev/null || index= ;;
+	esac
+	if [ -r "$TS_RUN_DIR/clipboard.pid" ] &&
+	   read -r pid bound oldindex < "$TS_RUN_DIR/clipboard.pid" &&
+	   [ -r "/proc/$pid/comm" ] && read -r comm < "/proc/$pid/comm" &&
+	   [ "$comm" = tailbridge-clip ]; then
+		case "$network" in *"tailscale0 inet $bound/"*) [ "$index" = "$oldindex" ] && return 0 ;; esac
+		[ "$(tr -d '\0 ' < "/proc/$pid/cmdline" 2>/dev/null)" != tailbridge-clip ] ||
+			kill "$pid" 2>/dev/null || true
+	fi
+	[ -n "$index" ] || return 0
+	nohup "$TS_SCRIPTS_DIR/tailscaled.clipboard" serve 6>&- 7>&- 8>&- 9>&- </dev/null >/dev/null 2>&1 &
+}
