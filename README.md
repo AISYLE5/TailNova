@@ -67,6 +67,14 @@ Tailscaled Reborn 让已 Root 的 Android 设备运行 Tailscale 守护进程。
 
 部分 Android 版本的 `ip rule` 不会显示端口。目标网段与 Tailscale 地址段重叠时，可检查实际连接及 `iptables -nvxL ts-input` 中的 `tb-bypass-v1` 计数。
 
+### 连接与健康检查
+
+设备列表仅对活跃连接显示直连、DERP 或设备中继。系统页列出实际 IPv4 / IPv6 UDP 端口。默认请求 41641，被占用时改用自动分配。可用 Root 将单个十进制端口写入 /data/adb/tailscale/udp.port 并重启守护进程，0 表示随机分配。覆盖安装保留此文件。
+
+监控约每 30 秒检查 LocalAPI、tailscale0 和有在线对端的地址族所需的表 52 路由与策略规则。连续 3 次异常才尝试重启，随后冷却约 10 分钟。离线和等待登录不会触发这种重启。
+
+检查更新和安装均使用本仓库发布清单。未发布时停止重试，不再查询二进制内置的其他更新源。手动回滚要求本机已有上一次更新的核心备份。
+
 ### 无线调试
 
 **系统 → 无线调试** 会在 TCP 5555 端口开启 ADB。先在 Android 开发者选项中启用 USB 调试，再执行 TailBridge 显示的 `adb connect` 命令。能连到该端口、且持有已授权 ADB 密钥的一方可以控制手机。断开连接或重启后端口仍然开放，用完请在 TailBridge 中关闭。

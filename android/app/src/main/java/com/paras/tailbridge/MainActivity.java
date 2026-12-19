@@ -1028,6 +1028,7 @@ public class MainActivity extends Activity {
 		StringBuilder sb = new StringBuilder();
 		sb.append(st.optString("backend")).append('|');
 		sb.append(st.optString("daemon")).append('|');
+		sb.append(st.optString("health")).append(st.optString("udpPorts"));
 		sb.append(st.optString("supervisor")).append('|');
 		sb.append(st.optString("version")).append('|');
 		sb.append(st.optString("module")).append('|');
@@ -1045,7 +1046,7 @@ public class MainActivity extends Activity {
 		}
 		for (Api.Peer p : Api.peersFrom(st)) {
 			sb.append(p.id).append(':').append(p.os).append(':').append(p.name).append(':').append(p.ip).append(':')
-					.append(p.online).append(',');
+					.append(p.online).append(':').append(p.link).append(':').append(p.relay).append(',');
 		}
 		return sb.toString();
 	}
@@ -1584,12 +1585,12 @@ public class MainActivity extends Activity {
 		TextView meta = new TextView(this);
 		String when = up ? "" : lastSeenLabel(p.lastSeen);
 		String link;
-		if (p.direct) {
-			link = getString(R.string.link_direct);
-		} else if (!p.relay.isEmpty()) {
-			link = getString(R.string.link_relay, p.relay);
-		} else {
-			link = getString(R.string.link_none);
+		switch (p.link) {
+			case "direct": link = getString(R.string.link_direct); break;
+			case "derp": link = "DERP " + p.relay; break;
+			case "peer": link = getString(R.string.link_peer); break;
+			case "idle": link = getString(R.string.link_idle); break;
+			default: link = getString(R.string.link_unknown);
 		}
 		meta.setText(p.ip
 				+ (p.os.isEmpty() ? "" : "  ·  " + p.os)
@@ -2217,6 +2218,16 @@ public class MainActivity extends Activity {
 		else if (m.startsWith("send: no such file:")) id = R.string.err_file;
 		else if (m.equals("logout failed")) id = R.string.err_logout;
 		else if (m.startsWith("the updater did not report")) id = R.string.err_update;
+		else if (m.equals("unpublished")) id = R.string.p1_unpublished;
+		else if (m.equals("feed-invalid")) id = R.string.p1_feed_invalid;
+		else if (m.equals("feed-unreachable")) id = R.string.p1_feed_unreachable;
+		else if (m.equals("download-failed")) id = R.string.p1_download_failed;
+		else if (m.equals("checksum-failed")) id = R.string.p1_checksum_failed;
+		else if (m.equals("no-backup")) id = R.string.p1_no_backup;
+		else if (m.equals("update-busy")) id = R.string.p1_update_busy;
+		else if (m.equals("rollback-failed")) id = R.string.p1_rollback_failed;
+		else if (m.equals("rolled-back")) id = R.string.p1_rolled_back;
+		else if (m.equals("failed-update")) id = R.string.p1_failed_update;
 		if (id == 0) return m;
 		return getString(id);
 	}
@@ -2238,6 +2249,21 @@ public class MainActivity extends Activity {
 				on -> service(on ? "start" : "stop"));
 		action(d, R.drawable.ic_refresh, getString(R.string.restart), null,
 				v -> service("restart"));
+
+		if (daemonUp(st)) {
+			value(d, R.drawable.ic_route, getString(R.string.udp_ports), st.optString("udpPorts", "—"));
+			String health = st.optString("health", "");
+			int label;
+			switch (health) {
+				case "ok": label = R.string.health_ok; break;
+				case "localapi": label = R.string.health_api; break;
+				case "tun": label = R.string.health_tun; break;
+				case "route4": label = R.string.health_v4; break;
+				case "route6": label = R.string.health_v6; break;
+				default: label = R.string.health_pending;
+			}
+			value(d, R.drawable.ic_shield, getString(R.string.health_title), getString(label));
+		}
 
 		JSONObject tn = st.optJSONObject("tailnet");
 		String account = tn == null ? "" : tn.optString("name", "");
@@ -2553,9 +2579,8 @@ public class MainActivity extends Activity {
 				getString(R.string.rollback), true, () -> {
 					new Thread(() -> {
 						try {
-							ui.post(() -> toast(getString(R.string.done)));
 							Api.rollback();
-							ui.post(() -> refresh());
+							ui.post(() -> { toast(getString(R.string.done)); refresh(); });
 						} catch (Exception e) {
 							ui.post(() -> toast(getString(R.string.failed,
 									errorText(e))));

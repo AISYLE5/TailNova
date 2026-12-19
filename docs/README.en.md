@@ -67,6 +67,14 @@ The configuration is stored in `/data/adb/tailscale/bypass.conf`. `paused` on th
 
 Some Android builds omit ports from `ip rule`. For destinations that overlap with Tailscale’s address range, check the actual connection and the `tb-bypass-v1` counters in `iptables -nvxL ts-input`.
 
+### Connectivity and health
+
+Active peers show direct, DERP or peer relay paths. System shows actual IPv4 and IPv6 UDP ports. The daemon requests 41641 by default and falls back to automatic binding if occupied. To override it, write a decimal port to /data/adb/tailscale/udp.port as root and restart the daemon. Use 0 for automatic binding. Module upgrades preserve this file.
+
+The supervisor checks LocalAPI, tailscale0 and table 52 routes and rules for address families with online peers about every 30 seconds. Three consecutive failures trigger a restart attempt followed by a cooldown of about ten minutes. Offline and login states do not trigger this recovery.
+
+The updater uses the same repository feed for checks and installation. An unpublished feed stops retries. Manual rollback requires a previous daemon backup.
+
 ### Wireless debugging
 
 **System → Wireless debugging** enables ADB over TCP port 5555. First enable USB debugging in Android’s developer options, then run the `adb connect` command shown in TailBridge. Anyone who can reach the port and has an authorized ADB key can control the phone. The port stays open after disconnecting and after rebooting, so turn it off in TailBridge when you are finished.

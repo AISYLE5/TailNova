@@ -87,7 +87,16 @@ export TMPDIR="${TS_DIR}/tmp"
 mkdir -p "$TMPDIR" 2>/dev/null || true
 
 # Set tailscaled & tailscale configuration
-export TS_DAEMON_CMD="tailscaled -no-logs-no-support"
+# A zero port requests automatic binding. Never source user-controlled text.
+if [ -z "${TS_PORT:-}" ] && [ -f "$TS_DIR/udp.port" ]; then
+	TS_PORT="$(head -n 1 "$TS_DIR/udp.port" 2>/dev/null || true)"
+fi
+case "${TS_PORT:-}" in
+	0) ;;
+	''|0*|*[!0-9]*) TS_PORT=41641 ;;
+	*) if [ "${#TS_PORT}" -gt 5 ] || [ "$TS_PORT" -gt 65535 ]; then TS_PORT=41641; fi ;;
+esac
+export TS_DAEMON_CMD="tailscaled -no-logs-no-support -port $TS_PORT"
 
 # Set tailscaled directory variables
 export TS_RUN_DIR="${TS_DIR}/run"
@@ -247,6 +256,39 @@ ensure_cli_symlink() {
 
 . "$TS_SCRIPTS_DIR/release.sh"
 
+# Reuse status already read by the UI. Only test address families assigned to
+# this node with an online peer. An empty tailnet may have no peer routes.
+ts_health() {
+	local json flags family
+	json="$1"
+	flags="$(printf '%s' "$json" | "$TS_BIN_DIR/jq" -er '
+		if (.BackendState // "") == "" then error("no backend")
+		elif .BackendState != "Running" then "inactive"
+		elif (.Self.Online != true) then "offline"
+		else
+		  [.Peer[]? | select(.Online) | .TailscaleIPs[]? | contains(":")] as $peers |
+		  ["tun", (.Self.TailscaleIPs[]? | contains(":") as $v6 |
+		    select($peers | index($v6) != null) | if $v6 then "6" else "4" end)] | unique | join(" ")
+		end' 2>/dev/null)" || { echo localapi; return; }
+	case "$flags" in inactive|offline) echo "$flags"; return ;; esac
+	ip link show dev tailscale0 2>/dev/null | grep -Eq '<([^>]*,)?UP[,>]' || { echo tun; return; }
+	for family in $flags; do
+		[ "$family" = tun ] && continue
+		if ! ip "-$family" rule show 2>/dev/null | grep -Eq 'lookup 52([[:space:]]|$)' ||
+		   ! ip "-$family" route show table 52 2>/dev/null | grep -Eq 'dev tailscale0([[:space:]]|$)'; then
+			echo "route$family"
+			return
+		fi
+	done
+	echo ok
+}
+
+ts_probe() {
+	local json
+	json="$(timeout 6 "$TS_CLI" status --json 2>/dev/null)" || { echo localapi; return; }
+	ts_health "$json"
+}
+
 # latest_version — newest published Android build, or empty if unreachable.
 latest_version() {
 	feed_field '.version // empty'
@@ -270,9 +312,20 @@ FEED_JSON=""
 fetch_feed() {
 	[ -n "$FEED_JSON" ] && return 0
 	local _ts_feed _ts_repo
-	_ts_feed="$(ts_fetch "$TS_LATEST_URL" 2>/dev/null)" || return 1
-	_ts_repo="$(printf '%s' "$_ts_feed" | "${TS_BIN_DIR}/jq" -r '.repo // empty' 2>/dev/null)" || return 1
+	FEED_ERROR=feed-unreachable
+	_ts_feed="$(ts_fetch "$TS_LATEST_URL" 20 2>/dev/null)" || return 1
+	FEED_ERROR=feed-invalid
+	_ts_repo="$(printf '%s' "$_ts_feed" | "$TS_BIN_DIR/jq" -er '.repo // empty' 2>/dev/null)" || return 1
 	[ "$(printf '%s' "$_ts_repo" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$TS_UPDATE_REPO" | tr '[:upper:]' '[:lower:]')" ] || return 1
+	if printf '%s' "$_ts_feed" | "$TS_BIN_DIR/jq" -e '.status=="unpublished"' >/dev/null; then
+		FEED_ERROR=unpublished
+		return 1
+	fi
+	printf '%s' "$_ts_feed" | "$TS_BIN_DIR/jq" -e '
+		(.version | test("^[0-9]+(\\.[0-9]+){2,3}$")) and
+		.tag == ("v"+.version+"-android") and .assets.arm64 == ("tailscale_"+.version+"_arm64.tgz")
+	' >/dev/null 2>&1 || return 1
+	FEED_ERROR=""
 	FEED_JSON="$_ts_feed"
 }
 

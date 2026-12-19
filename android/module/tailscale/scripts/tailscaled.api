@@ -146,13 +146,16 @@ api_status() {
 	fi
 	[ -n "$_pfx" ] || _pfx='{}'
 
-	# Ask the release feed, not the GitHub API — see TS_LATEST_URL in
-	# settings.sh for why. Falls back to the binary's own check only if the
-	# feed is unreachable, since that path is rate limited.
-	# Deliberately NO network call here. This endpoint is on the UI's hot path
-	# and `tailscale update --dry-run` reaches out to GitHub, which turns a
-	# ~200ms local read into a multi-second (or hanging) one. Use
-	# `tailscaled.api update-check` for that, off the critical path.
+	_health=stopped
+	_ports=""
+	if [ "$_daemon" = running ]; then
+		_health="$(ts_health "$_st")"
+		_ports="$(ss -ulnp 2>/dev/null | awk '/"tailscaled",/ {
+			p=$4; sub(/^.*:/,"",p)
+			if ($4 ~ /^0\.0\.0\.0:/) v4=p
+			if ($4 ~ /^\[::\]:/) v6=p
+		} END {print (v4?v4:"-") " / " (v6?v6:"-")}')"
+	fi
 	_latest=""
 	_feed_state="unchecked"
 
@@ -162,6 +165,7 @@ api_status() {
 		--arg ver "$_ver" \
 		--arg mod "$(module_version)" \
 		--arg daemon "$_daemon" \
+		--arg health "$_health" --arg ports "$_ports" --arg port "$TS_PORT" \
 		--arg supervisor "$_supervisor" \
 		--arg latest "$_latest" \
 		--arg feed "$_feed_state" \
@@ -171,7 +175,7 @@ api_status() {
 	  ($st) as $s | ($pf) as $p |
 	  {
 	    ok: true,
-	    daemon: $daemon,
+	    daemon: $daemon, health: $health, udpPorts: $ports, udpPort: $port,
 	    supervisor: $supervisor,
 	    backend: (if $daemon == "running" then ($s.BackendState // "NoState") else "Stopped" end),
 	    version: $ver,
@@ -201,12 +205,8 @@ api_status() {
 	              end),
 	      os: ($s.Self.OS // ""),
 	      online: ($s.Self.Online // false),
-	      # PeerRelay, not Relay. Relay is the home DERP relay for the
-	      # node and is set even on a perfectly direct connection, so
-	      # reporting it said "blr" while the CLI said "direct".
-	      # PeerRelay is the relay actually in use, empty when direct.
-	      relay: ($s.Self.PeerRelay // ""),
-	      direct: ((($s.Self.PeerRelay // "") == "") and ($s.Self.Online // false)),
+	      relay: ($s.Self.Relay // ""),
+	      direct: false,
 	      curAddr: ($s.Self.CurAddr // ""),
 	      tailscaleIPs: arr($s.Self.TailscaleIPs),
 	      addrs: arr($s.Self.Addrs),
@@ -238,17 +238,25 @@ api_status() {
 	    peers: [
 	      ($s.Peer // {} | to_entries[]) |
 	      .value |
+	      (if .Online != true then "offline"
+	         elif .Active == false then "idle"
+	         elif .Active != true then "unknown"
+	         elif (.CurAddr // "") != "" then "direct"
+	         elif (.PeerRelay // "") != "" then "peer"
+	         elif (.Relay // "") != "" then "derp"
+	         else "unknown" end) as $link |
 	      {
 	        id: .ID,
 	        host: (.HostName // ""),
 	        os: (.OS // ""),
 	        online: (.Online // false),
-	        relay: (.PeerRelay // ""),
+	        link: $link,
+	        direct: ($link == "direct"),
+	        relay: (if $link=="derp" then .Relay elif $link=="peer" then .PeerRelay else "" end),
 	        ips: arr(.TailscaleIPs),
 	        rx: (.RxBytes // 0),
 	        tx: (.TxBytes // 0),
 	        lastSeen: (.LastSeen // ""),
-        direct: ((.PeerRelay // "") == "" and (.Online // false)),
         curAddr: (.CurAddr // ""),
 	        exitNode: (.ExitNodeOption // false),
 	        active: (.Active // false),
@@ -330,52 +338,21 @@ api_set() {
 api_update_check() {
 	need_cli
 	_cur="$(current_version 2>/dev/null || true)"
-	if _lv="$(latest_version 2>/dev/null)" && [ -n "$_lv" ]; then
-		# A real JSON boolean, not the string "false". This used to quote it,
-		# so the field's type depended on which reader looked at it: Java's
-		# optBoolean happens to parse the string, but a shell or jq consumer
-		# testing `.available == false` would compare a string to a boolean
-		# and quietly get the wrong answer.
-		_avail=false
-		version_is_newer "$_lv" "${_cur:-0}" && _avail=true
-		printf '{"ok":true,"current":%s,"latest":%s,"available":%s,"source":"feed"}\n' \
-			"$("$JQ" -Rn --arg c "$_cur" '$c')" \
-			"$("$JQ" -Rn --arg l "$_lv" '$l')" \
-			"$_avail"
-		return 0
-	fi
-	_out="$(timeout 60 "$TS_CLI" update --dry-run 2>&1)" || true
-	case "$_out" in
-	*"no update needed"* | *"already running"*)
-		printf '{"ok":true,"current":%s,"latest":%s,"available":false,"source":"binary"}\n' \
-			"$("$JQ" -Rn --arg c "$_cur" '$c')" "$("$JQ" -Rn --arg c "$_cur" '$c')"
-		;;
-	*403* | *"rate limit"*)
-		printf '{"ok":false,"error":"rate limited by GitHub; try again later"}\n'
-		;;
-	*)
-		# Parse "Update available: 1.105.0" or "a newer version (1.105.0) is available"
-		# or "to 1.105.0" from the dry-run output. Try multiple patterns.
-		_lv2="$(printf '%s\n' "$_out" | \
-			sed -n \
-				-e 's/.*[Uu]pdate [aA]vailable: \([0-9.]*\).*/\1/p' \
-				-e 's/.*to \([0-9][0-9.]*\).*/\1/p' \
-				-e 's/.*newer version (\([0-9.]*\)).*/\1/p' \
-				-e 's/.*version \([0-9][0-9.]*\) is.*/\1/p' \
-			| head -1)"
-		[ -n "$_lv2" ] || _lv2="$_cur"
-		# `available` must mean what the feed path means by it: latest is
-		# genuinely newer than what is running. This branch used to hardcode
-		# true, so a dry-run that reported the version already installed came
-		# back as "an update is available" with latest == current. Callers that
-		# trusted the flag alone offered an install of the same binary.
-		_avail2=false
-		[ "$_lv2" != "$_cur" ] && version_is_newer "$_lv2" "${_cur:-0}" && _avail2=true
-		printf '{"ok":true,"current":%s,"latest":%s,"available":%s,"source":"binary"}\n' \
-			"$("$JQ" -Rn --arg c "$_cur" '$c')" "$("$JQ" -Rn --arg l "$_lv2" '$l')" \
-			"$_avail2"
-		;;
-	esac
+	fetch_feed || err "$FEED_ERROR"
+	_lv="$(latest_version)" || err feed-invalid
+	_avail=false
+	version_is_newer "$_lv" "$_cur" && _avail=true
+	"$JQ" -n --arg c "$_cur" --arg l "$_lv" --argjson a "$_avail" \
+		'{ok:true,current:$c,latest:$l,available:$a,source:"feed"}'
+}
+
+api_rollback() {
+	[ -s "$TS_BIN_DIR/tailscaled.prev" ] || err no-backup
+	timeout 120 "$TS_SCRIPTS_DIR/tailscaled.update" rollback >/dev/null 2>&1 || {
+		[ "$?" != 75 ] || err update-busy
+		err rollback-failed
+	}
+	"$JQ" -n --arg v "$(current_version)" '{ok:true,after:$v}'
 }
 
 api_login() {
@@ -641,7 +618,16 @@ api_update() {
 	# worked, the version pair says whether anything actually changed.
 	#
 	_before="$(current_version)"
-	timeout 900 "${TS_SCRIPTS_DIR}/tailscaled.update" run >/dev/null 2>&1 || err "$(ts_text 'Update failed, timed out or already running' '更新失败、超时或已有更新任务正在运行')"
+	timeout 540 "$TS_SCRIPTS_DIR/tailscaled.update" run >/dev/null 2>&1 || {
+		case "$?" in
+			75) err update-busy ;;
+			1) case "$(cat "$TS_RUN_DIR/update.state" 2>/dev/null)" in
+				unpublished|feed-invalid|feed-unreachable|download-failed|checksum-failed|rolled-back)
+					err "$(cat "$TS_RUN_DIR/update.state")" ;;
+			esac ;;
+		esac
+		err failed-update
+	}
 	_after="$(current_version)"
 	_state="$(cat "${TS_RUN_DIR}/update.state" 2>/dev/null || echo unknown)"
 
@@ -744,6 +730,7 @@ service)
 	api_service "$@"
 	;;
 update) api_update ;;
+rollback) api_rollback ;;
 version) api_version ;;
 *)
 	err "unknown command: ${1:-<none>}"

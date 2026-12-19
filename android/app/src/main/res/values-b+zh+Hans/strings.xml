@@ -318,4 +318,25 @@
 	<string name="bypass_changed">规则已变化，请返回后重新打开。</string>
 	<string name="app_language">语言</string>
 	<string name="app_language_system">跟随系统</string>
+	<string name="link_peer">设备中继</string>
+	<string name="link_idle">空闲</string>
+	<string name="link_unknown">路径未知</string>
+	<string name="udp_ports">UDP IPv4 / IPv6</string>
+	<string name="health_title">网络健康</string>
+	<string name="health_ok">正常</string>
+	<string name="health_api">LocalAPI 无响应</string>
+	<string name="health_tun">TUN 接口异常</string>
+	<string name="health_v4">IPv4 路由缺失</string>
+	<string name="health_v6">IPv6 路由缺失</string>
+	<string name="health_pending">未连接</string>
+	<string name="p1_unpublished">尚未发布守护进程版本</string>
+	<string name="p1_feed_invalid">发布清单无效</string>
+	<string name="p1_feed_unreachable">无法访问发布清单</string>
+	<string name="p1_download_failed">下载失败</string>
+	<string name="p1_checksum_failed">校验失败，已保留原版本</string>
+	<string name="p1_no_backup">暂无可回滚的守护进程备份</string>
+	<string name="p1_update_busy">另一个更新任务正在运行</string>
+	<string name="p1_rollback_failed">回滚失败，请检查日志</string>
+	<string name="p1_rolled_back">健康检查失败，已恢复旧版</string>
+	<string name="p1_failed_update">更新失败，请检查日志</string>
 </resources>

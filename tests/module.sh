@@ -76,7 +76,39 @@ test ! -e attempts
 echo running > run/daemon.wanted
 if cmd_run --scheduled; then exit 1; fi
 test "$(cat state)" = feed-unreachable
+fetch_feed() { FEED_ERROR=unpublished; return 1; }
+TS_UPDATE_ATTEMPTS=30
+sleep() { exit 1; }
+if cmd_run --scheduled; then exit 1; fi
+test "$(cat state)" = unpublished
 touch module/disable
 cmd_run --scheduled
-test "$(wc -l < attempts)" -eq 1
+test "$(wc -l < attempts)" -eq 2
 echo "Scheduled update policy: PASS"
+
+# Replay only the live-daemon health branch with a mock service.
+sed -n '/^[[:space:]]*\[ "\$_cooldown" -le 0 \]/,/^[[:space:]]*# Repair lost/p' \
+	"$scripts/keepalive.sh" | sed '$d' | sed '$d' | sed '$d' > monitor.sh
+test -s monitor.sh
+TS_SCRIPTS_DIR=.
+TS_RUN_LOG_FILE=run/log
+printf '#!/bin/sh\necho "$1" >> recovery\n' > tailscaled.service
+chmod +x tailscaled.service
+busybox() { test "$1" = flock; }
+log_keepalive() { :; }
+ts_probe() { echo "$state"; }
+_want_daemon=1
+_failures=0
+_cooldown=0
+for state in localapi localapi ok offline inactive route4 route6; do
+	. ./monitor.sh
+done
+test ! -e recovery
+state=tun
+. ./monitor.sh
+test "$(cat recovery)" = refresh
+for state in localapi localapi localapi localapi; do
+	. ./monitor.sh
+done
+test "$(wc -l < recovery)" -eq 1
+echo "Health thresholds and cooldown: PASS"

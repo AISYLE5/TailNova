@@ -321,4 +321,25 @@
 	<string name="app_language_system">Follow system</string>
 	<string name="app_language_chinese" translatable="false">简体中文</string>
 	<string name="app_language_english" translatable="false">English</string>
+	<string name="link_peer">Peer relay</string>
+	<string name="link_idle">Idle</string>
+	<string name="link_unknown">Unknown path</string>
+	<string name="udp_ports">UDP IPv4 / IPv6</string>
+	<string name="health_title">Network health</string>
+	<string name="health_ok">Normal</string>
+	<string name="health_api">LocalAPI unavailable</string>
+	<string name="health_tun">TUN down</string>
+	<string name="health_v4">IPv4 route missing</string>
+	<string name="health_v6">IPv6 route missing</string>
+	<string name="health_pending">Not connected</string>
+	<string name="p1_unpublished">No daemon release published yet</string>
+	<string name="p1_feed_invalid">Invalid release feed</string>
+	<string name="p1_feed_unreachable">Release feed unreachable</string>
+	<string name="p1_download_failed">Download failed</string>
+	<string name="p1_checksum_failed">Checksum verification failed</string>
+	<string name="p1_no_backup">No previous daemon backup</string>
+	<string name="p1_update_busy">Another update is running</string>
+	<string name="p1_rollback_failed">Rollback failed</string>
+	<string name="p1_rolled_back">Health check failed. Previous version restored.</string>
+	<string name="p1_failed_update">Update failed</string>
 </resources>

@@ -56,9 +56,19 @@ program(){
   # pgrep -x matches the name exactly, which is what program_name is.
   log_file="${logdir}/${program_name}.log"
   pid_file="${logdir}/${program_name}.pid"
+  owned_pid(){
+    # A replacement may already have been renamed over the running executable.
+    for candidate in $(busybox pgrep -x "$program_name" 2>/dev/null); do
+      case "$(readlink "/proc/$candidate/exe" 2>/dev/null)" in
+        "$TS_BIN_DIR/$program_name"|"$TS_BIN_DIR/$program_name (deleted)")
+          echo "$candidate"; return 0 ;;
+      esac
+    done
+    return 1
+  }
   is_running(){
-    if PID=$(busybox pgrep -x "${program_name}"); then
-      log Info "✔ ${program_name} service is running with PID: ${PID}." "✔ ${program_name} 运行中，PID 为 ${PID}。"
+    if PID=$(owned_pid); then
+      log Info "✔ $program_name running with PID $PID." "✔ $program_name 运行中，PID 为 $PID。"
       return 0
     fi
     return 1
@@ -73,6 +83,10 @@ program(){
     if [ -f "${log_file}" ]; then mv "${log_file}" "${log_file}.bak"; fi
     if [ ! -z "${pre_up}" ];then $pre_up  2>&1; fi
     # shellcheck disable=SC2086
+    if [ "$TS_PORT" != 0 ] && ss -uln 2>/dev/null | awk -v port="$TS_PORT" '$4 ~ (":" port "$") {busy=1} END {exit !busy}'; then
+      log Warning "UDP $TS_PORT busy, using automatic port" "UDP $TS_PORT 已占用，改用自动端口"
+      command="tailscaled -no-logs-no-support -port 0"
+    fi
     nohup $command 8>&- 9>&- > "${logdir}/${program_name}.log" 2>&1 &
     PID=$!
     # log Debug "Command: ${command}"
@@ -94,48 +108,19 @@ program(){
   }
   stop(){
     log Info "Stopping ${program_name} service." "正在停止 ${program_name} 服务。"
-    if PID=$(busybox pgrep -x "${program_name}"); then
-      if [ ! -z "${pre_down}" ];then $pre_down  2>&1; fi
-      # Use `busybox pkill` to kill the binary with signal 15, otherwise use `killall`.
-      if busybox pkill -f -15 -e "${command}" >/dev/null 2>&1; then
-        : # Do nothing if busybox pkill is successful
-      else
-        busybox killall "${program_name}" >/dev/null 2>&1 || busybox kill -15 "$PID" >/dev/null 2>&1
-      fi
-    else
-      log Info "✘ ${program_name} service is not running." "✘ ${program_name} 未运行。"
-      [ -t 1 ] && echo "${yellow}--------------------------------------------${normal}"
-      return 0
+    stopped_pid="$(owned_pid)" || return 0
+    if [ -n "$pre_down" ]; then $pre_down 2>&1; fi
+    for sig in 15 9; do
+      [ "$(owned_pid)" = "$stopped_pid" ] || break
+      kill "-$sig" "$stopped_pid" 2>/dev/null || true
+      sleep 3
+    done
+    if owned_pid >/dev/null; then
+      log Error "Daemon still running" "守护进程仍在运行"
+      return 1
     fi
-    sleep 3 # wait the binary has stopped properly
-    if ! busybox pgrep -x "${program_name}" >/dev/null 2>&1; then
-      log Info "✘ ${program_name} shutting down, service is stopped." "✘ ${program_name} 已停止。"
-      log Info "✘ ${program_name} disconnected." "✘ ${program_name} 已断开。"
-      if [ ! -z "${post_down}" ];then $post_down  2>&1; fi
-      [ -t 1 ] && echo "${yellow}--------------------------------------------${normal}"
-      return 0
-    else
-      log Warning "⚠️ ${program_name} Not stopped; may still be shutting down or failed to shut down." "⚠️ ${program_name} 尚未停止，可能正在关闭或关闭失败。"
-      # try forcing it to shut down.
-      log Warning "⚠️ try forcing it to shut down." "⚠️ 正在尝试强制停止。"
-      # Use `busybox pkill` to kill the binary with signal 9, otherwise use `killall`.
-      if busybox pkill -9 "${command}"; then
-        : # Do nothing if busybox pkill is successful
-      else
-        if command -v killall >/dev/null 2>&1; then
-          killall -9 "${program_name}" >/dev/null 2>&1 || true
-        else
-          pkill -9 "${program_name}" >/dev/null 2>&1 || true
-        fi
-      fi
-      sleep 2
-      if ! busybox pgrep -x "${program_name}" >/dev/null 2>&1; then
-        log Info "✔ done, you can sleep peacefully." "✔ 已停止。"
-        if [ ! -z "${post_down}" ];then post_down  2>&1; fi
-        [ -t 1 ] && echo "${yellow}--------------------------------------------${normal}"
-        return 0
-      fi
-    fi
+    if [ -n "$post_down" ]; then $post_down 2>&1; fi
+    return 0
   }
   restart(){
     log Info "Restarting ${program_name} service." "正在重启 ${program_name} 服务。"
@@ -203,11 +188,11 @@ _tailscaled(){
     ;;
     restart)
       log Info "Stopping !" "正在停止…"
-      _tailscaled stop "$2"
+      _tailscaled stop "${2:-}" || return 1
       log Info "Stop success !" "已停止！"
       sleep 1
       log Info "Restarting !" "正在重启…"
-      _tailscaled start "$2"
+      _tailscaled start "${2:-}" || return 1
       log Info "Restart success !" "重启成功！"
     ;;
     stop)

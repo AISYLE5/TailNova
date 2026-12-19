@@ -127,7 +127,13 @@ due() {
 }
 
 healthy() {
-	[ "$(timeout 10 tailscale status --json 2>/dev/null | jq -r '.BackendState // empty')" = "Running" ]
+	local attempt=0
+	while [ "$attempt" -lt 4 ]; do
+		case "$(ts_probe)" in ok|offline) return 0 ;; esac
+		attempt=$((attempt+1))
+		sleep 2
+	done
+	return 1
 }
 
 write_state() { echo "$1" >"$STATE" 2>/dev/null || true; }
@@ -232,6 +238,9 @@ cmd_run() {
 	while [ "$_attempt" -lt "${TS_UPDATE_ATTEMPTS:-30}" ]; do
 		[ "${1:-}" != --scheduled ] || wanted || return 0
 		fetch_feed && feed_reachable && break
+		case "${FEED_ERROR:-}" in
+			unpublished|feed-invalid) write_state "$FEED_ERROR"; return 1 ;;
+		esac
 		FEED_JSON=""
 		[ "${1:-}" = --scheduled ] || break
 		_attempt=$((_attempt + 1))
@@ -264,12 +273,13 @@ cmd_run() {
 
 	if ! _fetch_new_binary; then
 		log Error "Could not obtain the new binary; keeping ${_cur}." "获取新版本失败，保留 ${_cur}。"
-		write_state "failed-update"
+		write_state "${ASSET_ERROR:-failed-update}"
 		return 1
 	fi
 
 	[ "${1:-}" != --scheduled ] || wanted || return 0
 	snapshot || return 1
+	chcon u:object_r:system_file:s0 "$dl_work/tailscaled" || return 1
 	if ! mv -f "$dl_work/tailscaled" "$TS_BIN_DIR/tailscaled"; then
 		write_state "failed-update"
 		return 1
@@ -294,10 +304,11 @@ cmd_run() {
 		return 1
 	fi
 
-	"$TS_SCRIPTS_DIR/tailscaled.service" refresh 9>&- >/dev/null 2>&1 || true
+	refreshed=true
+	"$TS_SCRIPTS_DIR/tailscaled.service" refresh 9>&- >/dev/null 2>&1 || refreshed=false
 	sleep 8
 
-	if wanted && ! healthy; then
+	if wanted && { [ "$refreshed" != true ] || ! healthy; }; then
 		log Error "Daemon unhealthy after update to ${_new}; rolling back." "更新至 ${_new} 后守护进程异常，正在回滚。"
 		cmd_rollback
 		write_state "rolled-back"
@@ -377,14 +388,18 @@ cmd_rollback() {
 		return 1
 	fi
 	_old="$(backup_version)"
+	[ -n "$_old" ] || return 1
 	log Warning "Rolling back to ${_old}" "正在回滚至 ${_old}"
-	cp -f "$BACKUP" "$TS_BIN_DIR/tailscaled.new" && mv -f "$TS_BIN_DIR/tailscaled.new" "$TS_BIN_DIR/tailscaled" || return 1
+	cp -f "$BACKUP" "$TS_BIN_DIR/tailscaled.new" || return 1
+	chcon u:object_r:system_file:s0 "$TS_BIN_DIR/tailscaled.new" || return 1
+	mv -f "$TS_BIN_DIR/tailscaled.new" "$TS_BIN_DIR/tailscaled" || return 1
 	chmod 0755 "${TS_BIN_DIR}/tailscaled"
 	chown 0:0 "${TS_BIN_DIR}/tailscaled" 2>/dev/null || true
 	ensure_cli_symlink
-	"$TS_SCRIPTS_DIR/tailscaled.service" refresh 9>&- >/dev/null 2>&1 || true
+	refreshed=true
+	"$TS_SCRIPTS_DIR/tailscaled.service" refresh 9>&- >/dev/null 2>&1 || refreshed=false
 	sleep 6
-	if ! wanted || healthy; then
+	if ! wanted || { [ "$refreshed" = true ] && healthy; }; then
 		log Success "Rollback complete; running ${_old}" "回滚完成，当前运行 ${_old}"
 		return 0
 	fi

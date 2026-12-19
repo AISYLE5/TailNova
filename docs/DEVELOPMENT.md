@@ -40,6 +40,8 @@ sh tests/clipboard/receive.sh
 sh tests/module.sh
 ```
 
+安装对应模块后，可通过 USB 将 tests/android-network.sh 经标准输入交给手机 Root shell，验证连接类型、健康检查和更新清单的模拟数据。
+
 在 Linux 上使用 Go 1.22 或更高版本运行绕行工具测试。
 
 ```sh

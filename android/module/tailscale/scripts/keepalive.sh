@@ -73,6 +73,8 @@ _CYCLES_PER_HOUR=$(( 3600 / INTERVAL ))
 [ "$_CYCLES_PER_HOUR" -ge 1 ] || _CYCLES_PER_HOUR=1
 _UPDATE_EVERY=$(( _CYCLES_PER_HOUR * _UPDATE_CHECK_HOURS ))
 _since_update=0
+_failures=0
+_cooldown=0
 
 while true; do
 	sleep "$INTERVAL"
@@ -112,6 +114,7 @@ while true; do
 	fi
 
 	if ! daemon_running; then
+		_failures=0
 		# Say so before trying to fix it. The root manager shows this state in
 		# its module list, and a line that still said "running" while the
 		# daemon was gone is worse than no line at all.
@@ -140,6 +143,28 @@ while true; do
 		fi
 	else
 		ts_module_status running
+		[ "$_cooldown" -le 0 ] || _cooldown=$((_cooldown - 1))
+		if [ "$_want_daemon" = 1 ] && [ "$_cooldown" = 0 ]; then
+			probe="$(ts_probe)"
+			case "$probe" in
+				localapi|tun|route4|route6)
+					_failures=$((_failures + 1))
+					log_keepalive Warning "Health: $probe ($_failures/3)"
+					if [ "$_failures" -ge 3 ]; then
+						# A running updater owns recovery during replacement.
+						(
+							exec 9>"$TS_RUN_DIR/update.lock"
+							busybox flock -n 9 9>&9 || exit 0
+							"$TS_SCRIPTS_DIR/tailscaled.service" refresh
+						) >>"$TS_RUN_LOG_FILE" 2>&1
+						_failures=0
+						_cooldown=20
+					fi ;;
+				*) _failures=0 ;;
+			esac
+		else
+			_failures=0
+		fi
 	fi
 
 	# Repair lost ts-input rules and follow Android network/table changes.

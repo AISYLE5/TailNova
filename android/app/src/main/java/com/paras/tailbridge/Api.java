@@ -131,7 +131,7 @@ final class Api {
 		final String lastSeen;
 		/** Offers itself as an exit node. */
 		final boolean exitNodeOption;
-		/** DERP relay actually carrying traffic, empty when the link is direct. */
+		final String link;
 		final String relay;
 		/** True when peers talk to each other without a relay. */
 		final boolean direct;
@@ -140,7 +140,8 @@ final class Api {
 
 		Peer(String id, String name, String ip, String os, boolean exitNode, boolean online,
 				String lastSeen, boolean exitNodeOption, String relay,
-				boolean direct, String curAddr) {
+				boolean direct, String curAddr, String link) {
+			this.link = link;
 			this.id = id;
 			this.name = name;
 			this.ip = ip;
@@ -191,7 +192,7 @@ final class Api {
 					p.optBoolean("exitNodeOption", false),
 					p.optString("relay", ""),
 					p.optBoolean("direct", false),
-					p.optString("curAddr", "")));
+					p.optString("curAddr", ""), p.optString("link", "unknown")));
 		}
 		return out;
 	}
@@ -210,7 +211,8 @@ final class Api {
 
 	/** Latest published version. Slow: touches the network. */
 	static String updateCheck() throws Exception {
-		return updateCheckInfo().optString("latest", "");
+		JSONObject info = updateCheckInfo();
+		return info.optBoolean("available") ? info.optString("latest", "") : "";
 	}
 
 	/**
