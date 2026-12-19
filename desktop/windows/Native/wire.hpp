@@ -27,6 +27,7 @@ Clock now();
 bool fresh(Clock time,Clock last,Clock reference);
 string randomBytes(int);
 string newId();
+string decode(const string&);
 string base64(const string&);
 string header(const string& id,const string& from,const string& to);
 string wrap(const string& modulus,const string& secret);

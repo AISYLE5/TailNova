@@ -86,7 +86,7 @@ string call(wstring args,DWORD timeout,Input input={},bool query=false) {
 Network status() { return parseStatus(call(L"status --json",30000,{},true)); }
 void transfer(const string& ip,const string& id,const string& wire) {
     require(validIp(ip) && id.size()==32 && id.find_first_not_of("0123456789abcdef")==string::npos);
-    call(L"file cp --name TBCLIP2-"+wide(id)+L".tbclip - "+wide(ip)+L":",30000,{&wire});
+    call(wstring(L"file cp --name ")+(wire.starts_with("TBCLIP3|")?L"TBCLIP3-":L"TBCLIP2-")+wide(id)+L".tbclip - "+wide(ip)+L":",30000,{&wire});
 }
 bool sendFiles(const Payload& item,const string& key) {
     struct Batch { wstring args; std::unique_ptr<Folder> folder; };

@@ -198,7 +198,7 @@ if [ -d "$TS_DIR" ]; then
 	# not replaced: it survives the flash in place.
 	for p in "$TS_DIR"/*; do
 		case "$(basename "$p")" in
-		ssh | certs | backups | tailscaled.state | bypass.conf) ;;
+		ssh | certs | tbclip3 | backups | tailscaled.state | bypass.conf) ;;
 		*)
 			mv -f -- "$p" "$TS_DIR/backups/$versionCode/"
 			;;
@@ -212,6 +212,7 @@ for f in "$TS_BIN_DIR"/*-"$ARCH"; do
 	[ -f "$f" ] && mv "$f" "${f%-"$ARCH"}"
 done
 
+[ -s "$TS_BIN_DIR/tbclip3" ] || install_fail "Missing tbclip3" "缺少剪贴板会话组件"
 [ -s "$TS_BIN_DIR/ts-bypass" ] || install_fail "Missing ts-bypass" "缺少流量绕行组件"
 if [ ! -f "$TS_BIN_DIR/tailscaled" ] || [ ! -f "$TS_BIN_DIR/jq" ]; then
 	FEED_JSON="$(fetch_feed "$TS_BIN_REPO")"

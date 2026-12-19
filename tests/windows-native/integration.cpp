@@ -279,6 +279,7 @@ wstring cli() {
     require(GetModuleFileNameW(nullptr,path,MAX_PATH)>0);
     return path;
 }
+wstring sessionProfile() { return root+L"\\profile"; }
 wstring inboxDirectory() { return root+L"\\in"; }
 wstring recoveryDirectory() { return root+L"\\consumed"; }
 void enqueue(Payload item) { pending.push({std::move(item),key}); }

@@ -12,7 +12,7 @@ import javax.crypto.spec.SecretKeySpec;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Owns TBCLIP2 state in the module process, never in the UI process. */
+/** Dispatches both versions and owns TBCLIP2 state in the module process, never in the UI process. */
 final class ClipDaemon {
 	private static final String CLI = "/data/adb/tailscale/bin/tailscale";
 	private static final class Outbound {
@@ -31,7 +31,7 @@ final class ClipDaemon {
 			new SecureRandom().nextBytes(key);
 		}
 	}
-	// These are only used by the serial IPC receive loop.
+	// Guarded by the receive monitor, including compatibility IPC.
 	private static final Map<String, Pending> issued = new HashMap<>();
 	private static final ClipWire.History history = new ClipWire.History();
 
@@ -58,6 +58,10 @@ final class ClipDaemon {
 		String peer = peerById(status, target);
 		if (local.isEmpty() || peer.isEmpty()) throw new IOException();
 		String id = ClipWire.newId();
+		if (ClipSession.enabled()) {
+			ClipSession.send(status, target, peer, id, text);
+			return;
+		}
 		KeyPair pair = ClipWire.ephemeral();
 		Outbound exchange = new Outbound(local, peer);
 		waiting.put(id, exchange);
@@ -96,7 +100,7 @@ final class ClipDaemon {
 				&& "windows".equalsIgnoreCase(peer.optString("OS")) && !peer.isNull("ID");
 	}
 
-	private static String peerById(JSONObject status, String id) throws Exception {
+	static String peerById(JSONObject status, String id) throws Exception {
 		long owner = status.getJSONObject("Self").optLong("UserID");
 		JSONObject peers = status.getJSONObject("Peer");
 		for (Iterator<String> it = peers.keys(); it.hasNext();) {
@@ -119,7 +123,7 @@ final class ClipDaemon {
 		return "";
 	}
 
-	private static JSONObject status(long deadline) throws Exception {
+	static JSONObject status(long deadline) throws Exception {
 		return new JSONObject(run(deadline, "", 4194304, "status", "--json"));
 	}
 
@@ -128,7 +132,7 @@ final class ClipDaemon {
 				"TBCLIP2-" + wire.substring(8, 40) + ".tbclip", "-", peer + ":");
 	}
 
-	private static String run(long deadline, String input, int limit, String... args) throws Exception {
+	static String run(long deadline, String input, int limit, String... args) throws Exception {
 		long left = deadline - SystemClock.elapsedRealtime();
 		if (left < 250) throw new TimeoutException();
 		List<String> command = new ArrayList<>(Arrays.asList("/system/bin/timeout",
@@ -161,7 +165,47 @@ final class ClipDaemon {
 
 	// 71 = consumed, 72 = duplicate/expired, 73 = rejected. No result means retry.
 	static int receive(String raw, long deadline) throws Exception {
+		return receive(raw, deadline, null);
+	}
+
+	static synchronized int receive(String raw, long deadline, String delivery) throws Exception {
+		byte[] hash = java.security.MessageDigest.getInstance("SHA-256")
+				.digest(raw.getBytes(StandardCharsets.US_ASCII));
+		String digest = String.format(Locale.ROOT, "%064x", new java.math.BigInteger(1, hash));
+		boolean repeatable = delivery != null && raw.startsWith("TBCLIP3|DATA|");
+		String key = repeatable ? digest + delivery : digest;
+		if (consumed.contains(key)) return 72;
+		// A retransmission has a new Taildrop name. Pass it to the session
+		// engine so it can return the previous ACK without a second write.
+		int result = handle(raw, deadline);
+		if (result == 71 || result == 72) {
+			remember(key);
+			if (repeatable) remember(digest); // fallback IPC has no filename
+			// Bounded, root-only ciphertext receipts. A miss or concurrent update
+			// falls back to the credential-checked IPC path.
+			try (RandomAccessFile ring = new RandomAccessFile(
+					"/data/adb/tailscale/run/clip.receipts", "rw")) {
+				ring.seek(receiptSlot * 65L);
+				ring.writeBytes(digest + "\n");
+				receiptSlot = (receiptSlot + 1) % 256;
+			} catch (IOException ignored) {}
+		}
+		return result;
+	}
+
+	private static int receiptSlot;
+	private static final Set<String> consumed = new LinkedHashSet<>();
+
+	private static void remember(String key) {
+		if (consumed.size() >= 512) consumed.remove(consumed.iterator().next());
+		consumed.add(key);
+	}
+
+	private static int handle(String raw, long deadline) throws Exception {
 		if (raw.isEmpty() || android.os.SystemClock.elapsedRealtime() >= deadline) return 0;
+		if (raw.startsWith("TBCLIP3|"))
+			return ClipSession.enabled() ? ClipSession.receive(raw, deadline) : 72;
+		if (raw.startsWith("TBCLIP2|") && ClipSession.enabled()) return 72;
 		ClipWire wire;
 		try {
 			wire = new ClipWire(raw);
@@ -179,7 +223,7 @@ final class ClipDaemon {
 		issued.values().removeIf(reply -> !reply.request.fresh(0, now));
 		String local = wire.recipient;
 		if (wire.control != null) {
-			if (!SystemClipboard.unlocked()) return 0;
+			if (!SystemClipboard.ownerReady()) return 72;
 			String node = windowsPeer(deadline, wire);
 			if (node.isEmpty()) return 73;
 			for (Pending pending : issued.values()) {
@@ -216,8 +260,9 @@ final class ClipDaemon {
 			issued.remove(wire.id);
 			return 72;
 		}
-		if (!SystemClipboard.unlocked()) return 0;
+		if (!SystemClipboard.ownerReady()) return 72;
 		if (android.os.SystemClock.elapsedRealtime() >= deadline) return 0;
+		if (!pending.node.equals(windowsPeer(deadline, wire))) return 72;
 		SystemClipboard.write(text);
 		issued.remove(wire.id);
 		history.delivered(pending.node, wire.time);

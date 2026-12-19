@@ -6,6 +6,7 @@ namespace tb {
 std::atomic_bool locked=false;
 HANDLE stopping=nullptr;
 wstring cli() { return known(FOLDERID_ProgramFiles)+L"\\Tailscale\\tailscale.exe"; }
+wstring sessionProfile() { return known(FOLDERID_LocalAppData)+L"\\TailBridge\\TBCLIP3"; }
 wstring inboxDirectory() { return known(FOLDERID_Downloads); }
 wstring recoveryDirectory() {
     const wstring dir=known(FOLDERID_LocalAppData)+L"\\TailBridge\\Consumed";
@@ -63,7 +64,7 @@ void stopReceiver() {
     }
     throw Error{tr(L"旧接收器尚未退出，请稍后重试。",L"Previous receiver is still stopping. Try again shortly.")};
 }
-SendQueue& queue() { static SendQueue q; return q; }
+SendQueue& queue(bool text) { static SendQueue files, texts; return text?texts:files; }
 Handle reading;
 void send(Job& job) {
     auto& item=job.item;
@@ -87,13 +88,13 @@ void send(Job& job) {
         return MessageBoxW(nullptr,message.c_str(),title,MB_OKCANCEL|MB_ICONQUESTION|MB_DEFBUTTON1|MB_SETFOREGROUND)==IDOK;
     },[](const Payload& candidate) { return dialog(&candidate); });
 }
-void sender() {
+void sender(bool text) {
     check(OleInitialize(nullptr));
     Finally done{[]{OleUninitialize();}};
-    HANDLE events[]={stopping,queue().ready};
+    HANDLE events[]={stopping,queue(text).ready};
     while (WaitForMultipleObjects(2,events,FALSE,INFINITE)==WAIT_OBJECT_0+1) {
         Job job;
-        while (!stopped() && queue().pop(job)) {
+        while (!stopped() && queue(text).pop(job)) {
             try { send(job); }
             catch (Error& e) { if (!stopped()) notify(e.why); }
             catch (...) { if (!stopped()) notify(nullptr); }
@@ -126,7 +127,7 @@ bool queueClipboardSend(SendMode mode,HWND settingsOwner=nullptr) {
                 Finally ole{[]{OleUninitialize();}};
                 if (!allowed()) return;
                 auto job=captureClipboardJob(mode,std::move(destination));
-                if (allowed()) queue().push(std::move(job));
+                if (allowed()) queue(!job.item.text.empty()).push(std::move(job));
             } catch (Error& e) {
                 if (!stopped()) notify(e.why?e.why:tr(L"无法读取剪贴板。",L"Cannot read the clipboard."));
             } catch (...) { if (!stopped()) notify(nullptr); }
@@ -220,7 +221,7 @@ void install(bool enable) {
 }
 void enqueue(Payload item) {
     require(unlocked());
-    queue().push({std::move(item),defaultPeer()});
+    queue(!item.text.empty()).push({std::move(item),defaultPeer()});
 }
 void notify(const wchar_t* details) {
     if (!details) details=tr(L"发送失败。请检查设备、文件和 Taildrop，重试前请核对已收到的文件。",
@@ -242,16 +243,18 @@ int receive() {
     require(hwnd);
     WTSRegisterSessionNotification(hwnd,NOTIFY_FOR_THIS_SESSION);
     SendMessageW(hwnd,WM_APP+1,0,0);
-    Handle outgoing=worker(sender),drop=worker(tray),incoming=worker([hwnd]{watch(hwnd,putClipboard);});
+    Handle texts=worker([]{sender(true);});
+    Handle outgoing=worker([]{sender(false);}),drop=worker(tray),incoming=worker([hwnd]{watch(hwnd,putClipboard);});
     while (!stopped()) {
-        HANDLE events[]={stopping,drop,incoming,outgoing};
-        DWORD result=MsgWaitForMultipleObjectsEx(4,events,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+        HANDLE events[]={stopping,drop,incoming,outgoing,texts};
+        DWORD result=MsgWaitForMultipleObjectsEx(5,events,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
         if (result==WAIT_OBJECT_0 || result==WAIT_FAILED) break;
-        if (result>=1 && result<=3) {
+        if (result>=1 && result<=4) {
             if (WaitForSingleObject(stop,1000)==WAIT_OBJECT_0) break;
             if (result==1) drop=worker(tray);
             if (result==2) incoming=worker([hwnd]{watch(hwnd,putClipboard);});
-            if (result==3) outgoing=worker(sender);
+            if (result==4) texts=worker([]{sender(true);});
+            if (result==3) outgoing=worker([]{sender(false);});
         }
         MSG msg;
         while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
@@ -261,8 +264,8 @@ int receive() {
     SetEvent(stop);
     WTSUnRegisterSessionNotification(hwnd);
     DestroyWindow(hwnd);
-    HANDLE workers[]={outgoing,drop,incoming,reading};
-    if (WaitForMultipleObjects(reading?4:3,workers,TRUE,2500)!=WAIT_OBJECT_0) ExitProcess(0);
+    HANDLE workers[]={outgoing,drop,incoming,texts,reading};
+    if (WaitForMultipleObjects(reading?5:4,workers,TRUE,2500)!=WAIT_OBJECT_0) ExitProcess(0);
     reading.close();
     stopping=nullptr;
     return 0;

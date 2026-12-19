@@ -81,6 +81,9 @@ mkdir -p "$stage/tailscale/bin"
 ( cd "$root/android/bypass" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
 	go build -trimpath -ldflags="-s -w" -o "$stage/tailscale/bin/ts-bypass-$arch" . )
 
+( cd "$root/clipboard" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
+	go build -trimpath -ldflags="-s -w" -o "$stage/tailscale/bin/tbclip3-$arch" . )
+
 # --- sanity: never ship a package that cannot install -----------------------
 chmod +x "$stage/tailscale/scripts/"*
 fail() { say "!! $1"; exit 1; }
@@ -110,7 +113,7 @@ for req in module.prop customize.sh service.sh uninstall.sh \
 	   tailscale/scripts/keepalive.sh \
 	   tailscale/scripts/tailscaled.service \
 	   tailscale/scripts/tailscaled.receive tailscale/scripts/tailscaled.clipboard \
-	   tailscale/clipboard/bridge.dex; do
+	   tailscale/clipboard/bridge.dex "tailscale/bin/tbclip3-$arch"; do
 	[ -e "$stage/$req" ] || fail "missing $req"
 done
 

@@ -101,7 +101,7 @@ inline bool validKey(DWORD code) {
 }
 struct Peer { string key, ip; wstring name; };
 struct Network {
-    string pc;
+    string pc,identity;
     vector<Peer> phones;
     const Peer* find(const string& key) const {
         for (auto& p:phones) if (p.key==key) return &p;

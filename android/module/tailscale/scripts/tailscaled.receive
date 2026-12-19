@@ -4,21 +4,9 @@
 #
 # tailscaled.receive — pull Taildrop deliveries onto the phone and notify.
 #
-# Taildrop is push on the sender and pull on the receiver. `tailscale file cp`
-# drops a file into the phone's inbox and returns; unless something pulls it,
-# the sender is told it worked and the file goes nowhere. The app can pull it by
-# hand, but that only helps if the app happens to be open.
-#
-# This runs alongside the daemon and pulls automatically:
-#
-#   file get --wait  blocks until something arrives, so this is event-driven
-#                    rather than a poll. It is also what makes the notification
-#                    timely -- there is no interval to be late by.
-#
-# Deliveries are copied into Downloads/Tailscale so they appear in the Files app,
-# and are notified by name. A second copy is kept in the inbox because tailscale
-# refuses to overwrite: sending the same filename twice must not silently drop
-# the newer file.
+# The module's FileObserver handles clipboard messages at close/rename.
+# The shell owns cleanup, ordinary files and compatibility pulls for daemons
+# that need file get. It is also the fallback when filesystem events are lost.
 
 DIR=$(dirname "$(realpath "$0")")
 # shellcheck source=../settings.sh
@@ -42,6 +30,7 @@ DEST="${TS_TAILDROP_DIR}"
 # looked lost. Watch the delivery folder as well as the inbox.
 DROP_DIR="${TS_DROP_DIR:-/sdcard/Download/Taildrop}"
 
+export TS_DROP_DIR="$DROP_DIR"
 # Names already announced, kept across restarts.
 #
 # Comparing against a per-cycle listing meant anything that arrived while the
@@ -91,11 +80,18 @@ notify() {
 receive_clip() {
 	[ ! -L "$1" ] || return 1
 	[ "$2" -le 350000 ] || return 1
-	printf '%s\n' "$base" | grep -Eq '^TBCLIP2-[0-9a-f]{32}\.tbclip$' || return 1
-	[ "$(head -c 8 "$1")" = 'TBCLIP2|' ] || return 1
+	printf '%s\n' "$base" | grep -Eq '^TBCLIP[23]-[0-9a-f]{32}\.tbclip$' || return 1
+	[ "$(head -c 8 "$1")" = "$(printf '%s' "$base" | cut -c1-7)|" ] || return 1
 	slot="$TS_RUN_DIR/clip2.pending"
 	head -c 350001 "$1" > "$slot" || return 0
-	reply="$(timeout 12 "$DIR/tailscaled.clipboard" receive < "$slot" 2>/dev/null)"
+	receipts="$TS_RUN_DIR/clip.receipts"
+	digest="$(sha256sum "$slot" 2>/dev/null)"
+	digest="${digest%% *}"
+	if [ -f "$receipts" ] && [ "${#digest}" = 64 ] && grep -qxF "$digest" "$receipts"; then
+		reply=72
+	else
+		reply="$(timeout 12 "$DIR/tailscaled.clipboard" receive < "$slot" 2>/dev/null)"
+	fi
 	case "$reply" in
 		71|72)
 			if busybox cmp -s "$1" "$slot"; then
@@ -261,7 +257,7 @@ drain() {
 			# directory it is in.
 			_size="$(wc -c < "$f" 2>/dev/null || echo 0)"
 			case "$base" in
-				TBCLIP2-*.tbclip) receive_clip "$f" "$_size" && continue ;;
+				TBCLIP[23]-*.tbclip) receive_clip "$f" "$_size" && continue ;;
 			esac
 			out="$(copy_out "$f")"
 			if [ -z "$out" ]; then
@@ -427,7 +423,10 @@ mkdir -p "$TS_RUN_DIR"
 # touched.
 for _p in $(pgrep -f '/tailscale/scripts/tailscaled.receive' 2>/dev/null); do
 	[ "$_p" = "$$" ] && continue
-	kill -9 "$_p" 2>/dev/null
+	case "$(tr '\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null)" in
+		"/system/bin/sh $DIR/tailscaled.receive run "*|"sh $DIR/tailscaled.receive run "*)
+			kill -9 "$_p" 2>/dev/null ;;
+	esac
 done
 sleep 1
 

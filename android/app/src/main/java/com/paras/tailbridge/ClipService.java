@@ -6,6 +6,9 @@ import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
 import android.os.SystemClock;
 import android.system.Os;
+import android.system.OsConstants;
+import android.os.FileObserver;
+import java.util.concurrent.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -34,20 +37,101 @@ public final class ClipService {
 
 	private static void serve() throws Exception {
 		try (LocalServerSocket listener = new LocalServerSocket(SOCKET)) {
+			new Deliveries().start();
+			ThreadPoolExecutor clients = new ThreadPoolExecutor(2, 2, 0, TimeUnit.SECONDS,
+					new ArrayBlockingQueue<>(8));
 			for (;;) {
-				try (LocalSocket socket = listener.accept()) {
-					if (socket.getPeerCredentials().getUid() != 0) continue;
-					socket.setSoTimeout(SOCKET_TIMEOUT);
-					DataInputStream in = new DataInputStream(socket.getInputStream());
-					DataOutputStream out = new DataOutputStream(socket.getOutputStream());
-					out.writeUTF(dispatch(in));
-					out.flush();
-				} catch (Exception ignored) {
-					// Bad or disconnected requests must not stop the listener.
-				}
+				LocalSocket client = listener.accept();
+				try {
+					if (client.getPeerCredentials().getUid() != 0) { client.close(); continue; }
+					clients.execute(() -> serveClient(client));
+				} catch (Exception ignored) { client.close(); }
 			}
 		} finally {
 			JOBS.close();
+		}
+	}
+
+	private static void serveClient(LocalSocket client) {
+		try (LocalSocket socket = client) {
+			socket.setSoTimeout(SOCKET_TIMEOUT);
+			DataInputStream in = new DataInputStream(socket.getInputStream());
+			DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+			out.writeUTF(dispatch(in));
+			out.flush();
+		} catch (Exception ignored) { /* bad or disconnected client */ }
+	}
+
+	// The shell owns file removal. Its compatibility pass reuses the cached
+	// result of the same bytes, even if it raced the first close/rename event.
+	private static final class Deliveries {
+		final ScheduledThreadPoolExecutor worker = new ScheduledThreadPoolExecutor(1);
+		final java.util.concurrent.atomic.AtomicBoolean queued = new java.util.concurrent.atomic.AtomicBoolean();
+		final File[] dirs = {new File(System.getenv().getOrDefault("TS_DROP_DIR","/sdcard/Download/Taildrop")),
+				new File("/data/adb/tailscale/inbox")};
+		final FileObserver[] watches = new FileObserver[dirs.length];
+		final java.util.Set<File> pending = ConcurrentHashMap.newKeySet();
+		final long[] inodes = new long[dirs.length];
+
+		void start() {
+			worker.scheduleWithFixedDelay(this::refresh, 0, 15, TimeUnit.SECONDS);
+		}
+
+		void refresh() {
+			for (int i = 0; i < dirs.length; i++) {
+				try {
+					long inode = Os.stat(dirs[i].getPath()).st_ino;
+					if (watches[i] != null && inode == inodes[i]) continue;
+					if (watches[i] != null) watches[i].stopWatching();
+					File dir = dirs[i];
+					watches[i] = new FileObserver(dirs[i].getPath(), FileObserver.MOVED_TO | FileObserver.CLOSE_WRITE
+							| FileObserver.MOVE_SELF | FileObserver.DELETE_SELF) {
+						public void onEvent(int event, String name) {
+							if (name == null) schedule();
+							else if (protocol(name)) {
+								File file = new File(dir, name);
+								if (pending.size() >= 128) schedule();
+								else if (pending.add(file)) worker.execute(() -> {
+									pending.remove(file);
+									process(file);
+								});
+							}
+						}
+					};
+					watches[i].startWatching();
+					inodes[i] = inode;
+				} catch (Exception ignored) { inodes[i] = 0; }
+			}
+			schedule();
+		}
+
+		static boolean protocol(String name) {
+			return name.length() == 47 && name.matches("TBCLIP[23]-[0-9a-f]{32}\\.tbclip");
+		}
+
+		void schedule() {
+			if (queued.compareAndSet(false, true)) worker.execute(() -> {
+				queued.set(false);
+				for (File dir : dirs) {
+					File[] files = dir.listFiles((d, name) -> protocol(name));
+					if (files == null) continue;
+					for (File file : files) process(file);
+				}
+			});
+		}
+
+		void process(File file) {
+			try {
+				FileDescriptor fd = Os.open(file.getPath(), OsConstants.O_RDONLY |
+						OsConstants.O_NOFOLLOW | OsConstants.O_NONBLOCK, 0);
+				try {
+					if (!OsConstants.S_ISREG(Os.fstat(fd).st_mode)) return;
+					String raw = new String(limited(new FileInputStream(fd), WIRE_LIMIT),
+							StandardCharsets.US_ASCII);
+					if (raw.startsWith(file.getName().substring(0, 7) + "|"))
+						ClipDaemon.receive(raw, SystemClock.elapsedRealtime() + 7000, file.getName());
+				} finally { Os.close(fd); }
+			} catch (Exception ignored) { /* shell retries transient failures */ }
 		}
 	}
 

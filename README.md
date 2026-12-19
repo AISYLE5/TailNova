@@ -43,7 +43,7 @@ Tailscaled Reborn 让已 Root 的 Android 设备运行 Tailscale 守护进程。
 - **Android 发送文本：** 在 **发送** 页选中一台在线 Windows 电脑，粘贴或输入文本，再点 **发送文本**。Windows 助手静默写入收到的文本，不弹通知，只在你明确发起发送时读取剪贴板。
 - **Windows 发送：** 打开 Windows 版 TailBridge 并点 **安装插件**。按可自定义的全局快捷键 **Ctrl+Shift+C** 发送剪贴板中的文本、图片、文件或文件夹，也能拖放文件、文件夹或选中的文本到官方 Tailscale 托盘图标。快捷键只读剪贴板，不读选区、不改写剪贴板；直接发给在线的 **默认发送设备**，不预览也不要求确认。未设默认设备或设备不可用时不发送、不弹设备列表。设置里的手动发送和托盘拖放保持不变。截图以 PNG 发送，文件夹自动打包为 ZIP。请同时更新两端，详见 [Windows 剪贴板安装及隐私说明](desktop/windows/Native/README.md)和[独立的 PowerShell 文件传输工具](desktop/windows/scripts/README.md)。
 
-**后台文本收发：** Windows → Android 的文本由 Root 模块收取、解密并写入手机剪贴板，TailBridge APK 被强行停止后仍可接收。手机 → Windows 仍在 APK 里点击发送；看到「文本已入队」后可强行停止 APK，模块会继续处理。任务和密钥只在模块进程内存中，不跨模块重启。接收时请保持手机主用户已解锁。Windows 互传协议不变；手机端应一起更新模块和 APK。
+**后台文本收发：** Windows → Android 的文本由 Root 模块收取、解密并写入手机剪贴板，TailBridge APK 被强行停止后仍可接收。手机 → Windows 仍在 APK 里点击发送；看到「文本已入队」后可强行停止 APK，模块会继续处理。主用户重启后首次解锁即可，之后锁屏或熄屏仍直接写入，不暂存、不补写。收到的文本会覆盖原剪贴板。任务和会话密钥仅在内存中保存。未配置配对时沿用 TBCLIP2，显式配对会启用 [TBCLIP3](docs/TBCLIP3.md)，仅接受配对设备的文本。设备身份凭据保存在本机受限目录。
 
 ### 自定义绕行规则管理
 

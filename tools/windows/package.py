@@ -103,7 +103,7 @@ def build_apk(work, version, code):
     run(javac, "-parameters", "-encoding", "UTF-8", "--release", "11", "-classpath", jar,
         "-d", "classes", argfile(work, "sources.txt", sources), cwd=work)
     app_classes, module_classes = [], []
-    module_names = {"ClipDaemon", "ClipJobs", "ClipService", "ClipWire", "SystemClipboard"}
+    module_names = {"ClipDaemon", "ClipJobs", "ClipSession", "ClipService", "ClipWire", "SystemClipboard"}
     for cls in (work / "classes").rglob("*.class"):
         target = module_classes if cls.stem.split("$", 1)[0] in module_names else app_classes
         target.append(cls)
@@ -145,11 +145,14 @@ def build_modules(work, version, apk):
     print("编译 ts-bypass 并打包 ARM64 模块", flush=True)
     go = tool("go", BUILD / "go-sdk/go/bin/go.exe")
     go_env = dict(os.environ, GOOS="linux", GOARCH="arm64", CGO_ENABLED="0",
-                  GOCACHE=str(BUILD / "go-cache"), GOTOOLCHAIN="local", GOPROXY="off")
+                  GOCACHE=str(BUILD / "go-cache"), GOTOOLCHAIN="local")
     go_env.pop("GOROOT", None)
     helper = work / "ts-bypass-arm64"
     run(go, "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w",
-        "-o", helper, ".", cwd=ANDROID / "bypass", env=go_env)
+        "-o", helper, ".", cwd=ANDROID / "bypass", env=dict(go_env, GOPROXY="off"))
+    session = work / "tbclip3-arm64"
+    run(go, "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w",
+        "-o", session, ".", cwd=ROOT / "clipboard", env=go_env)
     files = (ROOT / "tools/module-files.txt").read_text("utf-8").splitlines()
     sh = git_shell()
     notices = ROOT / "docs/THIRD-PARTY-NOTICES.md"
@@ -162,6 +165,7 @@ def build_modules(work, version, apk):
         contents[name] = data
     contents["app/TailBridge.apk"] = apk.read_bytes()
     contents["tailscale/clipboard/bridge.dex"] = require(work / "module-dex/classes.dex").read_bytes()
+    contents["tailscale/bin/tbclip3-arm64"] = arm64(session)
     contents["tailscale/bin/ts-bypass-arm64"] = arm64(helper)
     modules = []
     for full in (False, True):
@@ -238,6 +242,9 @@ def main():
             products.extend(build_modules(work, version, apk))
     if target in ("windows", "all"):
         products.append(build_windows(work, version))
+        engine = work / "tbclip3.exe"
+        shutil.copy2(require(BUILD / "native/tbclip3.exe"), engine)
+        products.append(engine)
     publish(work, products, version, target)
 
 

@@ -8,7 +8,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 
-/** Only U/I framing and submission; the APK does not take part in TBCLIP2. */
+/** Only U/I framing and submission; the APK does not handle the wire protocol. */
 final class ClipSubmit {
 	static final int LIMIT = 256 * 1024;
 	static final int MAX_TARGETS = 8;

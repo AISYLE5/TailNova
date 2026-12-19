@@ -21,20 +21,11 @@ final class SystemClipboard {
 		return stub.getMethod("asInterface", IBinder.class).invoke(null, binder);
 	}
 
-	static boolean unlocked() throws Exception {
-		// The old receiver was registered in user 0. Never write the owner's
-		// clipboard while another Android user is active.
+	static boolean ownerReady() throws Exception {
 		int user = (Integer) ActivityManager.class.getMethod("getCurrentUser").invoke(null);
 		if (user != 0) return false;
-		Class<?> trust = Class.forName("android.app.trust.ITrustManager");
-		Object manager = service("trust", trust);
-		Method locked;
-		try {
-			locked = trust.getMethod("isDeviceLocked", int.class, int.class);
-		} catch (NoSuchMethodException old) {
-			return !((Boolean) trust.getMethod("isDeviceLocked", int.class).invoke(manager, user));
-		}
-		return !((Boolean) locked.invoke(manager, user, 0));
+		Class<?> type = Class.forName("android.os.IUserManager");
+		return (Boolean) type.getMethod("isUserUnlocked", int.class).invoke(service("user", type), user);
 	}
 
 	static void write(String text) throws Exception {
@@ -64,6 +55,7 @@ final class SystemClipboard {
 			args[0] = clip;
 			args[1] = CALLER;
 			System.arraycopy(values[i], 0, args, head.length, values[i].length);
+			if (!ownerReady()) throw new SecurityException();
 			method.invoke(manager, args);
 			return;
 		}

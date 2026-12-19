@@ -61,7 +61,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: android/bypass/go.mod
+          go-version-file: clipboard/go.mod
           cache: false
       - name: Test bypass configuration
         working-directory: android/bypass

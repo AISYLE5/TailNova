@@ -97,7 +97,7 @@ Network parseStatus(const string& s) {
     vector<Node> peers;
     r.object([&](const string& field) {
         if (field=="Self") {
-            Node me(r); net.pc=me.ip; owner=me.user;
+            Node me(r); net.pc=me.ip; owner=me.user; net.identity=owner+":"+me.id;
         } else if (field=="Peer" && r.peek()=='{') {
             r.object([&](const string&){peers.emplace_back(r);});
         } else r.skip();

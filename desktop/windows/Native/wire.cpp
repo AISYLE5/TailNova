@@ -31,7 +31,7 @@ string base64(const string& value) {
     encoded.resize(size);
     return encoded;
 }
-static string decode(const string& s) {
+string decode(const string& s) {
     DWORD n=s.size();
     string out(n,0);
     require(n && n%4==0 && CryptStringToBinaryA(s.data(),n,CRYPT_STRING_BASE64,bytes(out),&n,nullptr,nullptr));

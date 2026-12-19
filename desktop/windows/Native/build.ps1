@@ -19,6 +19,9 @@ if ((Get-FileHash -LiteralPath $archive).Hash -ne $hash) { throw "Invalid zlib a
 if (!(Test-Path "$build/zlib-1.4/deflate.c")) { tar -xf $archive -C $build }
 cmake -G Ninja -S $PSScriptRoot -B $build -DCMAKE_BUILD_TYPE=MinSizeRel "-DNATIVE_TESTS:BOOL=$($Tests.IsPresent)"
 cmake --build $build --parallel 5
+$go = (Get-Command go -ErrorAction SilentlyContinue).Source
+if (!$go) { $go = "$root/build/go-sdk/go/bin/go.exe" }
+& $go -C "$root/clipboard" build -trimpath -ldflags="-s -w" -o "$build/tbclip3.exe" .
 if ($Publish) {
     $dist = Join-Path $root 'dist'
     New-Item -ItemType Directory -Force $dist | Out-Null
