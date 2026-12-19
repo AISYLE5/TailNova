@@ -18,7 +18,7 @@
 - Python 3.9+、JDK 17+（`python`、`java`、`javac` 在 PATH），以及 Git for Windows（`git` 在 PATH）。
 - Android：优先使用 `build/android-14/` 中的构建工具及 `build/android-34/android.jar`；否则从 `ANDROID_SDK_ROOT` 或 `ANDROID_HOME` 查找 Build Tools 34.0.0 和 Platform 34。
 - APK 签名：使用已有 `android/app/keystore/tailbridge.jks`，可通过 `TAILBRIDGE_KS_PASS` 提供密码。保持升级签名一致，不提交密钥。
-- 模块：用 `build/go-sdk/go/bin/go.exe` 或 PATH 里的 Go 1.22+ 编译绕行工具。完整版使用 `build/seed-bin/tailscaled-arm64` 和 `build/seed-bin/jq-arm64`，不会重新编译或更新守护进程。
+- 模块：用 `build/go-sdk/go/bin/go.exe` 或 PATH 里的 Go 1.26+ 编译剪贴板助手和绕行工具。完整版使用 `build/seed-bin/tailscaled-arm64` 和 `build/seed-bin/jq-arm64`，不会重新编译或更新守护进程。
 - Windows 桌面端需要 PowerShell 7、CMake 3.25+、Ninja 和 x64 MinGW-w64。详见 [TailBridge 原生构建说明](../../desktop/windows/Native/README.md#构建与验证)。
 
 脚本会随 Git 仓库提供，但上述本机工具、预编译文件、签名密钥和产物不会随克隆带来。测试命令见[开发指南](../../docs/DEVELOPMENT.md#运行测试)。

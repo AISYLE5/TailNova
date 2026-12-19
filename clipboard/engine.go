@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// One serialized engine per local profile. See docs/TBCLIP3.md.
+// One serialized engine per local profile. See docs/DEVELOPMENT.md#tbclip3.
 package main
 
 import (

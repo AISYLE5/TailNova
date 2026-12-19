@@ -21,7 +21,36 @@ on:
 permissions:
   contents: write
 jobs:
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: clipboard/go.mod
+          cache-dependency-path: clipboard/go.sum
+      - uses: ilammy/msvc-dev-cmd@v1
+      - run: ./tests/clipboard/test.ps1
+        shell: pwsh
+        env:
+          CC: cl
+          CXX: cl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          if-no-files-found: error
+          path: |
+            build/native/TailBridge.exe
+            build/native/tbclip3.exe
+
   release:
+    needs: windows
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -74,7 +103,9 @@ jobs:
           java-version: '17'
 
       - name: Test Android app logic
-        run: sh tests/android.sh
+        run: |
+          sh tests/android.sh
+          sh tests/module.sh
 
       # The companion app is built from source by the release job -- aapt2,
       # javac, d8 and apksigner directly, no Gradle. Without this the packaged
@@ -84,26 +115,16 @@ jobs:
         with:
           packages: 'build-tools;34.0.0 platforms;android-34'
 
-      # The app's signing key, if the repository has one stored as a secret.
-      #
-      # Without it every build signs the app with a fresh key, and Android
-      # then refuses to replace the installed app with the new one -- so a
-      # module flash updates the daemon and leaves the app behind. The key
-      # is a secret rather than a committed file, so the repository stays
-      # free of it.
-      - name: Set up the signing key
+      - name: Require the release signing key
         env:
           TAILBRIDGE_KEYSTORE_B64: ${{ secrets.TAILBRIDGE_KEYSTORE_B64 }}
         run: |
-          if [ -n "$TAILBRIDGE_KEYSTORE_B64" ]; then
-            mkdir -p /tmp/ks
-            printf '%s' "$TAILBRIDGE_KEYSTORE_B64" | base64 -d > /tmp/ks/tailbridge.jks
-            chmod 0600 /tmp/ks/tailbridge.jks
-            echo "TAILBRIDGE_KEYSTORE=/tmp/ks/tailbridge.jks" >> "$GITHUB_ENV"
-            echo "using the stored signing key"
-          else
-            echo "no stored signing key; this build signs with a new one"
-          fi
+          : "${TAILBRIDGE_KEYSTORE_B64:?Missing TAILBRIDGE_KEYSTORE_B64}"
+          umask 077
+          KEY="$RUNNER_TEMP/tailbridge.jks"
+          printf '%s' "$TAILBRIDGE_KEYSTORE_B64" | base64 -d > "$KEY"
+          test -s "$KEY"
+          echo "TAILBRIDGE_KEYSTORE=$KEY" >> "$GITHUB_ENV"
 
       - name: Test Android clipboard receive dispatch
         run: sh tests/clipboard/receive.sh
@@ -111,51 +132,44 @@ jobs:
       - name: Build
         run: ./.github/tools/build.sh
 
-      # The feed is written before the release, from the files we actually
-      # built, so it never points at an asset that was skipped. It also no
-      # longer depends on `steps.release.outputs.assets`, which was empty on
-      # some runs and produced a null zipUrl.
-      - name: Update the update feed
-        run: |
-          VERSION=$(grep '^version=' android/module/module.prop | cut -d'=' -f2)
-          VCODE=$(grep '^versionCode=' android/module/module.prop | cut -d'=' -f2)
-          REPO="${GITHUB_REPOSITORY,,}"
-          ZIP="Tailscaled-Reborn-${VERSION}.zip"
-          # Prefer the -full zip: the slim one downloads the daemon during
-          # install and fails on devices whose installer has no HTTPS-capable
-          # wget, which is most modern Android.
-          if [ -f "dist/Tailscaled-Reborn-${VERSION}-full.zip" ]; then
-            ZIP="Tailscaled-Reborn-${VERSION}-full.zip"
-          fi
-          ZIP_URL="https://github.com/${REPO}/releases/download/${VERSION}/${ZIP}"
-          CHANGELOG="https://raw.githubusercontent.com/${REPO}/main/docs/CHANGELOG.md"
-          jq --arg url "$ZIP_URL" --arg v "$VERSION" --arg c "$VCODE" --arg ch "$CHANGELOG" \
-             '.version = $v | .versionCode = $c | .zipUrl = $url | .changelog = $ch' \
-             update.json > update.json.tmp && mv update.json.tmp update.json
-          echo "update.json now:"
-          cat update.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+          path: dist
 
-      # Push the feed (and any version bump) BEFORE creating the release. The
-      # release tag is then created on this commit rather than the one before
-      # it. On a tag push the checkout is detached, so push explicitly to main.
-      - name: Commit changes
+      - name: Check release files and record the source commit
+        id: source
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
+          cp android/app/build/TailBridge.apk "dist/TailBridge-$VERSION.apk"
+          mv dist/TailBridge.exe "dist/TailBridge-$VERSION.exe"
+          (
+            cd dist
+            sha256sum "TailBridge-$VERSION.apk" "TailBridge-$VERSION.exe" tbclip3.exe \
+              "Tailscaled-Reborn-$VERSION.zip" "Tailscaled-Reborn-$VERSION-full.zip" > SHA256SUMS
+          )
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add android/module/module.prop update.json docs/CHANGELOG.md README.md
-          if git diff --staged --quiet; then
-            echo "No changes to commit"
-          else
-            git commit -m "Release ${{ steps.version.outputs.version }}"
+          git add android/module/module.prop
+          if ! git diff --staged --quiet; then
+            git commit -m "Release $VERSION"
             git push origin HEAD:main
           fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.version }}
           name: Tailscaled Reborn ${{ steps.version.outputs.version }}
-          files: dist/*.zip
+          target_commitish: ${{ steps.source.outputs.sha }}
+          fail_on_unmatched_files: true
+          files: |
+            dist/*.zip
+            dist/*.apk
+            dist/*.exe
+            dist/SHA256SUMS
           generate_release_notes: true
           prerelease: ${{ steps.version.outputs.prerelease }}
           # A stable module release is the repository's Latest: that is the
@@ -170,6 +184,30 @@ jobs:
             - **Tailscaled-Reborn-${{ steps.version.outputs.version }}.zip** - Lightweight (downloads binaries on install)
             - **Tailscaled-Reborn-${{ steps.version.outputs.version }}-full.zip** - Complete package (includes all binaries)
 
-            ## Download Stats
-            ![GitHub Downloads](https://img.shields.io/github/downloads/${{ github.repository }}/${{ steps.version.outputs.version }}/Tailscaled-Reborn-${{ steps.version.outputs.version }}.zip?style=flat&logo=docusign&logoColor=green&label=Lightweight)
-            ![GitHub Downloads](https://img.shields.io/github/downloads/${{ github.repository }}/${{ steps.version.outputs.version }}/Tailscaled-Reborn-${{ steps.version.outputs.version }}-full.zip?style=flat&logo=docusign&logoColor=green&label=Full%20Package)
+            - **TailBridge-${{ steps.version.outputs.version }}.apk** - Android companion app
+            - **TailBridge-${{ steps.version.outputs.version }}.exe** - Windows x64 client
+            - **tbclip3.exe** - Windows helper for paired clipboard sessions
+
+      - name: Attach release notes for module managers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release view "$VERSION" --json body --jq .body > release-notes.md
+          test -s release-notes.md
+          gh release upload "$VERSION" release-notes.md --clobber
+
+      - name: Update the stable feed after all uploads succeed
+        if: steps.version.outputs.prerelease == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          VCODE=$(sed -n 's/^versionCode=//p' android/module/module.prop)
+          BASE="https://github.com/$GITHUB_REPOSITORY/releases/download/$VERSION"
+          jq -n --arg v "$VERSION" --arg c "$VCODE" --arg base "$BASE" \
+            '{version: $v, versionCode: $c, zipUrl: ($base + "/Tailscaled-Reborn-" + $v + "-full.zip"), changelog: ($base + "/release-notes.md")}' > update.json
+          git add update.json
+          if ! git diff --staged --quiet; then
+            git commit -m "Update module feed for $VERSION"
+            git push origin HEAD:main
+          fi
