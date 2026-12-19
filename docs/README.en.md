@@ -24,7 +24,7 @@ Tailscaled Reborn runs the Tailscale daemon on rooted Android. The module instal
 - **Package:** Download a `-full.zip` from [this fork’s releases](https://github.com/AISYLE5/tailscaled-reborn/releases), or use the ZIP in `dist/` if building locally. The full ZIP includes TailBridge, `tailscaled`, and `jq` for offline installation. The slim ZIP downloads the daemon and `jq` from this fork during setup. Online installation and daemon updates require curl with HTTPS certificate verification and matching SHA256SUMS entries. Use the full ZIP if the corresponding Android prerelease is not available yet or the phone cannot reach it.
 
 1. In Magisk or KernelSU, open **Modules → Install from storage**, select the ZIP, and reboot. Do not flash it from recovery.
-2. Open **TailBridge** and grant root access. On Android 13 or later, allow notifications if you want alerts for incoming files.
+2. Open **TailBridge** and grant root access.
 3. Go to **System → Run tailscaled**, then select **Sign in** and finish authentication in the browser.
 
 **Upgrading:** Flash over the old module. Your custom receive folder is preserved. Download/Taildrop is reserved for incoming transfers. Uninstalling the module can remove your daemon login. If you are switching from the upstream project or a separately signed build, Android may refuse to replace the installed TailBridge. The installer keeps the existing app in that case. Before removing just the app, note your receive folder and preferences. Removing the app deletes its local settings. The replacement APK is at `app/TailBridge.apk` inside the ZIP.
@@ -39,7 +39,7 @@ Tailscaled Reborn runs the Tailscale daemon on rooted Android. The module instal
 ### Files and clipboard on Android and Windows
 
 - [TailBridge](../desktop/windows/Native/README.md) is a single native Windows x64 executable. Open `TailBridge.exe` and choose **Install** to switch receivers while keeping your shortcut and default phone. Drops and shortcut sends share one FIFO queue.
-- **Receive on Android:** Incoming Taildrop files go to `Download/Tailscale` by default. Change or open it under **System → Receive folder**. A notification lets you open the file or folder.
+- **Receive on Android:** Incoming Taildrop files go to `Download/Tailscale` by default. Change or open the folder under **Settings → Taildrop**. Files arrive silently without system notifications.
 - **Send text from Android:** In **Send**, select an online Windows PC, paste or type text, then tap **Send text**. The Windows helper writes incoming text to the clipboard without a notification; it reads your clipboard only when you explicitly send from it.
 - **Send from Windows:** In TailBridge for Windows, select **Install plugin**. Send copied text, images, files or folders with the customizable global shortcut **Ctrl+Shift+C**, or drop files, folders or selected text on the official Tailscale tray icon. The shortcut reads only the clipboard and sends directly to an online **Default send device**, with no preview or confirmation. If no default is set or it is unavailable, the shortcut does not send or ask for another device. It does not read the active selection or change the clipboard. The settings button and tray drag-and-drop retain their existing behavior. Screenshots are sent as PNG files and each folder as a ZIP archive. Update both ends together. See the [Windows clipboard setup and privacy notes](../desktop/windows/Native/README.md) and the [separate PowerShell file-transfer utilities](../desktop/windows/scripts/README.md).
 

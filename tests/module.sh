@@ -2,6 +2,10 @@
 # Exercise production functions with private fixtures. No device, network or service actions.
 set -eu
 scripts="$PWD/android/module/tailscale/scripts"
+if grep -rE 'POST_NOTIFICATIONS|NotificationManager|cmd notification|tailbridge\.RECEIVED' android/app/src/main "$scripts"; then
+	echo "Android deliveries must stay silent" >&2
+	exit 1
+fi
 mkdir -p build
 work=$(mktemp -d build/module-test.XXXXXX)
 cd "$work"
@@ -39,11 +43,10 @@ INBOX=inbox
 DROP_DIR=drop
 DEST=dest
 timeout() { :; }
-notify() { :; }
 log_line() { :; }
 busybox() { "$@"; }
 rm() { test "$2" = inbox/same.txt && mv "$2" duplicate; }
-sed -n '/^copy_out() {/,/^}/p; /^drain() {/,/^}/p' "$scripts/tailscaled.receive" |
+sed -n '/^copy_out() {/,/^}/p; /^note_stuck() {/,/^}/p; /^drain() {/,/^}/p' "$scripts/tailscaled.receive" |
 	sed 's|DEST=/sdcard/Download/Tailscale|DEST=dest|' > drain.sh
 . ./drain.sh
 printf AAAA > drop/report.txt
@@ -61,6 +64,23 @@ drain
 test "$(cat dest/item)" = item
 if drain; then exit 1; fi
 echo "File collision and aliased folder: PASS"
+
+(
+	_STUCK_FILE=run/stuck.list
+	log_line() { printf '%s\n' "$1" >> run/export.log; }
+	cp run/last-received run/previous
+	printf data > drop/retry.txt
+	DEST=run/previous
+	if drain event; then exit 1; fi
+	if drain event; then exit 1; fi
+	test -f drop/retry.txt
+	cmp run/previous run/last-received
+	test "$(grep -c 'could not export retry.txt' run/export.log)" -eq 1
+	DEST=dest
+	drain event
+	test -f dest/retry.txt
+)
+echo "Silent export failure and retry: PASS"
 
 sed -n '/^wanted() {/,/^}/p; /^cmd_run() {/,/^}/p' "$scripts/tailscaled.update" > update.sh
 . ./update.sh

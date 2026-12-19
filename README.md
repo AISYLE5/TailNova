@@ -24,7 +24,7 @@ Tailscaled Reborn 让已 Root 的 Android 设备运行 Tailscale 守护进程。
 - **安装包：** 从[本分支发布页](https://github.com/AISYLE5/tailscaled-reborn/releases)下载以 `-full.zip` 结尾的完整包，也可使用本地构建生成在 `dist/` 中的 ZIP。完整包内含 TailBridge、`tailscaled` 和 `jq`，支持离线安装。精简包安装时会从本仓库下载守护进程和 `jq`。在线安装和守护进程更新要求设备支持 curl 验证 HTTPS 证书，并强制核对发布的 SHA256SUMS。验证失败时保留原版本。如果对应的 Android 预发布版本还未上线，或手机无法访问，请使用完整包。
 
 1. 在 Magisk 或 KernelSU 中打开 **模块 → 从本地安装**，选择 ZIP 并重启。不要在 Recovery 中刷入。
-2. 打开 **TailBridge** 并授予 Root 权限。Android 13 及以上如需收到文件接收通知，请允许通知权限。
+2. 打开 **TailBridge** 并授予 Root 权限。
 3. 在 **系统 → 运行 tailscaled** 中启动守护进程，点按 **登录**，在浏览器里完成认证。
 
 **升级：** 直接覆盖刷入新版模块。卸载模块可能清除守护进程的登录状态。如果从上游项目或不同签名的版本迁移，Android 可能拒绝覆盖 TailBridge，此时安装程序会保留原应用。如果要单独卸载旧应用，请先记下接收目录和偏好。卸载应用会清除本地设置。替换用的 APK 位于 ZIP 内的 `app/TailBridge.apk`。
@@ -39,7 +39,7 @@ Tailscaled Reborn 让已 Root 的 Android 设备运行 Tailscale 守护进程。
 ### Android 与 Windows 文件和剪贴板互传
 
 - [TailBridge](desktop/windows/Native/README.md) 是 Windows x64 原生单文件版。运行 `TailBridge.exe` 并点击“安装插件”即可切换，保留默认设备和快捷键。多次拖放和快捷键发送按顺序排队。
-- **Android 接收文件：** Taildrop 文件默认存到 `Download/Tailscale`。在 **系统 → 接收文件夹** 中更换或打开目录。Download/Taildrop 是投递暂存目录，不能用作接收目录。接收通知可打开文件或目录。
+- **Android 接收文件：** Taildrop 文件默认存到 `Download/Tailscale`。在 **设置 → Taildrop** 中更换或打开接收文件夹。Download/Taildrop 是投递暂存目录，不能用作接收目录。接收过程静默完成，不发送系统通知。
 - **Android 发送文本：** 在 **发送** 页选中一台在线 Windows 电脑，粘贴或输入文本，再点 **发送文本**。Windows 助手静默写入收到的文本，不弹通知，只在你明确发起发送时读取剪贴板。
 - **Windows 发送：** 打开 Windows 版 TailBridge 并点 **安装插件**。按可自定义的全局快捷键 **Ctrl+Shift+C** 发送剪贴板中的文本、图片、文件或文件夹，也能拖放文件、文件夹或选中的文本到官方 Tailscale 托盘图标。快捷键只读剪贴板，不读选区、不改写剪贴板；直接发给在线的 **默认发送设备**，不预览也不要求确认。未设默认设备或设备不可用时不发送、不弹设备列表。设置里的手动发送和托盘拖放保持不变。截图以 PNG 发送，文件夹自动打包为 ZIP。请同时更新两端，详见 [Windows 剪贴板安装及隐私说明](desktop/windows/Native/README.md)和[独立的 PowerShell 文件传输工具](desktop/windows/scripts/README.md)。
 

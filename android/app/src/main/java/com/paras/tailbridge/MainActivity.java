@@ -208,7 +208,6 @@ public class MainActivity extends Activity {
 			captureShare(launch);
 		}
 		tab(restoreTab(savedInstanceState), false);
-		askNotificationPermission();
 		registerNetworkWatcher();
 		cleanCache();
 	}
@@ -247,23 +246,6 @@ public class MainActivity extends Activity {
 				//noinspection ResultOfMethodCallIgnored
 				f.delete();
 			}
-		}
-	}
-
-	private static final int REQ_NOTIFY = 4242;
-
-	private void askNotificationPermission() {
-		if (android.os.Build.VERSION.SDK_INT < 33) {
-			return;
-		}
-		if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
-				== android.content.pm.PackageManager.PERMISSION_GRANTED) {
-			return;
-		}
-		try {
-			requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},
-					REQ_NOTIFY);
-		} catch (Exception ignored) {
 		}
 	}
 
@@ -523,7 +505,7 @@ public class MainActivity extends Activity {
 
 	private void openTaildropFolder() {
 		try {
-			Intent files = ReceiveFolderOpener.systemIntent(this, true);
+			Intent files = ReceiveFolderOpener.systemIntent(this);
 			if (files != null) {
 				startActivity(files);
 				return;

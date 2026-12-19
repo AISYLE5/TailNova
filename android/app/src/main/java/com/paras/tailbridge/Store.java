@@ -11,11 +11,7 @@ import java.io.File;
 /**
  * The small amount of state shared by the app, its providers and the module.
  *
- * <p>Only the receive folder lives here for now. It has to be readable from
- * classes the activity does not own -- the document providers run in the same
- * process but are created by the framework before any screen exists, and the
- * notification receiver may start the process on its own -- so a plain
- * SharedPreferences file is the one place all of them can meet.
+ * The document provider can read the configured folder before any activity starts.
  *
  * <p>The receiver script gets the same path through
  * {@code /data/adb/tailscale/taildrop.dir}, written when the folder changes.

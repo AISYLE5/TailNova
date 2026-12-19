@@ -19,7 +19,7 @@ import java.util.Set;
 final class ReceiveFolderOpener {
 	private ReceiveFolderOpener() {}
 
-	static Intent systemIntent(Context context, boolean allowWrite) {
+	static Intent systemIntent(Context context) {
 		Uri directory = TailscaleDocuments.rootUri();
 		int flags = Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION;
 		String saved = Store.receiveUri(context);
@@ -32,7 +32,7 @@ final class ReceiveFolderOpener {
 							DocumentsContract.getTreeDocumentId(uri));
 					if (canGrant(context, document, Intent.FLAG_GRANT_READ_URI_PERMISSION)) {
 						directory = document;
-						if (allowWrite && canGrant(context, document, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)) {
+						if (canGrant(context, document, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)) {
 							flags |= Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
 						}
 					}
