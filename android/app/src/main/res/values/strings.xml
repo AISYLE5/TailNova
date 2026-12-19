@@ -154,8 +154,6 @@
 	<string name="daemon_slow_title">The daemon is\nslow to answer</string>
 	<string name="daemon_slow_body">The command was sent to the daemon, but it did not finish in time. A daemon that is still starting or busy with a transfer can take longer than the app is willing to wait. Tap Retry.</string>
 	<string name="retry">Retry</string>
-	<string name="received_files_row">Received files (%d)</string>
-	<string name="received_files_row_none">Received files</string>
 	<string name="taildrop_folder_sub">Incoming files from your tailnet</string>
 	<string name="taildrop_group">Taildrop</string>
 	<string name="receive_folder">Receive folder</string>
@@ -324,9 +322,6 @@
 	<string name="link_peer">Peer relay</string>
 	<string name="link_idle">Idle</string>
 	<string name="link_unknown">Unknown path</string>
-	<string name="diagnostics">Local diagnostics</string>
-	<string name="diagnostic_report">Health  %1$s\nReceiver  %2$s\nClipboard  %3$s\n\nConfigured intervals\nInbox sweep  %4$s s\nHealth probe  %5$s s\nAutomatic updates  %6$s (%7$s h)</string>
-	<string name="udp_ports">UDP IPv4 / IPv6</string>
 	<string name="health_title">Network health</string>
 	<string name="health_ok">Normal</string>
 	<string name="health_api">LocalAPI unavailable</string>

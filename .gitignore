@@ -1,6 +1,7 @@
 # Local tools, caches and release artifacts
 build/
 dist/
+/AGENTS.md
 
 # Android signing material (including keys left by an older checkout)
 keystore/

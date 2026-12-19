@@ -143,3 +143,15 @@ if private_pending; then exit 1; fi
 mv files/user/transfer.partial files/user/ready
 private_pending
 echo "Runtime configuration, private queue and event sweep: PASS"
+
+sed -n '/^clip_pending() {/,/^}/p' "$scripts/tailscaled.receive" > clip-pending.sh
+. ./clip-pending.sh
+id=0123456789abcdef0123456789abcdef
+touch drop/ordinary drop/TBCLIP3-$id.tbclip.partial inbox/TBCLIP2-short.tbclip \
+	drop/TBCLIP3-0123456789abcdef0123456789abcdeg.tbclip
+if clip_pending; then exit 1; fi
+touch "drop/TBCLIP3-$id.tbclip"
+clip_pending
+mv "drop/TBCLIP3-$id.tbclip" "inbox/TBCLIP2-$id.tbclip"
+clip_pending
+echo "Clipboard fallback names and delivery directories: PASS"

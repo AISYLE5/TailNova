@@ -147,14 +147,8 @@ api_status() {
 	[ -n "$_pfx" ] || _pfx='{}'
 
 	_health=stopped
-	_ports=""
 	if [ "$_daemon" = running ]; then
 		_health="$(ts_health "$_st")"
-		_ports="$(ss -ulnp 2>/dev/null | awk '/"tailscaled",/ {
-			p=$4; sub(/^.*:/,"",p)
-			if ($4 ~ /^0\.0\.0\.0:/) v4=p
-			if ($4 ~ /^\[::\]:/) v6=p
-		} END {print (v4?v4:"-") " / " (v6?v6:"-")}')"
 	fi
 	_latest=""
 	_feed_state="unchecked"
@@ -165,7 +159,7 @@ api_status() {
 		--arg ver "$_ver" \
 		--arg mod "$(module_version)" \
 		--arg daemon "$_daemon" \
-		--arg health "$_health" --arg ports "$_ports" --arg port "$TS_PORT" \
+		--arg health "$_health" --arg port "$TS_PORT" \
 		--arg supervisor "$_supervisor" \
 		--arg latest "$_latest" \
 		--arg feed "$_feed_state" \
@@ -175,7 +169,7 @@ api_status() {
 	  ($st) as $s | ($pf) as $p |
 	  {
 	    ok: true,
-	    daemon: $daemon, health: $health, udpPorts: $ports, udpPort: $port,
+	    daemon: $daemon, health: $health, udpPort: $port,
 	    supervisor: $supervisor,
 	    backend: (if $daemon == "running" then ($s.BackendState // "NoState") else "Stopped" end),
 	    version: $ver,
@@ -578,7 +572,7 @@ api_receive() {
 		)"
 }
 
-# --- diagnostics -------------------------------------------------------------
+# --- service logs -------------------------------------------------------------
 
 api_logs() {
 	_n="${1:-120}"
@@ -667,27 +661,6 @@ api_version() {
 }
 
 case "${1:-}" in
-diagnostics)
-	_rx=down
-	_clip=idle
-	if [ -r "$TS_RUN_DIR/receive.pid" ] && read -r pid < "$TS_RUN_DIR/receive.pid" &&
-		[ -r "/proc/$pid/comm" ] && [ "$(cat "/proc/$pid/comm")" = keepalive.sh ]; then
-		_rx=poll
-		if [ -p "$TS_RUN_DIR/receive.fifo" ] && [ "/proc/$pid/fd/7" -ef "$TS_RUN_DIR/receive.fifo" ] &&
-		   [ -r "$TS_RUN_DIR/watch.pid" ] && read -r watch < "$TS_RUN_DIR/watch.pid" &&
-		   [ -r "/proc/$watch/comm" ] && [ "$(cat "/proc/$watch/comm")" = inotifyd ]; then
-			_rx=event
-		fi
-	fi
-	if [ -r "$TS_RUN_DIR/clipboard.pid" ] && read -r pid < "$TS_RUN_DIR/clipboard.pid" &&
-		[ -r "/proc/$pid/cmdline" ] && [ "$(tr -d '\0 ' < "/proc/$pid/cmdline")" = tailbridge-clipd ]; then
-		_clip=running
-	fi
-	"$JQ" -n --arg health "$(ts_probe)" --arg receiver "$_rx" --arg clipboard "$_clip" \
-		--arg sweep "$TS_RECEIVE_INTERVAL" --arg probe "$((30 * TS_HEALTH_CYCLES))" \
-		--arg auto "$TS_UPDATE_AUTO" --arg hours "$TS_UPDATE_INTERVAL_HOURS" \
-		'{ok:true, $health, $receiver, $clipboard, $sweep, $probe, $auto, $hours}'
-	;;
 status) api_status ;;
 prefs) api_prefs ;;
 bypass)

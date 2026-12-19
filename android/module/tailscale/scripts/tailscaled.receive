@@ -297,8 +297,7 @@ drain() {
 		log_line "received ${count}: ${names}"
 		# `cmd notification post` only creates a transient shell channel: it
 		# returns success but does not survive in the notification shade. So
-		# the durable record is this file, which the app reads and shows the
-		# next time it is opened -- the notification is a best-effort nudge.
+		# keep the last batch available to the received API.
 		{
 			printf 'at=%s\n' "$(date +%s)"
 			printf 'count=%s\n' "$count"
@@ -342,6 +341,21 @@ private_pending() {
 	local item
 	for item in "$TS_DIR"/files/*/*; do
 		case "$item" in *.partial|*.deleted) continue ;; esac
+		[ -f "$item" ] && [ ! -L "$item" ] && return 0
+	done
+	return 1
+}
+
+# A missed close/rename must not wait for the 45s pull. Match final
+# protocol names only, without spawning a process or reading payloads.
+clip_pending() {
+	local item id
+	for item in "$DROP_DIR"/TBCLIP[23]-*.tbclip "$INBOX"/TBCLIP[23]-*.tbclip; do
+		id=${item##*/}
+		id=${id#TBCLIP?-}
+		id=${id%.tbclip}
+		[ "${#id}" = 32 ] || continue
+		case "$id" in *[!0-9a-f]*) continue ;; esac
 		[ -f "$item" ] && [ ! -L "$item" ] && return 0
 	done
 	return 1
@@ -394,6 +408,7 @@ run_receiver() {
 	watch_start
 	next_health=$((SECONDS + INTERVAL))
 	next_pull=$((SECONDS + TS_RECEIVE_INTERVAL))
+	next_clip=$((SECONDS + 5))
 	pending=pull
 	worker=
 	while :; do
@@ -405,6 +420,12 @@ run_receiver() {
 			pending=pull
 			next_pull=$((SECONDS + TS_RECEIVE_INTERVAL))
 		fi
+		if [ "$SECONDS" -ge "$next_clip" ]; then
+			if [ -z "$pending" ] && clip_pending; then
+				pending=event
+			fi
+			next_clip=$((SECONDS + 5))
+		fi
 		if [ -n "$pending" ] && { [ -z "$worker" ] || ! kill -0 "$worker" 2>/dev/null; }; then
 			( exec 8>"$TS_RUN_DIR/drain.lock"
 			  busybox flock -n 8 8>&8 && drain "$pending"
@@ -414,7 +435,7 @@ run_receiver() {
 		fi
 		wait_for=5
 		[ -z "$pending" ] || wait_for=1
-		for due in "$next_health" "$next_pull"; do
+		for due in "$next_health" "$next_pull" "$next_clip"; do
 			remaining=$((due - SECONDS))
 			[ "$remaining" -ge "$wait_for" ] || wait_for="$remaining"
 		done

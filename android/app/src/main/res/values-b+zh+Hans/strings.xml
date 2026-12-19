@@ -153,8 +153,6 @@
 	<string name="daemon_slow_title">守护进程响应较慢</string>
 	<string name="daemon_slow_body">命令已发送，但守护进程未能及时完成操作。启动或传输文件时可能需要较长时间。请点按“重试”。</string>
 	<string name="retry">重试</string>
-	<string name="received_files_row">已接收的文件（%d）</string>
-	<string name="received_files_row_none">已接收的文件</string>
 	<string name="taildrop_folder_sub">来自 Tailscale 网络的文件</string>
 	<string name="taildrop_group">Taildrop</string>
 	<string name="receive_folder">接收文件夹</string>
@@ -321,9 +319,6 @@
 	<string name="link_peer">设备中继</string>
 	<string name="link_idle">空闲</string>
 	<string name="link_unknown">路径未知</string>
-	<string name="diagnostics">本地诊断</string>
-	<string name="diagnostic_report">网络健康  %1$s\n文件接收  %2$s\n剪贴板  %3$s\n\n配置间隔\n接收兜底  %4$s 秒\n健康检查  %5$s 秒\n自动更新  %6$s（%7$s 小时）</string>
-	<string name="udp_ports">UDP IPv4 / IPv6</string>
 	<string name="health_title">网络健康</string>
 	<string name="health_ok">正常</string>
 	<string name="health_api">LocalAPI 无响应</string>

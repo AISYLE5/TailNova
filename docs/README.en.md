@@ -73,7 +73,7 @@ Active peers show direct, DERP or peer relay paths. System shows actual IPv4 and
 
 The supervisor checks processes and interface addresses every 30 seconds. It checks LocalAPI, tailscale0 and table 52 routes and rules for address families with online peers every 90 seconds, on address changes, and every 30 seconds during faults. Three consecutive failures trigger a restart attempt followed by a cooldown of about ten minutes. Offline and login states do not trigger this recovery.
 
-Files and clipboard messages share a directory observer. A compatibility pull and sweep runs every 45 seconds by default. System → Local diagnostics checks health, receiver mode, clipboard process and configuration on demand without external probes.
+Files and clipboard messages share a directory observer. The receiver checks for clipboard filenames every 5 seconds and runs a compatibility pull and sweep every 45 seconds by default.
 
 Optional root configuration in `/data/adb/tailscale/runtime.conf` survives upgrades. Use mode 0600 and reboot to apply across processes. Use one unquoted key=value per line without spaces. Invalid entries are ignored. Defaults follow in order of sweep interval (1–60 seconds), health interval (1–4 cycles of 30 seconds), automatic updates (true or false) and update interval (1–168 hours).
 

@@ -148,7 +148,6 @@ public class MainActivity extends Activity {
 	private String defaultTargets = "";
 
 	private ImageView pullSpinner;
-	private int receivedCount;
 
 	@Override
 	protected void attachBaseContext(android.content.Context base) {
@@ -447,7 +446,6 @@ public class MainActivity extends Activity {
 		pageHost.showPage(this, pages, n, motion ? Integer.compare(n, prev) : 0);
 
 		if (n == TAB_BYPASS && (moved || bypassScreen == null)) refreshVisibleBypass();
-		if (n == TAB_SETTINGS && status != null) checkReceivedCount();
 		buildVisible();
 	}
 
@@ -833,7 +831,6 @@ public class MainActivity extends Activity {
 		applyHeader(st);
 
 		indexPeers(st);
-		if (currentTab == TAB_SETTINGS) checkReceivedCount();
 
 		Arrays.fill(dirty, true);
 		buildVisible();
@@ -1028,7 +1025,7 @@ public class MainActivity extends Activity {
 		StringBuilder sb = new StringBuilder();
 		sb.append(st.optString("backend")).append('|');
 		sb.append(st.optString("daemon")).append('|');
-		sb.append(st.optString("health")).append(st.optString("udpPorts"));
+		sb.append(st.optString("health"));
 		sb.append(st.optString("supervisor")).append('|');
 		sb.append(st.optString("version")).append('|');
 		sb.append(st.optString("module")).append('|');
@@ -1307,6 +1304,7 @@ public class MainActivity extends Activity {
 		}
 
 		boolean daemon = daemonUp(st);
+		addNetworkHealth(network, daemon ? st.optString("health") : "stopped");
 		boolean supervisor = supervisorUp(st);
 		String backend = backendLabel(st.optString("backend", ""));
 		hero.addView(overviewBand(
@@ -1316,6 +1314,23 @@ public class MainActivity extends Activity {
 						: R.string.backend_stop), daemon ? Theme.success : Theme.warn),
 				overviewStatus(R.string.supervisor, getString(supervisor ? R.string.backend_run
 						: R.string.backend_stop), supervisor ? Theme.success : Theme.warn)));
+	}
+
+	private void addNetworkHealth(LinearLayout network, String health) {
+		int label;
+		int color = Theme.error;
+		switch (health) {
+			case "ok": label = R.string.health_ok; color = Theme.success; break;
+			case "stopped": label = R.string.backend_stop; color = Theme.hint; break;
+			case "localapi": label = R.string.health_api; break;
+			case "tun": label = R.string.health_tun; break;
+			case "route4": label = R.string.health_v4; break;
+			case "route6": label = R.string.health_v6; break;
+			default: label = R.string.health_pending; color = Theme.warn;
+		}
+		LinearLayout row = overviewValue(R.string.health_title, getString(label), color, 11f, 13f);
+		row.setPadding(dp(2), dp(5), 0, dp(5));
+		network.addView(row);
 	}
 
 	private LinearLayout overviewBand(View... values) {
@@ -1459,8 +1474,6 @@ public class MainActivity extends Activity {
 		});
 		card.addView(clear);
 	}
-
-	private boolean receivedChecked;
 
 	private void stoppedCard() {
 		LinearLayout card = stateCard(R.drawable.ic_power,
@@ -2249,22 +2262,6 @@ public class MainActivity extends Activity {
 				on -> service(on ? "start" : "stop"));
 		action(d, R.drawable.ic_refresh, getString(R.string.restart), null,
 				v -> service("restart"));
-		action(d, R.drawable.ic_list, getString(R.string.diagnostics), null, v -> diagnostics());
-
-		if (daemonUp(st)) {
-			value(d, R.drawable.ic_route, getString(R.string.udp_ports), st.optString("udpPorts", "—"));
-			String health = st.optString("health", "");
-			int label;
-			switch (health) {
-				case "ok": label = R.string.health_ok; break;
-				case "localapi": label = R.string.health_api; break;
-				case "tun": label = R.string.health_tun; break;
-				case "route4": label = R.string.health_v4; break;
-				case "route6": label = R.string.health_v6; break;
-				default: label = R.string.health_pending;
-			}
-			value(d, R.drawable.ic_shield, getString(R.string.health_title), getString(label));
-		}
 
 		JSONObject tn = st.optJSONObject("tailnet");
 		String account = tn == null ? "" : tn.optString("name", "");
@@ -2303,30 +2300,6 @@ public class MainActivity extends Activity {
 		note(pSystem, getString(R.string.credits_body));
 	}
 
-	private void checkReceivedCount() {
-		// A hidden Settings page can be prepared without a Root call.
-		if (!receivedChecked) {
-			receivedChecked = true;
-			new Thread(() -> {
-				try {
-					JSONObject got = Api.received();
-					final int n = got.optInt("count", 0);
-					ui.post(() -> {
-						receivedCount = n;
-						if (n > 0) {
-							dirty[TAB_SETTINGS] = true;
-							buildVisible();
-						}
-					});
-				} catch (Exception e) {
-					// Try again on the next visit rather than remembering a
-					// failure as an answer of zero.
-					ui.post(() -> receivedChecked = false);
-				}
-			}).start();
-		}
-	}
-
 	private void buildTaildropSettings() {
 		// Taildrop gets its own group: the receive folder is a real setting,
 		// not a footnote under software updates. Everything here is about
@@ -2337,9 +2310,7 @@ public class MainActivity extends Activity {
 				v -> showReceiveFolderSheet());
 		line(td);
 		action(td, R.drawable.ic_send, getString(R.string.receive_open),
-				receivedCount > 0
-						? getString(R.string.received_files_row, receivedCount)
-						: getString(R.string.taildrop_folder_sub),
+				getString(R.string.taildrop_folder_sub),
 				v -> openTaildropFolder());
 	}
 
@@ -2529,23 +2500,6 @@ public class MainActivity extends Activity {
 					toast(getString(R.string.failed, errorText(e)));
 					refresh();
 				});
-			}
-		}).start();
-	}
-
-	private void diagnostics() {
-		new Thread(() -> {
-			try {
-				JSONObject info = Api.diagnostics();
-				String report = getString(R.string.diagnostic_report, info.getString("health"),
-						info.getString("receiver"), info.getString("clipboard"), info.getString("sweep"),
-						info.getString("probe"), info.getString("auto"), info.getString("hours"));
-				ui.post(() -> {
-					if (!isFinishing() && !isDestroyed())
-						Sheet.info(this, getString(R.string.diagnostics), report, true);
-				});
-			} catch (Exception e) {
-				ui.post(() -> toast(getString(R.string.failed, errorText(e))));
 			}
 		}).start();
 	}

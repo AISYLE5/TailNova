@@ -157,10 +157,6 @@ final class Api {
 
 	}
 
-	static JSONObject diagnostics() throws Exception {
-		return call("diagnostics");
-	}
-
 	/**
 	 * One call for the whole dashboard.
 	 *
@@ -291,12 +287,6 @@ final class Api {
 	/** Apply a preference. Returns the refreshed status document. */
 	static JSONObject set(String key, String value) throws Exception {
 		return call("set", key, value);
-	}
-
-
-	/** What the Taildrop receiver collected while the app was away. */
-	static JSONObject received() throws Exception {
-		return call("received");
 	}
 
 	/** start | stop | restart | status */
