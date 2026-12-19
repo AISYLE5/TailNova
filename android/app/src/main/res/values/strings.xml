@@ -324,6 +324,8 @@
 	<string name="link_peer">Peer relay</string>
 	<string name="link_idle">Idle</string>
 	<string name="link_unknown">Unknown path</string>
+	<string name="diagnostics">Local diagnostics</string>
+	<string name="diagnostic_report">Health  %1$s\nReceiver  %2$s\nClipboard  %3$s\n\nConfigured intervals\nInbox sweep  %4$s s\nHealth probe  %5$s s\nAutomatic updates  %6$s (%7$s h)</string>
 	<string name="udp_ports">UDP IPv4 / IPv6</string>
 	<string name="health_title">Network health</string>
 	<string name="health_ok">Normal</string>

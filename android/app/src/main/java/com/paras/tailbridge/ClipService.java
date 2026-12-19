@@ -73,8 +73,25 @@ public final class ClipService {
 		final java.util.Set<File> pending = ConcurrentHashMap.newKeySet();
 		final long[] inodes = new long[dirs.length];
 
+		final java.util.concurrent.atomic.AtomicBoolean signalled = new java.util.concurrent.atomic.AtomicBoolean();
+
+		void signalReceiver() {
+			if (!signalled.compareAndSet(false, true)) return;
+			worker.schedule(() -> {
+				signalled.set(false);
+				try {
+					FileDescriptor fd = Os.open("/data/adb/tailscale/run/receive.fifo",
+							OsConstants.O_WRONLY | OsConstants.O_NONBLOCK | OsConstants.O_NOFOLLOW, 0);
+					try {
+						if (OsConstants.S_ISFIFO(Os.fstat(fd).st_mode))
+							Os.write(fd, new byte[]{1, 10}, 0, 2);
+					} finally { Os.close(fd); }
+				} catch (Exception ignored) { /* receiver also sweeps on timeout */ }
+			}, 75, TimeUnit.MILLISECONDS);
+		}
+
 		void start() {
-			worker.scheduleWithFixedDelay(this::refresh, 0, 15, TimeUnit.SECONDS);
+			worker.scheduleWithFixedDelay(this::refresh, 0, 30, TimeUnit.SECONDS);
 		}
 
 		void refresh() {
@@ -95,7 +112,8 @@ public final class ClipService {
 									pending.remove(file);
 									process(file);
 								});
-							}
+								signalReceiver();
+							} else if (!name.endsWith(".partial")) signalReceiver();
 						}
 					};
 					watches[i].startWatching();

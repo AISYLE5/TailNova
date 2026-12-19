@@ -2249,6 +2249,7 @@ public class MainActivity extends Activity {
 				on -> service(on ? "start" : "stop"));
 		action(d, R.drawable.ic_refresh, getString(R.string.restart), null,
 				v -> service("restart"));
+		action(d, R.drawable.ic_list, getString(R.string.diagnostics), null, v -> diagnostics());
 
 		if (daemonUp(st)) {
 			value(d, R.drawable.ic_route, getString(R.string.udp_ports), st.optString("udpPorts", "—"));
@@ -2528,6 +2529,23 @@ public class MainActivity extends Activity {
 					toast(getString(R.string.failed, errorText(e)));
 					refresh();
 				});
+			}
+		}).start();
+	}
+
+	private void diagnostics() {
+		new Thread(() -> {
+			try {
+				JSONObject info = Api.diagnostics();
+				String report = getString(R.string.diagnostic_report, info.getString("health"),
+						info.getString("receiver"), info.getString("clipboard"), info.getString("sweep"),
+						info.getString("probe"), info.getString("auto"), info.getString("hours"));
+				ui.post(() -> {
+					if (!isFinishing() && !isDestroyed())
+						Sheet.info(this, getString(R.string.diagnostics), report, true);
+				});
+			} catch (Exception e) {
+				ui.post(() -> toast(getString(R.string.failed, errorText(e))));
 			}
 		}).start();
 	}

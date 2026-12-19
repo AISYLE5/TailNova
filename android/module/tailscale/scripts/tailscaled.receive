@@ -203,8 +203,9 @@ drain() {
 		chmod 0771 "$DROP_DIR" 2>/dev/null
 	fi
 
-	# Kept for older daemons. Harmless and near-free on a current one.
-	timeout 60 "$TS_CLI" file get --conflict=rename "$INBOX" >/dev/null 2>&1
+	if [ "${1:-pull}" = pull ]; then
+		timeout 60 "$TS_CLI" file get --conflict=rename "$INBOX" >/dev/null 2>&1
+	fi
 
 	names=""
 	exported=""
@@ -343,7 +344,7 @@ clip_stop() {
 clip_start() {
 	clip_pid="$(cat "$CLIP_PIDFILE" 2>/dev/null)"
 	clip_running "$clip_pid" && return 0
-	"$DIR/tailscaled.clipboard" serve </dev/null >/dev/null 2>&1 &
+	"$DIR/tailscaled.clipboard" serve 7>&- </dev/null >/dev/null 2>&1 &
 	echo "$!" > "$CLIP_PIDFILE"
 }
 
@@ -424,23 +425,46 @@ trap 'exit 0' INT TERM
 
 log_line "receiver started (pid $$, destination ${DEST})"
 
-# Drain whatever piled up while we were not running, before blocking.
-clip_start
-drain
+# Older daemons queue completed transfers under files/<user>. Check only
+# names here. The CLI still owns reading and acknowledging that queue.
+private_pending() {
+	local item
+	for item in "$TS_DIR"/files/*/*; do
+		case "$item" in *.partial|*.deleted) continue ;; esac
+		[ -f "$item" ] && [ ! -L "$item" ] && return 0
+	done
+	return 1
+}
 
+# Android mksh opens both ends so the reader never blocks on a missing
+# writer. Only the existing clipd sends hints. A missed hint costs one sweep.
+fifo="$TS_RUN_DIR/receive.fifo"
+events=0
+[ -p "$fifo" ] || busybox mkfifo -m 600 "$fifo"
+if [ -p "$fifo" ] && [ ! -L "$fifo" ] && (exec 7<> "$fifo"); then
+	exec 7<> "$fifo"
+	events=1
+fi
+clip_start
+drain pull
 while :; do
-	# drain() does the pulling. It must be the only thing that does: an earlier
-	# version also ran `file get --wait` here, which pulled the file into the
-	# inbox before drain took its snapshot, so drain then classified the brand
-	# new file as already-seen and skipped it. The file arrived and was never
-	# announced.
-	#
-	# The sleep paces the loop. `file get --wait` was tried as the trigger and
-	# is not one here: measured on this device it blocks, but it does not wake
-	# when a delivery arrives -- a file sent 5s in was still not returned after
-	# 40s, while this poll had already picked it up. So polling is the trigger,
-	# at 2s. An empty poll costs about 10ms.
+	deadline=$((SECONDS + TS_RECEIVE_INTERVAL))
+	if [ "$events" = 1 ] && clip_running "$clip_pid"; then
+		while [ "$SECONDS" -lt "$deadline" ]; do
+			wait_for=$((deadline - SECONDS))
+			[ "$wait_for" -gt 0 ] || break
+			# Builtins only on idle ticks. Recover clipd and service older
+			# queues within the handshake window without launching a CLI.
+			[ "$wait_for" -le 5 ] || wait_for=5
+			if IFS= read -r -t "$wait_for" hint <&7; then
+				drain event
+			fi
+			kill -0 "$clip_pid" 2>/dev/null || break
+			private_pending && break
+		done
+	else
+		sleep 2
+	fi
 	clip_start
-	drain
-	sleep "${TS_RECEIVE_INTERVAL:-2}"
+	drain pull
 done

@@ -363,7 +363,26 @@ CURRENT_TIME=$(date +"%H:%M:%S" 2>/dev/null || echo "--:--:--")
 # ---------------------------------------------------------------------------
 # The tailscaled binary is static and never updates itself, so without this it
 # drifts behind upstream and Tailscale's own health check nags about it.
-# Set TS_UPDATE_AUTO=false in this file to opt out entirely.
+# Read data only. Never evaluate a configuration line as shell code.
+ts_runtime() {
+	local key value
+	[ -f "$TS_DIR/runtime.conf" ] || return 0
+	while IFS='=' read -r key value || [ -n "$key" ]; do
+		case "$key=$value" in
+			TS_UPDATE_AUTO=true|TS_UPDATE_AUTO=false) TS_UPDATE_AUTO="$value"; continue ;;
+		esac
+		case "$value" in ''|0*|*[!0-9]*|????*) continue ;; esac
+		case "$key" in
+			TS_RECEIVE_INTERVAL) if [ "$value" -le 60 ]; then TS_RECEIVE_INTERVAL="$value"; fi ;;
+			TS_HEALTH_CYCLES) if [ "$value" -le 4 ]; then TS_HEALTH_CYCLES="$value"; fi ;;
+			TS_UPDATE_INTERVAL_HOURS) if [ "$value" -le 168 ]; then TS_UPDATE_INTERVAL_HOURS="$value"; fi ;;
+		esac
+	done < "$TS_DIR/runtime.conf"
+	return 0
+}
+ts_runtime
+export TS_RECEIVE_INTERVAL="${TS_RECEIVE_INTERVAL:-45}"
+export TS_HEALTH_CYCLES="${TS_HEALTH_CYCLES:-3}"
 export TS_UPDATE_AUTO="${TS_UPDATE_AUTO:-true}"
 export TS_UPDATE_INTERVAL_HOURS="${TS_UPDATE_INTERVAL_HOURS:-24}"
 

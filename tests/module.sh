@@ -87,9 +87,8 @@ test "$(wc -l < attempts)" -eq 2
 echo "Scheduled update policy: PASS"
 
 # Replay only the live-daemon health branch with a mock service.
-sed -n '/^[[:space:]]*\[ "\$_cooldown" -le 0 \]/,/^[[:space:]]*# Repair lost/p' \
-	"$scripts/keepalive.sh" | sed '$d' | sed '$d' | sed '$d' > monitor.sh
-test -s monitor.sh
+sed -n '/^monitor_health() {/,/^}/p' "$scripts/keepalive.sh" > monitor.sh
+. ./monitor.sh
 TS_SCRIPTS_DIR=.
 TS_RUN_LOG_FILE=run/log
 printf '#!/bin/sh\necho "$1" >> recovery\n' > tailscaled.service
@@ -100,15 +99,47 @@ ts_probe() { echo "$state"; }
 _want_daemon=1
 _failures=0
 _cooldown=0
+_next_probe=0
+TS_HEALTH_CYCLES=1
+ts_module_status() { :; }
 for state in localapi localapi ok offline inactive route4 route6; do
-	. ./monitor.sh
+	monitor_health
 done
 test ! -e recovery
 state=tun
-. ./monitor.sh
+monitor_health
 test "$(cat recovery)" = refresh
 for state in localapi localapi localapi localapi; do
-	. ./monitor.sh
+	monitor_health
 done
 test "$(wc -l < recovery)" -eq 1
-echo "Health thresholds and cooldown: PASS"
+_cooldown=0
+TS_HEALTH_CYCLES=3
+ts_probe() { echo probe >> probes; echo "$state"; }
+for state in ok ok ok localapi localapi ok; do monitor_health; done
+test "$(wc -l < probes)" -eq 4
+echo "Health intervals, thresholds and cooldown: PASS"
+
+sed -n '/^ts_runtime() {/,/^}/p' "$scripts/../settings.sh" > config.sh
+. ./config.sh
+TS_DIR=.
+printf '%s\n' 'TS_UPDATE_AUTO=false' 'TS_RECEIVE_INTERVAL=20' 'TS_RECEIVE_INTERVAL=0' \
+	'TS_HEALTH_CYCLES=3' 'TS_HEALTH_CYCLES=08' 'TS_UPDATE_INTERVAL_HOURS=168' \
+	'TS_UPDATE_INTERVAL_HOURS=169' 'TS_DIR=other' 'TS_UPDATE_AUTO=$(touch unsafe)' > runtime.conf
+ts_runtime
+test "$TS_UPDATE_AUTO/$TS_RECEIVE_INTERVAL/$TS_HEALTH_CYCLES/$TS_UPDATE_INTERVAL_HOURS/$TS_DIR" = false/20/3/168/.
+test ! -e unsafe
+timeout() { echo pull >> pulls; }
+printf data > drop/event
+drain event
+test ! -e pulls && test -f dest/event
+drain pull || :
+test "$(cat pulls)" = pull
+sed -n '/^private_pending() {/,/^}/p' "$scripts/tailscaled.receive" > pending.sh
+. ./pending.sh
+mkdir -p files/user
+touch files/user/transfer.partial files/user/old.deleted
+if private_pending; then exit 1; fi
+mv files/user/transfer.partial files/user/ready
+private_pending
+echo "Runtime configuration, private queue and event sweep: PASS"

@@ -6,7 +6,7 @@ import java.util.ArrayDeque;
 public class ClipRefreshTest implements ClipRefresh.Platform {
 	private final ArrayDeque<Runnable> tasks = new ArrayDeque<>();
 	private final ClipRefresh refresh = new ClipRefresh(this);
-	private long now, lockDelay;
+	private long now, lockDelay, scheduled;
 	private boolean owner = true, locked = true;
 	private int writes;
 	private String value, marker;
@@ -14,7 +14,7 @@ public class ClipRefreshTest implements ClipRefresh.Platform {
 	public long now() { return now; }
 	public boolean owner() { return owner; }
 	public boolean locked() { now += lockDelay; return locked; }
-	public void schedule(Runnable task, long delay) { tasks.add(task); }
+	public void schedule(Runnable task, long delay) { scheduled = delay; tasks.add(task); }
 	public boolean put(String text, String token, String expected, long deadline) {
 		if (expected != null && !expected.equals(marker)) return false;
 		writes++;
@@ -40,6 +40,16 @@ public class ClipRefreshTest implements ClipRefresh.Platform {
 			expired.unlock();
 			expired.check(2,"a");
 		}
+		ClipRefreshTest idle = new ClipRefreshTest();
+		idle.initial();
+		int polls = 0;
+		while (!idle.tasks.isEmpty()) {
+			if (++polls > 42 || idle.scheduled > 3000) throw new AssertionError();
+			idle.now += idle.scheduled;
+			idle.tasks.remove().run();
+		}
+		if (idle.now != 120000) throw new AssertionError();
+		idle.check(1, "a");
 		ClipRefreshTest normal = new ClipRefreshTest();
 		normal.initial();
 		normal.check(1,"a");

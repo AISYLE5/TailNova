@@ -667,6 +667,23 @@ api_version() {
 }
 
 case "${1:-}" in
+diagnostics)
+	_rx=down
+	_clip=down
+	if [ -r "$TS_RUN_DIR/receive.pid" ] && read -r pid < "$TS_RUN_DIR/receive.pid" &&
+		[ -r "/proc/$pid/comm" ] && [ "$(cat "/proc/$pid/comm")" = tailscaled.rece ]; then
+		_rx=poll
+		[ ! -p "$TS_RUN_DIR/receive.fifo" ] || [ ! "/proc/$pid/fd/7" -ef "$TS_RUN_DIR/receive.fifo" ] || _rx=event
+	fi
+	if [ -r "$TS_RUN_DIR/clipboard.pid" ] && read -r pid < "$TS_RUN_DIR/clipboard.pid" &&
+		[ -r "/proc/$pid/cmdline" ] && [ "$(tr -d '\0 ' < "/proc/$pid/cmdline")" = tailbridge-clipd ]; then
+		_clip=running
+	fi
+	"$JQ" -n --arg health "$(ts_probe)" --arg receiver "$_rx" --arg clipboard "$_clip" \
+		--arg sweep "$TS_RECEIVE_INTERVAL" --arg probe "$((30 * TS_HEALTH_CYCLES))" \
+		--arg auto "$TS_UPDATE_AUTO" --arg hours "$TS_UPDATE_INTERVAL_HOURS" \
+		'{ok:true, $health, $receiver, $clipboard, $sweep, $probe, $auto, $hours}'
+	;;
 status) api_status ;;
 prefs) api_prefs ;;
 bypass)

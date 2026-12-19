@@ -321,6 +321,8 @@
 	<string name="link_peer">设备中继</string>
 	<string name="link_idle">空闲</string>
 	<string name="link_unknown">路径未知</string>
+	<string name="diagnostics">本地诊断</string>
+	<string name="diagnostic_report">网络健康  %1$s\n文件接收  %2$s\n剪贴板  %3$s\n\n配置间隔\n接收兜底  %4$s 秒\n健康检查  %5$s 秒\n自动更新  %6$s（%7$s 小时）</string>
 	<string name="udp_ports">UDP IPv4 / IPv6</string>
 	<string name="health_title">网络健康</string>
 	<string name="health_ok">正常</string>

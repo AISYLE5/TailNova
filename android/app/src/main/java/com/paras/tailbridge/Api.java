@@ -157,6 +157,10 @@ final class Api {
 
 	}
 
+	static JSONObject diagnostics() throws Exception {
+		return call("diagnostics");
+	}
+
 	/**
 	 * One call for the whole dashboard.
 	 *

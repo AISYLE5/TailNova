@@ -16,7 +16,7 @@ final class ClipRefresh {
 	private final Platform platform;
 	private long generation;
 	private String text, token;
-	private long expires;
+	private long expires, delay;
 	private Callable<Boolean> authorized;
 
 	ClipRefresh(Platform platform) { this.platform = platform; }
@@ -38,6 +38,7 @@ final class ClipRefresh {
 		text = value;
 		token = marker;
 		expires = deadline;
+		delay = 750;
 		authorized = check;
 		schedule(generation);
 		return true;
@@ -45,7 +46,7 @@ final class ClipRefresh {
 
 	private void schedule(long id) {
 		// Only the generation is captured. Replacing the clip drops the old text immediately.
-		try { platform.schedule(() -> poll(id), Math.min(750, Math.max(0, expires - platform.now()))); }
+		try { platform.schedule(() -> poll(id), Math.min(delay, Math.max(0, expires - platform.now()))); }
 		catch (RuntimeException unavailable) { clear(); }
 	}
 
@@ -55,7 +56,11 @@ final class ClipRefresh {
 			synchronized (this) {
 				if (id != generation) return;
 				if (platform.now() >= expires || !platform.owner()) { clear(); return; }
-				if (platform.locked()) { schedule(id); return; }
+				if (platform.locked()) {
+					delay = Math.min(3000, delay * 2);
+					schedule(id);
+					return;
+				}
 				check = authorized;
 			}
 			// Fresh network status can take seconds. A newer message must not wait for it.

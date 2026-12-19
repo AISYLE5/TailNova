@@ -71,7 +71,18 @@ Some Android builds omit ports from `ip rule`. For destinations that overlap wit
 
 Active peers show direct, DERP or peer relay paths. System shows actual IPv4 and IPv6 UDP ports. The daemon requests 41641 by default and falls back to automatic binding if occupied. To override it, write a decimal port to /data/adb/tailscale/udp.port as root and restart the daemon. Use 0 for automatic binding. Module upgrades preserve this file.
 
-The supervisor checks LocalAPI, tailscale0 and table 52 routes and rules for address families with online peers about every 30 seconds. Three consecutive failures trigger a restart attempt followed by a cooldown of about ten minutes. Offline and login states do not trigger this recovery.
+The supervisor checks processes and interface addresses every 30 seconds. It checks LocalAPI, tailscale0 and table 52 routes and rules for address families with online peers every 90 seconds, on address changes, and every 30 seconds during faults. Three consecutive failures trigger a restart attempt followed by a cooldown of about ten minutes. Offline and login states do not trigger this recovery.
+
+Files and clipboard messages share a directory observer. A compatibility pull and sweep runs every 45 seconds by default. System → Local diagnostics checks health, receiver mode, clipboard process and configuration on demand without external probes.
+
+Optional root configuration in `/data/adb/tailscale/runtime.conf` survives upgrades. Use mode 0600 and reboot to apply across processes. Use one unquoted key=value per line without spaces. Invalid entries are ignored. Defaults follow in order of sweep interval (1–60 seconds), health interval (1–4 cycles of 30 seconds), automatic updates (true or false) and update interval (1–168 hours).
+
+```ini
+TS_RECEIVE_INTERVAL=45
+TS_HEALTH_CYCLES=3
+TS_UPDATE_AUTO=true
+TS_UPDATE_INTERVAL_HOURS=24
+```
 
 The updater uses the same repository feed for checks and installation. An unpublished feed stops retries. Manual rollback requires a previous daemon backup.
 

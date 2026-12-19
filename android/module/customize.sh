@@ -111,7 +111,7 @@ if [ -d "$TS_DIR" ]; then
 	# not replaced: it survives the flash in place.
 	for p in "$TS_DIR"/*; do
 		case "$(basename "$p")" in
-		ssh | certs | tbclip3 | backups | tailscaled.state | taildrop.dir | udp.port | bypass.conf) ;;
+		ssh | certs | tbclip3 | backups | tailscaled.state | taildrop.dir | udp.port | runtime.conf | bypass.conf) ;;
 		*)
 			mv -- "$p" "$backup/" || install_fail "Backup failed" "备份失败"
 			;;
