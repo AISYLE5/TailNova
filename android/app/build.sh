@@ -137,8 +137,8 @@ javac -nowarn -parameters -encoding UTF-8 \
 	@"$OUT/sources.txt"
 
 echo "==> dexing"
-find "$OUT/classes" -name '*.class' | grep -Ev '/(ClipDaemon|ClipJobs|ClipSession|ClipService|ClipWire|SystemClipboard)(\$[^/]*)?\.class$' > "$OUT/classes.txt"
-find "$OUT/classes" -name '*.class' | grep -E '/(ClipDaemon|ClipJobs|ClipSession|ClipService|ClipWire|SystemClipboard)(\$[^/]*)?\.class$' > "$OUT/module-classes.txt"
+find "$OUT/classes" -name '*.class' | grep -Ev '/(ClipDaemon|ClipJobs|ClipRefresh|ClipSession|ClipService|ClipWire|SystemClipboard)(\$[^/]*)?\.class$' > "$OUT/classes.txt"
+find "$OUT/classes" -name '*.class' | grep -E '/(ClipDaemon|ClipJobs|ClipRefresh|ClipSession|ClipService|ClipWire|SystemClipboard)(\$[^/]*)?\.class$' > "$OUT/module-classes.txt"
 "$BT/d8" --release --min-api 26 --lib "$JAR" \
 	--output "$OUT/module-dex" \
 	@"$OUT/module-classes.txt"

@@ -3,12 +3,18 @@ package com.paras.tailbridge;
 
 import android.app.ActivityManager;
 import android.content.ClipData;
+import android.content.ClipDescription;
+import android.os.SystemClock;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import android.content.Context;
 import android.os.IBinder;
 import android.os.PersistableBundle;
 import java.lang.reflect.Method;
 
-/** ClipboardService bridge for the root module; no APK Context or clipboard reads. */
+/** ClipboardService bridge for the root module; only reads description metadata for our own refresh. */
 final class SystemClipboard {
 	private static final String CALLER = "com.android.shell";
 	private SystemClipboard() {}
@@ -28,12 +34,55 @@ final class SystemClipboard {
 		return (Boolean) type.getMethod("isUserUnlocked", int.class).invoke(service("user", type), user);
 	}
 
-	static void write(String text) throws Exception {
+	private static final String TOKEN = "com.paras.tailbridge.writeId";
+	private static final ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1);
+	private static final ClipRefresh refresh = new ClipRefresh(new ClipRefresh.Platform() {
+		public long now() { return SystemClock.elapsedRealtime(); }
+		public boolean owner() throws Exception { return ownerReady(); }
+		public boolean locked() throws Exception {
+			Class<?> trust = Class.forName("android.app.trust.ITrustManager");
+			Object manager = service("trust", trust);
+			try {
+				return (Boolean) trust.getMethod("isDeviceLocked", int.class, int.class).invoke(manager, 0, 0);
+			} catch (NoSuchMethodException old) {
+				return (Boolean) trust.getMethod("isDeviceLocked", int.class).invoke(manager, 0);
+			}
+		}
+		public void put(String text, String token, String expected) throws Exception {
+			writeClip(text, token, expected);
+		}
+		public void schedule(Runnable task, long delay) {
+			timer.schedule(task, delay, TimeUnit.MILLISECONDS);
+		}
+	});
+
+	static void write(String text, long sent, Callable<Boolean> authorized) throws Exception {
+		long remaining = Math.min(120000L, sent + 120000L - System.currentTimeMillis());
+		refresh.write(text, UUID.randomUUID().toString(), remaining, authorized);
+	}
+
+	private static boolean matches(Class<?> type, Object manager, String expected) throws Exception {
+		Class<?>[][] signatures = {{String.class, String.class, int.class, int.class},
+				{String.class, String.class, int.class}, {String.class, int.class}, {String.class}};
+		Object[][] args = {{CALLER, null, 0, 0}, {CALLER, null, 0}, {CALLER, 0}, {CALLER}};
+		for (int i = 0; i < signatures.length; i++) {
+			try {
+				ClipDescription desc = (ClipDescription) type.getMethod("getPrimaryClipDescription", signatures[i])
+						.invoke(manager, args[i]);
+				return desc != null && desc.getExtras() != null
+						&& expected.equals(desc.getExtras().getString(TOKEN));
+			} catch (NoSuchMethodException absent) { /* try previous API */ }
+		}
+		return false;
+	}
+
+	private static void writeClip(String text, String token, String expected) throws Exception {
 		Class<?> type = Class.forName("android.content.IClipboard");
 		Object manager = service(Context.CLIPBOARD_SERVICE, type);
 		ClipData clip = ClipData.newPlainText("TailBridge", text);
 		PersistableBundle flags = new PersistableBundle();
 		flags.putBoolean("android.content.extra.IS_SENSITIVE", true);
+		if (token != null) flags.putString(TOKEN, token);
 		clip.getDescription().setExtras(flags);
 		// Select by signature rather than API level; vendor backports differ.
 		Class<?>[] head = {ClipData.class, String.class};
@@ -56,6 +105,8 @@ final class SystemClipboard {
 			args[1] = CALLER;
 			System.arraycopy(values[i], 0, args, head.length, values[i].length);
 			if (!ownerReady()) throw new SecurityException();
+			// Perform this check last. Android has no atomic compare-and-set for clips.
+			if (expected != null && !matches(type, manager, expected)) return;
 			method.invoke(manager, args);
 			return;
 		}

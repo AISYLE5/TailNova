@@ -103,7 +103,7 @@ def build_apk(work, version, code):
     run(javac, "-parameters", "-encoding", "UTF-8", "--release", "11", "-classpath", jar,
         "-d", "classes", argfile(work, "sources.txt", sources), cwd=work)
     app_classes, module_classes = [], []
-    module_names = {"ClipDaemon", "ClipJobs", "ClipSession", "ClipService", "ClipWire", "SystemClipboard"}
+    module_names = {"ClipDaemon", "ClipJobs", "ClipRefresh", "ClipSession", "ClipService", "ClipWire", "SystemClipboard"}
     for cls in (work / "classes").rglob("*.class"):
         target = module_classes if cls.stem.split("$", 1)[0] in module_names else app_classes
         target.append(cls)

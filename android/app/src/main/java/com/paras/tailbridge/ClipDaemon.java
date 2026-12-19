@@ -263,7 +263,10 @@ final class ClipDaemon {
 		if (!SystemClipboard.ownerReady()) return 72;
 		if (android.os.SystemClock.elapsedRealtime() >= deadline) return 0;
 		if (!pending.node.equals(windowsPeer(deadline, wire))) return 72;
-		SystemClipboard.write(text);
+		String node = pending.node;
+		String sender = wire.sender;
+		SystemClipboard.write(text, wire.time, () -> !ClipSession.enabled()
+				&& sender.equals(peerById(status(SystemClock.elapsedRealtime() + 4000), node)));
 		issued.remove(wire.id);
 		history.delivered(pending.node, wire.time);
 		return 71;

@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: BSD-3-Clause
+package com.paras.tailbridge;
+
+import java.util.ArrayDeque;
+
+public class ClipRefreshTest implements ClipRefresh.Platform {
+	private final ArrayDeque<Runnable> tasks = new ArrayDeque<>();
+	private final ClipRefresh refresh = new ClipRefresh(this);
+	private long now;
+	private boolean owner = true, locked = true;
+	private int writes;
+	private String value, marker;
+
+	public long now() { return now; }
+	public boolean owner() { return owner; }
+	public boolean locked() { return locked; }
+	public void schedule(Runnable task, long delay) { tasks.add(task); }
+	public void put(String text, String token, String expected) {
+		if (expected != null && !expected.equals(marker)) return;
+		writes++;
+		value = text;
+		marker = token;
+	}
+	private void check(int count, String text) {
+		if (writes != count || !text.equals(value)) throw new AssertionError("unexpected clipboard change");
+	}
+	private void initial() throws Exception { refresh.write("a", "one", 120000, () -> true); }
+	private void unlock() {
+		locked = false;
+		while (!tasks.isEmpty()) tasks.remove().run();
+	}
+	public static void main(String[] args) throws Exception {
+		ClipRefreshTest normal = new ClipRefreshTest();
+		normal.initial();
+		normal.check(1,"a");
+		normal.tasks.remove().run();
+		normal.check(1,"a");
+		normal.unlock();
+		normal.check(2,"a");
+		if (normal.marker != null) throw new AssertionError();
+		normal.initial();
+		normal.unlock();
+		normal.check(3,"a");
+
+		ClipRefreshTest local = new ClipRefreshTest();
+		local.initial();
+		local.put("local",null,null);
+		local.unlock();
+		local.check(2,"local");
+
+		ClipRefreshTest newer = new ClipRefreshTest();
+		newer.initial();
+		newer.refresh.write("b","two",120000,()->true);
+		newer.unlock();
+		newer.check(3,"b");
+
+		ClipRefreshTest concurrent = new ClipRefreshTest();
+		concurrent.refresh.write("a","one",120000,()->{
+			concurrent.refresh.write("b","two",120000,()->true);
+			return true;
+		});
+		concurrent.unlock();
+		concurrent.check(2,"b");
+
+		for (int i=0; i<5; i++) {
+			ClipRefreshTest denied = new ClipRefreshTest();
+			int mode = i;
+			denied.refresh.write("a","one",1000,()->{
+				if (mode == 3) throw new Exception();
+				if (mode == 4) denied.now = 1000;
+				return mode != 2;
+			});
+			if (mode == 0) denied.now = 1000;
+			if (mode == 1) denied.owner = false;
+			denied.unlock();
+			denied.check(1,"a");
+		}
+		System.out.println("Locked clipboard refresh: PASS");
+	}
+}

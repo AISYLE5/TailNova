@@ -120,7 +120,12 @@ final class ClipSession {
 				String text = new String(Base64.getDecoder().decode(parts[2]), StandardCharsets.UTF_8);
 				if (Long.parseLong(f[5]) < System.currentTimeMillis() - 120000) outcome = "EXPIRED";
 				else {
-					SystemClipboard.write(text);
+					byte[] profile = java.nio.file.Files.readAllBytes(PEER.toPath());
+					SystemClipboard.write(text, Long.parseLong(f[5]), () -> {
+						JSONObject fresh = ClipDaemon.status(SystemClock.elapsedRealtime() + 4000);
+						return route.equals(route(fresh, target)) && ip.equals(ClipDaemon.peerById(fresh, target))
+								&& java.util.Arrays.equals(profile, java.nio.file.Files.readAllBytes(PEER.toPath()));
+					});
 					outcome = "UNVERIFIED";
 				}
 			} catch (Exception ignored) { /* keep rejection */ }
