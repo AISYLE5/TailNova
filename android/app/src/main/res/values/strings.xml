@@ -185,9 +185,6 @@
 	<string name="theme_system">Follow system</string>
 	<string name="theme_light">Light</string>
 	<string name="theme_dark">Dark</string>
-	<string name="dynamic_color">Dynamic colour</string>
-	<string name="dynamic_color_sub">Take the palette from your wallpaper</string>
-	<string name="dynamic_color_unavailable">Needs Android 12 or newer</string>
 	<string name="amoled">True black</string>
 	<string name="amoled_sub">Pure black surfaces on OLED screens</string>
 	<string name="amoled_needs_dark">Available in the dark theme</string>

@@ -27,10 +27,12 @@ constexpr int width=504,height=464;
 constexpr int installId=1,removeId=2,devices=3,refresh=4,record=5,save=6,off=7,reset=8,
     cancel=9,sendId=10,up=11,down=12,clipboardId=13,first=100;
 struct Color {
-    unsigned bg,panel,ink,muted,line,accent,tint,button,good,bad;
+    unsigned bg,panel,ink,muted,line,accent,tint,button,hoverButton,onButton,good,bad;
 };
-constexpr Color day{0xf4f6fa,0xffffff,0x142239,0x56657c,0xdde3ec,0x185bcc,0xe9f1ff,0x195ed8,0x097750,0xb12932};
-constexpr Color night{0x171a20,0x21252d,0xf1f5fc,0xabb8cc,0x363d49,0x89b8ff,0x293d5d,0x2364d6,0x70daac,0xff9299};
+constexpr Color day{0xf5f5f5,0xffffff,0x171717,0x606060,0xdadada,0x121212,0xeaeaea,
+                    0x101010,0x363636,0xffffff,0x097750,0xb12932};
+constexpr Color night{0x101010,0x1e1e1e,0xf5f5f5,0xbcbcbc,0x404040,0xffffff,0x373737,
+                      0xfafafa,0xdcdcdc,0x101010,0x70daac,0xff9299};
 bool isDark() {
     DWORD light=1,n=sizeof light;
     RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
@@ -95,12 +97,12 @@ struct Canvas {
         }
         dc->DrawText(s.c_str(),s.size(),font.Get(),r,paint(color),D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
-    void logo() {
-        box({24,23,72,71},13,0x1b62dc);
-        line(34,42,60,42,0xffffff,3);
-        line(53,34,61,43,0xffffff,3);
-        line(36,52,62,52,0xffffff,3);
-        line(43,60,35,51,0xffffff,3);
+    void logo(const Color& colors) {
+        box({24,23,72,71},13,colors.button);
+        line(34,42,60,42,colors.onButton,3);
+        line(53,34,61,43,colors.onButton,3);
+        line(36,52,62,52,colors.onButton,3);
+        line(43,60,35,51,colors.onButton,3);
     }
 };
 struct Result { Network net; bool failed=false; std::atomic_bool ready=false; };
@@ -179,9 +181,13 @@ struct Window:Canvas {
     void button(int id,Rect r,const wstring& s,bool primary=false,bool enabled=true,bool flat=false,Style style=Medium) {
         if (enabled) hits.push_back({id,r});
         bool hot=enabled && (hover==id || pressed==id);
-        unsigned fill=primary && enabled?(hot?0x134ebe:c.button):hot?c.tint:flat?c.panel:!enabled?c.bg:c.panel;
-        unsigned ink=!enabled?c.muted:primary?0xffffff:id==removeId?c.bad:flat?c.accent:c.ink;
-        box(r,8,fill,enabled && focus==id?c.accent:flat || primary?0:c.line);
+        unsigned fill=primary && enabled?(hot?c.hoverButton:c.button):hot?c.tint:flat?c.panel:!enabled?c.bg:c.panel;
+        unsigned ink=!enabled?c.muted:primary?c.onButton:flat?c.accent:c.ink;
+        if (primary && enabled && focus==id) {
+            // Separate the keyboard focus ring from the solid button.
+            box({r.left-3,r.top-3,r.right+3,r.bottom+3},11,c.bg,c.accent);
+        }
+        box(r,8,fill,primary?0:enabled && focus==id?c.accent:flat?0:c.line);
         text(s,r,ink,style,true);
     }
     void heading(float top,LPCWSTR symbol,LPCWSTR label) {
@@ -189,7 +195,7 @@ struct Window:Canvas {
         text(label,{68,top,320,top+26},c.ink,Heading);
     }
     void settingsView() {
-        logo();
+        logo(c);
         text(title,{86,18,310,51},c.ink,Title);
         box({87,59,94,66},3.5f,active?c.good:c.muted);
         text(active?tr(L"已安装 · 登录时启动",L"Installed · Starts at sign-in"):

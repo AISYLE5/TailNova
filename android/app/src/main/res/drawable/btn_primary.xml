@@ -8,7 +8,7 @@
 	<item android:state_pressed="true">
 		<shape android:shape="rectangle">
 			<gradient android:angle="270"
-				android:startColor="#FF2E7BE8" android:endColor="#FF1F63CE" />
+				android:startColor="#FFDDDDDD" android:endColor="#FFCCCCCC" />
 			<corners android:radius="16dp" />
 		</shape>
 	</item>

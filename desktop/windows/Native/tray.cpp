@@ -103,7 +103,7 @@ LRESULT CALLBACK overlay(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         PAINTSTRUCT ps{};
         auto dc=BeginPaint(w,&ps);
         RECT r; GetClientRect(w,&r);
-        auto brush=CreateSolidBrush(RGB(34,99,220));
+        auto brush=CreateSolidBrush(RGB(24,24,24));
         FillRect(dc,&r,brush); DeleteObject(brush);
         SetBkMode(dc,TRANSPARENT); SetTextColor(dc,RGB(255,255,255));
         HFONT font=CreateFontW(-std::max(8L,r.right*(chinese?38:32)/100),0,0,0,FW_SEMIBOLD,0,0,0,DEFAULT_CHARSET,

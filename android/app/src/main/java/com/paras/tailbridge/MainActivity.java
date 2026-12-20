@@ -1725,18 +1725,6 @@ public class MainActivity extends Activity {
 				themeLabels()[selectedTheme()], v -> chooseTheme());
 		action(ap, R.drawable.ic_globe, getString(R.string.app_language),
 				languageLabels()[AppLanguage.selected(this)], v -> chooseLanguage());
-		Ui.Toggle dyn = addSwitch(ap, R.drawable.ic_spark,
-				getString(R.string.dynamic_color),
-				android.os.Build.VERSION.SDK_INT >= 31
-						? getString(R.string.dynamic_color_sub)
-						: getString(R.string.dynamic_color_unavailable),
-				Theme.dynamic(this), on -> {
-					Theme.setDynamic(this, on);
-					recreate();
-				});
-		boolean canDynamic = android.os.Build.VERSION.SDK_INT >= 31;
-		setRowEnabled(dyn, canDynamic);
-
 		boolean dark = Theme.darkNow(this);
 		Ui.Toggle black = addSwitch(ap, R.drawable.ic_moon, getString(R.string.amoled),
 				dark ? getString(R.string.amoled_sub) : getString(R.string.amoled_needs_dark),
@@ -2182,7 +2170,7 @@ public class MainActivity extends Activity {
 	private void rollback() {
 		Sheet.confirm(this, getString(R.string.rollback),
 				getString(R.string.rollback_confirm),
-				getString(R.string.rollback), true, () -> {
+				getString(R.string.rollback), () -> {
 					new Thread(() -> {
 						try {
 							Api.rollback();
@@ -2446,7 +2434,7 @@ public class MainActivity extends Activity {
 	private void confirmSignOut() {
 		Sheet.confirm(this, getString(R.string.sign_out),
 				getString(R.string.sign_out_confirm),
-				getString(R.string.sign_out), true, () -> {
+				getString(R.string.sign_out), () -> {
 					new Thread(() -> {
 						try {
 							Api.logout();

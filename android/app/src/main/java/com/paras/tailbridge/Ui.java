@@ -241,20 +241,7 @@ final class Ui {
 	}
 
 	static FrameLayout settingsIcon(Context c, int icon) {
-		int color;
-		switch (icon) {
-			case R.drawable.ic_power:
-			case R.drawable.ic_shield: color = 0xFF248B4D; break;
-			case R.drawable.ic_folder: color = 0xFFCD7200; break;
-			case R.drawable.ic_moon:
-			case R.drawable.ic_spark:
-			case R.drawable.ic_palette: color = 0xFF7954CF; break;
-			case R.drawable.ic_terminal:
-			case R.drawable.ic_settings:
-			case R.drawable.ic_list: color = 0xFF68686F; break;
-			default: color = 0xFF0877E5;
-		}
-		return iconTile(c, icon, color, Color.WHITE, 30);
+		return iconTile(c, icon, Theme.secondaryContainer, Theme.primary, 30);
 	}
 
 	/** A tonal tile that gives a settings row something to look at first. */
@@ -343,13 +330,13 @@ final class Ui {
 			float radius = trackH / 2f;
 
 			float amount = Math.max(0f, Math.min(1f, progress));
-			fill.setColor(Theme.mix(Theme.trackOff, Theme.isDark ? 0xFF30D158 : 0xFF34C759, amount));
+			fill.setColor(Theme.mix(Theme.trackOff, Theme.primary, amount));
 			canvas.drawRoundRect(track, radius, radius, fill);
 
 			float travel = trackW - 2f * (thumbR + inset);
 			float tx = left + inset + thumbR + travel * amount;
 			float r = thumbR + (isPressed() ? dp(getContext(), 2) : 0f);
-			knob.setColor(Color.WHITE);
+			knob.setColor(Theme.onPrimary);
 			canvas.drawCircle(tx, getHeight() / 2f, r, knob);
 		}
 

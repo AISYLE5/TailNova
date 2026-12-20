@@ -43,7 +43,6 @@ public final class Sheet {
 
 	private static final int PRIMARY = 0;
 	private static final int SECONDARY = 1;
-	private static final int DANGER = 2;
 
 	private final Activity a;
 	private final MotionDialog d;
@@ -235,11 +234,6 @@ public final class Sheet {
 		return button(label, SECONDARY, false, after);
 	}
 
-	/** A destructive action, in the error colour. */
-	public Sheet danger(String label, Runnable after) {
-		return button(label, DANGER, false, after);
-	}
-
 	private Sheet button(String label, int kind, boolean keepOpen, Runnable after) {
 		TextView b = new TextView(a);
 		b.setText(label);
@@ -252,9 +246,6 @@ public final class Sheet {
 		if (kind == PRIMARY) {
 			b.setTextColor(Theme.onPrimary);
 			b.setBackground(pill(Theme.primary, Theme.withAlpha(Theme.onPrimary, 0x40)));
-		} else if (kind == DANGER) {
-			b.setTextColor(Theme.onError);
-			b.setBackground(pill(Theme.error, Theme.withAlpha(Theme.onError, 0x40)));
 		} else {
 			b.setTextColor(Theme.onSecondaryContainer);
 			b.setBackground(pill(Theme.secondaryContainer,
@@ -418,13 +409,9 @@ public final class Sheet {
 	}
 
 	public static void confirm(Activity a, String title, String message,
-			String action, boolean dangerous, Runnable after) {
+			String action, Runnable after) {
 		Sheet s = card(a).title(title).message(message);
-		if (dangerous) {
-			s.danger(action, after);
-		} else {
-			s.primary(action, after);
-		}
+		s.primary(action, after);
 		s.secondary(a.getString(android.R.string.cancel)).show();
 	}
 

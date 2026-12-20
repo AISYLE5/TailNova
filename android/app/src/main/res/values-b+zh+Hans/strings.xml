@@ -185,9 +185,6 @@
 	<string name="theme_system">跟随系统</string>
 	<string name="theme_light">浅色</string>
 	<string name="theme_dark">深色</string>
-	<string name="dynamic_color">动态配色</string>
-	<string name="dynamic_color_sub">根据壁纸自动配色</string>
-	<string name="dynamic_color_unavailable">需要 Android 12 或更高版本</string>
 	<string name="amoled">纯黑模式</string>
 	<string name="amoled_sub">在 OLED 屏幕上使用纯黑背景</string>
 	<string name="amoled_needs_dark">仅在深色主题下可用</string>

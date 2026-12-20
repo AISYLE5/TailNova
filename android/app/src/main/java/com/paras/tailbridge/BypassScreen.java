@@ -364,14 +364,14 @@ final class BypassScreen {
 		EditText scope = field(egress, R.string.bypass_scope, wifi.isEmpty()
 				? "192.168.1.0/24" : getString(R.string.bypass_current, wifi), r.subnet);
 		if (index >= 0) {
-			TextView remove = Ui.label(activity, getString(R.string.bypass_delete_rule), 14f, Theme.error);
+			TextView remove = Ui.label(activity, getString(R.string.bypass_delete_rule), 14f, Theme.primary);
 			remove.setGravity(Gravity.CENTER);
 			remove.setBackground(Ui.press(activity, 16));
 			remove.setOnClickListener(v -> {
 				if (saving) return;
 				String current = lines.get(index);
 				Sheet.confirm(activity, getString(R.string.bypass_confirm), current,
-						getString(R.string.bypass_delete), true, () -> {
+						getString(R.string.bypass_delete), () -> {
 							if (!activity.isFinishing() && !activity.isDestroyed() && !saving && index < lines.size()
 									&& current.equals(lines.get(index))) {
 								save(BypassRule.config(BypassRule.changed(lines, index, null), paused));
