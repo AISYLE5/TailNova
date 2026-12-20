@@ -53,6 +53,8 @@ void basic() {
     for (int i=0;i<32;++i) {
         require(WaitForSingleObject(q.ready,0)==WAIT_OBJECT_0);
         require(q.pop(job) && job.item.text==std::to_string(i));
+        if (!i) rejects([&]{q.push({});});
+        q.finish();
     }
     require(WaitForSingleObject(q.ready,0)==WAIT_TIMEOUT);
     q.push({});

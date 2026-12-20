@@ -101,6 +101,7 @@ void sender(bool text) {
         catch (Error& e) { if (!stopped()) notify(e.why); }
         catch (...) { if (!stopped()) notify(nullptr); }
         job={};
+        queue(text).finish();
     }
 }
 struct Binding {
@@ -242,12 +243,13 @@ int receive() {
     require(hwnd);
     WTSRegisterSessionNotification(hwnd,NOTIFY_FOR_THIS_SESSION);
     SendMessageW(hwnd,WM_APP+1,0,0);
-    Handle texts,outgoing,drop=worker(tray),incoming=worker([hwnd]{watch(hwnd,putClipboard);});
+    Listener listener;
+    Handle texts,outgoing,drop=worker(tray);
     while (!stopped()) {
         // Each lane waits for work or its existing sender, never both.
-        HANDLE events[]={stopping,drop,incoming,outgoing?outgoing.h:queue(false).ready.h,
-            texts?texts.h:queue(true).ready.h};
-        DWORD result=MsgWaitForMultipleObjectsEx(5,events,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+        HANDLE events[]={stopping,drop,listener.changes,outgoing?outgoing.h:queue(false).ready.h,
+            texts?texts.h:queue(true).ready.h,listener.ready()};
+        DWORD result=MsgWaitForMultipleObjectsEx(6,events,listener.timeout(),QS_ALLINPUT,MWMO_INPUTAVAILABLE);
         if (result==WAIT_OBJECT_0 || result==WAIT_FAILED) break;
         if (result==3 || result==4) {
             bool text=result==4;
@@ -260,10 +262,11 @@ int receive() {
                 }
                 active.close();
             }
-        } else if (result==1 || result==2) {
+        } else if (result==2 || result==5 || result==WAIT_TIMEOUT) {
+            listener.dispatch(result!=5,hwnd,putClipboard);
+        } else if (result==1) {
             if (WaitForSingleObject(stop,1000)==WAIT_OBJECT_0) break;
-            if (result==1) drop=worker(tray);
-            if (result==2) incoming=worker([hwnd]{watch(hwnd,putClipboard);});
+            drop=worker(tray);
         }
         MSG msg;
         while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
@@ -273,9 +276,9 @@ int receive() {
     SetEvent(stop);
     WTSUnRegisterSessionNotification(hwnd);
     DestroyWindow(hwnd);
-    HANDLE workers[5]={drop,incoming};
-    DWORD count=2;
-    for (HANDLE h:{outgoing.h,texts.h,reading.h}) if (h) workers[count++]=h;
+    HANDLE workers[5]={drop};
+    DWORD count=1;
+    for (HANDLE h:{listener.client.h,outgoing.h,texts.h,reading.h}) if (h) workers[count++]=h;
     if (WaitForMultipleObjects(count,workers,TRUE,2500)!=WAIT_OBJECT_0) ExitProcess(0);
     reading.close();
     stopping=nullptr;

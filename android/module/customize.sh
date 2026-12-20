@@ -29,7 +29,7 @@ install_fail() {
 # Verify all online dependencies before touching the installed module.
 prepare_binaries() {
 	local feed tag repo asset base
-	[ -s "$stage/ts-bypass" ] || return 1
+	[ -s "$stage/tb-guard" ] && [ -s "$stage/ts-bypass" ] || return 1
 	if [ ! -s "$stage/tailscaled" ] || [ ! -s "$stage/jq" ]; then
 		unzip -p "$ZIPFILE" tailscale/scripts/release.sh > "$stage/release.sh" || return 1
 		. "$stage/release.sh" || return 1
@@ -79,6 +79,19 @@ for f in "$stage"/*-"$ARCH"; do
 done
 prepare_binaries || install_fail "Could not verify binaries. Use the full ZIP." "无法验证组件，请使用完整包。"
 
+# On older ART builds /proc/PID/comm may be "main" after app_process
+# changes argv[0]. Verify the live module dex mapping as well as argv[0].
+stop_legacy_clip() {
+	local pid rest
+	[ -r "$TS_DIR/run/clipboard.pid" ] || return 0
+	read -r pid rest < "$TS_DIR/run/clipboard.pid" || return 0
+	case "$pid" in ''|*[!0-9]*) return 0 ;; esac
+	[ "$pid" -gt 1 ] && [ -r "/proc/$pid/cmdline" ] || return 0
+	[ "$(tr -d '\0' < "/proc/$pid/cmdline")" = tailbridge-clip ] || return 0
+	grep -Fq " $TS_DIR/clipboard/bridge.dex" "/proc/$pid/maps" || return 0
+	kill -TERM "$pid" || [ ! -d "/proc/$pid" ]
+}
+
 if [ -d "$TS_DIR" ]; then
 	install_msg "- Backup old files" "- 正在备份旧文件"
 	PROP_FILE="$(echo "$MODPATH" | sed 's/_update//')/module.prop"
@@ -87,21 +100,38 @@ if [ -d "$TS_DIR" ]; then
 	# shellcheck disable=SC2154
 	mkdir -p "$TS_DIR/backups"
 	backup="$(mktemp -d "$TS_DIR/backups/${versionCode:-unknown}.XXXXXX")" || install_fail "Backup failed" "备份失败"
-	# Everything a new version replaces is set aside, so a flash does not
-	# leave a half-written file behind. State that belongs to the user is
-	# not replaced: it survives the flash in place.
-	for p in "$TS_DIR"/*; do
-		case "${p##*/}" in
-		ssh | certs | backups | tailscaled.state | taildrop.dir | udp.port | runtime.conf | bypass.conf) ;;
-		*)
-			mv -- "$p" "$backup/" || install_fail "Backup failed" "备份失败"
-			;;
-		esac
+	# Stop the old generation before moving executables or locks. Never signal
+	# a PID unless it still owns the exact module script or native executable.
+	if [ -x "$TS_SCRIPTS_DIR/tailscaled.service" ] && [ -d "$TS_DIR/run" ]; then
+		(
+			exec 9>"$TS_DIR/run/update.lock"
+			busybox flock -n 9 9>&9 || exit 1
+			"$TS_SCRIPTS_DIR/tailscaled.service" stop 9>&- || exit 1
+			if [ -r "$TS_DIR/run/receive.pid" ] && read -r pid < "$TS_DIR/run/receive.pid"; then
+				case "$pid" in ''|*[!0-9]*) exit 1 ;; esac
+				if [ "$pid" -gt 1 ] && { [ "$(readlink "/proc/$pid/exe")" = "$TS_BIN_DIR/tb-guard" ] ||
+					tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -Fxq "$TS_SCRIPTS_DIR/keepalive.sh"; }; then
+					kill -TERM "$pid" || exit 1
+				fi
+			fi
+			exec 6>"$TS_DIR/run/supervisor.lock"
+			timeout 10 busybox flock -x 6 6>&6 || exit 1
+			exec 8>"$TS_DIR/run/drain.lock"
+			timeout 65 busybox flock -x 8 8>&8 || exit 1
+			stop_legacy_clip || exit 1
+		) || install_fail "Service busy, retry later" "服务忙，请稍后重试"
+	fi
+	# Upgrade only files shipped in the ZIP. Profile data, private Taildrop
+	# queues and unknown user files must survive a module flash.
+	for part in app bin scripts settings.sh clipboard module-dir run; do
+		p="$TS_DIR/$part"
+		[ -e "$p" ] || continue
+		mv -- "$p" "$backup/" || install_fail "Backup failed" "备份失败"
 	done
 fi
 
 mkdir -p "$TS_BIN_DIR"
-for name in tailscaled jq ts-bypass; do
+for name in tailscaled jq ts-bypass tb-guard; do
 	cp "$stage/$name" "$TS_BIN_DIR/$name" || install_fail "Cannot install $name" "无法安装 $name"
 done
 

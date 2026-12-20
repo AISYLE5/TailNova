@@ -4,7 +4,6 @@
 namespace tb {
 struct Folder {
     struct Entry {
-        wstring path;
         string name;
         bool directory;
         DWORD timestamp=0,crc=0;
@@ -12,7 +11,8 @@ struct Folder {
         bool large=false;
     };
     wstring name;
-    vector<Entry> entries;
+    wstring parent;
+    wstring pathFor(const Entry&) const;
     explicit Folder(wstring);
     void write(HANDLE);
 };

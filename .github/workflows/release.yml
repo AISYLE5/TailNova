@@ -108,7 +108,9 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: 'build-tools;34.0.0 platforms;android-34'
+          packages: 'build-tools;34.0.0 platforms;android-34 ndk;27.3.13750724'
+      - name: Select Android NDK
+        run: echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
 
       - name: Require the release signing key
         env:

@@ -120,7 +120,12 @@ compile_dex() {
 	find "$@" "$HERE/src/shared/java" -name '*.java' -print0 |
 		xargs -0 javac -nowarn -parameters -encoding UTF-8 --release 11 -classpath "$JAR" -d "$classes"
 	find "$classes" -name '*.class' > "$OUT/$name.txt"
-	"$BT/d8" --release --min-api 26 --lib "$JAR" --output "$OUT/$name" @"$OUT/$name.txt"
+	if [ "$name" = dex ] && [ "${TAILBRIDGE_R8:-1}" = 1 ]; then
+		java -cp "$BT/lib/d8.jar" com.android.tools.r8.R8 --release --min-api 26 --lib "$JAR" \
+			--pg-conf "$HERE/r8.pro" --pg-map-output "$OUT/mapping.txt" --output "$OUT/$name" @"$OUT/$name.txt"
+	else
+		"$BT/d8" --release --min-api 26 --lib "$JAR" --output "$OUT/$name" @"$OUT/$name.txt"
+	fi
 	[ -s "$OUT/$name/classes.dex" ] || { echo "!! missing $name/classes.dex" >&2; exit 1; }
 }
 compile_dex dex "$SRC/java" "$OUT/gen"

@@ -4,6 +4,7 @@
 root=/data/adb/tailscale
 owned() {
     case "$2" in
+        tb-guard) [ "$(readlink "/proc/$1/exe" 2>/dev/null)" = "$root/bin/tb-guard" ] ;;
         tailscaled)
             case "$(readlink "/proc/$1/exe" 2>/dev/null)" in
                 "$root/bin/tailscaled"|"$root/bin/tailscaled (deleted)") return 0 ;;
@@ -26,6 +27,7 @@ stop_owned() {
     done
 }
 
+stop_owned tb-guard
 stop_owned keepalive.sh
 stop_owned tailscaled.receive
 stop_owned tailscaled.inotify

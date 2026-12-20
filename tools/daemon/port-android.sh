@@ -225,6 +225,8 @@ else
 fi
 
 echo
+echo "==> Embedding TailBridge in tailscaled"
+python3 "$HERE/embed.py" .
 echo "==> Android port complete"
 
 # ---------------------------------------------------------------------------

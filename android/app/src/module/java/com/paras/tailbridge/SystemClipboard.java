@@ -36,6 +36,11 @@ final class SystemClipboard {
 
 	private static final String TOKEN = "com.paras.tailbridge.writeId";
 	private static final ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1);
+	static {
+		timer.setKeepAliveTime(1, TimeUnit.SECONDS);
+		timer.allowCoreThreadTimeOut(true);
+	}
+
 	private static final ClipRefresh refresh = new ClipRefresh(new ClipRefresh.Platform() {
 		public long now() { return SystemClock.elapsedRealtime(); }
 		public boolean owner() throws Exception { return ownerReady(); }

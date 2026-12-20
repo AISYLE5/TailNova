@@ -19,10 +19,6 @@ while [ "$(getprop sys.boot_completed)" != "1" ]; do
 	fi
 done
 
-# The network needs a moment after boot before the daemon can reach the
-# control plane.
-sleep 5
-
 # Start the daemon, the Taildrop receiver and the supervisor that keeps them
 # alive.
 "$TS_SCRIPTS/start.sh"

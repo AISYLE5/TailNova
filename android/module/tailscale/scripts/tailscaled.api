@@ -58,12 +58,12 @@ module_version() {
 # looks at it -- the app polls this every few seconds, and so does any script
 # that asks the daemon how it is.
 supervisor_running() {
+	if [ -x "$TS_BIN_DIR/tb-guard" ] && "$TS_BIN_DIR/tb-guard" ping; then return 0; fi
 	busybox pgrep -f '/tailscale/scripts/keepalive.sh' >/dev/null 2>&1
 }
 
 ensure_supervisor() {
 	supervisor_running && return 0
-	[ "$(cat "${TS_RUN_DIR}/daemon.wanted" 2>/dev/null || echo running)" = running ] || return 1
 	[ ! -f "${TS_MOD_DIR}/disable" ] && [ -f "${TS_SCRIPTS_DIR}/keepalive.sh" ] || return 1
 	nohup "${TS_SCRIPTS_DIR}/keepalive.sh" >>"/dev/null" 2>&1 &
 	sleep 1
@@ -72,14 +72,25 @@ ensure_supervisor() {
 
 api_status() {
 	need_cli
-	_ver="$(current_version)"
-	[ -n "$_ver" ] || _ver=unknown
 	_daemon=stopped
 	_supervisor=stopped
 	_health=stopped
 	_st='{}'
 	_pfx='{}'
+	_latest=
+	if [ -r "$TS_RUN_DIR/latest.version" ]; then read -r _latest < "$TS_RUN_DIR/latest.version" || _latest=; fi
 	ensure_supervisor && _supervisor=running
+	_adbport="$(getprop persist.adb.tcp.port 2>/dev/null || true)"
+	_mod="$(module_version)"
+	if [ -x "$TS_BIN_DIR/tb-guard" ] && [ -S "$TS_RUN_DIR/core.sock" ]; then
+		_snapshot="$(printf '%s\t%s\t%s\t%s\n' "$_supervisor" "$TS_PORT" "$_adbport" "$_mod" |
+			timeout 8 "$TS_BIN_DIR/tb-guard" snapshot)" || _snapshot=
+		case "$_snapshot" in
+			'{'*'}') printf '%s\n' "$_snapshot"; return 0 ;;
+		esac
+	fi
+	_ver="$(current_version)"
+	[ -n "$_ver" ] || _ver=unknown
 	if busybox pgrep -x tailscaled >/dev/null 2>&1; then
 		_daemon=running
 		_st="$(ts_json status --json)" || _st='{}'
@@ -87,16 +98,17 @@ api_status() {
 		_health="$(ts_health "$_st")"
 	fi
 
+	if [ -n "$_latest" ] && ! version_is_newer "$_latest" "$_ver"; then _latest=; fi
 	# Stream large tailnets over stdin. Only return fields the UI renders.
 	[ -n "$_st" ] || _st='{}'
 	[ -n "$_pfx" ] || _pfx='{}'
 	printf '%s\n%s\n' "$_st" "$_pfx" | "$JQ" -cs \
-		--arg ver "$_ver" \
-		--arg mod "$(module_version)" \
+		--arg ver "$_ver" --arg latest "$_latest" \
+		--arg mod "$_mod" \
 		--arg daemon "$_daemon" \
 		--arg health "$_health" --arg port "$TS_PORT" \
 		--arg supervisor "$_supervisor" \
-		--arg adbport "$(getprop persist.adb.tcp.port 2>/dev/null)" \
+		--arg adbport "$_adbport" \
 		'
 	  def arr(x): x // [];
 	  .[0] as $s | .[1] as $p |
@@ -105,7 +117,8 @@ api_status() {
 	    daemon: $daemon, health: $health, udpPort: $port,
 	    supervisor: $supervisor,
 	    backend: (if $daemon == "running" then ($s.BackendState // "NoState") else "Stopped" end),
-	    version: $ver,
+	    version: $ver, latest: $latest, bridge: false,
+	    account: (($s.Self.UserID // 0 | tostring) + ":" + ($s.Self.ID // "")),
 	    module: $mod,
 	    adbPort: $adbport,
 	    tailnet: {name: ($s.CurrentTailnet.Name // "")},
@@ -388,8 +401,7 @@ api_service() {
 	status) ;;
 	*) err "service: unknown action $_act" ;;
 	esac
-	timeout 90 "${TS_SCRIPTS_DIR}/tailscaled.service" "$_act" >/dev/null 2>&1 || true
-	sleep 2
+	timeout 90 "$TS_SCRIPTS_DIR/tailscaled.service" "$_act" >/dev/null 2>&1 || err service-failed
 	api_status
 }
 
@@ -455,6 +467,14 @@ case "${1:-}" in
 status) api_status ;;
 receive-dir) api_receive_dir "$2" ;;
 bypass)
+	if [ -x "$TS_BIN_DIR/tb-guard" ] && [ "$("$TS_BIN_DIR/tb-guard" online </dev/null)" = TB1 ]; then
+		case "$#" in
+			1) printf 'show\0' | "$TS_BIN_DIR/tb-guard" policy ;;
+			3) printf 'set\0%s\0%s\0' "$2" "$3" | "$TS_BIN_DIR/tb-guard" policy ;;
+			*) err "bypass: expected new and previous configurations" ;;
+		esac
+		exit $?
+	fi
 	[ -x "$TS_BIN_DIR/ts-bypass" ] || err "missing ts-bypass"
 	case "$#" in
 	1) "$TS_BIN_DIR/ts-bypass" show || true ;;

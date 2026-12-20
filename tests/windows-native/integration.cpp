@@ -175,11 +175,13 @@ void shortcuts() {
         return job.item.text.empty()?sendFiles(job.item,target):sendText(target,job.item.text);
     };
     require(pending.pop(job) && job.item.text==utf8(text));
+    pending.finish();
     routeJob(job,deliver,confirm,pick);
     require(read(L"result")==utf8(text));
 
     write(L"test & 安装包.apk","fake apk");
     require(pending.pop(job) && job.item.paths==PathList{apk});
+    pending.finish();
     routeJob(job,deliver,confirm,pick);
     require(read(L"apk-ok")=="ok" && read(L"test & 安装包.apk")=="fake apk");
     FORMATETC effect{CLIPFORMAT(preferredEffect),nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};
@@ -193,6 +195,7 @@ void shortcuts() {
 
 
     require(pending.pop(job) && job.item.png==png);
+    pending.finish();
     encodeImage(job.item);
     routeJob(job,deliver,confirm,pick);
     require(read(L"stream.png")==job.item.png && !pending.pop(job));
@@ -236,7 +239,9 @@ void drops() {
     require(dispatchDrop(files.Get(),slot,slot,pt,DROPEFFECT_COPY)==DROPEFFECT_COPY);
     Job job;
     require(pending.pop(job) && job.item.text=="Windows → 手机");
+    pending.finish();
     require(pending.pop(job) && job.item.paths.size()==1);
+    pending.finish();
     job.item.paths.push_back(root+L"\\测试目录");
     sendFiles(job.item,key);
     require(read(L"file-ok")=="ok" && read(L"stream.zip")==read(L"sample.zip"));
@@ -245,7 +250,16 @@ void drops() {
 void clipboardExchange() {
     Handle stop(CreateEventW(nullptr,TRUE,FALSE,nullptr));
     stopping=stop;
-    auto thread=worker([]{watch(nullptr,sink);});
+    auto thread=worker([]{
+        Listener listener;
+        while (!stopped()) {
+            HANDLE events[]={stopping,listener.changes,listener.ready()};
+            auto event=WaitForMultipleObjects(3,events,FALSE,listener.timeout());
+            if (event==0 || event==WAIT_FAILED) break;
+            listener.dispatch(event!=2,nullptr,sink);
+        }
+        if (listener.client) WaitForSingleObject(listener.client,INFINITE);
+    });
     Finally finish{[&]{SetEvent(stop); WaitForSingleObject(thread,INFINITE); stopping=nullptr;}};
     shortcuts();
     require(read(L"finish")=="ok" && writes==1);

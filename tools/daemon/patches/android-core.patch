@@ -16,7 +16,7 @@ new file mode 100644
 index 0000000..104def8
 --- /dev/null
 +++ b/clientupdate/clientupdate_android.go
-@@ -0,0 +1,362 @@
+@@ -0,0 +1,383 @@
 +//go:build android
 +
 +package clientupdate
@@ -29,6 +29,7 @@ index 0000000..104def8
 +	"io"
 +	"net/http"
 +	"os"
++	"os/exec"
 +	"path/filepath"
 +	"regexp"
 +	"runtime"
@@ -42,6 +43,26 @@ index 0000000..104def8
 +// updateAndroid handles Tailscale updates on Android (Magisk/system installation).
 +// Downloads release from GitHub and extracts binaries to the configured directory.
 +func (up *Updater) updateAndroid() error {
++	// Managed installations use the same verified feed, lock and rollback
++	// as the module UI. Never let a second installer replace its executable.
++	const manager = "/data/adb/tailscale/scripts/tailscaled.update"
++	if exe, err := os.Executable(); err == nil && strings.HasPrefix(exe, "/data/adb/tailscale/bin/") {
++		raw, err := exec.Command(manager, "candidate").Output()
++		if err != nil {
++			return fmt.Errorf("cannot read module update candidate: %w", err)
++		}
++		candidate := strings.TrimSpace(string(raw))
++		if up.Version != "" && up.Version != candidate {
++			return fmt.Errorf("managed installation only accepts the verified feed version %s", candidate)
++		}
++		if !confirmAndroidUpdate(up, candidate) {
++			return nil
++		}
++		cmd := exec.Command(manager, "run", "--expected", candidate)
++		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
++		return cmd.Run()
++	}
++
 +	// Get the download and extract directories
 +	downloadDir, dirExtract, err := androidDirectories()
 +	if err != nil {
@@ -631,7 +652,7 @@ new file mode 100644
 index 0000000..86ed434
 --- /dev/null
 +++ b/net/dns/manager_android.go
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,110 @@
 +// Copyright (c) Tailscale Inc & AUTHORS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -719,28 +740,27 @@ index 0000000..86ed434
 +		return err
 +	}
 +
-+	rules := []struct {
-+		table string
-+		chain string
-+		args  []string
-+	}{
-+		// Redirect local DNS to Tailscale (exclude tun interfaces)
-+		{"nat", "OUTPUT", []string{"!", "-o", "tun+", "!", "-d", dnsIP, "-p", "udp", "--dport", "53", "-j", "DNAT", "--to-destination", dnsIP + ":53"}},
-+		// Redirect hotspot DNS to Tailscale (exclude tun interfaces)
-+		{"nat", "PREROUTING", []string{"!", "-i", "tun+", "-p", "udp", "--dport", "53", "-j", "DNAT", "--to-destination", dnsIP + ":53"}},
-+	}
-+
-+	for _, rule := range rules {
-+		if add {
-+			err := ipt.Append(rule.table, rule.chain, rule.args...)
-+			if err != nil {
-+				return err
++	// DNAT preserves port 53 and conntrack restores the original reply
++	// address. Terminate both protocols in the upstream service-IP stack.
++	for _, transport := range []string{"udp", "tcp"} {
++		for _, chain := range []string{"OUTPUT", "PREROUTING"} {
++			dev := "-o"
++			if chain == "PREROUTING" {
++				dev = "-i"
 +			}
-+		} else {
-+			ipt.Delete(rule.table, rule.chain, rule.args...)
++			args := []string{"!", dev, "tun+", "!", "-d", dnsIP, "-p", transport, "--dport", "53", "-j", "DNAT", "--to-destination", dnsIP}
++			if add {
++				if err := ipt.AppendUnique("nat", chain, args...); err != nil {
++					setDNSRules(ipv6, false)
++					return err
++				}
++			} else {
++				if err := ipt.DeleteIfExists("nat", chain, args...); err != nil {
++					return err
++				}
++			}
 +		}
 +	}
-+
 +	return nil
 +}
 diff --git a/net/dns/resolvconfpath_android.go b/net/dns/resolvconfpath_android.go
@@ -959,23 +979,6 @@ index 69bb81a..e35251b 100644
  	case freebsd, openbsd:
  		return []string{loginCmdPath, "-fp", "-h", ia.remoteIP, ia.localUser}
  	}
-@@ -1216,6 +1231,16 @@ func setGroups(groupIDs []int) error {
- 		groupIDs = groupIDs[:16]
- 	}
- 
-+	if runtime.GOOS == "android" {
-+		if os.Geteuid() == 0 {
-+			err := syscall.Setgroups(groupIDs)
-+			if err != nil {
-+				fmt.Println("Setgroups failed:", err)
-+			}
-+		}
-+		return nil
-+	}
-+
- 	err := syscall.Setgroups(groupIDs)
- 	if err != nil && os.Geteuid() != 0 && groupsMatchCurrent(groupIDs) {
- 		// If we're not root, ignore a Setgroups failure if all groups are the same.
 diff --git a/tsconst/linuxfw.go b/tsconst/linuxfw.go
 index 3a7a4cf..7e29ea5 100644
 --- a/tsconst/linuxfw.go
@@ -1196,22 +1199,23 @@ diff --git a/util/osuser/group_ids.go b/util/osuser/group_ids.go
 index 34d15c9..f59faa7 100644
 --- a/util/osuser/group_ids.go
 +++ b/util/osuser/group_ids.go
-@@ -19,6 +19,18 @@
+@@ -19,6 +19,19 @@
  // an error. It will first try to use the 'id' command to get the group IDs,
  // and if that fails, it will fall back to the user.GroupIds method.
  func GetGroupIds(user *user.User) ([]string, error) {
 +	if runtime.GOOS == "android" {
 +		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 +		defer cancel()
-+		if out, err := execId(ctx, "-Gz"); err == nil {
-+			if len(out) > 0 {
-+				return parseGroupIds(out), nil
-+			}
++		if !checkGetentInput(user.Uid) {
++			return nil, errors.New("invalid Android UID")
 +		}
-+
-+		return []string{"0"}, nil
++		out, err := execId(ctx, "-G", user.Uid)
++		if err != nil || len(parseGroupIds(out)) == 0 {
++			return nil, errors.New("cannot resolve Android groups")
++		}
++		return parseGroupIds(out), nil
 +	}
-+	
++
  	if runtime.GOOS == "plan9" {
  		return nil, nil
  	}
@@ -1246,7 +1250,7 @@ new file mode 100644
 index 0000000..6fbc91d
 --- /dev/null
 +++ b/util/osuser/user_android.go
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,90 @@
 +//go:build android
 +
 +package osuser
@@ -1256,6 +1260,7 @@ index 0000000..6fbc91d
 +	"os"
 +	"os/exec"
 +	"os/user"
++	"strconv"
 +	"strings"
 +	"time"
 +)
@@ -1282,16 +1287,22 @@ index 0000000..6fbc91d
 +		}
 +	}
 +
-+	// Try to get info for requested user first
-+	uid := getAndroidCommandOutput(ctx, "id", "-u", usernameOrUID, "")
-+	if uid == "" {
-+		// User doesn't exist, fallback to current user
-+		uid = getAndroidCommandOutput(ctx, "id", "-u", "0")
-+		usernameOrUID = "root"
++	if usernameOrUID == "" || strings.HasPrefix(usernameOrUID, "-") {
++		return nil, "", user.UnknownUserError(usernameOrUID)
 +	}
-+
-+	gid := getAndroidCommandOutput(ctx, "id", "-g", usernameOrUID, "0")
-+	username := getAndroidCommandOutput(ctx, "id", "-un", usernameOrUID, usernameOrUID)
++	uid := getAndroidCommandOutput(ctx, "id", "-u", usernameOrUID, "")
++	gid := getAndroidCommandOutput(ctx, "id", "-g", usernameOrUID, "")
++	username := getAndroidCommandOutput(ctx, "id", "-un", usernameOrUID, "")
++	for _, id := range []string{uid, gid} {
++		n, err := strconv.ParseUint(id, 10, 32)
++		if err != nil || n == 0xffffffff || strconv.FormatUint(n, 10) != id {
++			return nil, "", user.UnknownUserError(usernameOrUID)
++		}
++	}
++	if username == "" || (usernameOrUID != username && usernameOrUID != uid) ||
++		(uid == "0" && usernameOrUID != "root" && usernameOrUID != "0") {
++		return nil, "", user.UnknownUserError(usernameOrUID)
++	}
 +	homeDir := getAndroidHomeDir("/")
 +
 +	return &user.User{
@@ -1330,100 +1341,6 @@ index 0000000..6fbc91d
 +	}
 +	return defaultDir
 +}
-diff --git a/wgengine/netstack/netstack.go b/wgengine/netstack/netstack.go
-index 0ecd9e2..6155be4 100644
---- a/wgengine/netstack/netstack.go
-+++ b/wgengine/netstack/netstack.go
-@@ -833,6 +833,64 @@ func (ns *Impl) isLoopbackPort(port uint16) bool {
- 	return false
- }
- 
-+// handleDNSResponse intercepts DNS responses from netstack and rewrites the source
-+// address back to the original DNS server that the client queried.
-+// handleDNSQueryCopy processes a DNS query and sends the response back to the client.
-+// This is called in a goroutine to avoid blocking the packet processing path.
-+func (ns *Impl) handleDNSQueryCopy(query []byte, src, dst netip.AddrPort, ipVersion uint8, proto ipproto.Proto) {
-+	// Query Tailscale DNS with timeout
-+	ctx, cancel := context.WithTimeout(ns.ctx, 5*time.Second)
-+	defer cancel()
-+	
-+	protoStr := "udp"
-+	if proto == ipproto.TCP {
-+		protoStr = "tcp"
-+	}
-+	
-+	resp, err := ns.dns.Query(ctx, query, protoStr, src)
-+	if err != nil {
-+		if debugPackets {
-+			ns.logf("DNS hijack query failed: %v", err)
-+		}
-+		return
-+	}
-+
-+	// Build response packet using packet.Generate
-+	// Response goes FROM queried DNS server TO client
-+	var respPacket []byte
-+	switch ipVersion {
-+	case 4:
-+		h := packet.UDP4Header{
-+			IP4Header: packet.IP4Header{
-+				Src:  dst.Addr(),
-+				Dst:  src.Addr(),
-+				IPID: 0,
-+			},
-+			SrcPort: dst.Port(),
-+			DstPort: src.Port(),
-+		}
-+		respPacket = packet.Generate(&h, resp)
-+	case 6:
-+		h := packet.UDP6Header{
-+			IP6Header: packet.IP6Header{
-+				Src: dst.Addr(),
-+				Dst: src.Addr(),
-+			},
-+			SrcPort: dst.Port(),
-+			DstPort: src.Port(),
-+		}
-+		respPacket = packet.Generate(&h, resp)
-+	default:
-+		return
-+	}
-+
-+	// Inject response back to TUN
-+	if err := ns.tundev.InjectInboundCopy(respPacket); err != nil && debugPackets {
-+		ns.logf("DNS hijack inject failed: %v", err)
-+	}
-+}
-+
-+// buildUDPResponse4 builds an IPv4 UDP packet with the given parameters
- // handleLocalPackets is hooked into the tun datapath for packets leaving
- // the host and arriving at tailscaled. This method returns filter.DropSilently
- // to intercept a packet for handling, for instance traffic to quad-100.
-@@ -842,6 +900,24 @@ func (ns *Impl) handleLocalPackets(p *packet.Parsed, t *tstun.Wrapper, gro *gro.
- 		return filter.DropSilently, gro
- 	}
- 
-+	// Hijack DNS queries to external servers if CorpDNS is enabled
-+	if p.Dst.Port() == 53 && (p.IPProto == ipproto.UDP || p.IPProto == ipproto.TCP) {
-+		dst := p.Dst.Addr()
-+		// Skip hijacking for queries to Tailscale DNS itself
-+		if dst != serviceIP && dst != serviceIPv6 {
-+			// Only hijack if CorpDNS is enabled (--accept-dns=true)
-+			if ns.lb != nil && ns.lb.Prefs().CorpDNS() {
-+				// Copy and process DNS query in goroutine
-+				if query := p.Payload(); len(query) > 0 {
-+					queryCopy := make([]byte, len(query))
-+					copy(queryCopy, query)
-+					go ns.handleDNSQueryCopy(queryCopy, p.Src, p.Dst, p.IPVersion, p.IPProto)
-+				}
-+				return filter.DropSilently, gro
-+			}
-+		}
-+	}
-+
- 	// Determine if we care about this local packet.
- 	dst := p.Dst.Addr()
- 	serviceName, isVIPServiceIP := ns.atomicIPVIPServiceMap.Load()[dst]
 diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter/router_linux.go
 index c8b31d0..91ce90f 100644
 --- a/wgengine/router/osrouter/router_linux.go

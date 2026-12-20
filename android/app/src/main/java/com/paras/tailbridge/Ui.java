@@ -363,6 +363,13 @@ final class Ui {
 			return checked;
 		}
 
+		void bindChecked(boolean on) {
+			if (anim != null) anim.cancel();
+			checked = on;
+			progress = on ? 1f : 0f;
+			invalidate();
+		}
+
 		void setChecked(boolean on) {
 			if (checked == on) {
 				return;

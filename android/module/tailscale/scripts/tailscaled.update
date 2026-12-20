@@ -186,7 +186,7 @@ cmd_run() {
 		return 0
 	fi
 
-	[ "${1:-}" != --scheduled ] || wanted || return 0
+	[ "${1:-}" != --scheduled ] || { wanted && due; } || return 0
 	_cur="$(current_version)"
 
 	# Wait for the feed rather than giving up on it.
@@ -228,6 +228,7 @@ cmd_run() {
 		return 1
 	fi
 
+	[ "${1:-}" != --expected ] || [ "$(latest_version)" = "${2:-}" ] || return 1
 	# The clock starts now, with the feed in hand. A run that fails later
 	# does not consume the interval, so a broken download is retried
 	# instead of being waited out.
@@ -379,6 +380,7 @@ run|rollback)
 esac
 
 case "$1" in
+candidate) fetch_feed && latest_version ;;
 status) cmd_status ;;
 check)
 	due || {

@@ -21,6 +21,40 @@ final class StatusMonitor {
 	private Network current;
 	private boolean active, reading, again;
 	private String previous;
+	private volatile int generation;
+	private volatile Process subscription;
+	private boolean watching;
+
+	private void subscribe() {
+		if (watching || !active) return;
+		watching = true;
+		int token = ++generation;
+		new Thread(() -> {
+			Process process = null;
+			try {
+				process = Root.channel(false);
+				if (generation != token) return;
+				subscription = process;
+				if (generation != token) return;
+				try (java.io.BufferedReader events = new java.io.BufferedReader(
+						new java.io.InputStreamReader(process.getInputStream(), java.nio.charset.StandardCharsets.US_ASCII))) {
+					while ("TB1".equals(events.readLine())) {
+						ui.post(() -> { if (generation == token && active) schedule(300); });
+					}
+				}
+			} catch (Exception ignored) {
+				// A core restart or older su implementation falls back to a read.
+			} finally {
+				if (process != null) process.destroy();
+				ui.post(() -> {
+					if (generation != token) return;
+					subscription = null;
+					watching = false;
+					if (active) schedule(15_000);
+				});
+			}
+		}, "tailbridge-watch").start();
+	}
 
 	StatusMonitor(Handler ui, Listener listener) {
 		this.ui = ui;
@@ -51,7 +85,11 @@ final class StatusMonitor {
 	}
 
 	void stop() {
-		active = again = false;
+		active = again = watching = false;
+		++generation;
+		Process process = subscription;
+		subscription = null;
+		if (process != null) process.destroy();
 		ui.removeCallbacks(poll);
 		if (manager != null) manager.unregisterNetworkCallback(changes);
 		manager = null;
@@ -95,12 +133,13 @@ final class StatusMonitor {
 		}
 		if (doc != null) {
 			listener.updated(doc);
+			if (doc.optBoolean("bridge")) subscribe();
 			previous = raw;
 		} else if (explicit && error != null) {
 			previous = null;
 			listener.failed(error);
 		}
-		// Schedule from completion, so slow root commands cannot accumulate.
-		schedule(15_000);
+		// A slow reconciliation covers lost events and changes outside the core.
+		schedule(watching ? 120_000 : 15_000);
 	}
 }

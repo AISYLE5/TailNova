@@ -18,6 +18,12 @@ Windows x64 原生客户端，支持 Windows 10 1703 及以上版本和 Windows 
 
 同账号且可以访问端口的在线 Android 设备都能写入本机剪贴板。默认设备只影响发送。超时后不会自动重发，请先核对对方剪贴板。[连接与权限](../../../docs/DEVELOPMENT.md#剪贴板直传)
 
+## 连接排查
+
+1. 在官方 Tailscale 客户端确认两端已登录并在线。运行 `TailBridge.exe --check` 检查本机网卡和节点地址。退出码 0 表示本机检查通过，命令不会访问剪贴板、注册快捷键或发送内容。
+2. 文件能发、文本失败时，检查两端是否属于同一账号且无设备标签，确认 Windows 已解锁、Android 主用户已在开机后解锁过，再检查 TCP 43821。手机端可执行[运行检查](../../../docs/DEVELOPMENT.md#运行检查)。
+3. 手动发送正常、快捷键无效时，检查默认设备是否在线，重新选择快捷键并保存。
+
 ## 构建与验证
 
 在仓库根目录用 PowerShell 7 运行。需要 CMake 3.25+、Ninja、带 Windows UI Automation 头文件的 x64 MinGW-w64。
@@ -27,4 +33,4 @@ Windows x64 原生客户端，支持 Windows 10 1703 及以上版本和 Windows 
 ./tests/windows-native/test.ps1
 ```
 
-产物为 `dist/TailBridge.exe`。发布时被替换的旧文件备份到 `dist/_history/`。可用 `TailBridge.exe --check` 检查本机 Tailscale 网卡和节点地址，退出码为 0 表示通过。该检查不注册快捷键、不访问剪贴板、不发送内容。
+产物为 `dist/TailBridge.exe`。发布时被替换的旧文件备份到 `dist/_history/`。

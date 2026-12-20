@@ -293,10 +293,25 @@ run_receiver() {
 
 if [ "${0##*/}" != keepalive.sh ]; then
 	case "${1:-run}" in
+		event|pull)
+			pending=$1
+			queue_delivery
+			[ -n "$pending" ] || exit 0
+			exec 8>"$TS_RUN_DIR/drain.lock"
+			busybox flock -n 8 8>&8 || exit 0
+			if [ "$pending" = pull ]; then
+				for attempt in 1 2 3 4 5 6 7 8 9 10; do
+					[ -S "$TS_DIR/tailscaled.sock" ] && break
+					sleep 0.2
+				done
+				queue_delivery
+			fi
+			[ -z "$pending" ] || drain "$pending"
+			;;
 		run) exec "$DIR/keepalive.sh" ;;
 		status)
 			if [ -r "$PIDFILE" ] && read -r pid < "$PIDFILE" &&
-			   [ -r "/proc/$pid/comm" ] && [ "$(cat "/proc/$pid/comm")" = keepalive.sh ]; then
+			   [ -r "/proc/$pid/comm" ] && { [ "$(cat "/proc/$pid/comm")" = keepalive.sh ] || [ "$(readlink "/proc/$pid/exe")" = "$TS_BIN_DIR/tb-guard" ]; }; then
 				echo "receiving: yes (pid $pid)"
 			else
 				echo "receiving: no"

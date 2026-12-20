@@ -112,6 +112,8 @@ TS_MODULE_STATE_FILE="${TS_RUN_DIR}/module.state"
 # Opt in only. A policy failure must never stop the daemon or supervisor.
 ts_bypass() {
 	[ -s "$TS_DIR/bypass.conf" ] || return 0
+	if [ "$1" = sync ] && [ -x "$TS_BIN_DIR/tb-guard" ] &&
+	   [ "$("$TS_BIN_DIR/tb-guard" sync </dev/null)" = ok ]; then return 0; fi
 	_result=$("$TS_BIN_DIR/ts-bypass" "$1" 2>&1) || {
 		printf '%s\n' "$_result" >>"$TS_RUN_LOG_FILE" 2>/dev/null || true
 	}
@@ -144,7 +146,7 @@ ts_module_desc() {
 	case "$1" in
 	running)
 		if [ -r "$TS_RUN_DIR/receive.pid" ] && read -r _rxpid < "$TS_RUN_DIR/receive.pid" &&
-		   [ -r "/proc/$_rxpid/comm" ] && [ "$(cat "/proc/$_rxpid/comm")" = keepalive.sh ]; then
+		   [ -r "/proc/$_rxpid/comm" ] && { [ "$(cat "/proc/$_rxpid/comm")" = keepalive.sh ] || [ "$(readlink "/proc/$_rxpid/exe")" = "$TS_BIN_DIR/tb-guard" ]; }; then
 			ts_text '[ ✔ tailscaled running · Taildrop ready ] ' '[ ✔ tailscaled 运行中 · Taildrop 已就绪 ] '
 		else
 			ts_text '[ ✔ tailscaled running · receiver down ] ' '[ ✔ tailscaled 运行中 · 接收服务已停止 ] '
@@ -285,6 +287,11 @@ fetch_feed() {
 	' >/dev/null 2>&1 || return 1
 	FEED_ERROR=""
 	FEED_JSON="$_ts_feed"
+	[ -n "${TS_RUN_DIR:-}" ] || return 0
+	local latest
+	latest="$(latest_version)" || return 1
+	printf '%s\n' "$latest" > "$TS_RUN_DIR/latest.version.$$" &&
+		mv -f "$TS_RUN_DIR/latest.version.$$" "$TS_RUN_DIR/latest.version" || true
 }
 
 feed_field() {
@@ -396,6 +403,10 @@ log() {
 ts_clip_sync() {
 	local network index pid bound oldindex comm
 	network="$1"
+	if [ -n "$network" ] && [ -x "$TS_BIN_DIR/tb-guard" ] &&
+	   [ "$("$TS_BIN_DIR/tb-guard" network </dev/null)" = TB1 ]; then
+		network=
+	fi
 	index=
 	case "$network" in
 		*"tailscale0 inet 100."*) read -r index < /sys/class/net/tailscale0/ifindex 2>/dev/null || index= ;;

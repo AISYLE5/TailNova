@@ -104,7 +104,10 @@ def build_apk(work, version, code):
             "-d", output, argfile(work, folder + "-sources.txt", sources), cwd=work)
         classes = output.rglob("*.class")
         (work / folder).mkdir()
-        run(java, "-cp", require(bt / "lib/d8.jar"), "com.android.tools.r8.D8",
+        shrink = folder == "dex" and os.getenv("TAILBRIDGE_R8", "1") == "1"
+        compiler = "R8" if shrink else "D8"
+        options = ["--pg-conf", APP / "r8.pro", "--pg-map-output", work / "mapping.txt"] if shrink else []
+        run(java, "-cp", require(bt / "lib/d8.jar"), "com.android.tools.r8." + compiler, *options,
             "--release", "--min-api", "26", "--lib", jar, "--output", folder,
             argfile(work, folder + "-classes.txt", classes, quote=False), cwd=work)
         require(work / folder / "classes.dex")
@@ -142,6 +145,12 @@ def build_modules(work, version, apk):
     go_env = dict(os.environ, GOOS="linux", GOARCH="arm64", CGO_ENABLED="0",
                   GOCACHE=str(BUILD / "go-cache"), GOTOOLCHAIN="local")
     go_env.pop("GOROOT", None)
+    guard = work / "tb-guard-arm64"
+    ndk = Path(os.environ.get("ANDROID_NDK_HOME", BUILD / "android-ndk-r27d"))
+    clang = require(ndk / "toolchains/llvm/prebuilt/windows-x86_64/bin/clang++.exe")
+    run(clang, "--target=aarch64-linux-android26", "-std=c++20", "-Oz", "-Wall", "-Werror",
+        "-fno-exceptions", "-fno-rtti", "-nostdlib++", "-Wl,-z,max-page-size=16384", "-s",
+        ANDROID / "guard/guard.cpp", "-o", guard)
     helper = work / "ts-bypass-arm64"
     run(go, "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w",
         "-o", helper, ".", cwd=ANDROID / "bypass", env=dict(go_env, GOPROXY="off"))
@@ -158,11 +167,15 @@ def build_modules(work, version, apk):
     contents["app/TailBridge.apk"] = apk.read_bytes()
     contents["tailscale/clipboard/bridge.dex"] = require(work / "module-dex/classes.dex").read_bytes()
     contents["tailscale/bin/ts-bypass-arm64"] = arm64(helper)
+    contents["tailscale/bin/tb-guard-arm64"] = arm64(guard)
     modules = []
     for full in (False, True):
         if full:
             for name in ("tailscaled-arm64", "jq-arm64"):
-                contents["tailscale/bin/" + name] = arm64(BUILD / "seed-bin" / name)
+                source = BUILD / "seed-bin" / name
+                if name == "tailscaled-arm64" and os.environ.get("TS_ANDROID_CORE"):
+                    source = Path(os.environ["TS_ANDROID_CORE"])
+                contents["tailscale/bin/" + name] = arm64(source)
         path = work / ("Tailscaled-Reborn-" + version + ("-full" if full else "") + ".zip")
         with zipfile.ZipFile(path, "w") as z:
             for name, data in contents.items():

@@ -234,16 +234,34 @@ void tray() {
     auto hook=SetWinEventHook(EVENT_SYSTEM_DRAGDROPSTART,EVENT_SYSTEM_DRAGDROPSTART,nullptr,
         dragStart,0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
     Finally unhook{[&]{if (hook) UnhookWinEvent(hook);}};
+    // Accessibility drag events are optional. Raw mouse button activity
+    // also wakes this STA for OLE sources which never emit drag events.
+    RAWINPUTDEVICE mouse{1,2,RIDEV_INPUTSINK,target.window};
+    bool raw=!GetSystemMetrics(SM_REMOTESESSION) && RegisterRawInputDevices(&mouse,1,sizeof mouse);
+    Finally unregister{[&]{
+        if (raw) {
+            RAWINPUTDEVICE remove{1,2,RIDEV_REMOVE,nullptr};
+            RegisterRawInputDevices(&remove,1,sizeof remove);
+        }
+    }};
     // Defer COM automation and Explorer queries until a drag approaches the tray.
     while (!stopped()) {
-        DWORD wait=target.pressed?16:60;
+        DWORD wait=target.pressed?16:(raw?INFINITE:60);
         if (MsgWaitForMultipleObjectsEx(1,&stopping,wait,QS_ALLINPUT,MWMO_INPUTAVAILABLE)==WAIT_OBJECT_0) break;
         MSG msg;
+        bool checkButton=target.pressed || !raw;
         while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
             if (msg.message==WM_QUIT) return;
+            if (msg.message==WM_INPUT && !checkButton) {
+                RAWINPUT input{};
+                UINT size=sizeof input;
+                if (GetRawInputData(reinterpret_cast<HRAWINPUT>(msg.lParam),RID_INPUT,&input,&size,
+                        sizeof(RAWINPUTHEADER))==sizeof input)
+                    checkButton=(input.data.mouse.usButtonFlags&RI_MOUSE_LEFT_BUTTON_DOWN)!=0;
+            }
             TranslateMessage(&msg); DispatchMessageW(&msg);
         }
-        target.tick();
+        if (checkButton || dragEvent) target.tick();
     }
 }
 }

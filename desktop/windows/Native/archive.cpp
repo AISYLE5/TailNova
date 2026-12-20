@@ -26,10 +26,21 @@ Folder::Folder(wstring path) {
         tr(L"请选择具体文件夹，不能发送整个驱动器或共享根目录。",L"Select a folder below the drive or share root."));
     auto root=path.substr(path.rfind(L'\\')+1);
     name=root+L".zip";
-    entries.push_back({path,utf8(root)+"/",true});
+    parent=path.substr(0,path.size()-root.size());
+}
+wstring Folder::pathFor(const Entry& entry) const {
+    auto path=parent+wide(entry.name);
+    if (entry.directory) path.pop_back();
+    std::replace(path.begin(),path.end(),L'/',L'\\');
+    return path;
+}
+namespace {
+vector<Folder::Entry> enumerate(const Folder& folder) {
+    vector<Folder::Entry> entries;
+    entries.push_back({utf8(folder.name.substr(0,folder.name.size()-4))+"/",true});
     for (size_t i=0;i<entries.size();++i) {
         if (!entries[i].directory) continue;
-        auto dir=entries[i].path;
+        auto dir=folder.pathFor(entries[i]);
         auto prefix=entries[i].name;
         require(!stopped() && (attributes(dir)&FILE_ATTRIBUTE_DIRECTORY));
         WIN32_FIND_DATAW fd{};
@@ -38,19 +49,20 @@ Folder::Folder(wstring path) {
         require(h!=INVALID_HANDLE_VALUE);
         Finally done{[&]{FindClose(h);}};
         do {
+            require(!stopped());
             wstring child=fd.cFileName;
             if (child==L"." || child==L"..") continue;
             require(!(fd.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT),
                 tr(L"文件夹包含链接，已取消打包。",L"Cannot pack folders containing links."));
-            bool folder=(fd.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)!=0;
-            string entry=prefix+utf8(child)+(folder?"/":"");
+            bool isDir=(fd.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)!=0;
+            string entry=prefix+utf8(child)+(isDir?"/":"");
             require(entry.size()<=65535);
-            entries.push_back({dir+L"\\"+child,std::move(entry),folder});
+            entries.push_back({std::move(entry),isDir});
         } while (FindNextFileW(h,&fd));
         require(GetLastError()==ERROR_NO_MORE_FILES);
     }
+    return entries;
 }
-namespace {
 // ZIP data descriptors keep the pipe forward-only. ZIP64 is used for large
 // entries, offsets and central directories. All integers are little endian.
 struct Sink {
@@ -100,6 +112,7 @@ struct Sink {
 };
 }
 void Folder::write(HANDLE pipe) {
+    auto entries=enumerate(*this);
     Sink out{pipe};
     z_stream z{};
     require(deflateInit2(&z,1,Z_DEFLATED,-15,8,Z_DEFAULT_STRATEGY)==Z_OK);
@@ -107,7 +120,7 @@ void Folder::write(HANDLE pipe) {
     vector<BYTE> in(65536),buffer(65536);
     for (auto& e:entries) {
         require(!stopped());
-        Handle file(CreateFileW(e.path.c_str(),e.directory?FILE_READ_ATTRIBUTES:GENERIC_READ,FILE_SHARE_READ,
+        Handle file(CreateFileW(pathFor(e).c_str(),e.directory?FILE_READ_ATTRIBUTES:GENERIC_READ,FILE_SHARE_READ,
             nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|(e.directory?FILE_FLAG_BACKUP_SEMANTICS:FILE_FLAG_SEQUENTIAL_SCAN),nullptr));
         BY_HANDLE_FILE_INFORMATION f{};
         require(file && GetFileInformationByHandle(file,&f) && !(f.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)

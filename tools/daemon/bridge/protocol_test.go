@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: BSD-3-Clause
+package bridge
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/base64"
+	"encoding/binary"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+func request(id int, peer, text string) []byte {
+	var b bytes.Buffer
+	for _, v := range []string{fmt.Sprintf("%032x", id), peer} {
+		binary.Write(&b, binary.BigEndian, uint16(len(v)))
+		b.WriteString(v)
+	}
+	binary.Write(&b, binary.BigEndian, uint32(len(text)))
+	b.WriteString(text)
+	return []byte(base64.StdEncoding.EncodeToString(b.Bytes()))
+}
+func TestQueue(t *testing.T) {
+	var q queue
+	gate := make(chan struct{})
+	sent := make(chan string, 8)
+	send := func(j *job) bool { <-gate; sent <- string(j.text); return j.target == "node" }
+	for i := range 8 {
+		if q.enqueue(request(i, "node", fmt.Sprint(i)), send) != "queued" {
+			t.Fatal(i)
+		}
+	}
+	if q.enqueue(request(8, "node", "busy"), send) != "busy" || q.enqueue(request(1, "node", "duplicate"), send) != "queued" {
+		t.Fatal("capacity or deduplication")
+	}
+	close(gate)
+	for i := range 8 {
+		if q.status(fmt.Sprintf("%032x", i)) != "done 1" || <-sent != fmt.Sprint(i) {
+			t.Fatal("FIFO", i)
+		}
+	}
+	if q.status("missing") != "unknown" {
+		t.Fatal("missing job")
+	}
+	q.Lock()
+	for _, j := range q.history {
+		if j.text != nil {
+			t.Error("retained body")
+		}
+		j.finished = time.Now().Add(-11 * time.Minute)
+	}
+	q.Unlock()
+	if q.status(fmt.Sprintf("%032x", 0)) != "unknown" {
+		t.Fatal("expired")
+	}
+}
+func TestReject(t *testing.T) {
+	var q queue
+	for _, input := range [][]byte{nil, []byte("%%%"), request(1, "", "x"), request(2, "a/b", "x"), request(3, "b", "\x00"), request(4, "c", "\xff"), request(5, "n", strings.Repeat("x", limit+1))} {
+		if q.enqueue(input, func(*job) bool { return false }) != "invalid" {
+			t.Fatal("bad request accepted")
+		}
+	}
+	if !valid([]byte("手机")) || !valid(bytes.Repeat([]byte("z"), limit)) {
+		t.Fatal("valid text rejected")
+	}
+}
+func TestHeaders(t *testing.T) {
+	for _, h := range []string{ready, accepted, written, clipPrefix("9007199254740993:node", "100.64.0.1") + "2\r\n\r\n"} {
+		if header(bufio.NewReader(strings.NewReader(h))) != h {
+			t.Fatal(h)
+		}
+		for _, invalid := range []string{h + "unexpected", h[:len(h)-1], strings.Repeat("x", 516) + h} {
+			if header(bufio.NewReader(strings.NewReader(invalid))) != "" {
+				t.Fatal("malformed header")
+			}
+		}
+	}
+}

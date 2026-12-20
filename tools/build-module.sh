@@ -72,6 +72,10 @@ mkdir -p "$stage/tailscale/bin"
 ( cd "$root/android/bypass" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
 	go build -trimpath -ldflags="-s -w" -o "$stage/tailscale/bin/ts-bypass-arm64" . )
 
+"${ANDROID_NDK_HOME:?Set ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++" \
+    -std=c++20 -Oz -Wall -Werror -fno-exceptions -fno-rtti -nostdlib++ -Wl,-z,max-page-size=16384 -s \
+    "$root/android/guard/guard.cpp" -o "$stage/tailscale/bin/tb-guard-arm64"
+
 # --- sanity: never ship a package that cannot install -----------------------
 chmod +x "$stage/tailscale/scripts/"*
 fail() { say "!! $1"; exit 1; }
@@ -97,7 +101,7 @@ for req in module.prop customize.sh service.sh uninstall.sh \
 	   tailscale/scripts/keepalive.sh \
 	   tailscale/scripts/tailscaled.service \
 	   tailscale/scripts/tailscaled.receive tailscale/scripts/tailscaled.clipboard \
-	   tailscale/clipboard/bridge.dex tailscale/bin/ts-bypass-arm64; do
+	   tailscale/clipboard/bridge.dex tailscale/bin/ts-bypass-arm64 tailscale/bin/tb-guard-arm64; do
 	[ -e "$stage/$req" ] || fail "missing $req"
 done
 

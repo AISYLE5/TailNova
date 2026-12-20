@@ -50,7 +50,8 @@ final class Api {
 	}
 
 	private static String callRaw(long timeoutMs, String... args) throws Exception {
-		return callRaw(Root::sh, timeoutMs, args);
+		if ("status".equals(args[0])) return callRaw(Root::sh, timeoutMs, args);
+		return callRaw(Root::once, timeoutMs, args);
 	}
 
 	@FunctionalInterface
@@ -117,6 +118,12 @@ final class Api {
 		final String os;
 		final boolean online;
 		final String lastSeen, link, relay;
+
+		boolean sameAs(Peer p) {
+			return p != null && id.equals(p.id) && name.equals(p.name) && ip.equals(p.ip)
+					&& os.equals(p.os) && online == p.online && lastSeen.equals(p.lastSeen)
+					&& link.equals(p.link) && relay.equals(p.relay);
+		}
 
 		Peer(String id, String name, String ip, String os, boolean online,
 				String lastSeen, String relay, String link) {
@@ -215,7 +222,7 @@ final class Api {
 		String cmd = on
 				? "setprop persist.adb.tcp.port 5555; setprop service.adb.tcp.port 5555"
 				: "setprop persist.adb.tcp.port ''; setprop service.adb.tcp.port ''";
-		String out = Root.sh(cmd + "; setprop ctl.restart adbd", 30_000);
+		String out = Root.once(cmd + "; setprop ctl.restart adbd", 30_000);
 		if (!out.isEmpty()) {
 			throw new IllegalStateException(out);
 		}

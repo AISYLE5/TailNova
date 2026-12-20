@@ -65,5 +65,11 @@ rotate_log "${TS_RUN_LOG_FILE}" 2000 2097152
 # receiver is what collects arriving files, and the supervisor is what
 # notices a dead daemon, so both matter even if the daemon itself refuses
 # to start.
-start_service || log Error "The daemon did not start."
 start_keepalive || log Error "The supervisor did not start."
+if [ -x "$TS_BIN_DIR/tb-guard" ]; then
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    "$TS_BIN_DIR/tb-guard" ping && break
+    sleep 0.1
+  done
+fi
+start_service || log Error "The daemon did not start."

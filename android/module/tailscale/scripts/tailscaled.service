@@ -57,6 +57,9 @@ program(){
   log_file="${logdir}/${program_name}.log"
   pid_file="${logdir}/${program_name}.pid"
   owned_pid(){
+    if [ -x "$TS_BIN_DIR/tb-guard" ] && candidate=$("$TS_BIN_DIR/tb-guard" child); then
+      echo "$candidate"; return 0
+    fi
     # A replacement may already have been renamed over the running executable.
     for candidate in $(busybox pgrep -x "$program_name" 2>/dev/null); do
       case "$(readlink "/proc/$candidate/exe" 2>/dev/null)" in
@@ -75,7 +78,7 @@ program(){
   }
   start(){
     log Info "Starting ${program_name} service." "正在启动 ${program_name} 服务。"
-    if is_running; then return 0; fi 
+    if is_running; then return 0; fi
     if ! command -v "$program_name" > /dev/null 2>&1; then log Error "program not found: ${program_name}" "找不到程序 ${program_name}"; return 1; fi
     # Not `test && mv`: on a fresh boot the log file does not exist yet, the
     # test fails, and under `set -e` that aborted this script -- so the
@@ -87,10 +90,18 @@ program(){
       log Warning "UDP $TS_PORT busy, using automatic port" "UDP $TS_PORT 已占用，改用自动端口"
       command="tailscaled -no-logs-no-support -port 0"
     fi
-    nohup $command 8>&- 9>&- > "${logdir}/${program_name}.log" 2>&1 &
-    PID=$!
+    if [ -x "$TS_BIN_DIR/tb-guard" ] && "$TS_BIN_DIR/tb-guard" ping; then
+      PID=$("$TS_BIN_DIR/tb-guard" start "${command##* }") || return 1
+    else
+      nohup $command 8>&- 9>&- > "${logdir}/${program_name}.log" 2>&1 &
+      PID=$!
+    fi
     # log Debug "Command: ${command}"
-    sleep 3 # waiting for program really started
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+      kill -0 "$PID" 2>/dev/null || return 1
+      [ -S "$TS_DIR/tailscaled.sock" ] && break
+      sleep 0.3
+    done
     PID_INFO=$(ps -p $PID -o pid,stime | grep $PID)
     if [ -n "$PID_INFO" ]; then
       # shellcheck disable=SC2086
@@ -110,6 +121,11 @@ program(){
     log Info "Stopping ${program_name} service." "正在停止 ${program_name} 服务。"
     stopped_pid="$(owned_pid)" || return 0
     if [ -n "$pre_down" ]; then $pre_down 2>&1; fi
+    if [ -x "$TS_BIN_DIR/tb-guard" ] && [ "$("$TS_BIN_DIR/tb-guard" child)" = "$stopped_pid" ]; then
+      "$TS_BIN_DIR/tb-guard" stop "$stopped_pid" >/dev/null || ! owned_pid >/dev/null || return 1
+      if [ -n "$post_down" ]; then $post_down 2>&1; fi
+      return 0
+    fi
     for sig in 15 9; do
       [ "$(owned_pid)" = "$stopped_pid" ] || break
       kill "-$sig" "$stopped_pid" 2>/dev/null || true
@@ -158,7 +174,8 @@ _tailscaled(){
   # script, the inotify watcher, the updater -- goes through this function.
   record_wanted() {
     mkdir -p "${TS_RUN_DIR}" 2>/dev/null
-    echo "$1" > "${TS_RUN_DIR}/daemon.wanted" 2>/dev/null || true
+    echo "$1" > "$TS_RUN_DIR/daemon.wanted.new" &&
+      mv -f "$TS_RUN_DIR/daemon.wanted.new" "$TS_RUN_DIR/daemon.wanted" || return 1
   }
 
   case "$1" in
@@ -166,7 +183,7 @@ _tailscaled(){
       program is_running
     ;;
     start)
-      [ "${2:-}" = automatic ] || record_wanted running
+      [ "${2:-}" = automatic ] || record_wanted running || return 1
       if ! program is_running && ! program start; then
         log Warning "Got unfriendly response after start tailscaled !" "tailscaled 启动后响应异常！"
         return 1
@@ -179,13 +196,12 @@ _tailscaled(){
       log Info "Stopping !" "正在停止…"
       _tailscaled stop "${2:-}" || return 1
       log Info "Stop success !" "已停止！"
-      sleep 1
       log Info "Restarting !" "正在重启…"
       _tailscaled start "${2:-}" || return 1
       log Info "Restart success !" "重启成功！"
     ;;
     stop)
-      [ "${2:-}" = automatic ] || record_wanted stopped
+      [ "${2:-}" = automatic ] || record_wanted stopped || return 1
       ts_clip_sync ""
       ts_bypass clear
       if ! program stop; then

@@ -179,4 +179,20 @@ supervise() {
 	fi
 }
 . "$DIR/tailscaled.receive"
+case "${1:-}" in
+    probe)
+        daemon_running || exit 1
+        ts_clip_sync "$(ip -o -4 addr show dev tailscale0 up 2>/dev/null | awk '{print $2,$3,$4}')"
+        if [ -s "$TS_DIR/bypass.conf" ] && ! "$TS_BIN_DIR/tb-guard" online </dev/null >/dev/null; then ts_bypass sync; fi
+        case "$(ts_probe)" in localapi|tun|route4|route6) exit 1 ;; esac
+        exit 0 ;;
+    repair)
+        exec 9>"$TS_RUN_DIR/update.lock"
+        busybox flock -n 9 9>&9 || exit 0
+        exec "$DIR/tailscaled.service" refresh ;;
+esac
+if [ "${1:-}" != legacy ] && [ -x "$TS_BIN_DIR/tb-guard" ]; then
+    export TS_DROP_DIR
+    exec "$TS_BIN_DIR/tb-guard" serve
+fi
 run_receiver

@@ -40,25 +40,31 @@ void routeJob(Job& job,Deliver deliver,Confirm confirm,Pick pick) {
 class SendQueue {
     SRWLOCK lock=SRWLOCK_INIT;
     std::deque<Job> pending;
-    size_t bytes=0;
+    size_t bytes=0,active=0;
 public:
     Handle ready{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
     void push(Job job) {
         size_t size=job.item.bytes();
         AcquireSRWLockExclusive(&lock);
         Finally unlock{[&]{ReleaseSRWLockExclusive(&lock);}};
-        require(ready && pending.size()<32 && bytes+size<=128*1024*1024,
+        require(ready && pending.size()+(active!=0)<32 && size<=128*1024*1024-bytes,
             tr(L"发送队列已满，请稍后再试。",L"Send queue full. Try again later."));
         pending.push_back(std::move(job));
         bytes+=size;
         if (pending.size()==1) SetEvent(ready);
     }
+    void finish() {
+        AcquireSRWLockExclusive(&lock);
+        bytes-=std::exchange(active,0);
+        ReleaseSRWLockExclusive(&lock);
+    }
     bool pop(Job& job) {
         AcquireSRWLockExclusive(&lock);
         Finally unlock{[&]{ReleaseSRWLockExclusive(&lock);}};
+        require(!active);
         if (pending.empty()) return false;
         job=std::move(pending.front());
-        bytes-=job.item.bytes();
+        active=job.item.bytes();
         pending.pop_front();
         if (pending.empty()) ResetEvent(ready);
         return true;

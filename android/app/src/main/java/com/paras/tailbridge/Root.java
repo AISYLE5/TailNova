@@ -9,6 +9,9 @@ import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Runs commands as root.
@@ -22,6 +25,21 @@ import java.util.concurrent.atomic.AtomicInteger;
 final class Root {
 
 	private Root() {}
+
+	private static final ScheduledThreadPoolExecutor deadlines = new ScheduledThreadPoolExecutor(1, work -> {
+		Thread thread = new Thread(work, "tailbridge-deadlines");
+		thread.setDaemon(true);
+		return thread;
+	});
+	static {
+		deadlines.setRemoveOnCancelPolicy(true);
+		deadlines.setKeepAliveTime(1, TimeUnit.SECONDS);
+		deadlines.allowCoreThreadTimeOut(true);
+	}
+
+	static ScheduledFuture<?> after(long ms, Runnable task) {
+		return deadlines.schedule(task, ms, TimeUnit.MILLISECONDS);
+	}
 
 	/** Thrown when the root manager refused us, so the UI can offer a retry. */
 	static final class Denied extends SecurityException {
@@ -80,6 +98,16 @@ final class Root {
 		Process open() throws Exception;
 	}
 
+	static Process channel(boolean file) throws IOException {
+		String command = "exec /data/adb/tailscale/bin/tb-guard " + (file ? "file" : "watch");
+		return new ProcessBuilder("/system/bin/su", "-c", command)
+				.redirectError(new java.io.File("/dev/null")).start();
+	}
+
+	static String once(String cmd, long timeoutMs) throws Exception {
+		return GENERAL.once(cmd, timeoutMs);
+	}
+
 	static Session transfer() { return new Session(Root::start); }
 
 	static final class Session implements AutoCloseable {
@@ -88,6 +116,8 @@ final class Root {
 
 		private final ShellFactory factory;
 		private Process proc;
+		private ScheduledFuture<?> idle;
+		private final java.util.concurrent.atomic.AtomicReference<Process> parked = new java.util.concurrent.atomic.AtomicReference<>();
 		private OutputStreamWriter in;
 		private BufferedReader out;
 
@@ -101,7 +131,16 @@ final class Root {
 			out = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8));
 		}
 
+		private void cancelIdle() {
+			if (idle != null) {
+				if (parked.getAndSet(null) == null) proc = null;
+				idle.cancel(false);
+			}
+			idle = null;
+		}
+
 		@Override public synchronized void close() {
+			cancelIdle();
 			try {
 				if (proc != null) proc.destroy();
 			} catch (Throwable ignored) {
@@ -137,30 +176,20 @@ final class Root {
 		}
 
 		private String run(String cmd, long timeoutMs) throws Exception {
-			if (proc == null) open();
+			cancelIdle();
+			if (proc == null || !proc.isAlive()) open();
 			StringBuilder sb = new StringBuilder();
-			// Keep the shell open; the end marker carries the exit status.
-			in.write("{ " + cmd + " < /dev/null ; } 2>&1\n");
-			in.write("printf '%s %s\\n' '" + MARK + "' \"$?\"\n");
-			in.flush();
-
-			// Only destroy the process captured for this command, never a new
-			// process (or the other lane) when the deadline races completion.
 			Process running = proc;
 			AtomicInteger deadline = new AtomicInteger(RUNNING);
-			Thread watchdog = new Thread(() -> {
-				try {
-					Thread.sleep(timeoutMs);
-				} catch (InterruptedException ignored) {
-					return;
-				}
+			ScheduledFuture<?> watchdog = after(timeoutMs, () -> {
 				if (deadline.compareAndSet(RUNNING, EXPIRED)) running.destroy();
-			}, "tailbridge-root-timeout");
-			watchdog.setDaemon(true);
-			watchdog.start();
-
+			});
 			int code = 0;
 			try {
+				// Keep the shell open; the end marker carries the exit status.
+				in.write("{ " + cmd + " < /dev/null ; } 2>&1\n");
+				in.write("printf '%s %s\\n' '" + MARK + "' \"$?\"\n");
+				in.flush();
 				while (true) {
 					String line = out.readLine();
 					if (line == null) throw new IOException("the root shell ended");
@@ -176,13 +205,19 @@ final class Root {
 				}
 			} finally {
 				boolean finished = deadline.compareAndSet(RUNNING, FINISHED);
-				watchdog.interrupt();
+				watchdog.cancel(false);
 				if (!finished) {
 					close();
 					throw new Timeout("the command did not finish in " + (timeoutMs / 1000) + "s");
 				}
 			}
 
+			// Do not acquire a lane lock from the deadline thread. The next
+			// request sees the closed process before writing a new command.
+			parked.set(running);
+			idle = after(20_000, () -> {
+				if (parked.compareAndSet(running, null)) running.destroy();
+			});
 			String text = sb.toString().trim();
 			if ((text.isEmpty() && code != 0) || text.contains("Permission denied")
 					|| text.contains("not allowed")) {
@@ -201,10 +236,10 @@ final class Root {
 	}
 
 	static String shClipboard(String cmd, long timeoutMs) throws Exception {
-		return CLIPBOARD.sh(cmd, timeoutMs);
+		return CLIPBOARD.once(cmd, timeoutMs);
 	}
 
 	static String shBypass(String cmd, long timeoutMs) throws Exception {
-		return BYPASS.sh(cmd, timeoutMs);
+		return BYPASS.once(cmd, timeoutMs);
 	}
 }

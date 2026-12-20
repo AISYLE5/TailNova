@@ -21,7 +21,7 @@ struct Socket {
     SOCKET fd;
     explicit Socket(SOCKET s):fd(s) { require(fd!=INVALID_SOCKET); }
     Socket(const Socket&)=delete;
-    ~Socket() { closesocket(fd); }
+    ~Socket() { if (fd!=INVALID_SOCKET) closesocket(fd); }
     void option(int level,int name,DWORD value) {
         require(!setsockopt(fd,level,name,reinterpret_cast<char*>(&value),sizeof value));
     }
@@ -88,7 +88,8 @@ string prefix(const string& id,const string& ip) {
     return "PUT /clipboard/"+id+" HTTP/1.1\r\nHost: "+ip+":"+std::to_string(clipPort)+
         "\r\nContent-Type: text/plain; charset=utf-8\r\nExpect: 100-continue\r\nConnection: close\r\nContent-Length: ";
 }
-void receiveText(SOCKET fd,const string& local,const string& remote,HWND owner,ClipboardSink sink) {
+void receiveText(SOCKET fd,const Adapter& binding,const string& remote,HWND owner,ClipboardSink sink) {
+    const auto& local=binding.ip;
     require(unlocked() && remote!=local);
     Stream io(fd);
     auto header=io.header();
@@ -111,6 +112,8 @@ void receiveText(SOCKET fd,const string& local,const string& remote,HWND owner,C
     auto peer=current.byAddress(remote);
     require(current.online && current.pc==local && current.identity==net.identity &&
         peer && peer->key==sender->key && unlocked() && GetTickCount64()<io.until);
+    auto currentAdapter=tailAdapter();
+    require(currentAdapter.ip==local && currentAdapter.index==binding.index && unlocked());
     sink(owner,text);
     io.sendAll(written);
 }
@@ -150,41 +153,53 @@ bool sendText(const string& key,const string& text) {
     }
 }
 
-void watch(HWND owner,ClipboardSink sink) {
-    Handle changes(CreateEventW(nullptr,FALSE,FALSE,nullptr));
-    HANDLE subscription=nullptr;
-    require(changes && !NotifyUnicastIpAddressChange(AF_INET,changed,changes,FALSE,&subscription));
-    Finally cancel{[&]{CancelMibChangeNotify2(subscription);}};
-    HANDLE events[]={stopping,changes,nullptr};
-    while (!stopped()) {
-        auto local=tailAdapter();
-        if (!local.index) {
-            WaitForMultipleObjects(2,events,FALSE,INFINITE);
-            continue;
+Listener::Listener() {
+    require(changes && incoming && !NotifyUnicastIpAddressChange(AF_INET,changed,changes,FALSE,&subscription));
+}
+Listener::~Listener() {
+    CancelMibChangeNotify2(subscription);
+    if (server!=INVALID_SOCKET) closesocket(server);
+}
+DWORD Listener::timeout() const {
+    auto now=GetTickCount64();
+    return !retry?INFINITE:retry<=now?0:DWORD(retry-now);
+}
+void Listener::dispatch(bool rebind,HWND owner,ClipboardSink sink) {
+    if (!rebind && client) {
+        client.close();
+        return;
+    }
+    try {
+        if (rebind) {
+            retry=0;
+            if (server!=INVALID_SOCKET) closesocket(std::exchange(server,INVALID_SOCKET));
+            ResetEvent(incoming);
+            local=tailAdapter();
+            if (!local.index) return;
+            Socket listener(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));
+            listener.bindTo(local,clipPort);
+            require(!WSAEventSelect(listener.fd,incoming,FD_ACCEPT|FD_CLOSE) && !listen(listener.fd,8));
+            server=std::exchange(listener.fd,INVALID_SOCKET);
+            return;
         }
-        try {
-            Socket server(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));
-            server.bindTo(local,clipPort);
-            Handle incoming(CreateEventW(nullptr,TRUE,FALSE,nullptr));
-            events[2]=incoming;
-            require(incoming && !WSAEventSelect(server.fd,incoming,FD_ACCEPT|FD_CLOSE) && !listen(server.fd,8));
-            while (WaitForMultipleObjects(3,events,FALSE,INFINITE)==WAIT_OBJECT_0+2) {
-                WSANETWORKEVENTS flags{};
-                require(!WSAEnumNetworkEvents(server.fd,incoming,&flags) && (flags.lNetworkEvents&FD_ACCEPT));
-                sockaddr_in src{};
-                int len=sizeof src;
-                SOCKET fd=accept(server.fd,reinterpret_cast<sockaddr*>(&src),&len);
-                if (fd==INVALID_SOCKET) continue;
-                Socket connection(fd);
-                try {
-                    char ip[INET_ADDRSTRLEN];
-                    require(!WSAEventSelect(fd,nullptr,0) && InetNtopA(AF_INET,&src.sin_addr,ip,sizeof ip));
-                    receiveText(fd,local.ip,ip,owner,sink);
-                } catch (...) { /* Close rejected requests without echoing clipboard data. */ }
-            }
-        } catch (...) {
-            WaitForMultipleObjects(2,events,FALSE,30000);
-        }
+        WSANETWORKEVENTS flags{};
+        require(!WSAEnumNetworkEvents(server,incoming,&flags) && !(flags.lNetworkEvents&FD_CLOSE)
+            && (flags.lNetworkEvents&FD_ACCEPT) && !flags.iErrorCode[FD_ACCEPT_BIT]);
+        sockaddr_in src{};
+        int len=sizeof src;
+        SOCKET fd=accept(server,reinterpret_cast<sockaddr*>(&src),&len);
+        if (fd==INVALID_SOCKET && WSAGetLastError()==WSAEWOULDBLOCK) return;
+        auto connection=std::make_unique<Socket>(fd);
+        char ip[INET_ADDRSTRLEN];
+        require(!WSAEventSelect(fd,nullptr,0) && InetNtopA(AF_INET,&src.sin_addr,ip,sizeof ip));
+        // Preserve ordering and backpressure. Wait on the worker instead of FD_ACCEPT until done.
+        client=worker([conn=std::move(connection),binding=local,remote=string(ip),owner,sink]{
+            receiveText(conn->fd,binding,remote,owner,sink);
+        });
+    } catch (...) {
+        if (server!=INVALID_SOCKET) closesocket(std::exchange(server,INVALID_SOCKET));
+        ResetEvent(incoming);
+        retry=GetTickCount64()+30000;
     }
 }
 }

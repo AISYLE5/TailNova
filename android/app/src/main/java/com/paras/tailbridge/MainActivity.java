@@ -68,7 +68,7 @@ public class MainActivity extends Activity {
 		@Override public void updated(JSONObject st) {
 			hidePullSpinner();
 			render(st);
-			checkForUpdates(st.optString("version"));
+
 		}
 		@Override public void failed(Exception error) {
 			hidePullSpinner();
@@ -88,7 +88,10 @@ public class MainActivity extends Activity {
 	private TextView statusView;
 	private View dotView;
 
-	private LinearLayout pSend;
+	private LinearLayout pSend, sendFooter;
+	private final PeerAdapter peerAdapter = new PeerAdapter();
+	private int footerCount = -1;
+	private boolean footerSignedIn;
 	private LinearLayout pBypass;
 	private BypassScreen bypassScreen;
 	private LinearLayout pSettings;
@@ -107,14 +110,14 @@ public class MainActivity extends Activity {
 	/** Which tab bodies are stale. Only the visible one is rebuilt. */
 	private final boolean[] dirty = new boolean[TAB_COUNT];
 	private final boolean[] built = new boolean[TAB_COUNT];
-	private final ScrollView[] pages = new ScrollView[TAB_COUNT];
+	private final View[] pages = new View[TAB_COUNT];
 	private PageHost pageHost;
 	private FloatingNavHost navBar;
 	private int styledTab = -1;
 	private long pageMotionUntil;
 	private boolean resumed;
 
-	// Warm one unopened page at a time, never in the navigation callback.
+	// Defer work only while the visible page is moving.
 	private final Runnable preparePage = new Runnable() {
 		@Override public void run() {
 			if (!resumed || status == null) return;
@@ -123,10 +126,7 @@ public class MainActivity extends Activity {
 				ui.postDelayed(this, remaining);
 				return;
 			}
-			if (!buildTab(currentTab)) {
-				if (!built[TAB_SETTINGS]) buildTab(TAB_SETTINGS);
-				else if (!built[TAB_SYSTEM]) buildTab(TAB_SYSTEM);
-			}
+			buildTab(currentTab);
 			schedulePagePreparation();
 		}
 	};
@@ -156,7 +156,13 @@ public class MainActivity extends Activity {
 
 		statusView = findViewById(R.id.status);
 		dotView = findViewById(R.id.dot);
-		pSend = findViewById(R.id.pSend);
+		pSend = col();
+		sendFooter = col();
+		android.widget.ListView list = findViewById(R.id.scrollSend);
+		list.setItemsCanFocus(true);
+		list.addHeaderView(pSend, null, false);
+		list.addFooterView(sendFooter, null, false);
+		list.setAdapter(peerAdapter);
 		pBypass = findViewById(R.id.pBypass);
 		pSettings = findViewById(R.id.pSettings);
 		pSystem = findViewById(R.id.pSystem);
@@ -195,18 +201,16 @@ public class MainActivity extends Activity {
 			captureShare(launch);
 		}
 		tab(restoreTab(savedInstanceState), false);
-		cleanCache();
+		if (savedInstanceState == null) cleanCache();
 	}
 
-	/**
-	 * Drop staged copies from previous runs.
-	 *
-	 * <p>Every send copies the picked files into the app cache before the
-	 * daemon reads them. Nothing deleted them afterwards, so a few large
-	 * transfers quietly filled the cache and Android eventually cleared it
-	 * at a bad moment. A send cleans up after itself; this catches the one
-	 * that was interrupted.
-	 */
+	private void releasePending() {
+		for (Uri uri : pendingUris) {
+			if ("file".equals(uri.getScheme()) && uri.getPath() != null) Stage.release(new java.io.File(uri.getPath()));
+		}
+		pendingUris.clear();
+	}
+
 	private void cleanCache() {
 		new Thread(() -> {
 			// Anything staged in the last minute may belong to the share
@@ -228,7 +232,7 @@ public class MainActivity extends Activity {
 			if (f.isDirectory()) {
 				wipe(f, before);
 			}
-			if (f.lastModified() < before) {
+			if (!Stage.busy(f) && f.lastModified() < before) {
 				//noinspection ResultOfMethodCallIgnored
 				f.delete();
 			}
@@ -262,7 +266,9 @@ public class MainActivity extends Activity {
 		if (staged != null) {
 			for (String s : staged) {
 				try {
-					pendingUris.add(Uri.parse(s));
+					Uri uri = Uri.parse(s);
+					pendingUris.add(uri);
+					if ("file".equals(uri.getScheme()) && uri.getPath() != null) Stage.retain(new java.io.File(uri.getPath()));
 				} catch (Exception ignored) {
 				}
 			}
@@ -294,6 +300,7 @@ public class MainActivity extends Activity {
 	@Override
 	protected void onDestroy() {
 		super.onDestroy();
+		releasePending();
 		ui.removeCallbacksAndMessages(null);
 	}
 
@@ -318,26 +325,26 @@ public class MainActivity extends Activity {
 			addSharedText(in.getStringExtra(android.content.Intent.EXTRA_TEXT));
 		}
 		if (!pendingUris.isEmpty()) {
+			dirty[TAB_SEND] = true;
 			refresh();
 		}
 	}
 
 	private void addSharedText(String text) {
-		if (text == null || text.trim().isEmpty()) {
-			return;
-		}
-		try {
-			java.io.File dir = new java.io.File(getCacheDir(), "share");
-			if (!dir.exists() && !dir.mkdirs()) {
-				return;
+		if (text == null || text.trim().isEmpty()) return;
+		new Thread(() -> {
+			try {
+				java.io.File file = Stage.text(getApplicationContext(), text);
+				ui.post(() -> {
+					if (isDestroyed() || isFinishing()) { Stage.release(file); return; }
+					pendingUris.add(Uri.fromFile(file));
+					dirty[TAB_SEND] = true;
+					buildVisible();
+				});
+			} catch (Exception error) {
+				ui.post(() -> toast(getString(R.string.send_no_files)));
 			}
-			java.io.File f = new java.io.File(dir, "shared-" + System.currentTimeMillis() + ".txt");
-			try (java.io.OutputStream os = new java.io.FileOutputStream(f)) {
-				os.write(text.getBytes("UTF-8"));
-			}
-			pendingUris.add(android.net.Uri.fromFile(f));
-		} catch (Exception ignored) {
-		}
+		}, "tailbridge-share").start();
 	}
 
 	private static int restoreTab(Bundle saved) {
@@ -558,7 +565,7 @@ public class MainActivity extends Activity {
 		}
 	}
 
-	void drawPull(ScrollView page, float distance, int trigger) {
+	void drawPull(View page, float distance, int trigger) {
 		float pull = distance > trigger ? trigger + (distance - trigger) * 0.18f : distance;
 		page.setTranslationY(pull);
 		float progress = Math.min(1f, distance / dp(40));
@@ -574,7 +581,7 @@ public class MainActivity extends Activity {
 		spin.setScaleY(scale);
 	}
 
-	void finishPull(ScrollView page, boolean fire) {
+	void finishPull(View page, boolean fire) {
 		settle(pullSpinner, page, fire);
 		if (fire) manualRefresh();
 	}
@@ -686,7 +693,7 @@ public class MainActivity extends Activity {
 	// Give the last row of every page enough scroll range to clear the overlay.
 	private void reserveNavSpace(View bar) {
 		int gap = bar.getHeight() + ((ViewGroup.MarginLayoutParams) bar.getLayoutParams()).bottomMargin + dp(16);
-		for (View page : new View[]{pSend, pBypass, pSettings, pSystem}) {
+		for (View page : new View[]{sendFooter, pBypass, pSettings, pSystem}) {
 			if (page.getPaddingBottom() != gap) {
 				page.setPadding(page.getPaddingLeft(), page.getPaddingTop(), page.getPaddingRight(), gap);
 			}
@@ -720,22 +727,37 @@ public class MainActivity extends Activity {
 
 	private void render(JSONObject st) {
 		monitor.invalidate();
+		JSONObject old = status;
 		status = st;
+		String latest = st.optString("latest");
+		latestVersion = latest.equals(st.optString("version")) ? "" : latest;
 		adbWireless = Api.adbWirelessOn(st);
-		((ScrollView) findViewById(R.id.scrollSend)).setFillViewport(false);
 		pSend.setGravity(Gravity.NO_GRAVITY);
 		setStatusRecovery(false);
 		applyHeader(st);
 
-		indexPeers(st);
-
-		Arrays.fill(dirty, true);
+		boolean accountChanged = old != null && !old.optString("account").equals(st.optString("account"));
+		if (accountChanged) chosen.clear();
+		if (old == null || accountChanged) {
+			defaultTargets = getPreferences(0).getString(targetKey(), "");
+		}
+		boolean changed = old == null || accountChanged || !old.optString("peers").equals(st.optString("peers"));
+		if (changed) indexPeers(st);
+		dirty[TAB_SEND] |= changed || daemonUp(old) != daemonUp(st) || signedIn(old) != signedIn(st);
+		dirty[TAB_SETTINGS] |= different(old, st, "prefs", "backend", "daemon", "adbPort", "exitNode", "account");
+		dirty[TAB_SYSTEM] |= different(old, st, "backend", "daemon", "health", "supervisor", "module",
+				"version", "latest", "udpPort", "self", "tailnet", "exitNode", "adbPort", "prefs");
 		buildVisible();
 	}
 
 	/** Re-index the peer list from a fresh status document. */
 	private void indexPeers(JSONObject st) {
 		peerList = Api.peersFrom(st);
+		for (int i = 0; i < peerList.size(); i++) {
+			Api.Peer peer = peerList.get(i);
+			Api.Peer previous = peers.get(peer.id);
+			if (peer.sameAs(previous)) peerList.set(i, previous);
+		}
 		peers.clear();
 		onlinePeers.clear();
 		for (Api.Peer p : peerList) {
@@ -773,31 +795,13 @@ public class MainActivity extends Activity {
 		ui.removeCallbacks(preparePage);
 		if (!resumed || status == null) return;
 		boolean visibleDirty = currentTab != TAB_BYPASS && dirty[currentTab];
-		if (visibleDirty || !built[TAB_SETTINGS] || !built[TAB_SYSTEM]) {
+		if (visibleDirty) {
 			long remaining = pageMotionUntil - SystemClock.uptimeMillis();
 			ui.postDelayed(preparePage, Math.max(96, remaining + 32));
 		}
 	}
 
 	private void refresh() { monitor.refresh(); }
-
-	private long nextUpdateCheck;
-
-	private void checkForUpdates(String current) {
-		long now = SystemClock.elapsedRealtime();
-		if (now < nextUpdateCheck) return;
-		nextUpdateCheck = now + 3_600_000;
-		new Thread(() -> {
-			try {
-				String latest = Api.updateCheck();
-				ui.post(() -> {
-					if (isDestroyed() || status == null || !current.equals(status.optString("version"))) return;
-					latestVersion = latest.equals(current) ? "" : latest;
-					paintUpdateRow();
-				});
-			} catch (Exception ignored) { /* Manual checks report failures. */ }
-		}, "tailbridge-update-check").start();
-	}
 
 	private void applyHeader(JSONObject st) {
 		String backend = st.optString("backend", "");
@@ -850,6 +854,9 @@ public class MainActivity extends Activity {
 		setStatusRecovery(true);
 		if (!tabAvailable(currentTab)) tab(TAB_SEND);
 		pSend.removeAllViews();
+		sendFooter.removeAllViews();
+		footerCount = -1;
+		peerAdapter.submit(java.util.Collections.emptyList());
 		pSettings.removeAllViews();
 		pSystem.removeAllViews();
 		sendBtn = null;
@@ -981,13 +988,16 @@ public class MainActivity extends Activity {
 			if (onlinePeers.size() > 1) {
 				t.addView(selectTools());
 			}
-			for (Api.Peer p : peerList) {
-				line(t);
-				t.addView(peerRow(p));
-			}
 		}
-
-		LinearLayout content = group(pSend, getString(R.string.send_content));
+		peerAdapter.submit(peerList);
+		if (footerCount == pendingUris.size() && footerSignedIn == signedIn(status)) {
+			updateSendButton();
+			return;
+		}
+		footerCount = pendingUris.size();
+		footerSignedIn = signedIn(status);
+		sendFooter.removeAllViews();
+		LinearLayout content = group(sendFooter, getString(R.string.send_content));
 		content.setPadding(dp(12), dp(10), dp(12), dp(12));
 		if (!pendingUris.isEmpty()) {
 			pendingCard(content);
@@ -1211,7 +1221,7 @@ public class MainActivity extends Activity {
 
 		TextView clear = chip(getString(R.string.clear));
 		clear.setOnClickListener(v -> {
-			pendingUris.clear();
+			releasePending();
 			buildSend();
 		});
 		card.addView(clear);
@@ -1319,86 +1329,106 @@ public class MainActivity extends Activity {
 		return (hours / 24) + getString(R.string.time_day);
 	}
 
-	private View peerRow(Api.Peer p) {
-		LinearLayout row = row();
-		final boolean up = p.online && peers.containsKey(p.id);
-		final boolean picked = up && chosen.contains(p.id);
+	private final class PeerAdapter extends android.widget.BaseAdapter {
+		private List<Api.Peer> items = java.util.Collections.emptyList();
 
-		row.addView(Ui.avatar(this, p.name, up));
-
-		Ui.Toggle cb = Ui.toggle(this, picked);
-		cb.setEnabled(up);
-		cb.setAlpha(up ? 1f : 0.4f);
-
-		LinearLayout col = col();
-		col.setPadding(dp(13), 0, dp(6), 0);
-		TextView n = Ui.label(this, p.name, 15.5f, (up ? Theme.text : Theme.text2));
-		n.setTypeface(null, android.graphics.Typeface.BOLD);
-		n.setSingleLine(true);
-		n.setEllipsize(android.text.TextUtils.TruncateAt.END);
-		col.addView(n);
-		TextView meta = new TextView(this);
-		String when = up ? "" : lastSeenLabel(p.lastSeen);
-		String link;
-		switch (p.link) {
-			case "direct": link = getString(R.string.link_direct); break;
-			case "derp": link = "DERP " + p.relay; break;
-			case "peer": link = getString(R.string.link_peer); break;
-			case "idle": link = getString(R.string.link_idle); break;
-			default: link = getString(R.string.link_unknown);
+		void submit(List<Api.Peer> peers) {
+			items = peers;
+			notifyDataSetChanged();
 		}
-		meta.setText(p.ip
-				+ (p.os.isEmpty() ? "" : "  ·  " + p.os)
-				+ (up ? "  ·  " + link
-					: "  ·  " + getString(R.string.peer_offline_label)
-						+ (when.isEmpty() ? "" : "  ·  " + when)));
-		meta.setTextColor(Theme.text2);
-		meta.setTextSize(12.5f);
-		meta.setMaxLines(2);
-		meta.setLineSpacing(dp(2), 1f);
-		meta.setIncludeFontPadding(false);
-		meta.setPadding(0, dp(4), 0, 0);
-		col.addView(meta);
-		row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-		LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		slp.leftMargin = dp(4);
-		row.addView(cb, slp);
+		@Override public int getCount() { return items.size(); }
+		@Override public Api.Peer getItem(int index) { return items.get(index); }
+		@Override public long getItemId(int index) { return index; }
+		@Override public View getView(int index, View recycled, ViewGroup parent) {
+			PeerRow holder = recycled == null ? new PeerRow() : (PeerRow) recycled.getTag();
+			holder.bind(getItem(index));
+			return holder.card;
+		}
+	}
 
-		View send = iconButton(R.drawable.ic_send, up ? Theme.accent : Theme.hint,
-				R.string.send, v -> launchPicker(java.util.Collections.singletonList(p.id)));
-		send.setEnabled(up);
-		send.setAlpha(up ? 1f : 0.35f);
-		LinearLayout.LayoutParams sendLp = new LinearLayout.LayoutParams(dp(44), dp(44));
-		sendLp.leftMargin = dp(2);
-		row.addView(send, sendLp);
+	private final class PeerRow {
+		final LinearLayout card = col(), row = row();
+		final TextView name = Ui.label(MainActivity.this, "", 15.5f, Theme.text);
+		final TextView meta = Ui.label(MainActivity.this, "", 12.5f, Theme.text2);
+		final Ui.Toggle toggle = Ui.toggle(MainActivity.this, false);
+		final ImageView send;
+		Api.Peer item;
+		boolean enabled;
 
-		OnToggle peer = () -> {
-			if (!up) {
+		PeerRow() {
+			card.setTag(this);
+			card.setBackground(Ui.cardBg(MainActivity.this));
+			card.setClipToOutline(true);
+			card.addView(row);
+			LinearLayout labels = col();
+			labels.setPadding(dp(13), 0, dp(6), 0);
+			name.setTypeface(null, android.graphics.Typeface.BOLD);
+			name.setSingleLine(true);
+			name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+			labels.addView(name);
+			meta.setMaxLines(2);
+			meta.setLineSpacing(dp(2), 1f);
+			meta.setIncludeFontPadding(false);
+			meta.setPadding(0, dp(4), 0, 0);
+			labels.addView(meta);
+			row.addView(labels, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+			row.addView(toggle);
+			send = (ImageView) iconButton(R.drawable.ic_send, Theme.accent, R.string.send,
+					v -> launchPicker(java.util.Collections.singletonList(item.id)));
+			row.addView(send, new LinearLayout.LayoutParams(dp(44), dp(44)));
+			row.setOnClickListener(v -> select());
+			Ui.pressable(row);
+			toggle.setOnCheckedChangeListener(on -> select());
+		}
+
+		void select() {
+			if (!enabled || !onlinePeers.contains(item.id)) {
 				toast(getString(R.string.peer_offline_toast));
 				return;
 			}
-			boolean now = !chosen.contains(p.id);
-			if (now) {
-				chosen.add(p.id);
-			} else {
-				chosen.remove(p.id);
-			}
-			// Reflect the choice in place. Rebuilding the whole screen to
-			// show a tick used to cost a root round-trip and reset the
-			// scroll position for a switch that had already moved.
-			cb.setChecked(now);
+			boolean now = chosen.add(item.id);
+			if (!now) chosen.remove(item.id);
+			toggle.setChecked(now);
 			paintPeerRow(row, now);
 			saveTargets();
 			updateSendButton();
-		};
-		row.setOnClickListener(v -> peer.run());
-		row.setClickable(true);
-		paintPeerRow(row, picked);
-		Ui.pressable(row);
-		cb.setOnCheckedChangeListener(on -> peer.run());
-		return row;
+		}
+
+		void bind(Api.Peer p) {
+			boolean up = p.online && peers.containsKey(p.id);
+			if (item == null || !p.name.equals(item.name) || enabled != up) {
+				if (item != null) row.removeViewAt(0);
+				row.addView(Ui.avatar(MainActivity.this, p.name, up), 0);
+			}
+			boolean picked = up && chosen.contains(p.id);
+			toggle.bindChecked(picked);
+			paintPeerRow(row, picked);
+			if (item == p && enabled == up) return;
+			enabled = up;
+			item = p;
+			name.setText(p.name);
+			name.setTextColor(up ? Theme.text : Theme.text2);
+			toggle.setEnabled(up);
+			toggle.setAlpha(up ? 1f : 0.4f);
+			send.setEnabled(up);
+			send.setAlpha(up ? 1f : 0.35f);
+			send.setColorFilter(up ? Theme.accent : Theme.hint);
+			String when = up ? "" : lastSeenLabel(p.lastSeen);
+			String link;
+			switch (p.link) {
+				case "direct": link = getString(R.string.link_direct); break;
+				case "derp": link = "DERP " + p.relay; break;
+				case "peer": link = getString(R.string.link_peer); break;
+				case "idle": link = getString(R.string.link_idle); break;
+				default: link = getString(R.string.link_unknown);
+			}
+			meta.setText(p.ip
+					+ (p.os.isEmpty() ? "" : "  ·  " + p.os)
+					+ (up ? "  ·  " + link
+						: "  ·  " + getString(R.string.peer_offline_label)
+							+ (when.isEmpty() ? "" : "  ·  " + when)));
+		}
 	}
 
 	/** The row itself carries the selection, not just the switch on its end. */
@@ -1426,9 +1456,6 @@ public class MainActivity extends Activity {
 		return v;
 	}
 
-	private interface OnToggle {
-		void run();
-	}
 
 	private void copy(String ip) {
 		android.content.ClipboardManager cm = (android.content.ClipboardManager)
@@ -1451,14 +1478,26 @@ public class MainActivity extends Activity {
 		if (!pendingUris.isEmpty()) {
 			dispatch(new ArrayList<>(pendingUris), to);
 			pendingUris.clear();
+			buildSend();
 			return;
 		}
 		launchPicker(to);
 	}
 
+	private static boolean different(JSONObject a, JSONObject b, String... keys) {
+		if (a == null || a == b) return true;
+		for (String key : keys) if (!a.optString(key).equals(b.optString(key))) return true;
+		return false;
+	}
+
+	private String targetKey() {
+		String account = status == null ? "" : status.optString("account");
+		return account.isEmpty() ? "targetNodeIds" : "targetNodeIds." + account;
+	}
+
 	private void saveTargets() {
 		defaultTargets = String.join(",", chosen);
-		getPreferences(0).edit().putString("targetNodeIds", defaultTargets).apply();
+		getPreferences(0).edit().putString(targetKey(), defaultTargets).apply();
 	}
 
 	private List<String> currentTargets() {
@@ -1560,6 +1599,8 @@ public class MainActivity extends Activity {
 			return;
 		}
 
+		final String direct = targets.size() == 1 && status != null && status.optBoolean("bridge")
+				? targets.get(0) : null;
 		final TransferDialog progress = new TransferDialog(this,
 				getString(R.string.send_progress_staging));
 
@@ -1567,29 +1608,32 @@ public class MainActivity extends Activity {
 			try (Root.Session transfer = Root.transfer()) {
 				java.io.File dir = new java.io.File(getCacheDir(), "send");
 				List<java.io.File> files = new ArrayList<>();
-				int failed = 0;
+				int failed = 0, streamed = 0;
 				for (Uri u : uris) {
 					try {
-						files.add(Stage.copy(this, u, dir));
+						java.io.File prepared = Stage.prepare(this, u, dir, direct);
+						if (prepared == null) streamed++;
+						else files.add(prepared);
 					} catch (Exception e) {
 						failed++;
 						Log.w(TAG, "Could not stage shared content: " + e.getClass().getSimpleName());
 					}
 				}
 
-				if (files.isEmpty()) {
+				if (files.isEmpty() && streamed == 0) {
 					ui.post(() -> progress.failure(
 							getString(R.string.send_fail_title),
 							getString(R.string.send_no_files), null, null));
 					return;
 				}
 
-				final int total = targets.size() * files.size();
-				int done = 0;
-				int ok = 0;
+				final int total = targets.size() * uris.size();
+				int done = streamed;
+				int ok = streamed;
 				StringBuilder problems = new StringBuilder();
 
 				for (String id : targets) {
+					if (files.isEmpty()) break;
 					Api.Peer peer;
 					try {
 						peer = Api.resolve(Api.status(), id);
@@ -1630,17 +1674,9 @@ public class MainActivity extends Activity {
 				// more with every send.
 				for (java.io.File f : files) {
 					//noinspection ResultOfMethodCallIgnored
+					Stage.release(f);
 					f.delete();
 				}
-				// Text shared into the app is staged as a file:// in
-				// cache/share. It is spent once the send is done.
-				for (Uri u : uris) {
-					if ("file".equals(u.getScheme()) && u.getPath() != null) {
-						java.io.File source = new java.io.File(u.getPath());
-						if (new java.io.File(getCacheDir(), "share").equals(source.getParentFile())) source.delete();
-					}
-				}
-
 				ui.post(() -> {
 					if (fFailed == 0) {
 						progress.success(getString(R.string.sent_summary,

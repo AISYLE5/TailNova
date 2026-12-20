@@ -11,13 +11,12 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.widget.FrameLayout;
-import android.widget.ScrollView;
 
 /** Observe DOWN before any clickable descendant, including a switch, can consume it. */
 public final class PageHost extends FrameLayout {
 	static final long TRANSITION_MS = 220;
 	private final PageGesture gesture;
-	private ScrollView page;
+	private View page;
 	private ObjectAnimator pageMotion;
 	private MainActivity activity;
 	private boolean armed;
@@ -29,10 +28,10 @@ public final class PageHost extends FrameLayout {
 		trigger = Ui.dp(context, 64);
 	}
 
-	void showPage(MainActivity activity, ScrollView[] pages, int selected, int direction) {
-		ScrollView next = pages[selected];
+	void showPage(MainActivity activity, View[] pages, int selected, int direction) {
+		View next = pages[selected];
 		if (page == next) return;
-		ScrollView previous = page;
+		View previous = page;
 		cancelGesture();
 		this.activity = activity;
 		page = next;
@@ -43,7 +42,7 @@ public final class PageHost extends FrameLayout {
 		// INVISIBLE pages keep their measured layout but cannot draw or receive
 		// touches. Switching visibility no longer remeasures the page hierarchy.
 		if (previous == null) {
-			for (ScrollView candidate : pages) {
+			for (View candidate : pages) {
 				candidate.setVisibility(candidate == next ? VISIBLE : INVISIBLE);
 			}
 		} else {

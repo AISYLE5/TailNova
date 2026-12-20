@@ -105,6 +105,8 @@ write_state() { echo "$1" > state; }
 log() { :; }
 TS_UPDATE_ATTEMPTS=1
 TS_UPDATE_AUTO=true
+TS_BIN_DIR=./bin
+due() { return 0; }
 echo stopped > run/daemon.wanted
 cmd_run --scheduled
 test ! -e attempts
@@ -236,3 +238,21 @@ printf 'other\0' > proc/42/cmdline
 ts_clip_sync ""
 test "$(wc -l < signals)" -eq 2
 echo "Clipboard listener lifecycle and PID ownership: PASS"
+
+sed -n '/^stop_legacy_clip() {/,/^}/p' "$scripts/../../customize.sh" |
+	sed 's|/proc/|proc/|g' > legacy-clip.sh
+. ./legacy-clip.sh
+TS_DIR=.
+kill() { printf '%s %s\n' "$1" "$2" >> legacy-signals; }
+printf 'main\n' > proc/42/comm
+printf 'tailbridge-clip\0\0' > proc/42/cmdline
+printf '00000 /other/bridge.dex\n' > proc/42/maps
+stop_legacy_clip
+test ! -e legacy-signals
+printf '00000 ./clipboard/bridge.dex\n' > proc/42/maps
+stop_legacy_clip
+test "$(cat legacy-signals)" = '-TERM 42'
+printf 'other\0' > proc/42/cmdline
+stop_legacy_clip
+test "$(wc -l < legacy-signals)" -eq 1
+echo "Legacy clipboard upgrade ownership: PASS"

@@ -204,6 +204,11 @@ void encodeImage(Payload& item) {
     check(WICConvertBitmapSource(fmt,source.Get(),&converted));
     check(dst->WriteSource(converted.Get(),nullptr));
     check(dst->Commit()); check(encoder->Commit());
+    // WIC no longer needs the source. Release decoded pixels before the
+    // final copy, especially for large bitmaps with a small encoded output.
+    dst.Reset(); encoder.Reset(); converted.Reset(); source.Reset();
+    decoder.Reset(); stream.Reset();
+    item.bitmap.reset(); item.pixels=0;
     STATSTG stat{};
     check(out->Stat(&stat,STATFLAG_NONAME));
     require(stat.cbSize.QuadPart<=imageLimit && stat.cbSize.QuadPart>=45);
@@ -212,6 +217,5 @@ void encodeImage(Payload& item) {
     Memory data(memory);
     require(data.n>=stat.cbSize.QuadPart);
     item.png.assign(data.ptr,stat.cbSize.LowPart);
-    item.bitmap.reset(); item.pixels=0;
 }
 }

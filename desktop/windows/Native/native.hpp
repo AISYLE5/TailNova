@@ -145,7 +145,20 @@ struct Adapter { string ip; ULONG index=0; };
 Adapter tailAdapter();
 constexpr unsigned short clipPort=43821;
 using ClipboardSink=void(*)(HWND,const wstring&);
-void watch(HWND,ClipboardSink);
+struct Listener {
+    Handle changes{CreateEventW(nullptr,FALSE,TRUE,nullptr)};
+    Handle incoming{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
+    Handle client;
+    HANDLE subscription=nullptr;
+    SOCKET server=INVALID_SOCKET;
+    Adapter local;
+    ULONGLONG retry=0;
+    Listener();
+    ~Listener();
+    DWORD timeout() const;
+    HANDLE ready() const { return client?client.h:incoming.h; }
+    void dispatch(bool rebind,HWND owner,ClipboardSink sink);
+};
 void tray();
 bool locate(RECT&);
 bool matchesIcon(wstring);
