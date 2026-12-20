@@ -106,13 +106,20 @@
 		</activity>
 
 		<!--Exposes Download/Tailscale to the system file browser, which is
-		     what lets "Open folder" land in Files at that folder. -->
+		     what lets "Open folder" land in Files at that folder. The
+		     DOCUMENTS_PROVIDER filter is what registers the root with the
+		     platform document UI; without it FilesActivity cannot resolve
+		     our URI and falls back to Downloads. -->
 		<provider
 			android:name=".TailscaleDocuments"
 			android:authorities="com.paras.tailbridge.docs"
 			android:exported="true"
 			android:grantUriPermissions="true"
-			android:permission="android.permission.MANAGE_DOCUMENTS" />
+			android:permission="android.permission.MANAGE_DOCUMENTS">
+			<intent-filter>
+				<action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+			</intent-filter>
+		</provider>
 
 	</application>
 </manifest>
