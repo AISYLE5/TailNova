@@ -214,7 +214,21 @@ def publish(work, products, version, target, dest_dir=DIST):
             history.mkdir(parents=True, exist_ok=True)
             shutil.copy2(dest, history / p.name)
         # Staging and dist share one filesystem. Never write a partial output.
-        os.replace(p, dest)
+        try:
+            os.replace(p, dest)
+        except PermissionError:
+            # A running receiver keeps its image mapped. Windows still allows
+            # renaming it, so let the old receiver continue from history.
+            if not dest.exists():
+                raise
+            backup = history / p.name
+            os.replace(dest, backup)
+            try:
+                os.replace(p, dest)
+            except OSError:
+                os.replace(backup, dest)
+                raise
+            print(f"旧版仍在运行，已移至  {backup}")
         print(f"已生成    {dest}")
     if history.exists():
         print(f"旧版备份  {history}")
