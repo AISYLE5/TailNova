@@ -2,10 +2,6 @@
 # Exercise production functions with private fixtures. No device, network or service actions.
 set -eu
 scripts="$PWD/android/module/tailscale/scripts"
-if grep -rE 'POST_NOTIFICATIONS|NotificationManager|cmd notification|tailbridge\.RECEIVED' android/app/src/main "$scripts"; then
-	echo "Android deliveries must stay silent" >&2
-	exit 1
-fi
 mkdir -p build
 work=$(mktemp -d build/module-test.XXXXXX)
 cd "$work"
@@ -52,7 +48,8 @@ timeout() { :; }
 log_line() { :; }
 busybox() { "$@"; }
 rm() { test "$2" = inbox/same.txt && mv "$2" duplicate; }
-sed -n '/^copy_out() {/,/^}/p; /^note_stuck() {/,/^}/p; /^drain() {/,/^}/p' "$scripts/tailscaled.receive" |
+am() { printf '%s\n' "$*" >> run/notify.log; }
+sed -n '/^notify() {/,/^}/p; /^copy_out() {/,/^}/p; /^note_stuck() {/,/^}/p; /^drain() {/,/^}/p' "$scripts/tailscaled.receive" |
 	sed 's|DEST=/sdcard/Download/Tailscale|DEST=dest|' > drain.sh
 . ./drain.sh
 printf AAAA > drop/report.txt
@@ -64,10 +61,12 @@ test "$(cat dest/report.txt)" = AAAA
 test "$(cat dest/report-1.txt)" = BBBB
 test "$(cat duplicate)" = CCCC
 test "$count" = 3
+grep -Fx 'start -f 0x10000000 -n com.paras.tailbridge/.ReceiveNotifier -a com.paras.tailbridge.RECEIVED --ei count 3 --es names report.txt, same.txt, report-1.txt' run/notify.log >/dev/null
 DEST=./drop
 printf item > drop/item
 drain
 test "$(cat dest/item)" = item
+grep -Fx 'start -f 0x10000000 -n com.paras.tailbridge/.ReceiveNotifier -a com.paras.tailbridge.RECEIVED --ei count 1 --es names item' run/notify.log >/dev/null
 if drain; then exit 1; fi
 (
     mkdir custom

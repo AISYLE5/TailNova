@@ -199,6 +199,22 @@ public class MainActivity extends Activity {
 		}
 		tab(restoreTab(savedInstanceState), false);
 		if (savedInstanceState == null) cleanCache();
+		askNotificationPermission();
+	}
+
+	private static final int REQ_NOTIFY = 4242;
+
+	private void askNotificationPermission() {
+		if (android.os.Build.VERSION.SDK_INT < 33) return;
+		if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+				== android.content.pm.PackageManager.PERMISSION_GRANTED) {
+			return;
+		}
+		try {
+			requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},
+					REQ_NOTIFY);
+		} catch (Exception ignored) {
+		}
 	}
 
 	private void releasePending() {

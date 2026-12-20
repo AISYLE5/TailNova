@@ -4,6 +4,10 @@
 	android:versionCode="1"
 	android:versionName="1.0.0">
 
+	<!-- Android 13+ requires this runtime permission before received-file
+		notifications can be posted. MainActivity asks for it on launch. -->
+	<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
 	<!-- NetworkCallback triggers an immediate refresh on wifi/data toggle so the
 		peer list shows online/offline without an app restart. -->
 	<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -83,6 +87,21 @@
 				<action android:name="android.intent.action.SEND_MULTIPLE" />
 				<category android:name="android.intent.category.DEFAULT" />
 				<data android:mimeType="*/*" />
+			</intent-filter>
+		</activity>
+
+		<!-- The receiver script runs as root outside the app and starts this
+			invisible activity for each completed Taildrop batch. -->
+		<activity
+			android:name=".ReceiveNotifier"
+			android:exported="true"
+			android:permission="android.permission.DUMP"
+			android:theme="@android:style/Theme.Translucent.NoTitleBar"
+			android:noHistory="true"
+			android:excludeFromRecents="true"
+			android:taskAffinity="">
+			<intent-filter>
+				<action android:name="com.paras.tailbridge.RECEIVED" />
 			</intent-filter>
 		</activity>
 

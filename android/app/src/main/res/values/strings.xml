@@ -125,6 +125,12 @@
 	<string name="grant_root_body">TailBridge talks to the tailscaled daemon, which lives in a root-only directory. Your root manager has to be told to trust this app.</string>
 	<string name="grant_root_back">Then come back here \u2014 TailBridge checks again on its own.</string>
 	<string name="open_root_manager">Open root manager</string>
+	<string name="taildrop_channel">Taildrop</string>
+	<string name="taildrop_channel_desc">Files received from your Tailnet</string>
+	<plurals name="taildrop_title">
+		<item quantity="one">Received %d file</item>
+		<item quantity="other">Received %d files</item>
+	</plurals>
 	<string name="peer_online">Online</string>
 	<string name="peer_offline">Offline</string>
 	<string name="peer_offline_label">offline</string>

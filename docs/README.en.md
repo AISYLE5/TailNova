@@ -26,7 +26,7 @@ If the service is running but the device is offline, check network access and DN
 
 - **Send** files or text to a device, or share files to TailBridge from another app.
 - **Bypass** routes traffic through a chosen interface by destination IPv4 address, protocol and port. Matching traffic leaves the Tailscale tunnel. Use only on trusted networks.
-- **Settings → Taildrop** opens or changes the receive folder. Files arrive silently in `Download/Tailscale` by default.
+- **Settings → Taildrop** opens or changes the receive folder. Files arrive in `Download/Tailscale` by default and post a notification; tap it to open the current receive folder. Allow notifications on Android 13 and later.
 - **System** shows device addresses, network health and service status. Start, stop or restart the daemon here.
 
 ## Share with Windows

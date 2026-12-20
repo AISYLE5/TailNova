@@ -125,6 +125,11 @@
 	<string name="grant_root_body">TailBridge 需要与 tailscaled 守护进程通信，其所在目录仅限 Root 用户访问。请在 Root 管理器中授权本应用。</string>
 	<string name="grant_root_back">授权后请返回此处，TailBridge 会自动重新检查。</string>
 	<string name="open_root_manager">打开 Root 管理器</string>
+	<string name="taildrop_channel">Taildrop</string>
+	<string name="taildrop_channel_desc">从 Tailscale 网络收到的文件</string>
+	<plurals name="taildrop_title">
+		<item quantity="other">收到 %d 个文件</item>
+	</plurals>
 	<string name="peer_online">在线</string>
 	<string name="peer_offline">离线</string>
 	<string name="peer_offline_label">离线</string>
