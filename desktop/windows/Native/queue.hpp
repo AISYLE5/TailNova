@@ -42,7 +42,7 @@ class SendQueue {
     std::deque<Job> pending;
     size_t bytes=0;
 public:
-    Handle ready{CreateEventW(nullptr,FALSE,FALSE,nullptr)};
+    Handle ready{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
     void push(Job job) {
         size_t size=job.item.bytes();
         AcquireSRWLockExclusive(&lock);
@@ -51,7 +51,7 @@ public:
             tr(L"发送队列已满，请稍后再试。",L"Send queue full. Try again later."));
         pending.push_back(std::move(job));
         bytes+=size;
-        SetEvent(ready);
+        if (pending.size()==1) SetEvent(ready);
     }
     bool pop(Job& job) {
         AcquireSRWLockExclusive(&lock);
@@ -60,6 +60,7 @@ public:
         job=std::move(pending.front());
         bytes-=job.item.bytes();
         pending.pop_front();
+        if (pending.empty()) ResetEvent(ready);
         return true;
     }
 };

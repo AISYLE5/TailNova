@@ -24,18 +24,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-/**
- * The Material 3 pieces this app draws itself.
- *
- * <p>No library: every control is a small arrangement of platform views and
- * generated drawables. The shapes and spacing are the ones Material 3
- * specifies — the 12/16/24/28dp corner scale, the 52x32dp switch, a 64x32dp
- * navigation indicator, tonal state layers and clipped ripples — so the
- * result reads as Material without shipping it.
- *
- * <p>The colours are not hard-coded here either: every value comes from
- * {@link Theme}, which generates the palette at runtime from the wallpaper.
- */
+/** Native controls and grouped list styling shared across the app. */
 final class Ui {
 
 	static final PathInterpolator EMPHASIZED =
@@ -73,32 +62,16 @@ final class Ui {
 		return g;
 	}
 
-	/** A card: container surface, hairline edge, generous expressive corners. */
 	static Drawable cardBg(Context c) {
-		return outlined(c, Theme.surfaceContainer, Theme.hairline, 24f, 1f);
+		return rounded(c, Theme.surfaceContainer, 14f);
 	}
 
-	/**
-	 * A card that leads the page: a tonal block rather than another grey box.
-	 *
-	 * <p>The gradient runs from a tinted container into the plain raised
-	 * surface, so the panel reads as the page's headline even before any of
-	 * its text does.
-	 */
 	static Drawable hero(Context c) {
-		int top = Theme.mix(Theme.surfaceContainerHigh, Theme.primaryContainer,
-				Theme.isDark ? 0.42f : 0.52f);
-		GradientDrawable g = new GradientDrawable(
-				GradientDrawable.Orientation.TL_BR,
-				new int[] { top, Theme.surfaceContainerHigh });
-		g.setCornerRadius(dp(c, 30));
-		g.setStroke(dp(c, 1), Theme.hairline);
-		return g;
+		return rounded(c, Theme.surfaceContainer, 18f);
 	}
 
-	/** An inset block inside a card: address plates, warning panels, stat tiles. */
 	static Drawable inset(Context c) {
-		return outlined(c, Theme.surfaceContainerHigh, Theme.hairline, 18f, 1f);
+		return rounded(c, Theme.surfaceContainerHigh, 10f);
 	}
 
 	/** High-opacity tint under labels keeps scrolling content from obscuring them. */
@@ -113,9 +86,9 @@ final class Ui {
 	}
 
 	static Drawable navLens(Context c) {
-		int tint = Theme.mix(Theme.surfaceContainerHigh, Theme.primary, Theme.isDark ? 0.17f : 0.09f);
+		int tint = Theme.secondaryContainer;
 		GradientDrawable lens = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-				new int[]{Theme.mix(tint, Color.WHITE, Theme.isDark ? 0.07f : 0.28f), tint});
+				new int[]{Theme.mix(tint, Color.WHITE, Theme.isDark ? 0.02f : 0.28f), tint});
 		lens.setCornerRadius(dp(c, 999));
 		lens.setStroke(Math.max(1, dp(c, 0.6f)), Theme.withAlpha(Color.WHITE, Theme.isDark ? 0x36 : 0xAA));
 		return lens;
@@ -130,19 +103,19 @@ final class Ui {
 	}
 
 	static Drawable fieldBg(Context c) {
-		return outlined(c, Theme.field, Theme.hairline, 16f, 1f);
+		return rounded(c, Theme.field, 10f);
 	}
 
 	static Drawable primaryButton(Context c, boolean enabled) {
 		if (!enabled) {
-			return rounded(c, Theme.surfaceContainerHighest, 999f);
+			return rounded(c, Theme.surfaceContainerHighest, 12f);
 		}
-		return ripple(c, rounded(c, Theme.primary, 999f),
+		return ripple(c, rounded(c, Theme.primary, 12f),
 				Theme.withAlpha(Theme.onPrimary, 0x33), null);
 	}
 
 	static Drawable tonalButton(Context c) {
-		return ripple(c, rounded(c, Theme.secondaryContainer, 999f),
+		return ripple(c, rounded(c, Theme.secondaryContainer, 12f),
 				Theme.withAlpha(Theme.onSecondaryContainer, 0x33), null);
 	}
 
@@ -248,35 +221,50 @@ final class Ui {
 		return t;
 	}
 
-	/** An expressive section heading: accent rule, then a real-sized title. */
+	static TextView pageTitle(Context c, int res) {
+		TextView title = label(c, c.getString(res), 32f, Theme.text);
+		title.setTypeface(null, android.graphics.Typeface.BOLD);
+		title.setLetterSpacing(-0.025f);
+		title.setPaddingRelative(dp(c, 2), dp(c, 6), 0, 0);
+		if (android.os.Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
+		return title;
+	}
+
 	static LinearLayout section(Context c, CharSequence s) {
 		LinearLayout row = new LinearLayout(c);
-		row.setOrientation(LinearLayout.HORIZONTAL);
 		row.setGravity(Gravity.CENTER_VERTICAL);
-		row.setPadding(dp(c, 4), dp(c, 28), dp(c, 4), dp(c, 11));
-
-		View rule = new View(c);
-		rule.setBackground(rounded(c, Theme.primary, 999f));
-		LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(c, 4), dp(c, 18));
-		rlp.rightMargin = dp(c, 10);
-		row.addView(rule, rlp);
-
-		TextView t = label(c, s, 19f, Theme.text);
-		t.setTypeface(null, android.graphics.Typeface.BOLD);
-		t.setLetterSpacing(-0.02f);
-		t.setIncludeFontPadding(false);
-		row.addView(t);
+		row.setPaddingRelative(dp(c, 14), dp(c, 22), dp(c, 14), dp(c, 8));
+		TextView title = label(c, s, 13f, Theme.text2);
+		if (android.os.Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
+		row.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 		return row;
+	}
+
+	static FrameLayout settingsIcon(Context c, int icon) {
+		int color;
+		switch (icon) {
+			case R.drawable.ic_power:
+			case R.drawable.ic_shield: color = 0xFF248B4D; break;
+			case R.drawable.ic_folder: color = 0xFFCD7200; break;
+			case R.drawable.ic_moon:
+			case R.drawable.ic_spark:
+			case R.drawable.ic_palette: color = 0xFF7954CF; break;
+			case R.drawable.ic_terminal:
+			case R.drawable.ic_settings:
+			case R.drawable.ic_list: color = 0xFF68686F; break;
+			default: color = 0xFF0877E5;
+		}
+		return iconTile(c, icon, color, Color.WHITE, 30);
 	}
 
 	/** A tonal tile that gives a settings row something to look at first. */
 	static FrameLayout iconTile(Context c, int drawable, int background, int tint, int sizeDp) {
 		FrameLayout frame = new FrameLayout(c);
-		frame.setBackground(rounded(c, background, sizeDp >= 44 ? 15f : 13f));
+		frame.setBackground(rounded(c, background, sizeDp == 30 ? 7f : 12f));
 		ImageView icon = new ImageView(c);
 		icon.setImageResource(drawable);
 		icon.setColorFilter(tint);
-		int pad = Math.round(sizeDp * 0.27f);
+		int pad = sizeDp == 30 ? 5 : Math.round(sizeDp * 0.27f);
 		icon.setPadding(dp(c, pad), dp(c, pad), dp(c, pad), dp(c, pad));
 		frame.addView(icon, new FrameLayout.LayoutParams(
 				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -309,15 +297,6 @@ final class Ui {
 		return b;
 	}
 
-	/**
-	 * The MD3 switch, drawn rather than themed.
-	 *
-	 * <p>A platform {@code Switch} is a Holo control: a thin track, a small
-	 * thumb, and a tint list that cannot produce the 52x32dp track with a
-	 * travelling 20dp thumb that Material 3 specifies. Drawing it is a
-	 * hundred lines and gives exact control of every state, plus the same
-	 * click, focus and accessibility behaviour as any other view.
-	 */
 	static final class Toggle extends View {
 
 		interface OnChange {
@@ -325,7 +304,6 @@ final class Ui {
 		}
 
 		private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-		private final Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
 		private final Paint knob = new Paint(Paint.ANTI_ALIAS_FLAG);
 		private final RectF track = new RectF();
 
@@ -343,12 +321,10 @@ final class Ui {
 			super(c);
 			trackW = dp(c, 52);
 			trackH = dp(c, 32);
-			thumbR = dp(c, 12);
-			inset = dp(c, 4);
+			thumbR = dp(c, 14);
+			inset = dp(c, 2);
 			checked = on;
 			progress = on ? 1f : 0f;
-			edge.setStyle(Paint.Style.STROKE);
-			edge.setStrokeWidth(dp(c, 2));
 			setClickable(true);
 			setFocusable(true);
 		}
@@ -366,20 +342,14 @@ final class Ui {
 			track.set(left, top, left + trackW, top + trackH);
 			float radius = trackH / 2f;
 
-			if (checked) {
-				fill.setColor(Theme.primary);
-				canvas.drawRoundRect(track, radius, radius, fill);
-			} else {
-				fill.setColor(Theme.surfaceContainerHighest);
-				canvas.drawRoundRect(track, radius, radius, fill);
-				edge.setColor(Theme.outline);
-				canvas.drawRoundRect(track, radius, radius, edge);
-			}
+			float amount = Math.max(0f, Math.min(1f, progress));
+			fill.setColor(Theme.mix(Theme.trackOff, Theme.isDark ? 0xFF30D158 : 0xFF34C759, amount));
+			canvas.drawRoundRect(track, radius, radius, fill);
 
 			float travel = trackW - 2f * (thumbR + inset);
-			float tx = left + inset + thumbR + travel * progress;
+			float tx = left + inset + thumbR + travel * amount;
 			float r = thumbR + (isPressed() ? dp(getContext(), 2) : 0f);
-			knob.setColor(checked ? Theme.onPrimary : Theme.outline);
+			knob.setColor(Color.WHITE);
 			canvas.drawCircle(tx, getHeight() / 2f, r, knob);
 		}
 

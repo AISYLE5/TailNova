@@ -93,7 +93,7 @@ void receiveText(SOCKET fd,const string& local,const string& remote,HWND owner,C
     Stream io(fd);
     auto header=io.header();
     require(header.starts_with("PUT /clipboard/") && io.pending.empty());
-    auto net=status();
+    auto net=status(io.until);
     require(net.pc==local && net.online);
     auto sender=net.byAddress(remote);
     require(sender);
@@ -107,7 +107,7 @@ void receiveText(SOCKET fd,const string& local,const string& remote,HWND owner,C
     while (io.pending.size()<size) io.fill();
     require(io.pending.size()==size && io.pending.find('\0')==string::npos);
     auto text=wide(io.pending);
-    auto current=status();
+    auto current=status(io.until);
     auto peer=current.byAddress(remote);
     require(current.online && current.pc==local && current.identity==net.identity &&
         peer && peer->key==sender->key && unlocked() && GetTickCount64()<io.until);
@@ -121,7 +121,8 @@ void CALLBACK changed(void* event,PMIB_UNICASTIPADDRESS_ROW,MIB_NOTIFICATION_TYP
 
 bool sendText(const string& key,const string& text) {
     require(!text.empty() && text.size()<=textLimit && text.find('\0')==string::npos);
-    auto net=status();
+    auto until=GetTickCount64()+12000;
+    auto net=status(until);
     auto peer=net.find(key);
     if (!peer) return false;
     auto local=tailAdapter();
@@ -130,6 +131,7 @@ bool sendText(const string& key,const string& text) {
         Socket client(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));
         client.bindTo(local,0);
         Stream io(client.fd);
+        io.until=until;
         auto addr=address(peer->ip,clipPort);
         if (connect(client.fd,reinterpret_cast<sockaddr*>(&addr),sizeof addr)) {
             require(WSAGetLastError()==WSAEWOULDBLOCK);

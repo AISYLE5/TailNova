@@ -157,11 +157,37 @@ drain() {
 # names here. The CLI still owns reading and acknowledging that queue.
 private_pending() {
 	local item
-	for item in "$TS_DIR"/files/*/*; do
+	for item in "$TS_DIR"/files/*/* "$TS_DIR"/files/*/.[!.]* "$TS_DIR"/files/*/..?*; do
 		case "$item" in *.partial|*.deleted) continue ;; esac
 		[ -f "$item" ] && [ ! -L "$item" ] && return 0
 	done
 	return 1
+}
+
+# A periodic sweep also covers missed directory notifications. Keep the
+# common empty case in the supervisor shell without spawning a CLI or worker.
+queue_delivery() {
+	local item desired
+	desired=running
+	if [ -r "$TS_RUN_DIR/daemon.wanted" ]; then
+		IFS= read -r desired < "$TS_RUN_DIR/daemon.wanted" || desired=stopped
+	fi
+	if [ -e "$TS_MOD_DIR/disable" ] || [ "$desired" != running ]; then
+		pending=
+		return 0
+	fi
+	if [ "$pending" = pull ] || private_pending; then
+		pending=pull
+		return 0
+	fi
+	for item in "$DROP_DIR"/* "$INBOX"/*; do
+		case "$item" in *.partial) continue ;; esac
+		if [ -f "$item" ] && [ ! -L "$item" ]; then
+			pending=event
+			return 0
+		fi
+	done
+	pending=
 }
 
 watch_start() {
@@ -218,9 +244,11 @@ run_receiver() {
 			supervise
 			next_health=$((SECONDS + INTERVAL))
 		fi
-		if [ "$SECONDS" -ge "$next_pull" ] || { [ "$pending" != pull ] && private_pending; }; then
-			pending=pull
+		if [ "$SECONDS" -ge "$next_pull" ]; then
+			queue_delivery
 			next_pull=$((SECONDS + TS_RECEIVE_INTERVAL))
+		elif [ -n "$pending" ] || private_pending; then
+			queue_delivery
 		fi
 		if [ -n "$pending" ] && { [ -z "$worker" ] || ! kill -0 "$worker" 2>/dev/null; }; then
 			( exec 8>"$TS_RUN_DIR/drain.lock"
@@ -241,7 +269,7 @@ run_receiver() {
 			IFS= read -r -t "$wait_for" hint <&7 2>/dev/null || hint=
 		else
 			sleep 2
-			pending=pull
+			next_pull=$SECONDS
 		fi
 		if [ -e "$TS_MOD_DIR/disable" ]; then
 			if [ "$disabled" = 0 ]; then
@@ -256,7 +284,7 @@ run_receiver() {
 		   { [ "$watched_drop" = 0 ] && [ -d "$DROP_DIR" ]; }; then
 			watch_stop
 			watch_start
-			pending=pull
+			next_pull=$SECONDS
 		elif [ "$hint" = event ] && [ -z "$pending" ]; then
 			pending=event
 		fi

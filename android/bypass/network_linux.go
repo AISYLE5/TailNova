@@ -81,24 +81,40 @@ func plan(entries []entry, names string) (map[rule]string, error) {
 		}
 		routes[id] = append(routes[id], route{num(a[syscall.RTA_OIF]), netip.PrefixFrom(addr, int(h[1]))})
 	}
+	// A port list expands to multiple entries on the same interface. Share
+	// one snapshot only for this reconciliation, including negative lookups.
+	type link struct {
+		index uint32
+		ips   []netip.Addr
+	}
+	links := make(map[string]link)
 	for _, e := range entries {
 		id := ids[e.Device]
 		if id == 0 {
 			continue
 		}
-		iface, err := net.InterfaceByName(e.Device)
-		if err != nil || iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagRunning == 0 {
-			continue
-		}
-		addrs, err := iface.Addrs()
-		if err != nil {
-			return nil, err
+		current, seen := links[e.Device]
+		if !seen {
+			iface, err := net.InterfaceByName(e.Device)
+			if err == nil && iface.Flags&net.FlagUp != 0 && iface.Flags&net.FlagRunning != 0 {
+				addrs, err := iface.Addrs()
+				if err != nil {
+					return nil, err
+				}
+				current.index = uint32(iface.Index)
+				for _, a := range addrs {
+					if p, err := netip.ParsePrefix(a.String()); err == nil && p.Addr().Is4() {
+						current.ips = append(current.ips, p.Addr())
+					}
+				}
+			}
+			links[e.Device] = current
 		}
 		ready := false
-		for _, a := range addrs {
-			p, err := netip.ParsePrefix(a.String())
-			if err == nil && p.Addr().Is4() && (!e.Local.IsValid() || e.Local.Contains(p.Addr())) {
+		for _, ip := range current.ips {
+			if !e.Local.IsValid() || e.Local.Contains(ip) {
 				ready = true
+				break
 			}
 		}
 		if !ready {
@@ -109,7 +125,7 @@ func plan(entries []entry, names string) (map[rule]string, error) {
 			if !r.network.Overlaps(e.Dst) {
 				continue
 			}
-			if r.index != uint32(iface.Index) {
+			if r.index != current.index {
 				return nil, fmt.Errorf("table %d has conflicting routes", id)
 			}
 			if r.network.Bits() <= e.Dst.Bits() {

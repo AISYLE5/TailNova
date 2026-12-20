@@ -1,14 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-	<!--
-	  Two themes, chosen at runtime before the layout is inflated. Material 3
-	  is a light-first design, but this app is a daemon console that is mostly
-	  used at night, so dark is the one the system usually selects and the one
-	  the palette is tuned for.
-
-	  The colours in values/colors.xml are only a first-frame fallback: Theme
-	  replaces every role with a generated Material You palette in onCreate.
-	-->
+	<!-- Match the launch window to the grouped page background. -->
 	<style name="Theme.Share" parent="Theme.Share.Light" />
 
 	<style name="Theme.Share.Dark" parent="@android:style/Theme.Material.NoActionBar">
@@ -19,18 +11,18 @@
 		<item name="android:navigationBarColor">@color/bg</item>
 		<item name="android:windowLightStatusBar">false</item>
 		<item name="android:windowLightNavigationBar">false</item>
-		<item name="android:fontFamily">@font/outfit</item>
+		<item name="android:fontFamily">sans-serif</item>
 	</style>
 
 	<style name="Theme.Share.Light" parent="@android:style/Theme.Material.Light.NoActionBar">
-		<item name="android:windowBackground">#FFF7F9FC</item>
+		<item name="android:windowBackground">#FFF2F2F7</item>
 		<item name="android:colorAccent">@color/accent</item>
 		<item name="android:colorControlActivated">@color/accent</item>
 		<item name="android:statusBarColor">@android:color/transparent</item>
-		<item name="android:navigationBarColor">#FFF7F9FC</item>
+		<item name="android:navigationBarColor">#FFF2F2F7</item>
 		<item name="android:windowLightStatusBar">true</item>
 		<item name="android:windowLightNavigationBar">true</item>
-		<item name="android:fontFamily">@font/outfit</item>
+		<item name="android:fontFamily">sans-serif</item>
 	</style>
 
 	<!-- ── type scale ──────────────────────────────────────────

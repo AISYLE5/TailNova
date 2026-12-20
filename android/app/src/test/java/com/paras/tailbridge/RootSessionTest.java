@@ -22,6 +22,15 @@ public final class RootSessionTest {
 	public static void main(String[] args) throws Exception {
 		blockedStatusDoesNotDelayBypass();
 		timeoutDoesNotCloseOtherSession();
+		int[] starts = {0};
+		FakeShell disconnected = new FakeShell("", true);
+		disconnected.destroy();
+		try (Root.Session transfer = new Root.Session(() -> { starts[0]++; return disconnected; })) {
+			transfer.once("send", 1000);
+			throw new AssertionError("Lost reply must fail");
+		} catch (IOException expected) {
+			check(starts[0] == 1, "A lost transfer reply must not cause a second send");
+		}
 		System.out.println("Root session isolation tests passed");
 	}
 

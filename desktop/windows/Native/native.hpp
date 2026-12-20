@@ -135,7 +135,9 @@ extern HANDLE stopping;
 inline bool stopped() { return stopping && WaitForSingleObject(stopping,0)==WAIT_OBJECT_0; }
 bool unlocked();
 Network parseStatus(const string&);
-Network status();
+Network decodeLocalStatus(string);
+Network localStatus(ULONGLONG until);
+Network status(ULONGLONG until=0);
 bool sendText(const string& key,const string& text);
 bool sendFiles(const Payload&,const string&);
 wstring cli();

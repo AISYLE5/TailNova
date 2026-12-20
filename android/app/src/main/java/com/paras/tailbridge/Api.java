@@ -253,8 +253,14 @@ final class Api {
 	 * because cutting this call short kills the CLI mid-transfer and leaves the
 	 * daemon's partial file behind while the app reports success.
 	 */
-	static void send(String peerIp, String path) throws Exception {
-		call(600_000, "send", peerIp, path);
+	static long sendBudgetMs(long bytes) {
+		// Mirror tailscaled.api and leave time for shell setup and final output.
+		long seconds = bytes > 40_000_000 ? Math.min(14_400, bytes / 100_000 + 300) : 300;
+		return (seconds + 30) * 1000;
+	}
+
+	static void send(Root.Session transfer, String peerIp, java.io.File file) throws Exception {
+		parseObject(callRaw(transfer::once, sendBudgetMs(file.length()), "send", peerIp, file.getAbsolutePath()));
 	}
 
 	/** Apply a preference. Returns the refreshed status document. */

@@ -179,6 +179,37 @@ mv files/user/transfer.partial files/user/ready
 private_pending
 echo "Runtime configuration, private queue and event sweep: PASS"
 
+sed -n '/^queue_delivery() {/,/^}/p' "$scripts/tailscaled.receive" > delivery.sh
+. ./delivery.sh
+(
+	TS_MOD_DIR=enabled
+	mkdir enabled
+	echo running > run/daemon.wanted
+	pending=
+	queue_delivery
+	test "$pending" = pull
+	mv files/user/ready exported
+	touch files/user/.hidden
+	private_pending
+	mv files/user/.hidden exported-hidden
+	touch drop/loading.partial
+	pending=
+	queue_delivery
+	test -z "$pending"
+	mv drop/loading.partial drop/ready
+	queue_delivery
+	test "$pending" = event
+	echo stopped > run/daemon.wanted
+	queue_delivery
+	test -z "$pending"
+	echo running > run/daemon.wanted
+	touch enabled/disable
+	pending=pull
+	queue_delivery
+	test -z "$pending"
+)
+echo "Idle, direct, private, stopped and disabled delivery scheduling: PASS"
+
 # Simulate TUN replacement and stale PIDs without signalling any real process.
 sed -n '/^ts_clip_sync() {/,/^}/p' "$scripts/../settings.sh" |
 	sed 's|/sys/class/net/tailscale0/|device/|g; s|/proc/|proc/|g' > clip-sync.sh

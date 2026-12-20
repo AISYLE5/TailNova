@@ -13,25 +13,7 @@ import android.os.Build;
 import android.view.View;
 import android.view.Window;
 
-/**
- * Material 3 colour, produced at runtime.
- *
- * <p>The app is built with raw {@code javac}/{@code d8} and no dependencies,
- * so there is no Material library to hand this job to. This class does the
- * part that actually matters: it takes one seed colour, generates the two
- * tonal schemes Material 3 defines (light and dark), and exposes the colour
- * roles the rest of the app draws with.
- *
- * <p>On Android 12 and newer the seed comes from the wallpaper through
- * {@code system_accent1_*}, which is what makes TailBridge take the phone's
- * own palette instead of imposing a blue one. Below 12, and when the user
- * turns dynamic colour off, the seed is the app's own blue.
- *
- * <p>Dark mode has an extra option the Material spec does not: true black.
- * An OLED panel that is lit to #101419 is not "dark", it is a dark grey panel
- * paying for every pixel. The surface roles collapse to #000000 and the
- * container ladder restarts just above it.
- */
+/** Grouped surfaces stay neutral even with a wallpaper accent. */
 final class Theme {
 
 	static final int MODE_SYSTEM = 0;
@@ -43,69 +25,17 @@ final class Theme {
 	private static final String K_DYNAMIC = "dynamic_color";
 	private static final String K_AMOLED = "amoled_black";
 
-	private static final int SEED_FALLBACK = 0xFF3D8BFF;
+	private static final int SEED_FALLBACK = 0xFF005AC8;
 
 	// ---------------------------------------------------------------- roles
 	// Light or dark, resolved by apply() before any view is created.
 	static boolean isDark;
 	static boolean isAmoled;
 
-	static int primary;
-	static int onPrimary;
-	static int primaryContainer;
-	static int onPrimaryContainer;
-	static int secondary;
-	static int onSecondary;
-	static int secondaryContainer;
-	static int onSecondaryContainer;
-	static int tertiary;
-	static int onTertiary;
-
-	static int surface;
-	static int surfaceDim;
-	static int surfaceBright;
-	static int surfaceContainerLowest;
-	static int surfaceContainerLow;
-	static int surfaceContainer;
-	static int surfaceContainerHigh;
-	static int surfaceContainerHighest;
-	static int onSurface;
-	static int onSurfaceVariant;
-	static int outline;
-	static int outlineVariant;
-	static int inverseSurface;
-	static int inverseOnSurface;
-
-	static int error;
-	static int onError;
-	static int errorContainer;
-	static int onErrorContainer;
-	static int success;
-	static int warning;
-
-	// Legacy role names the existing screens already draw with. Keeping them
-	// as aliases means a screen keeps reading "text" and "hint" instead of
-	// learning the Material vocabulary for the same two ideas.
-	static int text;
-	static int text2;
-	static int hint;
-	static int accent;
-	static int accentHi;
-	static int accentDim;
-	static int onAccent;
-	static int field;
-	static int hairline;
-	static int divider;
-	static int trackOff;
-	static int thumbOff;
-	static int bg;
-	static int surfaceTop;
-	static int surfaceHi;
-	static int ok;
-	static int warn;
-	static int err;
-	static int scrim;
-	static int successContainer;
+	static int primary, onPrimary, primaryContainer, secondaryContainer, onSecondaryContainer;
+	static int surface, surfaceContainerLow, surfaceContainer, surfaceContainerHigh, surfaceContainerHighest;
+	static int onSurface, onSurfaceVariant, outline, error, onError, errorContainer, success;
+	static int text, text2, hint, accent, accentDim, field, hairline, divider, trackOff, ok, warn, err;
 
 	private Theme() {}
 
@@ -124,7 +54,7 @@ final class Theme {
 	}
 
 	static boolean dynamic(Context c) {
-		return prefs(c).getBoolean(K_DYNAMIC, Build.VERSION.SDK_INT >= 31);
+		return prefs(c).getBoolean(K_DYNAMIC, false);
 	}
 
 	static void setDynamic(Context c, boolean on) {
@@ -220,152 +150,42 @@ final class Theme {
 	// -------------------------------------------------------------- palette
 
 	static void buildPalette(int seed, boolean dark, boolean black) {
-		float seedHue = hue(seed);
-		float seedSat = saturation(seed);
-
-		if (!dark) {
-			primary = tone(seed, 40);
-			onPrimary = tone(seed, 100);
-			primaryContainer = tone(seed, 90);
-			onPrimaryContainer = tone(seed, 10);
-			secondary = tone(desaturate(seed, 0.55f), 40);
-			onSecondary = tone(seed, 100);
-			secondaryContainer = tone(desaturate(seed, 0.45f), 90);
-			onSecondaryContainer = tone(desaturate(seed, 0.45f), 10);
-			tertiary = tone(shiftHue(seed, 60), 40);
-			onTertiary = tone(seed, 100);
-
-			surface = neutral(seedHue, 98.5f);
-			surfaceDim = neutral(seedHue, 87);
-			surfaceBright = neutral(seedHue, 99);
-			surfaceContainerLowest = neutral(seedHue, 100);
-			surfaceContainerLow = neutral(seedHue, 96);
-			surfaceContainer = neutral(seedHue, 94);
-			surfaceContainerHigh = neutral(seedHue, 92);
-			surfaceContainerHighest = neutral(seedHue, 90);
-			onSurface = neutral(seedHue, 10);
-			onSurfaceVariant = neutral(seedHue, 30);
-			outline = neutral(seedHue, 50);
-			outlineVariant = neutral(seedHue, 80);
-			inverseSurface = neutral(seedHue, 20);
-			inverseOnSurface = neutral(seedHue, 95);
-
-			error = 0xFFB3261E;
-			onError = 0xFFFFFFFF;
-			errorContainer = 0xFFF9DEDC;
-			onErrorContainer = 0xFF410E0B;
-			success = 0xFF146C2E;
-			warning = 0xFF8A5100;
-		} else {
-			primary = tone(seed, 80);
-			onPrimary = tone(seed, 20);
-			primaryContainer = tone(seed, 30);
-			onPrimaryContainer = tone(seed, 90);
-			secondary = tone(desaturate(seed, 0.55f), 80);
-			onSecondary = tone(desaturate(seed, 0.55f), 20);
-			secondaryContainer = tone(desaturate(seed, 0.45f), 30);
-			onSecondaryContainer = tone(desaturate(seed, 0.45f), 90);
-			tertiary = tone(shiftHue(seed, 60), 80);
-			onTertiary = tone(shiftHue(seed, 60), 20);
-
-			surface = black ? 0xFF000000 : neutral(seedHue, 6);
-			surfaceDim = black ? 0xFF000000 : neutral(seedHue, 6);
-			surfaceBright = neutral(seedHue, 24);
-			surfaceContainerLowest = black ? 0xFF000000 : neutral(seedHue, 4);
-			surfaceContainerLow = black ? 0xFF07090C : neutral(seedHue, 10);
-			surfaceContainer = black ? 0xFF0C0F13 : neutral(seedHue, 12);
-			surfaceContainerHigh = black ? 0xFF12161C : neutral(seedHue, 17);
-			surfaceContainerHighest = black ? 0xFF181D25 : neutral(seedHue, 22);
-			onSurface = neutral(seedHue, 90);
-			onSurfaceVariant = neutral(seedHue, 80);
-			outline = neutral(seedHue, 60);
-			outlineVariant = black ? 0xFF2A3038 : neutral(seedHue, 30);
-			inverseSurface = neutral(seedHue, 90);
-			inverseOnSurface = neutral(seedHue, 20);
-
-			error = 0xFFF2B8B5;
-			onError = 0xFF601410;
-			errorContainer = 0xFF8C1D18;
-			onErrorContainer = 0xFFF9DEDC;
-			success = 0xFF6DD58C;
-			warning = 0xFFFFB95C;
-		}
-
-		// Aliases.
-		text = onSurface;
-		text2 = onSurfaceVariant;
-		hint = outline;
-		accent = primary;
-		accentHi = dark ? tone(seed, 88) : tone(seed, 50);
-		accentDim = withAlpha(primary, dark ? 0x2E : 0x1F);
-		onAccent = onPrimary;
+		surface = dark ? (black ? Color.BLACK : 0xFF101012) : 0xFFF2F2F7;
+		surfaceContainer = dark ? 0xFF1C1C1E : Color.WHITE;
+		surfaceContainerLow = surfaceContainer;
+		surfaceContainerHigh = dark ? 0xFF2C2C2E : 0xFFF2F2F7;
+		surfaceContainerHighest = dark ? 0xFF3A3A3C : 0xFFE5E5EA;
+		text = onSurface = dark ? Color.WHITE : 0xFF151517;
+		text2 = onSurfaceVariant = dark ? 0xFFB5B5BD : 0xFF606067;
+		hint = outline = dark ? 0xFFAAAAAF : 0xFF69696F;
+		divider = hairline = dark ? 0xFF424246 : 0xFFD1D1D6;
+		trackOff = dark ? 0xFF56565B : 0xFFE1E1E6;
 		field = surfaceContainerHigh;
-		hairline = withAlpha(outlineVariant, dark ? 0x66 : 0x55);
-		divider = withAlpha(outlineVariant, dark ? 0x99 : 0x77);
-		trackOff = withAlpha(onSurfaceVariant, 0x55);
-		thumbOff = outline;
-		bg = surface;
-		surfaceTop = surfaceContainerLow;
-		surfaceHi = surfaceContainerHighest;
-		ok = success;
-		warn = warning;
-		err = error;
-		scrim = withAlpha(0xFF000000, 0x99);
-		successContainer = withAlpha(success, 0x24);
-	}
 
-	// ---------------------------------------------------------------- maths
+		// Keep wallpaper colours legible on both list and button surfaces.
+		if (seed == SEED_FALLBACK) {
+			primary = dark ? 0xFF72B8FF : seed;
+		} else {
+			primary = seed;
+			int target = dark ? Color.WHITE : Color.BLACK;
+			while (dark ? Color.luminance(primary) < 0.40f : Color.luminance(primary) > 0.12f) {
+				primary = mix(primary, target, 0.1f);
+			}
+		}
+		accent = primary;
+		onPrimary = dark ? Color.BLACK : Color.WHITE;
+		accentDim = withAlpha(primary, dark ? 0x30 : 0x18);
+		primaryContainer = secondaryContainer = mix(surfaceContainer, primary, dark ? 0.18f : 0.08f);
+		onSecondaryContainer = primary;
+		err = error = dark ? 0xFFFF7971 : 0xFFCC2822;
+		onError = onPrimary;
+		errorContainer = dark ? 0xFF441F20 : 0xFFFFECEB;
+		ok = success = dark ? 0xFF53D980 : 0xFF127A3E;
+		warn = dark ? 0xFFFFBC56 : 0xFF995000;
+	}
 
 	static int withAlpha(int color, int alpha) {
 		return (color & 0x00FFFFFF) | ((alpha & 0xFF) << 24);
-	}
-
-	private static int neutral(float hue, float lightness) {
-		return hsl(hue, 0.06f, lightness);
-	}
-
-	private static float hue(int color) {
-		float[] h = new float[3];
-		Color.colorToHSV(color, h);
-		return h[0];
-	}
-
-	private static float saturation(int color) {
-		float[] h = new float[3];
-		Color.colorToHSV(color, h);
-		return h[1];
-	}
-
-	private static int desaturate(int color, float factor) {
-		float[] h = new float[3];
-		Color.colorToHSV(color, h);
-		h[1] = h[1] * factor;
-		return Color.HSVToColor(h);
-	}
-
-	private static int shiftHue(int color, float degrees) {
-		float[] h = new float[3];
-		Color.colorToHSV(color, h);
-		h[0] = (h[0] + degrees) % 360f;
-		return Color.HSVToColor(h);
-	}
-
-	/** A Material tone: same chroma, the lightness the spec asks for. */
-	private static int tone(int color, float tone) {
-		float[] h = new float[3];
-		Color.colorToHSV(color, h);
-		float t = tone / 100f;
-		// Chroma falls away at both ends of the scale, which is what keeps a
-		// tone-95 container from reading as a saturated colour.
-		float drop = (float) Math.pow(Math.abs(t - 0.5f) / 0.5f, 1.7);
-		h[1] = h[1] * (1f - 0.9f * drop);
-		h[2] = t;
-		return Color.HSVToColor(h);
-	}
-
-	private static int hsl(float hue, float sat, float lightness) {
-		float[] h = {hue, sat, lightness / 100f};
-		return Color.HSVToColor(h);
 	}
 
 	static int mix(int a, int b, float t) {
@@ -374,28 +194,5 @@ final class Theme {
 		int g = (int) (Color.green(a) * p + Color.green(b) * t);
 		int bl = (int) (Color.blue(a) * p + Color.blue(b) * t);
 		return Color.rgb(r, g, bl);
-	}
-
-	/** Small helper for code that receives a resource id rather than a role. */
-	static int role(int colorRes) {
-		switch (colorRes) {
-			case R.color.text: return text;
-			case R.color.text2: return text2;
-			case R.color.hint: return hint;
-			case R.color.accent: return accent;
-			case R.color.accentHi: return accentHi;
-			case R.color.accentDim: return accentDim;
-			case R.color.onAccent: return onAccent;
-			case R.color.ok: return ok;
-			case R.color.warn: return warn;
-			case R.color.err: return err;
-			case R.color.surfaceHi: return surfaceHi;
-			case R.color.divider: return divider;
-			case R.color.hairline: return hairline;
-			case R.color.field: return field;
-			case R.color.trackOff: return trackOff;
-			case R.color.thumbOff: return thumbOff;
-			default: return text;
-		}
 	}
 }

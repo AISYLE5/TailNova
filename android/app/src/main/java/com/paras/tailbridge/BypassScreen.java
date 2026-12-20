@@ -42,10 +42,8 @@ final class BypassScreen {
 
 		LinearLayout header = new LinearLayout(activity);
 		header.setGravity(Gravity.CENTER_VERTICAL);
-		header.setPadding(screen.dp(2), screen.dp(6), 0, screen.dp(10));
-		TextView title = Ui.label(activity, activity.getString(R.string.nav_bypass), 22f, Theme.text);
-		title.setTypeface(null, android.graphics.Typeface.BOLD);
-		header.addView(title, new LinearLayout.LayoutParams(-2, -2));
+		page.addView(Ui.pageTitle(activity, R.string.nav_bypass));
+		header.setPadding(0, screen.dp(8), 0, screen.dp(10));
 		status.setPaddingRelative(screen.dp(8), 0, screen.dp(8), 0);
 		header.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
 		action.setMinHeight(screen.dp(48));

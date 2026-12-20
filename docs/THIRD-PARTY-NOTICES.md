@@ -211,9 +211,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Outfit
 
-Bundled in the companion app: `android/app/src/main/res/font/outfit_*.ttf`, shipped
-inside `TailBridge.apk`. The app's display type is set from these files, not
-from a downloadable font provider, so the typeface is present offline.
+Earlier APKs bundled Outfit. Current builds use the Android system font.
 
 Upstream project: https://github.com/Outfitio/Outfit-Fonts
 

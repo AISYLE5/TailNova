@@ -1,5 +1,7 @@
 # 开发指南
 
+[架构评估与性能基线](ARCHITECTURE.md)记录了 Android、Root 模块、Windows 和网络核心的选型建议、测量方法与迁移条件。
+
 ## 构建
 
 | 目标 | 仓库根目录执行 |
@@ -26,7 +28,7 @@ Root 配置目录为 `/data/adb/tailscale/`，覆盖升级保留。
 
 | runtime.conf | 默认值 | 范围 |
 | --- | --- | --- |
-| `TS_RECEIVE_INTERVAL` | 45 | 1–60 秒 |
+| `TS_RECEIVE_INTERVAL` | 45 | 1–60 秒，目录补扫间隔，空队列跳过 CLI 拉取 |
 | `TS_HEALTH_CYCLES` | 3 | 1–4 个 30 秒周期 |
 | `TS_UPDATE_AUTO` | true | true / false |
 | `TS_UPDATE_INTERVAL_HOURS` | 24 | 1–168 小时 |
@@ -35,7 +37,7 @@ Root 配置目录为 `/data/adb/tailscale/`，覆盖升级保留。
 
 Windows 托盘进程与 Android Root 服务在各自 Tailscale IPv4 地址上监听 TCP 43821。Android 套接字绑定 `tailscale0`，Windows 使用 `Tailscale` 网卡的接口索引。未登录、接口不可用、Windows 锁屏或 Android 主用户首次解锁前均无法正常互传。Android 复用模块的网络检查，在接口地址或索引变化时重启监听。Windows 通过系统地址变更通知重新绑定。
 
-每次发送选择一个在线目标，可以切换同账号的多台设备。收件端根据真实连接源地址和本机 `tailscale status --json` 核对账号、节点、平台、在线状态及地址，写入前再次确认。只接受 Windows 与 Android 之间的同账号、无设备标签节点。默认发送目标不限制接收来源。
+每次发送选择一个在线目标，可以切换同账号的多台设备。收件端根据真实连接源地址和本机 Tailscale 状态核对账号、节点、平台、在线状态及地址，写入前再次确认。Windows 优先通过受保护命名管道查询 LocalAPI，读取失败时在剩余时限内回退到官方 CLI。Android 仍使用 `tailscale status --json`。只接受 Windows 与 Android 之间的同账号、无设备标签节点。默认发送目标不限制接收来源。
 
 **信任范围**　文本依赖 Tailscale 隧道保护，没有独立应用层加密或配对。能访问端口的同账号对端上的程序可以发起写入。请用 Tailscale 访问策略和防火墙限制双方设备与端口，避免将端口转发到其他网络。文件、文件夹和图片仍通过 Taildrop 发送。
 

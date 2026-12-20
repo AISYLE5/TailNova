@@ -384,7 +384,7 @@ public class MainActivity extends Activity {
 		for (int i = 0; i < navs.length; i++) {
 			if (previous >= 0 && i != previous && i != index) continue;
 			boolean on = i == index;
-			int color = on ? Theme.primary : Theme.text;
+			int color = on ? Theme.primary : Theme.text2;
 			ImageView icon = navs[i].findViewById(R.id.navIcon);
 			if (icon != null) icon.setColorFilter(color);
 			TextView label = (TextView) navs[i].findViewById(R.id.navLabel);
@@ -428,7 +428,7 @@ public class MainActivity extends Activity {
 			root.setBackgroundColor(Theme.surface);
 		}
 		if (statusView != null) {
-			statusView.setTextColor(Theme.text);
+			statusView.setTextColor(Theme.text2);
 		}
 		View pull = findViewById(R.id.pullSpinner);
 		if (pull instanceof ImageView) {
@@ -956,6 +956,7 @@ public class MainActivity extends Activity {
 
 	private void buildSend() {
 		pSend.removeAllViews();
+		pSend.addView(Ui.pageTitle(this, R.string.nav_send));
 
 		if (chosen.isEmpty() && !defaultTargets.isEmpty()) {
 			for (String n : defaultTargets.split(",")) {
@@ -1563,7 +1564,7 @@ public class MainActivity extends Activity {
 				getString(R.string.send_progress_staging));
 
 		new Thread(() -> {
-			try {
+			try (Root.Session transfer = Root.transfer()) {
 				java.io.File dir = new java.io.File(getCacheDir(), "send");
 				List<java.io.File> files = new ArrayList<>();
 				int failed = 0;
@@ -1605,7 +1606,7 @@ public class MainActivity extends Activity {
 								R.string.send_progress_current, n, total,
 								f.getName(), label)));
 						try {
-							Api.send(peer.ip, f.getAbsolutePath());
+							Api.send(transfer, peer.ip, f);
 							ok++;
 						} catch (Root.Denied e) {
 							failed++;
@@ -1662,6 +1663,7 @@ public class MainActivity extends Activity {
 
 	private void buildSettings(JSONObject st) {
 		pSettings.removeAllViews();
+		pSettings.addView(Ui.pageTitle(this, R.string.nav_settings));
 		JSONObject flags = st.optJSONObject("prefs");
 		boolean online = daemonUp(st);
 
@@ -1843,6 +1845,7 @@ public class MainActivity extends Activity {
 
 	private void buildSystem(JSONObject st) {
 		pSystem.removeAllViews();
+		pSystem.addView(Ui.pageTitle(this, R.string.nav_system));
 		updateRow = null;
 		updateTitle = null;
 		updateSub = null;
@@ -2471,10 +2474,8 @@ public class MainActivity extends Activity {
 		if (heading != null) {
 			LinearLayout head = Ui.section(this, heading);
 			if (trailing != null && !trailing.isEmpty()) {
-				View gap = new View(this);
-				head.addView(gap, new LinearLayout.LayoutParams(0, 1, 1f));
-				TextView tail = Ui.label(this, trailing, 12f, Theme.text2);
-				tail.setTypeface(null, android.graphics.Typeface.BOLD);
+				TextView tail = Ui.label(this, trailing, 13f, Theme.text2);
+				tail.setMaxWidth(getResources().getDisplayMetrics().widthPixels / 2);
 				head.addView(tail);
 			}
 			parent.addView(head);
@@ -2517,11 +2518,10 @@ public class MainActivity extends Activity {
 		LinearLayout row = row();
 
 		if (icon != 0) {
-			row.addView(Ui.iconTile(this, icon, Theme.accentDim, Theme.accent, 40),
-					tileParams());
+			row.addView(Ui.settingsIcon(this, icon), settingsIconParams());
 		}
 
-		TextView l = Ui.label(this, label, 15f, Theme.text);
+		TextView l = Ui.label(this, label, 16f, Theme.text);
 		l.setMaxLines(2);
 		row.addView(l, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -2545,17 +2545,16 @@ public class MainActivity extends Activity {
 	private void copyRow(LinearLayout g, int icon, String label, String v) {
 		line(g);
 		LinearLayout row = row();
-		row.setBackground(Ui.press(this, 24f));
+		row.setBackground(Ui.press(this, 0f));
 		row.setClickable(true);
 		row.setOnClickListener(x -> copy(v));
 		Ui.pressable(row);
 
 		if (icon != 0) {
-			row.addView(Ui.iconTile(this, icon, Theme.accentDim, Theme.accent, 40),
-					tileParams());
+			row.addView(Ui.settingsIcon(this, icon), settingsIconParams());
 		}
 
-		TextView l = Ui.label(this, label, 15f, Theme.text);
+		TextView l = Ui.label(this, label, 16f, Theme.text);
 		l.setMaxLines(2);
 		row.addView(l, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -2584,20 +2583,18 @@ public class MainActivity extends Activity {
 		LinearLayout row = row();
 
 		if (icon != 0) {
-			row.addView(Ui.iconTile(this, icon, Theme.accentDim, Theme.accent, 40),
-					tileParams());
+			row.addView(Ui.settingsIcon(this, icon), settingsIconParams());
 		}
 
 		LinearLayout col = col();
-		TextView t = Ui.label(this, title, 15.5f, Theme.text);
+		TextView t = Ui.label(this, title, 16f, Theme.text);
 		t.setId(R.id.rowTitle);
-		t.setTypeface(null, android.graphics.Typeface.BOLD);
 		t.setMaxLines(2);
 		t.setEllipsize(android.text.TextUtils.TruncateAt.END);
 		col.addView(t);
 
 		if (sub != null && !sub.isEmpty()) {
-			TextView s = Ui.label(this, sub, 12.5f, Theme.text2);
+			TextView s = Ui.label(this, sub, 13f, Theme.text2);
 			s.setId(R.id.rowSub);
 			s.setPadding(0, dp(3), 0, 0);
 			s.setMaxLines(2);
@@ -2614,7 +2611,7 @@ public class MainActivity extends Activity {
 			LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(17), dp(17));
 			clp.leftMargin = dp(10);
 			row.addView(chev, clp);
-			row.setBackground(Ui.press(this, 24f));
+			row.setBackground(Ui.press(this, 0f));
 			row.setClickable(true);
 			row.setOnClickListener(l);
 			Ui.pressable(row);
@@ -2634,19 +2631,17 @@ public class MainActivity extends Activity {
 		LinearLayout row = row();
 
 		if (icon != 0) {
-			row.addView(Ui.iconTile(this, icon, Theme.accentDim, Theme.accent, 40),
-					tileParams());
+			row.addView(Ui.settingsIcon(this, icon), settingsIconParams());
 		}
 
 		LinearLayout col = col();
 
-		TextView t = Ui.label(this, title, 15.5f, Theme.text);
+		TextView t = Ui.label(this, title, 16f, Theme.text);
 		t.setId(R.id.rowTitle);
-		t.setTypeface(null, android.graphics.Typeface.BOLD);
 		col.addView(t);
 
 		if (sub != null && !sub.isEmpty()) {
-			TextView s = Ui.label(this, sub, 12.5f, Theme.text2);
+			TextView s = Ui.label(this, sub, 13f, Theme.text2);
 			s.setId(R.id.rowSub);
 			s.setPadding(0, dp(3), 0, 0);
 			s.setMaxLines(3);
@@ -2660,7 +2655,7 @@ public class MainActivity extends Activity {
 
 		if (l != null) {
 			sw.setOnCheckedChangeListener(l::on);
-			row.setBackground(Ui.press(this, 24f));
+			row.setBackground(Ui.press(this, 0f));
 			row.setClickable(true);
 			// The whole row is a bigger target, but a disabled switch must stay
 			// disabled: performClick() does not check enabled itself.
@@ -2673,6 +2668,12 @@ public class MainActivity extends Activity {
 		}
 		g.addView(row);
 		return sw;
+	}
+
+	private LinearLayout.LayoutParams settingsIconParams() {
+		LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(30), dp(30));
+		lp.setMarginEnd(dp(12));
+		return lp;
 	}
 
 	private LinearLayout.LayoutParams tileParams() {
@@ -2691,8 +2692,8 @@ public class MainActivity extends Activity {
 		LinearLayout row = new LinearLayout(this);
 		row.setOrientation(LinearLayout.HORIZONTAL);
 		row.setGravity(Gravity.CENTER_VERTICAL);
-		row.setPadding(dp(18), dp(15), dp(18), dp(15));
-		row.setMinimumHeight(dp(68));
+		row.setPadding(dp(16), dp(9), dp(16), dp(9));
+		row.setMinimumHeight(dp(52));
 		return row;
 	}
 

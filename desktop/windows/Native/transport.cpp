@@ -60,7 +60,18 @@ string call(wstring args,DWORD timeout,Input input={},bool query=false) {
     return output;
 }
 }
-Network status() { return parseStatus(call(L"status --json",30000,{},true)); }
+Network status(ULONGLONG until) {
+    auto now=GetTickCount64();
+    if (!until) until=now+30000;
+    require(now<until && !stopped());
+    try { return localStatus(std::min<ULONGLONG>(now+2000,until)); }
+    catch (const Error&) {
+        // Only the read-only status query may fall back to the official CLI.
+        now=GetTickCount64();
+        require(now<until && !stopped());
+        return parseStatus(call(L"status --json",DWORD(until-now),{},true));
+    }
+}
 bool sendFiles(const Payload& item,const string& key) {
     struct Batch { wstring args; std::unique_ptr<Folder> folder; };
     vector<Batch> batches;

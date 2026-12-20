@@ -9,6 +9,10 @@ public class PeerTest {
 	}
 
 	public static void main(String[] args) {
+		if (Api.sendBudgetMs(40_000_000) != 330_000 ||
+				Api.sendBudgetMs(40_000_001) != 730_000 ||
+				Api.sendBudgetMs(1_000_000_000) != 10_330_000 ||
+				Api.sendBudgetMs(Long.MAX_VALUE) != 14_430_000) throw new AssertionError("File deadline");
 		Api.Peer first = pc("a", "100.64.0.1", true);
 		Api.Peer second = pc("b", "100.64.0.2", true);
 		if (Api.resolve(List.of(first, second), "a") != first) throw new AssertionError();

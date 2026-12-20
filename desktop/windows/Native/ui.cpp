@@ -142,18 +142,17 @@ struct Window:Canvas {
         if (query) return;
         open=false;
         query=std::make_shared<Result>();
-        SetTimer(hwnd,1,40,nullptr);
-        worker([q=query] {
+        worker([q=query,w=hwnd] {
             try { q->net=status(); }
             catch (...) { q->failed=true; }
             q->ready=true;
+            PostMessageW(w,WM_APP+5,0,0);
         });
         repaint();
     }
     bool failed=false;
     void loaded() {
         if (!query || !query->ready) return;
-        KillTimer(hwnd,1);
         failed=query->failed;
         auto key=picker()?string():defaultPeer();
         rows=std::move(query->net.phones);
@@ -417,7 +416,7 @@ struct Window:Canvas {
             SetWindowPos(hwnd,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);
             repaint(); return 0;
         }
-        case WM_TIMER: loaded(); return 0;
+        case WM_APP+5: loaded(); return 0;
         case WM_MOUSEMOVE: {
             TRACKMOUSEEVENT t{sizeof t,TME_LEAVE,hwnd,0}; TrackMouseEvent(&t);
             int id=hit(x,y);

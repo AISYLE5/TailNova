@@ -95,15 +95,12 @@ void send(Job& job) {
 void sender(bool text) {
     check(OleInitialize(nullptr));
     Finally done{[]{OleUninitialize();}};
-    HANDLE events[]={stopping,queue(text).ready};
-    while (WaitForMultipleObjects(2,events,FALSE,INFINITE)==WAIT_OBJECT_0+1) {
-        Job job;
-        while (!stopped() && queue(text).pop(job)) {
-            try { send(job); }
-            catch (Error& e) { if (!stopped()) notify(e.why); }
-            catch (...) { if (!stopped()) notify(nullptr); }
-            job={};
-        }
+    Job job;
+    while (!stopped() && queue(text).pop(job)) {
+        try { send(job); }
+        catch (Error& e) { if (!stopped()) notify(e.why); }
+        catch (...) { if (!stopped()) notify(nullptr); }
+        job={};
     }
 }
 struct Binding {
@@ -245,18 +242,28 @@ int receive() {
     require(hwnd);
     WTSRegisterSessionNotification(hwnd,NOTIFY_FOR_THIS_SESSION);
     SendMessageW(hwnd,WM_APP+1,0,0);
-    Handle texts=worker([]{sender(true);});
-    Handle outgoing=worker([]{sender(false);}),drop=worker(tray),incoming=worker([hwnd]{watch(hwnd,putClipboard);});
+    Handle texts,outgoing,drop=worker(tray),incoming=worker([hwnd]{watch(hwnd,putClipboard);});
     while (!stopped()) {
-        HANDLE events[]={stopping,drop,incoming,outgoing,texts};
+        // Each lane waits for work or its existing sender, never both.
+        HANDLE events[]={stopping,drop,incoming,outgoing?outgoing.h:queue(false).ready.h,
+            texts?texts.h:queue(true).ready.h};
         DWORD result=MsgWaitForMultipleObjectsEx(5,events,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
         if (result==WAIT_OBJECT_0 || result==WAIT_FAILED) break;
-        if (result>=1 && result<=4) {
+        if (result==3 || result==4) {
+            bool text=result==4;
+            auto& active=text?texts:outgoing;
+            if (!active) active=worker([text]{sender(text);});
+            else {
+                DWORD code=0;
+                if (!GetExitCodeThread(active,&code) || code) {
+                    if (WaitForSingleObject(stop,1000)==WAIT_OBJECT_0) break;
+                }
+                active.close();
+            }
+        } else if (result==1 || result==2) {
             if (WaitForSingleObject(stop,1000)==WAIT_OBJECT_0) break;
             if (result==1) drop=worker(tray);
             if (result==2) incoming=worker([hwnd]{watch(hwnd,putClipboard);});
-            if (result==4) texts=worker([]{sender(true);});
-            if (result==3) outgoing=worker([]{sender(false);});
         }
         MSG msg;
         while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
@@ -266,8 +273,10 @@ int receive() {
     SetEvent(stop);
     WTSUnRegisterSessionNotification(hwnd);
     DestroyWindow(hwnd);
-    HANDLE workers[]={outgoing,drop,incoming,texts,reading};
-    if (WaitForMultipleObjects(reading?5:4,workers,TRUE,2500)!=WAIT_OBJECT_0) ExitProcess(0);
+    HANDLE workers[5]={drop,incoming};
+    DWORD count=2;
+    for (HANDLE h:{outgoing.h,texts.h,reading.h}) if (h) workers[count++]=h;
+    if (WaitForMultipleObjects(count,workers,TRUE,2500)!=WAIT_OBJECT_0) ExitProcess(0);
     reading.close();
     stopping=nullptr;
     return 0;

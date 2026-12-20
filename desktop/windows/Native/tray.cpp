@@ -234,8 +234,7 @@ void tray() {
     auto hook=SetWinEventHook(EVENT_SYSTEM_DRAGDROPSTART,EVENT_SYSTEM_DRAGDROPSTART,nullptr,
         dragStart,0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
     Finally unhook{[&]{if (hook) UnhookWinEvent(hook);}};
-    RECT unused{};
-    target.lookup(unused);
+    // Defer COM automation and Explorer queries until a drag approaches the tray.
     while (!stopped()) {
         DWORD wait=target.pressed?16:60;
         if (MsgWaitForMultipleObjectsEx(1,&stopping,wait,QS_ALLINPUT,MWMO_INPUTAVAILABLE)==WAIT_OBJECT_0) break;

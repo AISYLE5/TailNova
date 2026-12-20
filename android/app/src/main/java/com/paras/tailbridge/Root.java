@@ -80,7 +80,9 @@ final class Root {
 		Process open() throws Exception;
 	}
 
-	static final class Session {
+	static Session transfer() { return new Session(Root::start); }
+
+	static final class Session implements AutoCloseable {
 		private static final String MARK = "__tailbridge_root_done__";
 		private static final int RUNNING = 0, FINISHED = 1, EXPIRED = 2;
 
@@ -99,7 +101,7 @@ final class Root {
 			out = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8));
 		}
 
-		private void close() {
+		@Override public synchronized void close() {
 			try {
 				if (proc != null) proc.destroy();
 			} catch (Throwable ignored) {
@@ -109,7 +111,17 @@ final class Root {
 			out = null;
 		}
 
-		/** Serialize commands within this lane, not across the two shells. */
+		// A lost reply does not establish that the file was never sent.
+		synchronized String once(String cmd, long timeoutMs) throws Exception {
+			try {
+				return run(cmd, timeoutMs);
+			} catch (Exception e) {
+				close();
+				throw e;
+			}
+		}
+
+		/** Serialize commands within this lane. */
 		synchronized String sh(String cmd, long timeoutMs) throws Exception {
 			for (int attempt = 0; attempt < 2; attempt++) {
 				try {

@@ -254,6 +254,8 @@ void clipboardExchange() {
 namespace tb {
 std::atomic_bool locked=false;
 HANDLE stopping=nullptr;
+// Exercise the CLI fallback with the fixture, never the user's live service.
+Network localStatus(ULONGLONG) { throw Error{}; }
 bool unlocked() { return !stopped(); }
 wstring cli() {
     wchar_t path[MAX_PATH]{};

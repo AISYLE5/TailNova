@@ -18,6 +18,16 @@ template<class F> void rejects(F run) {
     throw Error{};
 }
 void basic() {
+    string body=R"({"BackendState":"Running","Self":{"ID":"pc","UserID":123,"Online":true,"TailscaleIPs":["100.64.0.1"]}})";
+    string header="HTTP/1.0 200 OK\r\n";
+    require(decodeLocalStatus(header+"\r\n"+body).identity=="123:pc");
+    require(decodeLocalStatus(header+"Content-Length: "+std::to_string(body.size())+"\r\n\r\n"+body).online);
+    rejects([&]{decodeLocalStatus("HTTP/1.0 403 Forbidden\r\n\r\n"+body);});
+    rejects([&]{decodeLocalStatus(header+"content-length: 4\r\n\r\n"+body);});
+    rejects([&]{decodeLocalStatus(header+"Transfer-Encoding: chunked\r\n\r\n"+body);});
+    rejects([&]{decodeLocalStatus(header+"\r\n"+body.substr(0,body.size()-1));});
+    rejects([&]{decodeLocalStatus(header+string(8192,'a')+"\r\n\r\n"+body);});
+    rejects([]{status(GetTickCount64()-1);});
     auto net=parseStatus(R"({"BackendState":"Running","Self":{"ID":"pc","Online":true,"UserID":9007199254740993,"TailscaleIPs":["100.64.0.1"]},"Peer":{
         "a":{"ID":"a","HostName":"test\u673a","UserID":9007199254740993,"OS":"android","Online":true,"TailscaleIPs":["::1","100.64.0.2"]},
         "b":{"ID":"b","UserID":9007199254740992,"OS":"android","Online":true,"TailscaleIPs":["100.64.0.3"]},
@@ -36,10 +46,17 @@ void basic() {
     require(matchesIcon(L"Tailscale") && matchesIcon(L" tailscale: running") && matchesIcon(L"Tailscale – test")
         && !matchesIcon(L"Tailscale Backup") && !matchesIcon(L"My Tailscale"));
     SendQueue q;
+    require(WaitForSingleObject(q.ready,0)==WAIT_TIMEOUT);
     for (int i=0;i<32;++i) { Job j; j.item.text=std::to_string(i); q.push(std::move(j)); }
     rejects([&]{q.push({});});
     Job job;
-    for (int i=0;i<32;++i) require(q.pop(job) && job.item.text==std::to_string(i));
+    for (int i=0;i<32;++i) {
+        require(WaitForSingleObject(q.ready,0)==WAIT_OBJECT_0);
+        require(q.pop(job) && job.item.text==std::to_string(i));
+    }
+    require(WaitForSingleObject(q.ready,0)==WAIT_TIMEOUT);
+    q.push({});
+    require(WaitForSingleObject(q.ready,0)==WAIT_OBJECT_0 && q.pop(job));
     require(!q.pop(job));
     job.item.pixels=34*1024*1024;
     rejects([&]{q.push(job);});
