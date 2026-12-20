@@ -174,6 +174,8 @@ void Listener::dispatch(bool rebind,HWND owner,ClipboardSink sink) {
             retry=0;
             if (server!=INVALID_SOCKET) closesocket(std::exchange(server,INVALID_SOCKET));
             ResetEvent(incoming);
+            // The port is machine-wide, while each desktop has its own receiver.
+            if (locked) return;
             local=tailAdapter();
             if (!local.index) return;
             Socket listener(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));

@@ -252,6 +252,18 @@ void clipboardExchange() {
     stopping=stop;
     auto thread=worker([]{
         Listener listener;
+        listener.dispatch(true,nullptr,sink);
+        require(listener.server!=INVALID_SOCKET);
+        locked=true;
+        listener.dispatch(true,nullptr,sink);
+        require(listener.server==INVALID_SOCKET && listener.timeout()==INFINITE);
+        Listener other;
+        locked=false;
+        other.dispatch(true,nullptr,sink);
+        require(other.server!=INVALID_SOCKET);
+        locked=true;
+        other.dispatch(true,nullptr,sink);
+        locked=false;
         while (!stopped()) {
             HANDLE events[]={stopping,listener.changes,listener.ready()};
             auto event=WaitForMultipleObjects(3,events,FALSE,listener.timeout());

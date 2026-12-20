@@ -137,12 +137,27 @@ bool queueClipboardSend(SendMode mode,HWND settingsOwner=nullptr) {
         return true;
     } catch (...) { return false; }
 }
+bool sessionAvailable() {
+    LPWSTR data=nullptr;
+    DWORD bytes=0;
+    if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE,WTS_CURRENT_SESSION,
+            WTSSessionInfoEx,&data,&bytes)) return false;
+    Finally free{[&]{WTSFreeMemory(data);}};
+    auto info=reinterpret_cast<WTSINFOEXW*>(data);
+    if (bytes<sizeof(*info) || info->Level!=1) return false;
+    const auto& session=info->Data.WTSInfoExLevel1;
+    return session.SessionState==WTSActive && session.SessionFlags==WTS_SESSIONSTATE_UNLOCK;
+}
 LRESULT CALLBACK messages(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     static Binding binding;
     switch (msg) {
     case WM_WTSSESSION_CHANGE:
-        if (wp==WTS_SESSION_LOCK || wp==WTS_CONSOLE_DISCONNECT || wp==WTS_REMOTE_DISCONNECT) locked=true;
-        if (wp==WTS_SESSION_UNLOCK || wp==WTS_CONSOLE_CONNECT || wp==WTS_REMOTE_CONNECT) locked=false;
+        if (wp==WTS_SESSION_LOCK || wp==WTS_CONSOLE_DISCONNECT || wp==WTS_REMOTE_DISCONNECT)
+            locked=true;
+        else if (wp==WTS_SESSION_UNLOCK || wp==WTS_CONSOLE_CONNECT || wp==WTS_REMOTE_CONNECT)
+            locked=!sessionAvailable();
+        else return 0;
+        SetEvent(reinterpret_cast<HANDLE>(GetWindowLongPtrW(hwnd,GWLP_USERDATA)));
         return 0;
     case WM_APP+1: return binding.apply(hwnd,hotkey());
     case WM_APP+3: return binding.key==hotkey();
@@ -241,9 +256,11 @@ int receive() {
     RegisterClassW(&cls);
     HWND hwnd=CreateWindowExW(0,cls.lpszClassName,shortcutName,0,0,0,0,0,HWND_MESSAGE,nullptr,cls.hInstance,nullptr);
     require(hwnd);
-    WTSRegisterSessionNotification(hwnd,NOTIFY_FOR_THIS_SESSION);
-    SendMessageW(hwnd,WM_APP+1,0,0);
     Listener listener;
+    SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(listener.changes.h));
+    require(WTSRegisterSessionNotification(hwnd,NOTIFY_FOR_THIS_SESSION));
+    locked=!sessionAvailable();
+    SendMessageW(hwnd,WM_APP+1,0,0);
     Handle texts,outgoing,drop=worker(tray);
     while (!stopped()) {
         // Each lane waits for work or its existing sender, never both.
