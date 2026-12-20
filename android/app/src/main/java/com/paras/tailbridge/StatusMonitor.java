@@ -32,13 +32,13 @@ final class StatusMonitor {
 		new Thread(() -> {
 			Process process = null;
 			try {
-				process = Root.channel(false);
+				process = Root.channel(Root.Channel.watch);
 				if (generation != token) return;
 				subscription = process;
 				if (generation != token) return;
 				try (java.io.BufferedReader events = new java.io.BufferedReader(
 						new java.io.InputStreamReader(process.getInputStream(), java.nio.charset.StandardCharsets.US_ASCII))) {
-					while ("TB1".equals(events.readLine())) {
+					while ("TB2".equals(events.readLine())) {
 						ui.post(() -> { if (generation == token && active) schedule(300); });
 					}
 				}
@@ -50,7 +50,8 @@ final class StatusMonitor {
 					if (generation != token) return;
 					subscription = null;
 					watching = false;
-					if (active) schedule(15_000);
+					previous = null;
+					if (active) schedule(2_000);
 				});
 			}
 		}, "tailbridge-watch").start();

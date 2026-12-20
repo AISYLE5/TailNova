@@ -3,11 +3,7 @@ name: Build Android binaries
 # Build a tailscaled for Android from a given upstream Tailscale release,
 # applying the Android port in tools/daemon/, and publish it as a GitHub release.
 #
-# Release layout must match what two consumers expect:
-#   * clientupdate/clientupdate_android.go (so `tailscale update` works on device)
-#     looks for tag `v<version>-android` and assets named
-#     `tailscale_<version>_<arch>.tgz`
-#   * customize.sh downloads `tailscale_.*_<arch>.tgz` from the latest release
+# The installer and updater consume the same pinned ARM64 release feed.
 
 on:
   push:
@@ -58,8 +54,6 @@ jobs:
       # Fails loudly, on purpose, if upstream refactored something the Android
       # port depends on. See the comment block in tools/daemon/port-android.sh.
       - name: Build binaries
-        env:
-          TS_UPDATE_REPO: ${{ github.repository }}
         run: ./tools/daemon/build-binaries.sh "${{ steps.src.outputs.tag }}"
 
       # The slim installer retrieves both runtime dependencies from the same

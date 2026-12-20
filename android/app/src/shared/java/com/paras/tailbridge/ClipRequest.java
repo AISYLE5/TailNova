@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 package com.paras.tailbridge;
 
-import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
@@ -44,15 +42,5 @@ final class ClipRequest {
 		out.writeUTF(target);
 		out.writeInt(data.length);
 		out.write(data);
-	}
-
-	static ClipRequest read(DataInputStream in) throws IOException {
-		String id = in.readUTF(), target = in.readUTF();
-		int size = in.readInt();
-		if (size < 1 || size > LIMIT) throw new IOException();
-		byte[] data = new byte[size];
-		in.readFully(data);
-		return new ClipRequest(id, target,
-				StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString());
 	}
 }

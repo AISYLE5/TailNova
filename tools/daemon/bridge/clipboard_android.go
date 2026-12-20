@@ -9,8 +9,8 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -125,28 +125,16 @@ func (s *service) incoming(c net.Conn, b binding) {
 	if rt.local != b || rt.self == "" {
 		return
 	}
-	start := clipPrefix(rt.self, b.ip)
-	size, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(h, start), "\r\n\r\n"))
-	if err != nil || size <= 0 || size > limit || h != start+strconv.Itoa(size)+"\r\n\r\n" {
-		return
-	}
-	if _, err = io.WriteString(c, ready); err != nil {
-		return
-	}
-	text := make([]byte, size)
-	if _, err = io.ReadFull(r, text); err != nil || r.Buffered() != 0 || !valid(text) || rt != s.resolve("", source) {
-		return
-	}
-	if s.write(rt, text, until) {
-		io.WriteString(c, accepted)
-	}
+	receiveText(c, r, h, rt.self, b.ip, func(text []byte) bool {
+		return rt == s.resolve("", source) && s.write(rt, text, until)
+	})
 }
 
 // The private stdin/stdout pair is inherited only by the Binder helper.
 // It requests fresh authorization before writing and again for a locked refresh.
 func (s *service) write(rt route, text []byte, until time.Time) bool {
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(ctx, home+"/scripts/tailscaled.clipboard", "write")
+	cmd := binder(ctx, "write")
 	in, e := cmd.StdinPipe()
 	if e != nil {
 		cancel()
@@ -208,7 +196,7 @@ func (s *service) send(j *job) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	rt := s.resolve(j.target, "")
-	if rt.self == "" || exec.CommandContext(ctx, home+"/scripts/tailscaled.clipboard", "owner").Run() != nil {
+	if rt.self == "" || binder(ctx, "owner").Run() != nil {
 		return false
 	}
 	d := net.Dialer{Control: bind, LocalAddr: &net.TCPAddr{IP: net.ParseIP(rt.local.ip)}}
@@ -219,10 +207,11 @@ func (s *service) send(j *job) bool {
 	defer c.Close()
 	until, _ := ctx.Deadline()
 	c.SetDeadline(until)
-	r := bufio.NewReader(c)
-	if _, e = io.WriteString(c, clipPrefix(rt.peer, rt.remote)+strconv.Itoa(len(j.text))+"\r\n\r\n"); e != nil || header(r) != ready || rt != s.resolve(j.target, "") {
-		return false
-	}
-	_, e = c.Write(j.text)
-	return e == nil && header(r) == written
+	return sendText(c, rt.peer, rt.remote, j.text, func() bool { return rt == s.resolve(j.target, "") })
+}
+
+func binder(ctx context.Context, op string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "/system/bin/app_process", "/system/bin", "--nice-name=tailbridge-ipc", "com.paras.tailbridge.ClipService", op)
+	cmd.Env = append(os.Environ(), "CLASSPATH="+home+"/clipboard/bridge.dex")
+	return cmd
 }

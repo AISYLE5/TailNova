@@ -13,7 +13,6 @@ import java.util.List;
 final class Api {
 	static final String ADB_WIRELESS_PORT = "5555";
 
-
 	private static final String PATH = "/data/adb/tailscale/scripts/tailscaled.api";
 
 	private Api() {}
@@ -36,15 +35,6 @@ final class Api {
 		}
 	}
 
-	/**
-	 * Run one API command and parse its JSON.
-	 *
-	 * <p>Most commands are a status read that answers in well under a second.
-	 * A daemon that is mid-restart, or an unreachable control plane, can hang
-	 * the shell instead, and this runs behind the UI, so the common case gets a
-	 * short budget and fails visibly instead of leaving a spinner up. login is
-	 * the one caller that waits on a person, and says so by passing its own.
-	 */
 	private static final long DEFAULT_TIMEOUT_MS = 30_000;
 
 	private static JSONObject call(String... args) throws Exception {
@@ -144,17 +134,6 @@ final class Api {
 		return callRaw(DEFAULT_TIMEOUT_MS, "status");
 	}
 
-	/**
-	 * One call for the whole dashboard.
-	 *
-	 * Peers ride along in the same document, so the UI does not need a second
-	 * root round-trip, and `status` is purely local (no network), which keeps
-	 * the screen instant.
-	 */
-	static JSONObject status() throws Exception {
-		return parseObject(statusDocument());
-	}
-
 	static List<Peer> peersFrom(JSONObject st) {
 		List<Peer> out = new ArrayList<>();
 		JSONArray arr = st.optJSONArray("peers");
@@ -180,22 +159,12 @@ final class Api {
 		return out;
 	}
 
-	static Peer resolve(JSONObject status, String id) {
-		return resolve(peersFrom(status), id);
-	}
-
 	static Peer resolve(List<Peer> peers, String id) {
 		if (!id.isEmpty()) {
 			for (Peer p : peers)
 				if (id.equals(p.id) && p.online && !p.ip.isEmpty()) return p;
 		}
 		throw new IllegalStateException("invalid peer: " + id);
-	}
-
-	/** Latest published version. Slow: touches the network. */
-	static String updateCheck() throws Exception {
-		JSONObject info = updateCheckInfo();
-		return info.optBoolean("available") ? info.optString("latest", "") : "";
 	}
 
 	/**
@@ -252,25 +221,10 @@ final class Api {
 		return !p.isEmpty();
 	}
 
-	/**
-	 * Send one file.
-	 *
-	 * <p>Budgeted separately from an ordinary read. A send is a byte transfer
-	 * to a peer that may be asleep, so it inherits neither the 30 second read
-	 * ceiling nor the short one it used to have: a photo is instant, and a
-	 * hundred megabytes over a relay is minutes. The shell side sizes its own
-	 * budget from the file and caps it, and this must be at least as generous,
-	 * because cutting this call short kills the CLI mid-transfer and leaves the
-	 * daemon's partial file behind while the app reports success.
-	 */
+	// Match the core's transfer deadline and allow time for su startup.
 	static long sendBudgetMs(long bytes) {
-		// Mirror tailscaled.api and leave time for shell setup and final output.
 		long seconds = bytes > 40_000_000 ? Math.min(14_400, bytes / 100_000 + 300) : 300;
 		return (seconds + 30) * 1000;
-	}
-
-	static void send(Root.Session transfer, String peerIp, java.io.File file) throws Exception {
-		parseObject(callRaw(transfer::once, sendBudgetMs(file.length()), "send", peerIp, file.getAbsolutePath()));
 	}
 
 	/** Apply a preference. Returns the refreshed status document. */
@@ -304,10 +258,8 @@ final class Api {
 		return o.optString("log", "");
 	}
 
-	/** @return {url, alreadyLoggedIn} */
-	/** Start a browser login. Waits on a person, so it gets the long budget. */
 	static JSONObject login() throws Exception {
-		return call(240_000, "login");
+		return call("login");
 	}
 
 	static JSONObject logout() throws Exception {

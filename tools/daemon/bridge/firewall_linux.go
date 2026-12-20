@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-package main
+package bridge
 
 import (
 	"context"

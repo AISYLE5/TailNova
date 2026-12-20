@@ -25,44 +25,11 @@
 		<item name="android:fontFamily">sans-serif</item>
 	</style>
 
-	<!-- ── type scale ──────────────────────────────────────────
-
-	     Material 3 names five roles; three are enough here: a display line
-	     for the daemon state, a title for a card row, and a body/label pair
-	     for everything else. Keeping the set small is what makes a screen
-	     look designed rather than assembled. -->
-
 	<style name="Text">
 		<item name="android:textColor">@color/text</item>
 		<item name="android:includeFontPadding">false</item>
 	</style>
 
-	<!-- Display small: the daemon state, the first thing on the page. -->
-	<style name="Text.Status">
-		<item name="android:textSize">26sp</item>
-		<item name="android:textColor">@color/text</item>
-		<item name="android:letterSpacing">-0.03</item>
-		<item name="android:textStyle">bold</item>
-	</style>
-
-	<!-- The category above the display line: small, tracked. -->
-	<style name="Text.Eyebrow">
-		<item name="android:textSize">10.5sp</item>
-		<item name="android:textColor">@color/accent</item>
-		<item name="android:letterSpacing">0.16</item>
-		<item name="android:textStyle">bold</item>
-		<item name="android:textAllCaps">true</item>
-	</style>
-
-	<!-- Body small: the host and the version under it. -->
-	<style name="Text.StatusSub">
-		<item name="android:textSize">12.5sp</item>
-		<item name="android:textColor">@color/text2</item>
-		<item name="android:letterSpacing">0.01</item>
-	</style>
-
-	<!-- ── bottom navigation ───────────────────────────────────── -->
-	<!-- The shared sliding capsule provides the navigation selection state. -->
 	<style name="Nav">
 		<item name="android:layout_width">0dp</item>
 		<item name="android:layout_weight">1</item>

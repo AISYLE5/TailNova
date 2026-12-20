@@ -140,20 +140,13 @@ def arm64(path):
 
 
 def build_modules(work, version, apk):
-    print("编译 ts-bypass 并打包 ARM64 模块", flush=True)
-    go = tool("go", BUILD / "go-sdk/go/bin/go.exe")
-    go_env = dict(os.environ, GOOS="linux", GOARCH="arm64", CGO_ENABLED="0",
-                  GOCACHE=str(BUILD / "go-cache"), GOTOOLCHAIN="local")
-    go_env.pop("GOROOT", None)
+    print("编译 tb-guard 并打包 ARM64 模块", flush=True)
     guard = work / "tb-guard-arm64"
     ndk = Path(os.environ.get("ANDROID_NDK_HOME", BUILD / "android-ndk-r27d"))
     clang = require(ndk / "toolchains/llvm/prebuilt/windows-x86_64/bin/clang++.exe")
     run(clang, "--target=aarch64-linux-android26", "-std=c++20", "-Oz", "-Wall", "-Werror",
         "-fno-exceptions", "-fno-rtti", "-nostdlib++", "-Wl,-z,max-page-size=16384", "-s",
         ANDROID / "guard/guard.cpp", "-o", guard)
-    helper = work / "ts-bypass-arm64"
-    run(go, "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w",
-        "-o", helper, ".", cwd=ANDROID / "bypass", env=dict(go_env, GOPROXY="off"))
     files = (ROOT / "tools/module-files.txt").read_text("utf-8").splitlines()
     sh = git_shell()
     notices = ROOT / "docs/THIRD-PARTY-NOTICES.md"
@@ -166,7 +159,6 @@ def build_modules(work, version, apk):
         contents[name] = data
     contents["app/TailBridge.apk"] = apk.read_bytes()
     contents["tailscale/clipboard/bridge.dex"] = require(work / "module-dex/classes.dex").read_bytes()
-    contents["tailscale/bin/ts-bypass-arm64"] = arm64(helper)
     contents["tailscale/bin/tb-guard-arm64"] = arm64(guard)
     modules = []
     for full in (False, True):
@@ -176,6 +168,8 @@ def build_modules(work, version, apk):
                 if name == "tailscaled-arm64" and os.environ.get("TS_ANDROID_CORE"):
                     source = Path(os.environ["TS_ANDROID_CORE"])
                 contents["tailscale/bin/" + name] = arm64(source)
+            if b"TailBridge-ABI-2" not in contents["tailscale/bin/tailscaled-arm64"]:
+                raise ValueError("需要定制核心 ABI 2，请设置 TS_ANDROID_CORE")
         path = work / ("Tailscaled-Reborn-" + version + ("-full" if full else "") + ".zip")
         with zipfile.ZipFile(path, "w") as z:
             for name, data in contents.items():
@@ -205,14 +199,14 @@ def build_windows(work, version):
     return product
 
 
-def publish(work, products, version, target):
-    DIST.mkdir(exist_ok=True)
+def publish(work, products, version, target, dest_dir=DIST):
+    dest_dir.mkdir(parents=True, exist_ok=True)
     suffix = "" if target == "all" else "-" + target
     sums = work / f"SHA256SUMS-{version}{suffix}.txt"
     sums.write_bytes("".join(f"{digest(p)}  {p.name}\n" for p in products).encode())
-    history = DIST / "_history" / work.name
+    history = dest_dir / "_history" / work.name
     for p in [*products, sums]:
-        dest = DIST / p.name
+        dest = dest_dir / p.name
         if dest.exists():
             if digest(dest) == digest(p):
                 print(f"已是最新  {dest}")
@@ -230,7 +224,11 @@ def main():
     parser = argparse.ArgumentParser(description="构建 TailBridge 与 Tailscaled Reborn，默认全部构建。")
     parser.add_argument("target", choices=["all", "android", "apk", "windows"], nargs="?", default="all",
                         help="all 全部 / android APK 和两种模块 / apk 仅应用 / windows 仅桌面端")
-    target = parser.parse_args().target
+    parser.add_argument("--subdir", help="在 dist 下使用独立输出目录")
+    args = parser.parse_args()
+    if args.subdir is not None and not re.fullmatch(r"[a-zA-Z0-9_-]+", args.subdir):
+        parser.error("输出子目录仅允许字母、数字、下划线和连字符")
+    target = args.target
     version, code = version_info()
     BUILD.mkdir(exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="package-", dir=BUILD))
@@ -243,7 +241,7 @@ def main():
             products.extend(build_modules(work, version, apk))
     if target in ("windows", "all"):
         products.append(build_windows(work, version))
-    publish(work, products, version, target)
+    publish(work, products, version, target, DIST / (args.subdir or ""))
 
 
 if __name__ == "__main__":

@@ -177,6 +177,7 @@ DWORD hotkey();
 bool saveKey(DWORD);
 bool installed();
 void install(bool);
+void collectFiles(bool watch);
 string dialog(const Payload* item=nullptr);
 int receive();
 int run(int,wchar_t**);

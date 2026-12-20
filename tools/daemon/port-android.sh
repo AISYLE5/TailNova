@@ -25,9 +25,6 @@ set -euo pipefail
 SRC="${1:?usage: port-android.sh <tailscale-checkout>}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Release repo the in-binary `tailscale update` will pull from.
-UPDATE_REPO="${TS_UPDATE_REPO:-AISYLE5/tailscaled-reborn}"
-
 cd "$SRC"
 
 FAILED=0
@@ -39,7 +36,7 @@ APPLIED=0
 # that builds but misbehaves on device.
 replace() {
 	local file="$1" old="$2" new="$3" rc=0
-	python3 -c '
+	MSYS2_ARG_CONV_EXCL='//go:;// Copyright' python3 -c '
 import sys
 path, old, new = sys.argv[1], sys.argv[2], sys.argv[3]
 try:
@@ -192,39 +189,6 @@ if ! git apply --verbose "$HERE/patches/android-core.patch" 2>&1 | sed 's/^/    
 	exit 1
 fi
 
-echo "==> Point the in-binary updater at $UPDATE_REPO"
-if [ -f clientupdate/clientupdate_android.go ]; then
-	# NB: the original constant ends in "/releases". updateAndroid() appends
-	# "/latest" or "/tags/v<ver>-android" to it, so dropping that suffix makes
-	# every request 404. Keep it.
-	python3 -c '
-import sys, re
-p = "clientupdate/clientupdate_android.go"
-s = open(p, encoding="utf-8").read()
-new_repo = sys.argv[1]
-s2, n = re.subn(
-    r"const androidGitHubRepoURL = \"https://api\.github\.com/repos/[^\"]+\"",
-    "const androidGitHubRepoURL = \"https://api.github.com/repos/" + new_repo + "/releases\"",
-    s, count=1)
-if n != 1:
-    print("  ! androidGitHubRepoURL not found", file=sys.stderr)
-    sys.exit(1)
-if "/releases\"" not in s2:
-    print("  ! rewritten URL lost its /releases suffix", file=sys.stderr)
-    sys.exit(1)
-open(p, "w", encoding="utf-8").write(s2)
-' "$UPDATE_REPO" || exit 1
-	grep -q "repos/${UPDATE_REPO}/releases\"" clientupdate/clientupdate_android.go || {
-		echo "!! could not rewrite androidGitHubRepoURL correctly" >&2
-		exit 1
-	}
-	echo "    ok -> https://api.github.com/repos/${UPDATE_REPO}/releases"
-else
-	echo "!! clientupdate/clientupdate_android.go missing — core patch incomplete" >&2
-	exit 1
-fi
-
-echo
 echo "==> Embedding TailBridge in tailscaled"
 python3 "$HERE/embed.py" .
 echo "==> Android port complete"

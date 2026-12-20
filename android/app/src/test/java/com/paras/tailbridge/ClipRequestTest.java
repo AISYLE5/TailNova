@@ -9,7 +9,11 @@ public final class ClipRequestTest {
 	private static ClipRequest roundTrip(String target, String text) throws IOException {
 		ByteArrayOutputStream buffer = new ByteArrayOutputStream();
 		new ClipRequest(id, target, text).write(new DataOutputStream(buffer));
-		return ClipRequest.read(new DataInputStream(new ByteArrayInputStream(buffer.toByteArray())));
+		DataInputStream in = new DataInputStream(new ByteArrayInputStream(buffer.toByteArray()));
+		String job = in.readUTF(), peer = in.readUTF();
+		byte[] payload = in.readNBytes(in.readInt());
+		if (in.available() != 0) throw new AssertionError();
+		return new ClipRequest(job, peer, new String(payload, java.nio.charset.StandardCharsets.UTF_8));
 	}
 
 	private static void reject(String target, String text) throws IOException {

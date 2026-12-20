@@ -177,7 +177,7 @@ wanted() {
 }
 
 cmd_run() {
-	# Scheduled runs come from boot and the keepalive loop. `TS_UPDATE_AUTO=false`
+	# Scheduled runs come from tb-guard. `TS_UPDATE_AUTO=false`
 	# in settings.sh is the user's opt-out, and it has to cover those two --
 	# otherwise the setting only silenced the status line. `run` from the app
 	# or a terminal has no flag and always goes ahead.
@@ -337,7 +337,9 @@ _fetch_new_binary() {
 
 	# The daemon must at least be able to run here.
 	chmod 0755 "${dl_work}/tailscaled" 2>/dev/null || true
-	if ! "${dl_work}/tailscaled" --version >/dev/null 2>&1; then
+	_candidate=$("$dl_work/tailscaled" --version | head -1 | tr -d ' \r')
+	if [ "$("$dl_work/tailscaled" --tailbridge-abi)" != TailBridge-ABI-2 ] ||
+	   [ "${_candidate%%[-+]*}" != "$_ver" ]; then
 		log Error "Downloaded tailscaled will not execute on this device." "下载的 tailscaled 无法在本机运行。"
 		return 1
 	fi
@@ -350,6 +352,7 @@ cmd_rollback() {
 		log Error "No backup binary to roll back to." "没有可供回滚的备份。"
 		return 1
 	fi
+	[ "$("$BACKUP" --tailbridge-abi)" = TailBridge-ABI-2 ] || return 1
 	_old="$(backup_version)"
 	[ -n "$_old" ] || return 1
 	log Warning "Rolling back to ${_old}" "正在回滚至 ${_old}"

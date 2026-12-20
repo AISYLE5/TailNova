@@ -4,13 +4,14 @@ package bridge
 import (
 	"bufio"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -28,10 +29,11 @@ const home = "/data/adb/tailscale"
 const socket = home + "/run/core.sock"
 
 type service struct {
-	lb      *ipnlocal.LocalBackend
-	changed chan struct{}
-	jobs    queue
-	refresh struct {
+	accountLock sync.Mutex
+	lb          *ipnlocal.LocalBackend
+	changed     chan struct{}
+	jobs        queue
+	refresh     struct {
 		sync.Mutex
 		cancel context.CancelFunc
 	}
@@ -150,41 +152,25 @@ func (s *service) handle(c net.Conn) {
 	}
 	op := string(line)
 	switch op {
-	case "TB1 policy\n":
-		raw, err := io.ReadAll(io.LimitReader(r, 8210))
-		if err != nil || len(raw) == 0 || len(raw) >= 8210 || raw[len(raw)-1] != 0 {
+	case "TB2 account\n":
+		cmd, err := r.ReadSlice('\n')
+		if err != nil || len(cmd) > 64 {
 			return
 		}
-		args := strings.Split(string(raw[:len(raw)-1]), "\x00")
-		if !(len(args) == 1 && args[0] == "show" || len(args) == 3 && args[0] == "set") {
-			return
-		}
-		result, err := run(home, "/data/misc/net/rt_tables", args)
-		result.OK = err == nil
-		if err != nil {
-			result.Config = ""
-			result.Error = err.Error()
-		}
-		json.NewEncoder(c).Encode(result)
-	case "TB1 online\n":
-		fmt.Fprintln(c, "TB1")
-	case "TB1 network\n":
-		select {
-		case s.changed <- struct{}{}:
-		default:
-		}
-		fmt.Fprintln(c, "TB1")
-	case "TB1 sync\n":
-		syncPolicy()
-		fmt.Fprintln(c, "ok")
-	case "TB1 health\n":
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		c.SetDeadline(time.Now().Add(22 * time.Second))
+		s.account(ctx, c, string(cmd[:len(cmd)-1]))
+	case "TB2 policy\n":
+		policy(r, c)
+	case "TB2 health\n":
 		fmt.Fprintln(c, s.probe())
-	case "TB1 snapshot\n":
+	case "TB2 snapshot\n":
 		meta, err := r.ReadSlice('\n')
 		if err == nil {
 			s.dashboard(c, strings.Split(string(meta[:len(meta)-1]), "\t"))
 		}
-	case "TB1 watch\n":
+	case "TB2 watch\n":
 		c.SetDeadline(time.Time{})
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -195,34 +181,42 @@ func (s *service) handle(c net.Conn) {
 			}
 			if n.State != nil || n.SelfChange != nil || n.Prefs != nil || n.Health != nil || len(n.PeersChanged)+len(n.PeersRemoved) > 0 {
 				c.SetWriteDeadline(time.Now().Add(time.Second))
-				_, err := io.WriteString(c, "TB1\n")
+				_, err := io.WriteString(c, "TB2\n")
 				return err == nil
 			}
 			return true
 		})
-	case "TB1 enqueue\n", "TB1 status\n":
-		data, err := io.ReadAll(io.LimitReader(r, 360001))
-		if err != nil || len(data) > 360000 {
+	case "TB2 status\n":
+		var id [32]byte
+		if _, err := io.ReadFull(r, id[:]); err != nil {
 			return
 		}
-		if len(data) == 32 && op == "TB1 status\n" {
-			fmt.Fprintln(c, s.jobs.status(string(data)))
-		} else if op == "TB1 enqueue\n" {
-			fmt.Fprintln(c, s.jobs.enqueue(data, s.send))
+		if _, err := r.ReadByte(); err != io.EOF {
+			return
 		}
-	case "TB1 file\n":
-		var id, name64 string
-		var size int64
+		c.SetDeadline(time.Now().Add(110 * time.Second))
+		fmt.Fprintln(c, s.jobs.status(string(id[:])))
+	case "TB2 enqueue\n":
+		data := readFrame(r)
+		ack := s.jobs.enqueue(data, s.send)
+		fmt.Fprintln(c, ack)
+		if ack == "queued" {
+			c.SetDeadline(time.Now().Add(110 * time.Second))
+			fmt.Fprintln(c, s.jobs.status(string(data[2:34])))
+		}
+	case "TB2 file\n":
 		header, err := r.ReadSlice('\n')
 		if err != nil {
 			return
 		}
-		if n, e := fmt.Sscan(string(header), &id, &size, &name64); n != 3 || e != nil || !nodeID(id) || size < 1 || size > 1<<50 {
+		fields := strings.SplitN(string(header[:len(header)-1]), " ", 3)
+		if len(fields) != 3 || !nodeID(fields[0]) {
 			return
 		}
-		data, err := base64.StdEncoding.DecodeString(name64)
-		name := string(data)
-		if err != nil || len(data) > 255 || !utf8.Valid(data) || name == "" || name == "." || name == ".." || filepath.Base(name) != name || strings.ContainsAny(name, "\x00\r\n\\") {
+		id, name := fields[0], fields[2]
+		size, err := strconv.ParseInt(fields[1], 10, 64)
+
+		if err != nil || size < 0 || size > 1<<50 || len(name) > 255 || !utf8.ValidString(name) || name == "" || name == "." || name == ".." || filepath.Base(name) != name || strings.ContainsAny(name, "\x00\r\n\\") {
 			return
 		}
 		st := s.lb.Status()
@@ -245,10 +239,57 @@ func (s *service) handle(c net.Conn) {
 				return
 			}
 			lc := local.Client{Socket: home + "/tailscaled.sock", UseSocketOnly: true}
-			if lc.PushFile(ctx, tailcfg.StableNodeID(id), size, name, io.LimitReader(r, size)) == nil {
+			var body io.Reader = http.NoBody
+			if size > 0 {
+				body = io.LimitReader(r, size)
+			}
+			if lc.PushFile(ctx, tailcfg.StableNodeID(id), size, name, body) == nil {
 				io.WriteString(c, "ok\n")
 			}
 			return
 		}
 	}
+}
+
+// Called by the monolithic binary before flag parsing, including when stopped.
+func Command() {
+	if len(os.Args) != 2 {
+		return
+	}
+	switch os.Args[1] {
+	case "--tailbridge-abi":
+		fmt.Println("TailBridge-ABI-2")
+	case "--tailbridge-policy":
+		if os.Getuid() != 0 || !policy(os.Stdin, os.Stdout) {
+			os.Exit(1)
+		}
+	case "--tailbridge-clear":
+		if os.Getuid() != 0 {
+			os.Exit(1)
+		}
+		if _, err := run(home, "/data/misc/net/rt_tables", []string{"clear"}); err != nil {
+			os.Exit(1)
+		}
+	default:
+		return
+	}
+	os.Exit(0)
+}
+
+func policy(r io.Reader, w io.Writer) bool {
+	raw, err := io.ReadAll(io.LimitReader(r, 8210))
+	if err != nil || len(raw) == 0 || len(raw) >= 8210 || raw[len(raw)-1] != 0 {
+		return false
+	}
+	args := strings.Split(string(raw[:len(raw)-1]), "\x00")
+	if !(len(args) == 1 && args[0] == "show" || len(args) == 3 && args[0] == "set") {
+		return false
+	}
+	result, err := run(home, "/data/misc/net/rt_tables", args)
+	result.OK = err == nil
+	if err != nil {
+		result.Config = ""
+		result.Error = err.Error()
+	}
+	return json.NewEncoder(w).Encode(result) == nil
 }

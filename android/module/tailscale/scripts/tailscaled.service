@@ -3,7 +3,7 @@
 # @header Manage and customize how tailscaled runs on your Android.
 #
 # @cmd start | Start tailscaled service
-# @desc Read configuration file in ${TS_DIR}/ and store output log to ${TS_LOG_FILE} then write pid file to ${TS_RUN_DIR}.
+# @desc Read configuration file in ${TS_DIR}/ and store output log to ${TS_LOG_FILE}.
 #
 # @cmd stop | Stop tailscaled service
 # @desc Kill with signal 15, waiting to process doing self cleanup, if still running, then force kill.
@@ -32,146 +32,7 @@ DIR=$(dirname "$(realpath "$0")")
 . "$DIR"/../settings.sh
 scripts_name=$(basename "$0")
 
-program(){
-
-  # logdir
-  # command
-  # pre_up
-  # pre_down
-  # post_up
-  # post_down
-
-  # log Debug "logdir ${logdir}"
-  # log Debug "command ${command}"
-  # log Debug "pre_up ${pre_up}"
-  # log Debug "pre_down ${pre_down}"
-  # log Debug "post_up ${post_up}"
-  # log Debug "post_down ${post_down}"
-
-  program_name=$(echo "$command" | awk '{print $1}' | xargs basename)
-  # The process name, not the whole command line. `pgrep -f` matches any
-  # process whose command line contains the text, so a shell that merely
-  # mentions the daemon counts as the daemon -- and a daemon that is
-  # reported as running cannot be stopped or restarted.
-  # pgrep -x matches the name exactly, which is what program_name is.
-  log_file="${logdir}/${program_name}.log"
-  pid_file="${logdir}/${program_name}.pid"
-  owned_pid(){
-    if [ -x "$TS_BIN_DIR/tb-guard" ] && candidate=$("$TS_BIN_DIR/tb-guard" child); then
-      echo "$candidate"; return 0
-    fi
-    # A replacement may already have been renamed over the running executable.
-    for candidate in $(busybox pgrep -x "$program_name" 2>/dev/null); do
-      case "$(readlink "/proc/$candidate/exe" 2>/dev/null)" in
-        "$TS_BIN_DIR/$program_name"|"$TS_BIN_DIR/$program_name (deleted)")
-          echo "$candidate"; return 0 ;;
-      esac
-    done
-    return 1
-  }
-  is_running(){
-    if PID=$(owned_pid); then
-      log Info "✔ $program_name running with PID $PID." "✔ $program_name 运行中，PID 为 $PID。"
-      return 0
-    fi
-    return 1
-  }
-  start(){
-    log Info "Starting ${program_name} service." "正在启动 ${program_name} 服务。"
-    if is_running; then return 0; fi
-    if ! command -v "$program_name" > /dev/null 2>&1; then log Error "program not found: ${program_name}" "找不到程序 ${program_name}"; return 1; fi
-    # Not `test && mv`: on a fresh boot the log file does not exist yet, the
-    # test fails, and under `set -e` that aborted this script -- so the
-    # daemon was never started, with nothing to say why.
-    if [ -f "${log_file}" ]; then mv "${log_file}" "${log_file}.bak"; fi
-    if [ ! -z "${pre_up}" ];then $pre_up  2>&1; fi
-    # shellcheck disable=SC2086
-    if [ "$TS_PORT" != 0 ] && ss -uln 2>/dev/null | awk -v port="$TS_PORT" '$4 ~ (":" port "$") {busy=1} END {exit !busy}'; then
-      log Warning "UDP $TS_PORT busy, using automatic port" "UDP $TS_PORT 已占用，改用自动端口"
-      command="tailscaled -no-logs-no-support -port 0"
-    fi
-    if [ -x "$TS_BIN_DIR/tb-guard" ] && "$TS_BIN_DIR/tb-guard" ping; then
-      PID=$("$TS_BIN_DIR/tb-guard" start "${command##* }") || return 1
-    else
-      nohup $command 8>&- 9>&- > "${logdir}/${program_name}.log" 2>&1 &
-      PID=$!
-    fi
-    # log Debug "Command: ${command}"
-    for attempt in 1 2 3 4 5 6 7 8 9 10; do
-      kill -0 "$PID" 2>/dev/null || return 1
-      [ -S "$TS_DIR/tailscaled.sock" ] && break
-      sleep 0.3
-    done
-    PID_INFO=$(ps -p $PID -o pid,stime | grep $PID)
-    if [ -n "$PID_INFO" ]; then
-      # shellcheck disable=SC2086
-      set -- $PID_INFO
-      pid=$1
-      stime=$2
-      log Info "✔ ${program_name} service success running with PID: ${pid}, Start time: $stime." "✔ ${program_name} 已启动，PID 为 ${pid}，启动时间为 $stime。"
-      echo "$pid" > "${pid_file}"
-      if [ ! -z "${post_up}" ];then ${post_up} 2>&1; fi
-      return 0
-    else
-      log Error "No process with PID $PID found." "找不到 PID 为 $PID 的进程。"
-      return 1
-    fi
-  }
-  stop(){
-    log Info "Stopping ${program_name} service." "正在停止 ${program_name} 服务。"
-    stopped_pid="$(owned_pid)" || return 0
-    if [ -n "$pre_down" ]; then $pre_down 2>&1; fi
-    if [ -x "$TS_BIN_DIR/tb-guard" ] && [ "$("$TS_BIN_DIR/tb-guard" child)" = "$stopped_pid" ]; then
-      "$TS_BIN_DIR/tb-guard" stop "$stopped_pid" >/dev/null || ! owned_pid >/dev/null || return 1
-      if [ -n "$post_down" ]; then $post_down 2>&1; fi
-      return 0
-    fi
-    for sig in 15 9; do
-      [ "$(owned_pid)" = "$stopped_pid" ] || break
-      kill "-$sig" "$stopped_pid" 2>/dev/null || true
-      sleep 3
-    done
-    if owned_pid >/dev/null; then
-      log Error "Daemon still running" "守护进程仍在运行"
-      return 1
-    fi
-    if [ -n "$post_down" ]; then $post_down 2>&1; fi
-    return 0
-  }
-  restart(){
-    log Info "Restarting ${program_name} service." "正在重启 ${program_name} 服务。"
-    program stop 
-    sleep 0.5
-    program start
-  }
-  
-  $1
-}
-
 _tailscaled(){
-  logdir="${TS_DIR}/run"
-  command="${TS_DAEMON_CMD}"
-  tailscaled_up(){
-    ts_module_status running
-  }
-  tailscaled_down(){
-    ts_module_status stopped
-    # The daemon's own log simply stops mid-line when it dies, with nothing
-    # to say whether it crashed or was killed. Write the ending down where a
-    # person will look for it.
-    log Warning "tailscaled stopped. If this was not deliberate, the supervisor will start it again." "tailscaled 已停止。若为意外退出，进程监控将自动重启服务。"
-  }
-  pre_up=""
-  pre_down=""
-  post_up="tailscaled_up"
-  post_down="tailscaled_down"
-  # What the user last asked for.
-  #
-  # The supervisor has to know the difference between "the daemon died" and
-  # "the user switched it off", or it would switch a deliberately stopped
-  # daemon back on. This file is that answer, and it is written here because
-  # every way of starting or stopping the daemon -- the app, the boot
-  # script, the inotify watcher, the updater -- goes through this function.
   record_wanted() {
     mkdir -p "${TS_RUN_DIR}" 2>/dev/null
     echo "$1" > "$TS_RUN_DIR/daemon.wanted.new" &&
@@ -179,37 +40,34 @@ _tailscaled(){
   }
 
   case "$1" in
-    status)
-      program is_running
-    ;;
+    status) "$GUARD" child >/dev/null ;;
     start)
       [ "${2:-}" = automatic ] || record_wanted running || return 1
-      if ! program is_running && ! program start; then
-        log Warning "Got unfriendly response after start tailscaled !" "tailscaled 启动后响应异常！"
-        return 1
+      ensure_supervisor || return 1
+      "$GUARD" child >/dev/null && return 0
+      [ "$("$TS_BIN_DIR/tailscaled" --tailbridge-abi)" = TailBridge-ABI-2 ] || return 1
+      if [ -f "$TS_LOG_FILE" ]; then mv "$TS_LOG_FILE" "$TS_LOG_FILE.bak"; fi
+      port="$TS_PORT"
+      if [ "$port" != 0 ] && ss -uln 2>/dev/null | awk -v port="$port" '$4 ~ (":" port "$") {busy=1} END {exit !busy}'; then
+        port=0
       fi
-      ts_bypass sync
-      ts_clip_sync "$(ip -o -4 addr show dev tailscale0 up 2>/dev/null | awk '{print $2,$3,$4}')"
-      return 0
-    ;;
+      "$GUARD" start "$port" >/dev/null || return 1
+      ts_module_status running
+      ;;
     restart)
-      log Info "Stopping !" "正在停止…"
-      _tailscaled stop "${2:-}" || return 1
-      log Info "Stop success !" "已停止！"
-      log Info "Restarting !" "正在重启…"
-      _tailscaled start "${2:-}" || return 1
-      log Info "Restart success !" "重启成功！"
-    ;;
+      _tailscaled stop automatic || return 1
+      _tailscaled start "${2:-}"
+      ;;
     stop)
       [ "${2:-}" = automatic ] || record_wanted stopped || return 1
-      ts_clip_sync ""
-      ts_bypass clear
-      if ! program stop; then
-        log Error "Got unfriendly response after stop tailscaled !" "tailscaled 停止后响应异常！"
-        return 1
+      if pid=$("$GUARD" child); then
+        "$GUARD" stop "$pid" >/dev/null || ! "$GUARD" child >/dev/null || return 1
       fi
-
-    ;;
+      if [ -s "$TS_DIR/bypass.conf" ]; then
+        "$TS_BIN_DIR/tailscaled" --tailbridge-clear || log Warning "Policy cleanup failed"
+      fi
+      ts_module_status stopped
+      ;;
   esac
 }
 
@@ -465,7 +323,7 @@ help(){
         echo "    service       服务操作日志"
         echo "  help [all]      显示帮助或详细说明"
         if [ "$1" = all ]; then
-            echo "启动时读取 $TS_DIR 下的配置，将日志写入 $TS_LOG_FILE，在 $TS_RUN_DIR 保存 PID。"
+            echo "启动时读取 $TS_DIR 下的配置，将日志写入 $TS_LOG_FILE。"
             echo "停止时先发送 SIGTERM，超时后强制停止。重启时保留上次运行的 .bak 日志。"
             echo "status 从守护进程读取实时状态，log 用于排查运行和服务管理问题。"
         fi
@@ -532,6 +390,11 @@ EOF
 }
 
 # Serialize user actions and supervisor restarts. Never inherit locks in the daemon.
+if [ "$1" = repair ]; then
+    exec 9>"$TS_RUN_DIR/update.lock"
+    busybox flock -n 9 9>&9 || exit 0
+    set -- refresh
+fi
 case "$1" in
   start|restart|stop|recover|refresh)
     mkdir -p "$TS_RUN_DIR"

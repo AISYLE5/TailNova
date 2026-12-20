@@ -20,7 +20,6 @@ jobs:
       - run: python3 tests/guard.py
       - run: sh tests/android-network.sh
       - run: bash tests/linux-receiver.sh
-      - run: go -C android/bypass test ./...
       - run: go -C tools/daemon test -race ./bridge
       - uses: android-actions/setup-android@v3
         with:
@@ -34,6 +33,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/daemon/go.mod
+          cache: false
       - uses: ilammy/msvc-dev-cmd@v1
       - run: ./tests/clipboard/test.ps1
         shell: pwsh

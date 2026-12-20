@@ -18,7 +18,7 @@
 1. 在 Magisk 或 KernelSU 管理器中从本地安装完整包并重启手机。请勿使用 Recovery 刷入。
 2. 打开 TailBridge，授予 Root 权限，在 **系统** 页开启 **运行 tailscaled** 并登录。
 
-升级时，先等传输完成，再覆盖安装新版完整包并重启。安装会短暂中断隧道，保留登录状态和模块配置。**系统 → 软件 → 检查更新** 仅更新网络核心。
+请全新安装并使用同一构建的 APK、模块和定制核心。安装器要求核心返回 `TailBridge-ABI-2`。**系统 → 软件 → 检查更新** 仅更新网络核心。
 
 如果安装后无法连接，先在 **系统** 页分别检查服务状态和本机是否在线。服务运行但本机离线时，先检查手机网络和 DNS，再使用[只读检查命令](docs/DEVELOPMENT.md#运行检查)定位问题。
 
@@ -42,12 +42,12 @@
 
 ## 开发与维护
 
-- [架构与性能验证](docs/ARCHITECTURE.md) · [重构前的评估](docs/BASELINE.md)
+- [架构与性能验证](docs/ARCHITECTURE.md)
 - [构建、配置与测试](docs/DEVELOPMENT.md) · [Windows 打包](tools/windows/README.md)
-- [Windows 原生客户端](desktop/windows/Native/README.md) · [可选 PowerShell 脚本](desktop/windows/scripts/README.md)
+- [Windows 原生客户端](desktop/windows/Native/README.md)
 
 ## 致谢与许可
 
-感谢 [paras-moharle/Tailscaled Reborn](https://github.com/paras-moharle/tailscaled-reborn)、[anasfanani/Magisk-Tailscaled](https://github.com/anasfanani/Magisk-Tailscaled)、[kxxt](https://github.com/kxxt) 的 Android 移植，以及 [Tailscale 项目](https://github.com/tailscale/tailscale)。也感谢 Magisk 与 libsu、KernelSU、jq 和早期版本使用的 [Outfit 字体](android/app/OFL-Outfit.txt)的维护者。
+感谢 [paras-moharle/Tailscaled Reborn](https://github.com/paras-moharle/tailscaled-reborn)、[anasfanani/Magisk-Tailscaled](https://github.com/anasfanani/Magisk-Tailscaled)、[kxxt](https://github.com/kxxt) 的 Android 移植，以及 [Tailscale 项目](https://github.com/tailscale/tailscale)。也感谢 Magisk、KernelSU 和 jq 的维护者。
 
 本独立项目与 Tailscale Inc. 无关联。Tailscale 是 Tailscale Inc. 的商标。本项目采用 [BSD 3-Clause 许可](LICENSE)；随包组件的许可见[第三方声明](docs/THIRD-PARTY-NOTICES.md)。

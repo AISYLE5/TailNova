@@ -19,7 +19,7 @@ struct Input {
     const string* data=nullptr;
     Folder* folder=nullptr;
 };
-string call(wstring args,DWORD timeout,Input input={},bool query=false) {
+string call(wstring args,DWORD timeout,Input input={},bool query=false,bool discard=false) {
     auto [inputPipe,outputPipe,process]=launch(cli(),std::move(args),query);
     string output;
     bool overflow=false;
@@ -33,6 +33,7 @@ string call(wstring args,DWORD timeout,Input input={},bool query=false) {
         char buffer[8192];
         DWORD n;
         while (ReadFile(outputPipe,buffer,sizeof buffer,&n,nullptr) && n) {
+            if (discard) continue;
             if (output.size()+n>32*1024*1024) overflow=true;
             else output.append(buffer,n);
         }
@@ -60,6 +61,23 @@ string call(wstring args,DWORD timeout,Input input={},bool query=false) {
     return output;
 }
 }
+// Only opt-in file collection uses a blocking CLI wait. It shares the
+// receiver's stop event and the same restricted process handles as sends.
+void collectFiles(bool watch) {
+    do {
+        try {
+            auto dir=known(FOLDERID_LocalAppData)+L"\\TailBridge\\Received";
+            int result=SHCreateDirectoryExW(nullptr,dir.c_str(),nullptr);
+            require(result==ERROR_SUCCESS || result==ERROR_ALREADY_EXISTS);
+            wstring args=L"file get --conflict=rename ";
+            if (watch) args+=L"--loop ";
+            call(args+L"\""+dir+L"\"",INFINITE,{},true,true);
+        } catch (const Error&) {
+            if (!watch) throw;
+        }
+    } while (watch && WaitForSingleObject(stopping,10000)==WAIT_TIMEOUT);
+}
+
 Network status(ULONGLONG until) {
     auto now=GetTickCount64();
     if (!until) until=now+30000;

@@ -56,6 +56,8 @@ try:
     wait(lambda: request("ping") == "")
     assert request("child") is None and request("start", "0") is None
     assert request("serve") == ""  # second instance loses the lock
+    Path("files/user").mkdir(parents=True,exist_ok=True)
+    Path("files/user/incoming").write_text("private")
     wanted.write_text("running\n")
     wait(lambda: request("child"))
     child = request("child")
@@ -64,6 +66,7 @@ try:
     deliveries = Path("run/deliveries")
     wait(lambda: deliveries.exists() and "pull" in deliveries.read_text())
     assert deliveries.read_text().splitlines() == ["pull"]
+    Path("files/user/incoming").rename("exported")
     Path("drop/test.partial").write_text("hello")
     Path("drop/test.partial").rename("drop/test")
     wait(lambda: "event" in deliveries.read_text())

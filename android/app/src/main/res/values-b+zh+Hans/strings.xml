@@ -48,11 +48,8 @@
 
 	<!-- home -->
 	<string name="this_device">本机</string>
-	<string name="device_name">设备名称</string>
-	<string name="relay">中继</string>
 	<string name="ipv4">IPv4 地址</string>
 	<string name="ipv6">IPv6 地址</string>
-	<string name="direct">直连</string>
 	<string name="console">打开管理控制台</string>
 	<string name="no_browser">找不到浏览器</string>
 
@@ -66,9 +63,6 @@
 	<string name="t_accept_routes">接受路由</string>
 	<string name="t_shields_up">阻止入站连接</string>
 	<string name="t_ssh">Tailscale SSH</string>
-	<string name="hostname">设备名称</string>
-	<string name="hostname_hint">设备名称</string>
-	<string name="apply">应用</string>
 	<string name="daemon_stopped_note">请先在“系统”页启动守护进程，再修改这些设置。</string>
 
 	<!-- system -->
@@ -98,8 +92,6 @@
 	<string name="update_check_hint">检查 tailscaled 是否有新版本</string>
 	<string name="supervisor">进程监控</string>
 	<string name="link_direct">直连</string>
-	<string name="link_relay">中继 %1$s</string>
-	<string name="link_none">未连接</string>
 	<string name="up_to_date">已是最新版本（%1$s）</string>
 	<string name="installing_update">正在安装 tailscaled %1$s…</string>
 	<string name="update_done">已从 %1$s 更新至 %2$s</string>
@@ -135,7 +127,6 @@
 	<string name="peer_offline_label">离线</string>
 	<string name="peer_offline_toast">该设备已离线，暂时无法接收文件。</string>
 	<string name="state_no_internet">无互联网连接</string>
-	<string name="state_daemon_stopped">已停止</string>
 	<string name="send_no_online">没有在线设备</string>
 	<string name="send_need_signin">登录后发送</string>
 	<string name="time_now">刚刚</string>
@@ -143,11 +134,9 @@
 	<string name="time_hour">小时前</string>
 	<string name="time_day">天前</string>
 	<string name="module_broken_short">模块异常</string>
-	<string name="module_broken_hint">已获得 Root 权限，但模块无响应。请重新刷入模块 ZIP 包。</string>
 	<string name="module_broken_title">模块无响应</string>
 	<string name="module_broken_body">已获得 Root 权限，但 Tailscale 模块无响应。模块可能仍在启动，或缺少必要文件。如果问题持续出现，请重新刷入模块 ZIP 包。</string>
 	<string name="daemon_slow_short">守护进程响应较慢</string>
-	<string name="daemon_slow_hint">模块已安装，Root 权限正常。守护进程未及时响应，请重试。</string>
 	<string name="daemon_slow_title">守护进程响应较慢</string>
 	<string name="daemon_slow_body">命令已发送，但守护进程未能及时完成操作。启动或传输文件时可能需要较长时间。请点按“重试”。</string>
 	<string name="retry">重试</string>
@@ -155,7 +144,6 @@
 	<string name="taildrop_group">Taildrop</string>
 	<string name="receive_folder">接收文件夹</string>
 	<string name="receive_folder_sub">%1$s</string>
-	<string name="receive_folder_default">Download/Tailscale</string>
 	<string name="receive_folder_title">将文件保存到哪里？</string>
 	<string name="receive_folder_body">Taildrop 会自动创建缺失的文件夹，重启后仍使用此位置。</string>
 	<string name="receive_folder_choose">选择文件夹</string>
@@ -163,7 +151,7 @@
 	<string name="receive_folder_changed">收到的文件将保存到 %1$s</string>
 	<string name="receive_folder_reset_done">已恢复保存到 Download/Tailscale</string>
 	<string name="receive_folder_bad">该文件夹不在本机存储空间内</string>
-	<string name="receive_folder_failed">已保存文件夹，但接收服务重启失败：%1$s</string>
+	<string name="receive_folder_failed">无法保存接收文件夹：%1$s</string>
 	<string name="folder_open_with">打开方式</string>
 	<string name="folder_system">系统文件管理器</string>
 	<string name="folder_unavailable">所选应用不可用，请重新选择打开方式</string>
@@ -187,45 +175,25 @@
 	<!-- ── send ────────────────────────────────────────────────── -->
 	<string name="send_online">%1$d 台在线</string>
 	<string name="no_peers_body">请将其他设备加入此 Tailscale 网络，或检查设备是否处于唤醒状态。只有在线设备才能接收文件。</string>
-	<string name="forget_targets">忘记发送目标</string>
-	<string name="forget_targets_sub">清除本页自动选中的设备</string>
-	<string name="forget_targets_done">已清除保存的发送目标</string>
 
 	<string name="t_accept_routes_sub">访问其他设备发布的子网</string>
 	<string name="t_shields_up_sub">阻止所有传入连接</string>
 	<string name="t_ssh_sub">允许通过 Tailscale SSH 连接本机</string>
-	<string name="daemon_running">守护进程运行中</string>
-	<string name="daemon_off">守护进程已停止</string>
 
 	<!-- ── expressive chrome ─────────────────────────────────────── -->
-	<string name="page_send">Taildrop</string>
-	<string name="page_settings">偏好设置</string>
 	<string name="system_exit_node">出口节点</string>
 	<string name="system_copy_address">复制%1$s</string>
-	<string name="page_system">本机</string>
 	<string name="needs_daemon">请先启动守护进程</string>
 
-	<string name="theme_system_sub">跟随手机的浅色或深色设置</string>
-	<string name="theme_light_sub">始终使用浅色主题</string>
-	<string name="theme_dark_sub">始终使用深色主题</string>
-	<string name="hostname_saved">已保存设备名称</string>
 	<string name="turned_on">已开启%1$s</string>
 	<string name="turned_off">已关闭%1$s</string>
-
 
 	<!-- ── DNS ─────────────────────────────────────────────────── -->
 	<string name="dns_open_console">打开DNS控制台</string>
 
 	<!-- ── subnet router &amp; services ───────────────────────────── -->
-	<string name="routing">子网路由器</string>
-	<string name="t_snat">子网路由源地址转换（SNAT）</string>
-	<string name="t_snat_sub">重写源地址，使其他设备能够访问你发布的子网</string>
 	<string name="t_webclient">Web 客户端</string>
 	<string name="t_webclient_sub">通过本机的 5252 端口提供 Web 界面</string>
-	<string name="advertise_routes">发布的子网路由</string>
-	<string name="advertise_routes_sub">其他设备可以通过本机访问的网段</string>
-	<string name="routes_hint">192.168.1.0/24, 10.0.0.0/16</string>
-	<string name="routes_saved">已保存子网路由</string>
 	<string name="routes_invalid">请输入 CIDR 网段，多个网段用英文逗号分隔</string>
 
 	<string name="sd_card">SD 卡</string>
@@ -237,7 +205,6 @@
 	<string name="backend_none">暂无状态</string>
 	<string name="backend_use">其他用户正在使用</string>
 	<string name="unknown_error">未知错误</string>
-	<string name="storage_error">安全存储异常：%1$s</string>
 	<string name="err_limit">请求过于频繁，请稍后重试</string>
 	<string name="err_timeout">命令执行超时，请重试</string>
 	<string name="err_logout">退出登录失败</string>
@@ -247,7 +214,6 @@
 	<string name="err_root">未获得 Root 权限</string>
 	<string name="err_name">设备名称无效</string>
 
-	<string name="clip_title">剪贴板</string>
 	<string name="clip_hint">输入或粘贴多行文本</string>
 	<string name="clip_send">发送文本</string>
 	<string name="clip_paste">粘贴</string>
@@ -259,7 +225,6 @@
 	<string name="clip_size">请输入 1 至 262144 字节的 UTF-8 文本，不能含空字符</string>
 	<string name="clip_result">已写入电脑剪贴板</string>
 	<string name="bypass_title">自定义绕行规则管理</string>
-	<string name="bypass_sub">按目标地址、端口和出口接口管理流量绕行</string>
 	<string name="bypass_empty_title">暂无绕行规则</string>
 	<string name="bypass_loading">正在读取本机绕行规则…</string>
 	<string name="bypass_read_failed">无法读取绕行规则</string>
@@ -284,7 +249,6 @@
 	<string name="bypass_device">出口接口</string>
 	<string name="bypass_scope">本机网段（可选，留空不限网络）</string>
 	<string name="bypass_current">当前 Wi-Fi 为 %1$s</string>
-	<string name="bypass_scoped">仅限本机网段 %1$s</string>
 	<string name="bypass_ports">目标端口（多个端口用逗号分隔）</string>
 	<string name="bypass_status">已生效 %1$d / %2$d 条规则</string>
 	<string name="bypass_invalid">请检查目标地址、接口、网段、协议和端口格式</string>

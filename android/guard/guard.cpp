@@ -12,6 +12,7 @@
 #include <string.h>
 #include <sys/epoll.h>
 #include <sys/file.h>
+#include <sys/prctl.h>
 #include <sys/inotify.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
@@ -58,10 +59,12 @@ int relay(const char* op) {
     constexpr sockaddr_un core{AF_UNIX,"/data/adb/tailscale/run/core.sock"};
     Fd fd(socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0));
     if(connect(fd,reinterpret_cast<const sockaddr*>(&core),sizeof core) || !root(fd)) return 1;
-    if(!copyAll(fd,"TB1 ",4) || !copyAll(fd,op,strlen(op)) || !copyAll(fd,"\n",1)) return 1;
+    if(!copyAll(fd,"TB2 ",4) || !copyAll(fd,op,strlen(op)) || !copyAll(fd,"\n",1)) return 1;
     pollfd fds[]={{fd,POLLIN,0},{0,POLLIN,0}};
     char data[32768];
-    const int timeout=(!strcmp(op,"watch") || !strcmp(op,"file"))?-1:10000;
+    const int timeout=(!strcmp(op,"watch") || !strcmp(op,"file"))?-1:
+        (!strcmp(op,"enqueue") || !strcmp(op,"status"))?115000:
+        !strcmp(op,"account")?24000:10000;
     while(poll(fds,2,timeout)>0) {
         if(fds[0].revents) {
             ssize_t n=read(fd,data,sizeof data);
@@ -81,7 +84,7 @@ int relay(const char* op) {
     return 1;
 }
 int client(int argc,char** argv) {
-    for(const char* op : {"watch","file","enqueue","status","snapshot","online","sync","policy","network"})
+    for(const char* op : {"watch","file","enqueue","status","snapshot","health","policy","account"})
         if(!strcmp(argv[1],op)) return relay(op);
     Fd s(socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0));
     if(connect(s,reinterpret_cast<const sockaddr*>(&endpoint),sizeof endpoint) || !root(s)) return 1;
@@ -107,27 +110,26 @@ int setting(const char* key,int def) {
     const char* v=getenv(key);
     return v && atoi(v)>0 ? atoi(v) : def;
 }
-// Only the short-lived probe child may block while verifying LocalAPI.
-// Unsupported cores and unavailable netlink dumps retain the shell check.
-void probeCore() {
+// The probe shares the supervisor event loop.
+int probeCore() {
     constexpr sockaddr_un core{AF_UNIX,"/data/adb/tailscale/run/core.sock"};
     Fd fd(socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC|SOCK_NONBLOCK,0));
-    if(connect(fd,reinterpret_cast<const sockaddr*>(&core),sizeof core) || !root(fd)) return;
-    constexpr char query[]="TB1 health\n";
-    if(send(fd,query,sizeof query-1,MSG_NOSIGNAL)!=sizeof query-1) return;
-    if(!readable(fd,8000)) _exit(1);
-    char reply[32]{};
-    if(read(fd,reply,sizeof reply-1)<=0 || !strcmp(reply,"unknown\n")) return;
-    _exit(strcmp(reply,"ok\n") && strcmp(reply,"inactive\n") && strcmp(reply,"offline\n") ? 1 : 0);
+    if(connect(fd,reinterpret_cast<const sockaddr*>(&core),sizeof core) || !root(fd)) return -1;
+    constexpr char query[]="TB2 health\n";
+    if(send(fd,query,sizeof query-1,MSG_NOSIGNAL)!=sizeof query-1) return -1;
+    int result=fd;
+    fd.fd=-1;
+    return result;
 }
 pid_t spawn(const char* path,const char* arg,const char* extra=nullptr) {
+    pid_t parent=getpid();
     pid_t pid=fork();
     if(pid) return pid>0?pid:0;
     sigset_t empty;
     sigemptyset(&empty);
     sigprocmask(SIG_SETMASK,&empty,nullptr);
-    if(!strcmp(arg,"probe")) probeCore();
     if(!strcmp(path,daemonPath)) {
+        if(prctl(PR_SET_PDEATHSIG,SIGTERM) || getppid()!=parent) _exit(126);
         int log=open("run/tailscaled.log",O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC,0600);
         if(log<0 || dup2(log,1)<0 || dup2(log,2)<0) _exit(126);
         execl(path,"tailscaled","-no-logs-no-support","-port",arg,nullptr);
@@ -191,16 +193,43 @@ int supervise() {
     snprintf(tmp.sun_path,sizeof tmp.sun_path,"run/guard.%d.sock",getpid());
     if(bind(server,reinterpret_cast<sockaddr*>(&tmp),sizeof tmp) || listen(server,8) ||
        rename(tmp.sun_path,endpoint.sun_path)) return 1;
-    Fd pidfile(open("run/receive.pid",O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0600));
-    if(pidfile>=0) dprintf(pidfile,"%d\n",getpid());
+    {
+        Fd pidfile(open("run/guard.pid",O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0600));
+        if(pidfile<0 || dprintf(pidfile,"%d\n",getpid())<0) return 1;
+    }
     Fd stopping(-1);
     long force=0;
-    pid_t child=0,control=0,delivery=0,probe=0,update=0;
-    bool disabled=access(disable,F_OK)==0,pending=true,pull=true;
+    pid_t child=0,control=0,delivery=0,update=0;
+    bool disabled=access(disable,F_OK)==0,pending=false,pull=false;
     const int interval=setting("TS_HEALTH_CYCLES",3)*30;
     long check=now()+interval,recover=now(),started=0,sweep=now()+setting("TS_RECEIVE_INTERVAL",45);
-    long upgrade=now()+300;
+    const long updateInterval=3600L*setting("TS_UPDATE_INTERVAL_HOURS",24);
+    auto nextUpdate=[&](){
+        Fd stamp(open("run/last_update_check",O_RDONLY|O_CLOEXEC));
+        char data[24]{};
+        if(stamp>=0 && read(stamp,data,sizeof data-1)>0) {
+            long age=time(nullptr)-atol(data);
+            if(age>=0 && age<updateInterval) return now()+updateInterval-age;
+        }
+        return now()+30;
+    };
+    long upgrade=nextUpdate();
+    Fd probe(-1);
+    char reply[32]{};
+    size_t used=0;
     int delay=1,failures=0;
+    auto finishProbe=[&](bool healthy){
+        if(probe>=0) close(probe);
+        probe.fd=-1;
+        used=0;
+        failures=healthy?0:failures+1;
+        check=now()+(failures?30:interval);
+        if(failures>=3 && !control && child && wanted() && access(disable,F_OK)) {
+            control=spawn(service,"repair");
+            failures=0;
+            check=now()+600;
+        }
+    };
     const bool automatic=getenv("TS_UPDATE_AUTO") && !strcmp(getenv("TS_UPDATE_AUTO"),"true");
     for(;;) {
         long t=now();
@@ -225,19 +254,24 @@ int supervise() {
                 recover=t+interval;
             }
             if(!child && !control) schedule(recover);
-            if(t>=check && !probe) {
-                probe=spawn("scripts/keepalive.sh","probe");
-                check=t+interval;
+            if(child && t>=check) {
+                if(probe>=0) finishProbe(false);
+                else {
+                    probe.fd=probeCore();
+                    if(probe<0 || !ticket(ep,probe)) finishProbe(false);
+                    else check=t+8;
+                }
             }
-            if(!probe) schedule(check);
+            if(child) schedule(check);
             if(t>=sweep) {
                 if(inbox<0) inbox=inotify_add_watch(files,"inbox",changes);
                 if(direct<0) direct=inotify_add_watch(files,drop,changes);
-                if(waiting("files",true) || waiting("inbox") || waiting(drop)) pending=true;
+                if(waiting("files",true)) pending=pull=true;
+                else if(waiting("inbox") || waiting(drop)) pending=true;
                 sweep=t+setting("TS_RECEIVE_INTERVAL",45);
             }
             schedule(sweep);
-            if(pending && !delivery && !control && (child || !access("tailscaled.sock",F_OK))) {
+            if(pending && !delivery && !control && child) {
                 delivery=spawn("scripts/tailscaled.receive",pull?"pull":"event");
                 if(delivery) pending=pull=false;
             }
@@ -248,7 +282,10 @@ int supervise() {
                 }
                 schedule(upgrade);
             }
-        } else pending=pull=true;
+        } else {
+            pending=pull=false;
+            if(probe>=0) finishProbe(true);
+        }
         itimerspec alarm{};
         alarm.it_value.tv_sec=due;
         if(timerfd_settime(timer,TFD_TIMER_ABSTIME,&alarm,nullptr)) return 1;
@@ -258,7 +295,17 @@ int supervise() {
             return 1;
         }
         int fd=event.data.fd;
-        if(fd==timer) {
+        if(fd==probe) {
+            ssize_t n=read(fd,reply+used,sizeof reply-1-used);
+            if(n<0 && (errno==EINTR || errno==EAGAIN)) continue;
+            if(n>0) used+=n;
+            reply[used]=0;
+            if(n>0 && used<sizeof reply-1 && !strchr(reply,'\n')) continue;
+            // An unavailable netlink dump alone does not warrant a restart.
+            finishProbe(!strcmp(reply,"ok\n") || !strcmp(reply,"inactive\n") ||
+                        !strcmp(reply,"offline\n") || !strcmp(reply,"unknown\n"));
+        } else if(fd==timer) {
+
             uint64_t count;
             read(timer,&count,sizeof count);
         } else if(fd==server) {
@@ -272,7 +319,8 @@ int supervise() {
                 child=spawn(daemonPath,port);
                 started=now();
                 check=started+interval;
-                pending=pull=true;
+                if(waiting("files",true)) pending=pull=true;
+                else if(waiting("inbox") || waiting(drop)) pending=true;
             }
             if(req.op==Stop) {
                 if(stopping<0 && child>0 && req.port==child && !kill(child,SIGTERM)) {
@@ -299,6 +347,7 @@ int supervise() {
                             force=0;
                             delay=1;
                         }
+                        finishProbe(true);
                         child=0;
                         if(now()-started>60) delay=1;
                         recover=now()+delay;
@@ -307,16 +356,12 @@ int supervise() {
                         control=0;
                         if(status && !child) recover=now()+30;
                     } else if(pid==delivery) delivery=0;
-                    else if(pid==update) update=0;
-                    else if(pid==probe) {
-                        probe=0;
-                        failures=status?failures+1:0;
-                        if(failures>=3 && !control) {
-                            control=spawn("scripts/keepalive.sh","repair");
-                            failures=0;
-                            check=now()+600;
-                        } else if(failures) check=now()+30;
+                    else if(pid==update) {
+                        update=0;
+                        long next=nextUpdate();
+                        upgrade=next>now()+30?next:now()+3600;
                     }
+
                 }
             }
         } else {
@@ -344,12 +389,5 @@ int main(int argc,char** argv) {
     if(getuid()!=0 || argc<2 || chdir("/data/adb/tailscale")) return 1;
     umask(077);
     if(strcmp(argv[1],"serve")) return client(argc,argv);
-    int status=supervise();
-    if(status) {
-        sigset_t empty;
-        sigemptyset(&empty);
-        sigprocmask(SIG_SETMASK,&empty,nullptr);
-        execl("scripts/keepalive.sh","keepalive.sh","legacy",nullptr);
-    }
-    return status;
+    return supervise();
 }

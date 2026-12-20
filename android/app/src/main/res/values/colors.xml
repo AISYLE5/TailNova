@@ -2,27 +2,12 @@
 <resources>
 	<color name="bg">#FF000000</color>
 
-	<color name="surface">#FF101010</color>
-	<color name="surfaceTop">#FF1C1C1C</color>
-	<color name="surfaceHi">#FF2C2C2C</color>
-	<color name="field">#FF202020</color>
-
 	<color name="hairline">#14FFFFFF</color>
-	<color name="divider">#1AFFFFFF</color>
 
 	<color name="text">#FFF5F5F5</color>
 	<color name="text2">#FFBDBDBD</color>
 	<color name="hint">#FFB0B0B0</color>
 
-	<color name="trackOff">#3DFFFFFF</color>
-	<color name="thumbOff">#FF909090</color>
-
 	<color name="accent">#FFFFFFFF</color>
-	<color name="accentHi">#FFEAEAEA</color>
-	<color name="accentDim">#33FFFFFF</color>
-	<color name="onAccent">#FF000000</color>
 
-	<color name="ok">#FF3DDC84</color>
-	<color name="warn">#FFFFB020</color>
-	<color name="err">#FFFF5D5D</color>
 </resources>

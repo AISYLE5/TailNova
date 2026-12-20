@@ -31,6 +31,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/daemon/go.mod
+          cache: false
       - uses: ilammy/msvc-dev-cmd@v1
       - run: ./tests/clipboard/test.ps1
         shell: pwsh
@@ -85,10 +89,10 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: android/bypass/go.mod
+          go-version-file: tools/daemon/go.mod
           cache: false
-      - name: Test bypass configuration
-        working-directory: android/bypass
+      - name: Test core bridge and policy
+        working-directory: tools/daemon
         run: go test ./...
 
       - name: Set up JDK
@@ -136,6 +140,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
+          python3 tests/package.py "dist/Tailscaled-Reborn-$VERSION.zip" "dist/Tailscaled-Reborn-$VERSION-full.zip"
           cp android/app/build/TailBridge.apk "dist/TailBridge-$VERSION.apk"
           mv dist/TailBridge.exe "dist/TailBridge-$VERSION.exe"
           (

@@ -66,12 +66,7 @@ mkdir -p "$stage/app" "$stage/tailscale/clipboard"
 cp "$apk" "$stage/app/TailBridge.apk"
 cp "$app/build/module-dex/classes.dex" "$stage/tailscale/clipboard/bridge.dex"
 
-# Both packages need the port-aware policy helper. The slim installer
-# only downloads tailscaled and jq.
 mkdir -p "$stage/tailscale/bin"
-( cd "$root/android/bypass" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
-	go build -trimpath -ldflags="-s -w" -o "$stage/tailscale/bin/ts-bypass-arm64" . )
-
 "${ANDROID_NDK_HOME:?Set ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++" \
     -std=c++20 -Oz -Wall -Werror -fno-exceptions -fno-rtti -nostdlib++ -Wl,-z,max-page-size=16384 -s \
     "$root/android/guard/guard.cpp" -o "$stage/tailscale/bin/tb-guard-arm64"
@@ -98,14 +93,14 @@ for req in module.prop customize.sh service.sh uninstall.sh \
 	   META-INF/com/google/android/update-binary \
 	   META-INF/com/google/android/updater-script \
 	   tailscale/settings.sh app/TailBridge.apk \
-	   tailscale/scripts/keepalive.sh \
+	   tailscale/scripts/start.sh \
 	   tailscale/scripts/tailscaled.service \
-	   tailscale/scripts/tailscaled.receive tailscale/scripts/tailscaled.clipboard \
-	   tailscale/clipboard/bridge.dex tailscale/bin/ts-bypass-arm64 tailscale/bin/tb-guard-arm64; do
+	   tailscale/scripts/tailscaled.receive \
+	   tailscale/clipboard/bridge.dex tailscale/bin/tb-guard-arm64; do
 	[ -e "$stage/$req" ] || fail "missing $req"
 done
 
-[ -s "$stage/service.sh" ] && [ -s "$stage/tailscale/scripts/keepalive.sh" ] || fail "empty boot script"
+[ -s "$stage/service.sh" ] && [ -s "$stage/tailscale/scripts/start.sh" ] || fail "empty boot script"
 # The APK is the only interface this fork has, so an empty one is a broken zip.
 [ -s "$stage/app/TailBridge.apk" ] || fail "app APK is empty"
 unzip -l "$stage/app/TailBridge.apk" | grep -q 'classes.dex' || fail "app APK has no classes.dex"
@@ -136,6 +131,7 @@ if [ "$FULL" = 1 ]; then
 		[ -s "$seed/$bin" ] || fail "$bin missing from $seed"
 		cp "$seed/$bin" "$stage/tailscale/bin/$bin"
 	done
+	grep -aFq TailBridge-ABI-2 "$stage/tailscale/bin/tailscaled-arm64" || fail "Incompatible custom core"
 	pack -full
 fi
 say ""

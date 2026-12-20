@@ -9,14 +9,12 @@ New-Item -ItemType Directory -Path "$out/测试目录/空文件夹" -Force | Out
 [IO.File]::WriteAllText("$out/测试目录/hidden", "")
 [IO.File]::SetAttributes("$out/测试目录/hidden", [IO.FileAttributes]::Hidden)
 & "$root/build/native/native-tests.exe" $out
-Push-Location $out
+$env:TB_NATIVE_DIR = $out
+$env:TB_NATIVE_TEST = "$root/build/native/native-integration.exe"
 try {
-    $java = "$root/android/app/src"
-    javac -encoding UTF-8 --release 11 -d $out "$java/shared/java/com/paras/tailbridge/ClipRequest.java" `
-        "$java/module/java/com/paras/tailbridge/ClipHttp.java" "$PSScriptRoot/DirectPeer.java"
-    java -cp $out com.paras.tailbridge.DirectPeer "$root/build/native/native-integration.exe"
-}
-finally { Pop-Location }
+    $go = if (Test-Path "$root/build/go-sdk/go/bin/go.exe") { "$root/build/go-sdk/go/bin/go.exe" } else { 'go' }
+    & $go -C "$root/tools/daemon" test -timeout 45s -count=1 -v ./bridge
+} finally { $env:TB_NATIVE_TEST = $null; $env:TB_NATIVE_DIR = $null }
 [IO.Compression.ZipFile]::ExtractToDirectory("$out/sample.zip","$out/extracted")
 foreach ($file in @('中文.txt','随机.bin','hidden')) {
     if ((Get-FileHash "$out/测试目录/$file").Hash -ne (Get-FileHash "$out/extracted/测试目录/$file").Hash) {

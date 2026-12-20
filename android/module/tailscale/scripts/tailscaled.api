@@ -10,7 +10,6 @@ DIR=$(dirname "$(realpath "$0")")
 . "$DIR"/../settings.sh
 
 JQ="${TS_BIN_DIR}/jq"
-TS_CLI="${TS_BIN_DIR}/tailscale"
 
 # --- helpers ----------------------------------------------------------------
 
@@ -19,70 +18,27 @@ err() {
 	exit 0
 }
 
-need_cli() {
-	[ -x "$TS_CLI" ] || err "tailscale CLI not found at $TS_CLI"
-	ensure_cli_symlink
-}
-
-# Validators RETURN a status; they must not call err() themselves. These are
-# used from command substitution, where an `exit` would only leave the
-# subshell — validation would then silently fail open and the unchecked value
-# would reach the tailscale command.
-
-# Allow values we are willing to hand to a root shell: [A-Za-z0-9._:@/+-]
-valid_token() {
-	printf '%s' "$1" | grep -qE '^[A-Za-z0-9._:@/+-]+$'
-}
-
-valid_bool() {
-	case "$1" in
-	true | false) return 0 ;;
-	esac
-	return 1
-}
-
-ts_json() { timeout 15 "$TS_CLI" "$@" 2>/dev/null; }
-
 module_version() {
-	_mv="$(grep '^version=' "${TS_MOD_DIR}/module.prop" 2>/dev/null | cut -d= -f2)"
-	printf '%s' "${_mv:-unknown}"
+	while IFS='=' read -r key value; do
+		if [ "$key" = version ]; then printf '%s' "$value"; return; fi
+	done < "$TS_MOD_PROP" 2>/dev/null
+	printf unknown
 }
 
 # --- status -----------------------------------------------------------------
 
-# The supervisor keeps the daemon and the Taildrop receiver alive. If it is
-# gone, so is the thing that would notice a dead daemon, and the phone is one
-# crash away from having no Tailscale with nothing to say about it.
-#
-# Putting it back here means the module repairs itself whenever anything
-# looks at it -- the app polls this every few seconds, and so does any script
-# that asks the daemon how it is.
-supervisor_running() {
-	if [ -x "$TS_BIN_DIR/tb-guard" ] && "$TS_BIN_DIR/tb-guard" ping; then return 0; fi
-	busybox pgrep -f '/tailscale/scripts/keepalive.sh' >/dev/null 2>&1
-}
-
-ensure_supervisor() {
-	supervisor_running && return 0
-	[ ! -f "${TS_MOD_DIR}/disable" ] && [ -f "${TS_SCRIPTS_DIR}/keepalive.sh" ] || return 1
-	nohup "${TS_SCRIPTS_DIR}/keepalive.sh" >>"/dev/null" 2>&1 &
-	sleep 1
-	supervisor_running
-}
-
 api_status() {
-	need_cli
 	_daemon=stopped
 	_supervisor=stopped
 	_health=stopped
-	_st='{}'
-	_pfx='{}'
 	_latest=
 	if [ -r "$TS_RUN_DIR/latest.version" ]; then read -r _latest < "$TS_RUN_DIR/latest.version" || _latest=; fi
 	ensure_supervisor && _supervisor=running
 	_adbport="$(getprop persist.adb.tcp.port 2>/dev/null || true)"
 	_mod="$(module_version)"
-	if [ -x "$TS_BIN_DIR/tb-guard" ] && [ -S "$TS_RUN_DIR/core.sock" ]; then
+	if "$GUARD" child >/dev/null; then
+		_daemon=running
+		_health=localapi
 		_snapshot="$(printf '%s\t%s\t%s\t%s\n' "$_supervisor" "$TS_PORT" "$_adbport" "$_mod" |
 			timeout 8 "$TS_BIN_DIR/tb-guard" snapshot)" || _snapshot=
 		case "$_snapshot" in
@@ -91,109 +47,29 @@ api_status() {
 	fi
 	_ver="$(current_version)"
 	[ -n "$_ver" ] || _ver=unknown
-	if busybox pgrep -x tailscaled >/dev/null 2>&1; then
-		_daemon=running
-		_st="$(ts_json status --json)" || _st='{}'
-		_pfx="$(timeout 10 "$TS_CLI" debug prefs 2>/dev/null)" || _pfx='{}'
-		_health="$(ts_health "$_st")"
-	fi
-
 	if [ -n "$_latest" ] && ! version_is_newer "$_latest" "$_ver"; then _latest=; fi
-	# Stream large tailnets over stdin. Only return fields the UI renders.
-	[ -n "$_st" ] || _st='{}'
-	[ -n "$_pfx" ] || _pfx='{}'
-	printf '%s\n%s\n' "$_st" "$_pfx" | "$JQ" -cs \
-		--arg ver "$_ver" --arg latest "$_latest" \
-		--arg mod "$_mod" \
-		--arg daemon "$_daemon" \
-		--arg health "$_health" --arg port "$TS_PORT" \
-		--arg supervisor "$_supervisor" \
-		--arg adbport "$_adbport" \
-		'
-	  def arr(x): x // [];
-	  .[0] as $s | .[1] as $p |
-	  {
-	    ok: true,
-	    daemon: $daemon, health: $health, udpPort: $port,
-	    supervisor: $supervisor,
-	    backend: (if $daemon == "running" then ($s.BackendState // "NoState") else "Stopped" end),
-	    version: $ver, latest: $latest, bridge: false,
-	    account: (($s.Self.UserID // 0 | tostring) + ":" + ($s.Self.ID // "")),
-	    module: $mod,
-	    adbPort: $adbport,
-	    tailnet: {name: ($s.CurrentTailnet.Name // "")},
-	    self: {
-	      host: (($s.Self.DNSName // "" | split(".")[0]) as $dns |
-	        if ($dns // "") != "" then $dns else ($s.Self.HostName // "") end),
-	      online: ($s.Self.Online // false),
-	      tailscaleIPs: arr($s.Self.TailscaleIPs)
-	    },
-	    exitNode: (
-	      if ($s.ExitNodeStatus.ID // "") != "" then {
-	        id: $s.ExitNodeStatus.ID,
-	        ip: ($s.ExitNodeStatus.TailscaleIPs[0] // ""),
-	        online: ($s.ExitNodeStatus.Online // false)
-	      } else null end
-	    ),
-	    prefs: {
-	      "accept-routes": ($p.RouteAll // false),
-	      "shields-up": ($p.ShieldsUp // false),
-	      "run-ssh": ($p.RunSSH // false),
-	      "run-webclient": ($p.RunWebClient // false)
-	    },
-	    peers: [
-	      ($s.Peer // {} | to_entries[]) |
-	      .value |
-	      (if .Online != true then "offline"
-	         elif .Active == false then "idle"
-	         elif .Active != true then "unknown"
-	         elif (.CurAddr // "") != "" then "direct"
-	         elif (.PeerRelay // "") != "" then "peer"
-	         elif (.Relay // "") != "" then "derp"
-	         else "unknown" end) as $link |
-	      {
-	        id: .ID,
-	        host: (.HostName // ""),
-	        os: (.OS // ""),
-	        online: (.Online // false),
-	        link: $link,
-	        direct: ($link == "direct"),
-	        relay: (if $link=="derp" then .Relay elif $link=="peer" then .PeerRelay else "" end),
-	        ips: arr(.TailscaleIPs),
-	        lastSeen: (if .Online then "" else (.LastSeen // "") end)
-	      }
-	    ]
-	  }
-	'
+	"$JQ" -cn --arg version "$_ver" --arg latest "$_latest" --arg module "$_mod" \
+		--arg daemon "$_daemon" --arg health "$_health" --arg udpPort "$TS_PORT" \
+		--arg supervisor "$_supervisor" --arg adbPort "$_adbport" \
+		'{ok:true,$version,$latest,$module,$daemon,$health,$udpPort,$supervisor,$adbPort,
+		  backend:(if $daemon=="running" then "NoState" else "Stopped" end),
+		  self:{},tailnet:{},peers:[],prefs:{},exitNode:null,bridge:false}'
 }
 
 # --- prefs / toggles --------------------------------------------------------
 
-api_set() {
-	need_cli
-	_k="${1:-}"
-	_v="${2:-}"
-	valid_bool "$_v" || err "set: expected true or false"
-	case "$_k" in
-	accept-routes|shields-up) _flag="--$_k=$_v" ;;
-	run-ssh) _flag="--ssh=$_v" ;;
-	run-webclient) _flag="--webclient=$_v" ;;
-	*) err "set: unknown key" ;;
+account_change() {
+	_reply="$(printf '%s\n' "$1" | "$GUARD" account)" || err "core unavailable"
+	case "$_reply" in
+		ok) api_status ;;
+		'{'*'}') printf '%s\n' "$_reply" ;;
+		*) err "account operation failed" ;;
 	esac
-	_out="$(timeout 20 "$TS_CLI" set "$_flag" 2>&1)" || {
-		printf '{"ok":false,"error":%s}\n' "$("$JQ" -Rn --arg e "${_out:-set failed}" '$e')"
-		return 0
-	}
-	# `tailscale set` is silent on success
-	api_status
 }
-
-# --- login ------------------------------------------------------------------
 
 # update-check — network-backed, slow. Kept separate from `status` so the
 # dashboard never waits on GitHub.
 api_update_check() {
-	need_cli
 	_cur="$(current_version 2>/dev/null || true)"
 	fetch_feed || err "$FEED_ERROR"
 	_lv="$(latest_version)" || err feed-invalid
@@ -212,68 +88,6 @@ api_rollback() {
 	"$JQ" -n --arg v "$(current_version)" '{ok:true,after:$v}'
 }
 
-api_login() {
-	need_cli
-	_state="$(ts_json status --json | "$JQ" -r '.BackendState // "NoState"')"
-	case "$_state" in
-	Running | NeedsMachineAuth | Starting)
-		printf '{"ok":true,"alreadyLoggedIn":true,"url":"","backend":%s}\n' \
-			"$("$JQ" -Rn --arg b "$_state" '$b')"
-		return 0
-		;;
-	esac
-
-	_tmp="${TS_RUN_DIR}/login.out"
-	_pidf="${TS_RUN_DIR}/login.pid"
-	: >"$_tmp"
-	chmod 0666 "$_tmp" 2>/dev/null || true
-
-	# `tailscale login` blocks until the browser round-trip completes, which can
-	# be minutes, and unlike `tailscale up` it does not touch preferences -- `up`
-	# refuses to run at all when any non-default flag is set, which is exactly
-	# the state a user who has ever changed a setting is in.
-	# minutes. It must NOT be a child of this script: the caller is a transient
-	# `su` session from the app, torn down as soon as it has read our output, and
-	# a login killed at that point never completes -- the app reports success and
-	# the device simply stays signed out.
-	#
-	# nohup inside a detached subshell, so it is reparented to init and outlives
-	# us. The pid is recorded so a retry can tell a pending login from a new one.
-	if [ -f "$_pidf" ] && kill -0 "$(cat "$_pidf" 2>/dev/null)" 2>/dev/null; then
-		: # a login is already waiting for the browser
-	else
-		( nohup timeout 600 "$TS_CLI" login >"$_tmp" 2>&1 & echo $! >"$_pidf" )
-	fi
-
-	_url=""
-	_i=0
-	while [ "$_i" -lt 20 ]; do
-		sleep 1
-		_url="$(grep -oE 'https://login\.tailscale\.com/[a-zA-Z0-9/._?=&-]+' "$_tmp" 2>/dev/null | head -1)"
-		[ -n "$_url" ] && break
-		_i=$((_i + 1))
-	done
-
-	_raw="$("$JQ" -Rs '.[-400:]' <"$_tmp" 2>/dev/null || printf '""')"
-	if [ -z "$_url" ]; then
-		# Silent failure is the worst outcome here: the app would report that
-		# sign-in started and then nothing would ever happen.
-		printf '{"ok":false,"error":"no auth URL from tailscale login","raw":%s}\n' "$_raw"
-		rm -f "$_pidf"
-		return 0
-	fi
-
-	printf '{"ok":true,"alreadyLoggedIn":false,"url":%s,"raw":%s}\n' \
-		"$("$JQ" -Rn --arg u "$_url" '$u')" "$_raw"
-	rm -f "$_pidf"
-}
-
-api_logout() {
-	need_cli
-	timeout 20 "$TS_CLI" logout >/dev/null 2>&1 || err "logout failed"
-	api_status
-}
-
 # Publish only complete paths. The next receiver sweep reads the setting.
 api_receive_dir() {
 	local path file tmp
@@ -286,99 +100,6 @@ api_receive_dir() {
 	file="$TS_DIR/taildrop.dir"
 	tmp="$file.$$"
 	printf '%s\n' "$path" > "$tmp" && mv -f "$tmp" "$file" || err "cannot save directory"
-	echo '{"ok":true}'
-}
-
-# --- files (Taildrop) --------------------------------------------------------
-
-# send <peer-ip-or-host> <abs-path>
-api_send() {
-	need_cli
-	_peer="${1:-}"
-	_path="${2:-}"
-	[ -n "$_peer" ] && [ -n "$_path" ] || err "send: usage: send <peer> <path>"
-	valid_token "$_peer" || err "invalid peer: $_peer"
-	case "$_path" in
-	/sdcard/* | /storage/emulated/0/* | /data/*) ;;
-	*) err "send: path not allowed: $_path" ;;
-	esac
-	[ -f "$_path" ] || err "send: no such file: $_path"
-
-	_dest="$_peer:"
-
-	# `tailscale file cp` exits 0 even when the transfer never happens. A peer
-	# that cannot receive files -- because the tailnet does not grant the
-	# file-sharing capability -- produces "502 Bad Gateway" and a zero status,
-	# and the UI reported every one of those as a successful send.
-	#
-	# So the exit code is not taken as proof. Success requires positive
-	# confirmation that the CLI claimed the file was sent.
-	set +e
-	# Sized to the file. A flat timeout truncates large sends: killing the CLI
-	# mid-transfer leaves the daemon's partial file behind, the CLI exits
-	# cleanly, and the sender is told it worked. 300s was enough for a photo and
-	# nowhere near enough for a folder.
-	_size="$(wc -c < "$_path" 2>/dev/null || echo 0)"
-	case "$_size" in '' | *[!0-9]*) _size=0 ;; esac
-	# Same reasoning as the desktop sender: a floor of 300s, scaled by size at
-	# a pessimistic 100 KB/s, and capped so a huge file cannot hold the API open
-	# indefinitely. Directly connected, a gigabyte goes in seconds.
-	_timeout=300
-	if [ "$_size" -gt 40000000 ]; then
-		_timeout=$(( _size / 100000 + 300 ))
-		[ "$_timeout" -gt 14400 ] && _timeout=14400
-	fi
-	_out="$(timeout "$_timeout" "$TS_CLI" file cp "$_path" "$_dest" 2>&1)"
-	_rc=$?
-	set -e
-
-	# Absence of output is NOT failure. On this Android build `tailscale file
-	# cp` prints nothing at all on success -- it hands the file to the daemon
-	# and exits 0 -- so requiring a "sent" line reported every working send as
-	# a failure. Only an actual error is treated as failure:
-	#
-	#   - a non-zero exit
-	#   - the CLI saying so in words ("502 Bad Gateway", "unknown target")
-	#
-	# The daemon delivers straight into Downloads and keeps no inbox, so there
-	# is no local receipt that proves arrival. This can confirm failure, never
-	# success, and says so rather than pretending.
-	_failed=no
-	if [ "$_rc" -ne 0 ]; then
-		_failed=yes
-	else
-		# stderr is read, but a warning is not an error. A peer that has been
-		# idle makes the CLI print
-		#     # warning: 100.76.39.7 is not replying; trying anyway
-		# and then deliver the file anyway over a relay. The Nautilus
-		# extension was rewritten for exactly this and reported delivered
-		# files as failures while the phone was asleep.
-		#
-		# So: anything that is not a diagnostic line and not a warning counts
-		# as failure, rather than a fixed list of words being required to
-		# catch one. An unfamiliar failure cannot slip through as success.
-		if printf '%s\n' "$_out" | tr -d '\r' |
-			grep -viE '#|warning' |
-			grep -qE '[[:alnum:]]'; then
-			_failed=yes
-		fi
-	fi
-
-	if [ "$_failed" = "yes" ]; then
-		# Surface whatever the CLI actually said. "502 Bad Gateway" on its own
-		# is a dead end; paired with "unknown target" it points straight at the
-		# peer, and a grants-policy failure is worth naming.
-		_detail="$(printf '%s' "$_out" | tr '\n' ' ' | sed 's/[[:space:]]\+/ /g; s/^ //; s/ $//')"
-		case "$_detail" in
-		*"Bad Gateway"*|*"unknown target"*|*"not in your Tailnet"*)
-			_detail="$_detail (the tailnet may not grant file-sharing to this device)" ;;
-		esac
-		[ -n "$_detail" ] || _detail="tailscale file cp exited $_rc without sending"
-		printf '{"ok":false,"error":%s}\n' \
-			"$("$JQ" -Rn --arg e "$_detail" '$e')"
-		return 0
-	fi
-
 	echo '{"ok":true}'
 }
 
@@ -398,7 +119,7 @@ api_service() {
 	_act="${1:-status}"
 	case "$_act" in
 	start | stop | restart) ;;
-	status) ;;
+	status) api_status; return ;;
 	*) err "service: unknown action $_act" ;;
 	esac
 	timeout 90 "$TS_SCRIPTS_DIR/tailscaled.service" "$_act" >/dev/null 2>&1 || err service-failed
@@ -467,32 +188,28 @@ case "${1:-}" in
 status) api_status ;;
 receive-dir) api_receive_dir "$2" ;;
 bypass)
-	if [ -x "$TS_BIN_DIR/tb-guard" ] && [ "$("$TS_BIN_DIR/tb-guard" online </dev/null)" = TB1 ]; then
-		case "$#" in
-			1) printf 'show\0' | "$TS_BIN_DIR/tb-guard" policy ;;
-			3) printf 'set\0%s\0%s\0' "$2" "$3" | "$TS_BIN_DIR/tb-guard" policy ;;
-			*) err "bypass: expected new and previous configurations" ;;
-		esac
-		exit $?
-	fi
-	[ -x "$TS_BIN_DIR/ts-bypass" ] || err "missing ts-bypass"
+	policy() {
+		if "$GUARD" child >/dev/null; then
+			"$GUARD" policy
+		else
+			"$TS_BIN_DIR/tailscaled" --tailbridge-policy
+		fi
+	}
 	case "$#" in
-	1) "$TS_BIN_DIR/ts-bypass" show || true ;;
-	3) "$TS_BIN_DIR/ts-bypass" set "$2" "$3" || true ;;
+	1) printf 'show\0' | policy ;;
+	3) printf 'set\0%s\0%s\0' "$2" "$3" | policy ;;
 	*) err "bypass: expected new and previous configurations" ;;
 	esac
 	;;
 set)
-	shift
-	api_set "$@"
+	[ "$#" = 3 ] || err "invalid preference"
+	case "$2" in *[!a-z-]*|'') err "invalid preference" ;; esac
+	case "$3" in true|false) ;; *) err "invalid boolean" ;; esac
+	account_change "$2=$3"
 	;;
 update-check) api_update_check ;;
-login) api_login ;;
-logout) api_logout ;;
-send)
-	shift
-	api_send "$@"
-	;;
+login) account_change login ;;
+logout) account_change logout ;;
 logs)
 	shift
 	api_logs "$@"

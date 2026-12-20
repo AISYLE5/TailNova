@@ -10,8 +10,6 @@ owned() {
                 "$root/bin/tailscaled"|"$root/bin/tailscaled (deleted)") return 0 ;;
             esac
             return 1 ;;
-        tailbridge-clip)
-            [ "$(tr -d '\0 ' < "/proc/$1/cmdline" 2>/dev/null)" = tailbridge-clip ] ;;
         *)
             tr '\0' '\n' < "/proc/$1/cmdline" 2>/dev/null | grep -Fxq "$root/scripts/$2" ;;
     esac
@@ -27,14 +25,9 @@ stop_owned() {
     done
 }
 
+"$root/scripts/tailscaled.service" stop || true
 stop_owned tb-guard
-stop_owned keepalive.sh
 stop_owned tailscaled.receive
-stop_owned tailscaled.inotify
-stop_owned tailbridge-clip
-if [ -x /data/adb/tailscale/bin/ts-bypass ]; then
-    /data/adb/tailscale/bin/ts-bypass clear >/dev/null || true
-fi
 stop_owned tailscaled
 
 rm -rf /data/adb/tailscale

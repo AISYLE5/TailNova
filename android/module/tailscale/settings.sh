@@ -67,7 +67,6 @@ case "${TS_PORT:-}" in
 	''|0*|*[!0-9]*) TS_PORT=41641 ;;
 	*) if [ "${#TS_PORT}" -gt 5 ] || [ "$TS_PORT" -gt 65535 ]; then TS_PORT=41641; fi ;;
 esac
-export TS_DAEMON_CMD="tailscaled -no-logs-no-support -port $TS_PORT"
 
 # Set tailscaled directory variables
 export TS_RUN_DIR="${TS_DIR}/run"
@@ -82,41 +81,19 @@ export TS_RUN_LOG_FILE="${TS_RUN_DIR}/runs.log"
 export TS_CLI="${TS_BIN_DIR}/tailscale"
 
 
-# Module status in the root manager
-# ---------------------------------------------------------------------------
-#
-# The root manager shows a module's description line in its list, and this
-# module puts the daemon's state there. That is worth doing -- it is the
-# first place a person looks to see whether the daemon is alive -- but it
-# used to be written only when the daemon was started or stopped.
-#
-# A daemon that was killed rather than stopped never produced a "stopped"
-# message, so the root manager went on saying "running" for hours, on a
-# phone that had no Tailscale at all. The line was not wrong when it was
-# written; it was simply never revised.
-#
-# So the state is now re-checked rather than remembered. The description is
-# rewritten only when what it says actually changes, because module.prop
-# lives on flash and rewriting it every few seconds is wear for nothing.
-#
-# The clock used to be part of this line, but it was stamped once when the
-# supervisor started and then froze, so "7:28" stayed on screen all day.
-# The line now says what is true right now instead: whether the daemon is
-# up and whether the Taildrop receiver is alongside it.
-#
-#   running, receiver up    -> "[ ✔ tailscaled running · Taildrop ready ]"
-#   running, receiver down  -> "[ ✔ tailscaled running · receiver down ]"
-#   stopped                 -> "[ ✘ tailscaled stopped ]"
-TS_MODULE_STATE_FILE="${TS_RUN_DIR}/module.state"
+export TS_DROP_DIR="${TS_DROP_DIR:-/sdcard/Download/Taildrop}"
+GUARD="$TS_BIN_DIR/tb-guard"
 
-# Opt in only. A policy failure must never stop the daemon or supervisor.
-ts_bypass() {
-	[ -s "$TS_DIR/bypass.conf" ] || return 0
-	if [ "$1" = sync ] && [ -x "$TS_BIN_DIR/tb-guard" ] &&
-	   [ "$("$TS_BIN_DIR/tb-guard" sync </dev/null)" = ok ]; then return 0; fi
-	_result=$("$TS_BIN_DIR/ts-bypass" "$1" 2>&1) || {
-		printf '%s\n' "$_result" >>"$TS_RUN_LOG_FILE" 2>/dev/null || true
-	}
+ensure_supervisor() {
+	"$GUARD" ping && return 0
+	[ ! -f "$TS_MOD_DIR/disable" ] || return 1
+	mkdir -p "$TS_RUN_DIR" || return 1
+	nohup "$GUARD" serve 6>&- 7>&- 8>&- 9>&- </dev/null >>"$TS_RUN_LOG_FILE" 2>&1 &
+	for attempt in 1 2 3 4 5 6 7 8 9 10; do
+		sleep 0.1
+		"$GUARD" ping && return 0
+	done
+	return 1
 }
 
 ts_language() {
@@ -127,7 +104,7 @@ ts_language() {
 		zh|zh-hans|zh-hans-*|zh-cn|zh-cn-*|zh-sg|zh-sg-*|zh-my|zh-my-*) TS_ZH=1 ;;
 	esac
 }
-ts_language
+case "${0##*/}" in tailscaled.api|tailscaled.receive) TS_ZH=0 ;; *) ts_language ;; esac
 
 ts_text() {
 	if [ "$TS_ZH" = 1 ]; then printf '%s' "$2"; else printf '%s' "$1"; fi
@@ -145,8 +122,7 @@ ts_printf() {
 ts_module_desc() {
 	case "$1" in
 	running)
-		if [ -r "$TS_RUN_DIR/receive.pid" ] && read -r _rxpid < "$TS_RUN_DIR/receive.pid" &&
-		   [ -r "/proc/$_rxpid/comm" ] && { [ "$(cat "/proc/$_rxpid/comm")" = keepalive.sh ] || [ "$(readlink "/proc/$_rxpid/exe")" = "$TS_BIN_DIR/tb-guard" ]; }; then
+		if "$GUARD" ping; then
 			ts_text '[ ✔ tailscaled running · Taildrop ready ] ' '[ ✔ tailscaled 运行中 · Taildrop 已就绪 ] '
 		else
 			ts_text '[ ✔ tailscaled running · receiver down ] ' '[ ✔ tailscaled 运行中 · 接收服务已停止 ] '
@@ -163,17 +139,10 @@ ts_module_desc() {
 # changes. A missing or unreadable module.prop is not fatal: the module
 # still works, it just does not advertise itself in the manager.
 ts_module_status() {
-	ts_language
 	_want="$1"
 	_desc="$(ts_module_desc "$_want")" || return 0
 	_desc="$_desc$(ts_text 'Runs the Tailscale daemon on a rooted phone, with an app for sending files and a desktop integration.' '在已获取 Root 权限的手机上运行 Tailscale 守护进程，支持通过应用发送文件和桌面集成。')"
 
-	# The full description, as the file actually has it now.
-	#
-	# Not what we last wrote: after a reboot the file and our memory of it
-	# can both be stale -- the description says "running" from yesterday,
-	# and the state file says "running" too, so comparing the two would
-	# agree with a lie. The file is the only thing the root manager reads.
 	_have=""
 	if [ -f "$TS_MOD_PROP" ]; then
 		_have="$(sed -n 's/^description=//p' "$TS_MOD_PROP" 2>/dev/null | head -1)"
@@ -181,7 +150,6 @@ ts_module_status() {
 	[ "$_have" = "$_desc" ] && return 0
 
 	mkdir -p "$TS_RUN_DIR" 2>/dev/null
-	echo "$_want" > "$TS_MODULE_STATE_FILE" 2>/dev/null || true
 
 	[ -f "$TS_MOD_PROP" ] || return 0
 	# The status and module summary change together on a locale switch.
@@ -198,13 +166,7 @@ ts_module_status() {
 # ---------------------------------------------------------------------------
 # CLI symlink
 # ---------------------------------------------------------------------------
-# The `tailscale` CLI is the same binary as `tailscaled`. Upstream's
-# createTailscaleSymlink() tries to maintain this itself, but it derives the
-# link from os.Executable(), and because we install atomically via rename the
-# running daemon can end up resolving to a replaced inode. That has been
-# observed leaving `tailscale -> tailscaled.prev`, which makes every
-# `tailscale` invocation silently run the OLD binary (wrong version, wrong
-# update feed). Repair it explicitly wherever we start or update the daemon.
+# The module owns the relative link across atomic daemon replacements.
 ensure_cli_symlink() {
 	[ -f "${TS_BIN_DIR}/tailscaled" ] || return 0
 	[ "$(readlink "${TS_BIN_DIR}/tailscale" 2>/dev/null || true)" = "tailscaled" ] && return 0
@@ -216,37 +178,8 @@ ensure_cli_symlink() {
 
 current_version() { "$TS_BIN_DIR/tailscaled" --version 2>/dev/null | head -1 | tr -d ' \r'; }
 
-# Reuse status already read by the UI. Only test address families assigned to
-# this node with an online peer. An empty tailnet may have no peer routes.
-ts_health() {
-	local json flags family
-	json="$1"
-	flags="$(printf '%s' "$json" | "$TS_BIN_DIR/jq" -er '
-		if (.BackendState // "") == "" then error("no backend")
-		elif .BackendState != "Running" then "inactive"
-		elif (.Self.Online != true) then "offline"
-		else
-		  [.Peer[]? | select(.Online) | .TailscaleIPs[]? | contains(":")] as $peers |
-		  ["tun", (.Self.TailscaleIPs[]? | contains(":") as $v6 |
-		    select($peers | index($v6) != null) | if $v6 then "6" else "4" end)] | unique | join(" ")
-		end' 2>/dev/null)" || { echo localapi; return; }
-	case "$flags" in inactive|offline) echo "$flags"; return ;; esac
-	ip link show dev tailscale0 2>/dev/null | grep -Eq '<([^>]*,)?UP[,>]' || { echo tun; return; }
-	for family in $flags; do
-		[ "$family" = tun ] && continue
-		if ! ip "-$family" rule show 2>/dev/null | grep -Eq 'lookup 52([[:space:]]|$)' ||
-		   ! ip "-$family" route show table 52 2>/dev/null | grep -Eq 'dev tailscale0([[:space:]]|$)'; then
-			echo "route$family"
-			return
-		fi
-	done
-	echo ok
-}
-
 ts_probe() {
-	local json
-	json="$(timeout 6 "$TS_CLI" status --json 2>/dev/null)" || { echo localapi; return; }
-	ts_health "$json"
+	"$GUARD" health </dev/null || echo localapi
 }
 
 # latest_version — newest published Android build, or empty if unreachable.
@@ -317,12 +250,6 @@ latest_published_epoch() {
 	feed_field '.publishedAtEpoch // empty'
 }
 
-# Take the current time. 24-hour, so there is no AM/PM to lose: busybox
-# date on Android does not understand the GNU-only %P, which made every log
-# line and the module description read "7:28 " with the half of the clock
-# missing.
-CURRENT_TIME=$(date +"%H:%M:%S" 2>/dev/null || echo "--:--:--")
-
 # ---------------------------------------------------------------------------
 # Auto-update settings
 # ---------------------------------------------------------------------------
@@ -377,12 +304,9 @@ log() {
   Debug) color="${orange}" ;;
   *) color="${normal}" ;;
   esac
-  # Add messages to time and parameters
+  local CURRENT_TIME message
+  CURRENT_TIME=$(date +"%H:%M:%S" 2>/dev/null || echo "--:--:--")
   message="${CURRENT_TIME} [$1]: $2"
-  if [ -z "$color" ]; then
-    echo "${CURRENT_TIME} [Debug]: $1 $2" >>${TS_RUN_LOG_FILE} 2>&1 || true
-    return
-  fi
   if [ -t 1 ]; then
     # Prints messages to the console
     if [ "$TS_ZH" = 1 ] && [ -n "${3:-}" ]; then
@@ -390,35 +314,8 @@ log() {
     else
       echo "${color}${message}${normal}" || true
     fi
-    echo "${message}" >>${TS_RUN_LOG_FILE} 2>&1 || true
-  else
-    # Print messages to a log file
-    echo "${message}" >>${TS_RUN_LOG_FILE} 2>&1 || true
   fi
+  printf '%s\n' "$message" >>"$TS_RUN_LOG_FILE" 2>/dev/null || true
 }
 
 [ -n "${DEBUG:-}" ] && set -u && set -x && PS4='+ ${0##*/}:${LINENO}: ' || true
-# Reuse the supervisor's network snapshot. A recreated TUN may keep its IP
-# but has a new ifindex, invalidating sockets bound to the old device.
-ts_clip_sync() {
-	local network index pid bound oldindex comm
-	network="$1"
-	if [ -n "$network" ] && [ -x "$TS_BIN_DIR/tb-guard" ] &&
-	   [ "$("$TS_BIN_DIR/tb-guard" network </dev/null)" = TB1 ]; then
-		network=
-	fi
-	index=
-	case "$network" in
-		*"tailscale0 inet 100."*) read -r index < /sys/class/net/tailscale0/ifindex 2>/dev/null || index= ;;
-	esac
-	if [ -r "$TS_RUN_DIR/clipboard.pid" ] &&
-	   read -r pid bound oldindex < "$TS_RUN_DIR/clipboard.pid" &&
-	   [ -r "/proc/$pid/comm" ] && read -r comm < "/proc/$pid/comm" &&
-	   [ "$comm" = tailbridge-clip ]; then
-		case "$network" in *"tailscale0 inet $bound/"*) [ "$index" = "$oldindex" ] && return 0 ;; esac
-		[ "$(tr -d '\0 ' < "/proc/$pid/cmdline" 2>/dev/null)" != tailbridge-clip ] ||
-			kill "$pid" 2>/dev/null || true
-	fi
-	[ -n "$index" ] || return 0
-	nohup "$TS_SCRIPTS_DIR/tailscaled.clipboard" serve 6>&- 7>&- 8>&- 9>&- </dev/null >/dev/null 2>&1 &
-}

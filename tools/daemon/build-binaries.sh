@@ -9,7 +9,6 @@ fi
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 UPSTREAM="https://github.com/tailscale/tailscale.git"
-TS_UPDATE_REPO="${TS_UPDATE_REPO:-AISYLE5/tailscaled-reborn}"
 
 TAG="${1:-}"
 if [ -z "$TAG" ]; then
@@ -29,7 +28,7 @@ echo "==> Fetching upstream $TAG"
 git clone -q --depth 1 --branch "$TAG" "$UPSTREAM" "$WORKDIR/tailscale"
 
 echo "==> Applying Android port"
-TS_UPDATE_REPO="$TS_UPDATE_REPO" "$HERE/port-android.sh" "$WORKDIR/tailscale"
+"$HERE/port-android.sh" "$WORKDIR/tailscale"
 
 cd "$WORKDIR/tailscale"
 
@@ -47,8 +46,11 @@ LDFLAGS="-X tailscale.com/version.longStamp=${VERSION_LONG} \
 
 mkdir -p "$REPO_ROOT/dist"
 
-CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -trimpath \
+export CGO_ENABLED=0 GOOS=android GOARCH=arm64
+go test -c -tags="$BUILD_TAGS" -o "$WORKDIR/bridge.test" ./feature/tailbridge
+go build -trimpath \
 	-tags="$BUILD_TAGS" -ldflags="$LDFLAGS" -o "$WORKDIR/tailscaled" ./cmd/tailscaled
+grep -aFq TailBridge-ABI-2 "$WORKDIR/tailscaled" || exit 1
 file "$WORKDIR/tailscaled" | grep -Eq 'ELF.*aarch64.*linker64' || {
 	echo "!! Expected an Android ARM64 executable" >&2
 	exit 1

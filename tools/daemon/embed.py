@@ -9,16 +9,7 @@ root = Path(sys.argv[1])
 dest = root / "feature/tailbridge"
 dest.mkdir(parents=True, exist_ok=True)
 for path in (here / "bridge").glob("*.go"):
-    if not path.name.endswith("_test.go"):
-        shutil.copyfile(path, dest / path.name)
-for path in (here.parents[1] / "android/bypass").glob("*.go"):
-    if path.name.endswith("_test.go"):
-        continue
-    source = path.read_text("utf-8").replace("package main", "package bridge", 1)
-    if path.name == "main_linux.go":
-        source = source.split("func main() {", 1)[0].replace('\t"encoding/json"\n', "")
-    (dest / path.name).write_text(source, encoding="utf-8", newline="\n")
-
+    shutil.copyfile(path, dest / path.name)
 main = root / "cmd/tailscaled/tailscaled.go"
 source = main.read_text("utf-8")
 for marker, addition in [
@@ -29,6 +20,10 @@ for marker, addition in [
         raise RuntimeError(f"upstream entry changed at {marker}")
     if addition not in source:
         source = source.replace(marker, addition + marker)
+if "bridge.Command()" not in source:
+    if source.count("func main() {") != 1:
+        raise RuntimeError("upstream main changed")
+    source = source.replace("func main() {", "func main() {\n\tbridge.Command()")
 main.write_text(source, encoding="utf-8", newline="\n")
 
 drop = root / "feature/taildrop"

@@ -54,7 +54,10 @@ final class Stage {
 			if (fd == null) throw new java.io.IOException();
 			long length = fd.getLength();
 			try (InputStream input = fd.createInputStream()) {
-				if (target != null && length > 0 && stream(target, name, length, input)) return null;
+				if (target != null && length >= 0) {
+					stream(target, name, length, input);
+					return null;
+				}
 				if (!dir.mkdirs() && !dir.isDirectory()) throw new java.io.IOException();
 				File file = unique(dir, name);
 				active.add(file);
@@ -82,25 +85,27 @@ final class Stage {
 		}
 	}
 
-	private static boolean stream(String target, String name, long length, InputStream input) throws Exception {
-		if (!target.matches("[A-Za-z0-9_-]{1,96}")) return false;
-		Process channel;
-		try { channel = Root.channel(true); }
-		catch (java.io.IOException unavailable) { return false; }
+	static void send(String target, File file) throws Exception {
+		try (InputStream input = new java.io.FileInputStream(file)) {
+			stream(target, file.getName(), file.length(), input);
+		}
+	}
+
+	private static void stream(String target, String name, long length, InputStream input) throws Exception {
+		if (!target.matches("[A-Za-z0-9_-]{1,96}") || name.indexOf('\n') >= 0 || name.indexOf('\r') >= 0)
+			throw new java.io.IOException("invalid file header");
+		Process channel = Root.channel(Root.Channel.file);
 		java.util.concurrent.ScheduledFuture<?> timeout = Root.after(Api.sendBudgetMs(length), channel::destroy);
 		try (OutputStream out = channel.getOutputStream();
 				java.io.BufferedReader reply = new java.io.BufferedReader(
 						new java.io.InputStreamReader(channel.getInputStream(), java.nio.charset.StandardCharsets.US_ASCII))) {
-			String encoded = java.util.Base64.getEncoder().encodeToString(
-					name.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-			String header = target + " " + length + " " + encoded + "\n";
-			out.write(header.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+			String header = target + " " + length + " " + name + "\n";
+			out.write(header.getBytes(java.nio.charset.StandardCharsets.UTF_8));
 			out.flush();
-			if (!"ready".equals(reply.readLine())) return false;
+			if (!"ready".equals(reply.readLine())) throw new java.io.IOException("file rejected");
 			copy(input, out, length);
 			out.flush();
 			if (!"ok".equals(reply.readLine())) throw new java.io.IOException("send unconfirmed");
-			return true;
 		} finally {
 			timeout.cancel(false);
 			channel.destroy();

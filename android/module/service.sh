@@ -19,11 +19,4 @@ while [ "$(getprop sys.boot_completed)" != "1" ]; do
 	fi
 done
 
-# Start the daemon, the Taildrop receiver and the supervisor that keeps them
-# alive.
-"$TS_SCRIPTS/start.sh"
-
-# Keep the daemon binary current. This runs in the background: it can take
-# minutes on a slow link, and the daemon must not wait for it. The updater
-# has its own timeouts, its own health check and its own rollback.
-( "$TS_SCRIPTS/tailscaled.update" run --scheduled >>"/dev/null" 2>&1 & )
+exec "$TS_SCRIPTS/start.sh"

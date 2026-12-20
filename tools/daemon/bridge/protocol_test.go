@@ -4,7 +4,6 @@ package bridge
 import (
 	"bufio"
 	"bytes"
-	"encoding/base64"
 	"encoding/binary"
 	"fmt"
 	"strings"
@@ -20,7 +19,7 @@ func request(id int, peer, text string) []byte {
 	}
 	binary.Write(&b, binary.BigEndian, uint32(len(text)))
 	b.WriteString(text)
-	return []byte(base64.StdEncoding.EncodeToString(b.Bytes()))
+	return b.Bytes()
 }
 func TestQueue(t *testing.T) {
 	var q queue
@@ -76,6 +75,32 @@ func TestHeaders(t *testing.T) {
 			if header(bufio.NewReader(strings.NewReader(invalid))) != "" {
 				t.Fatal("malformed header")
 			}
+		}
+	}
+}
+
+// Measure validation and duplicate suppression without network or Binder latency.
+func BenchmarkClipboardFrame(b *testing.B) {
+	frame := request(1, "node", strings.Repeat("x", limit))
+	id := fmt.Sprintf("%032x", 1)
+	q := queue{history: map[string]*job{id: {id: id}}}
+	b.ReportAllocs()
+	for b.Loop() {
+		if q.enqueue(frame, nil) != "queued" {
+			b.Fatal("rejected frame")
+		}
+	}
+	b.ReportMetric(float64(len(frame)), "wire-B")
+}
+
+func TestReadFrame(t *testing.T) {
+	frame := request(2, strings.Repeat("a", 96), strings.Repeat("x", limit))
+	if !bytes.Equal(frame, readFrame(bufio.NewReaderSize(bytes.NewReader(frame), 1024))) {
+		t.Fatal("maximum frame")
+	}
+	for _, bad := range [][]byte{frame[:35], frame[:len(frame)-1], append(frame, 0), request(2, "x", strings.Repeat("x", limit+1))} {
+		if readFrame(bufio.NewReader(bytes.NewReader(bad))) != nil {
+			t.Fatal("accepted malformed frame")
 		}
 	}
 }

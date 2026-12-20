@@ -3,7 +3,6 @@ package com.paras.tailbridge;
 
 import android.app.Activity;
 import android.os.Handler;
-import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -104,43 +103,22 @@ final class ClipboardPanel {
 		}
 		clipSending = true;
 		new Thread(() -> {
-			String id;
 			try {
-				id = ClipSubmit.enqueue(pc.id, text);
-			} catch (Exception error) {
-				ui.post(() -> {
+				boolean written = ClipSubmit.send(pc.id, text, () -> ui.post(() -> {
 					clipSending = false;
-					toast(activity.getString(error instanceof ClipSubmit.Busy ? R.string.clip_busy : R.string.clip_failed));
-				});
-				return;
-			}
-			ui.post(() -> {
-				clipSending = false;
-				toast(activity.getString(R.string.clip_queued));
-			});
-			waitForResult(id, text);
-		}, "tailbridge-clip-submit").start();
-	}
-
-	private void waitForResult(String id, String text) {
-		long until = SystemClock.elapsedRealtime() + 360_000;
-		while (!activity.isDestroyed() && !activity.isFinishing() && SystemClock.elapsedRealtime() < until) {
-			try {
-				String result = ClipSubmit.status(id);
-				if ("pending".equals(result)) continue;
-				boolean written = "done 1".equals(result);
+					toast(activity.getString(R.string.clip_queued));
+				}));
 				ui.post(() -> {
 					if (activity.isDestroyed() || activity.isFinishing()) return;
 					if (written && text.contentEquals(clipInput.getText())) clipInput.setText("");
 					toast(activity.getString(written ? R.string.clip_result : R.string.clip_failed));
 				});
-				return;
-			} catch (Exception unavailable) {
-				SystemClock.sleep(2000);
+			} catch (Exception error) {
+				ui.post(() -> {
+					clipSending = false;
+					toast(activity.getString(error instanceof ClipSubmit.Busy ? R.string.clip_busy : R.string.clip_failed));
+				});
 			}
-		}
-		ui.post(() -> {
-			if (!activity.isDestroyed() && !activity.isFinishing()) toast(activity.getString(R.string.clip_failed));
-		});
+		}, "tailbridge-clip-submit").start();
 	}
 }

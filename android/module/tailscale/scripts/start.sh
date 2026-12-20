@@ -3,28 +3,6 @@ DIR=$(dirname "$(realpath "$0")")
 # shellcheck source=../settings.sh
 . "$DIR"/../settings.sh
 mkdir -p "$TS_RUN_DIR"
-start_service() {
-  if [ ! -f "${TS_MOD_DIR}/disable" ]; then
-    ensure_cli_symlink
-    tailscaled.service start >> "/dev/null" 2>&1
-  else
-    log Info "The module is disabled; not starting the daemon."
-  fi
-  return 0
-}
-# The supervisor. The boot script runs once; anything that kills the daemon
-# after that left the phone with no Tailscale and no error to explain it.
-# This is the thing that notices and puts it back.
-#
-# It is a separate script so that it can be found and killed by name, and it
-# checks the `disable` file and the wanted state itself, so it never undoes
-# a stop the user asked for.
-start_keepalive() {
-  # The supervisor lock serializes concurrent boot/UI launches.
-  nohup "${TS_SCRIPTS_DIR}/keepalive.sh" >> "/dev/null" 2>&1 &
-  return 0
-}
-
 # The version is read, not needed. A read that fails must not stop the boot:
 # this script is under `set -e`, and an empty version used to be enough to
 # abort it -- which meant the daemon, the receiver and the supervisor were
@@ -39,12 +17,7 @@ log Info "Tailscaled Reborn version : ${module_version}."
 mkdir -p "${TS_DIR}/tmp" 2>/dev/null || true
 chmod 0700 "${TS_DIR}/tmp" 2>/dev/null || true
 
-# Logs grow without asking. The daemon's log went past a few megabytes on
-# chatty days, and it is joined by the runs log, which the supervisor
-# writes to every 30 seconds for as long as the phone is up. Both are cut
-# here, once per boot: the last few thousand lines are kept, the rest is
-# gone. It is not elegant, but it bounds a file that would otherwise grow
-# for as long as the phone lives.
+# Bound the logs once at boot.
 rotate_log() {
   _path="$1"
   _keep_lines="$2"
@@ -61,15 +34,5 @@ rotate_log() {
 rotate_log "${TS_RUN_DIR}/tailscaled.log" 2000 5242880
 rotate_log "${TS_RUN_LOG_FILE}" 2000 2097152
 
-# Each step is independent. A failure in one must not stop the others: the
-# receiver is what collects arriving files, and the supervisor is what
-# notices a dead daemon, so both matter even if the daemon itself refuses
-# to start.
-start_keepalive || log Error "The supervisor did not start."
-if [ -x "$TS_BIN_DIR/tb-guard" ]; then
-  for attempt in 1 2 3 4 5 6 7 8 9 10; do
-    "$TS_BIN_DIR/tb-guard" ping && break
-    sleep 0.1
-  done
-fi
-start_service || log Error "The daemon did not start."
+ensure_cli_symlink
+ensure_supervisor || { log Error "Cannot start tb-guard"; exit 1; }

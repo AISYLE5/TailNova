@@ -65,31 +65,13 @@ final class Root {
 	// a status query or an update download occupying the general-purpose shell.
 	private static final Session GENERAL = new Session(Root::start);
 	private static final Session BYPASS = new Session(Root::start);
-	private static final Session CLIPBOARD = new Session(Root::start);
 	private static Process start() throws Exception {
 		// /system/bin/su is provided by every supported root solution and is
 		// what triggers their permission prompt.
 		try {
 			return Runtime.getRuntime().exec(new String[] { "/system/bin/su" });
-		} catch (Exception first) {
-			try {
-				// Very unusual (root not installed at all): fall back to PATH.
-				return Runtime.getRuntime().exec(new String[] { "su" });
-			} catch (Exception ignored) {
-				// The binary is there but could not be run.
-				//
-				// That is what a root manager that has not granted this app
-				// permission looks like: Android reports a denied exec as
-				// "no such file or directory" rather than saying the policy
-				// stopped it, which is deliberate -- it does not want to tell
-				// an app that it is talking to a root manager at all.
-				//
-				// So this is a permission problem, not a broken module, and
-				// it has to be reported as one. Left as a plain exception it
-				// became "the module is not installed or is broken", which
-				// sent the user looking for a module that was working.
-				throw new Denied("root permission denied");
-			}
+		} catch (IOException denied) {
+			throw new Denied("root permission denied");
 		}
 	}
 
@@ -98,8 +80,10 @@ final class Root {
 		Process open() throws Exception;
 	}
 
-	static Process channel(boolean file) throws IOException {
-		String command = "exec /data/adb/tailscale/bin/tb-guard " + (file ? "file" : "watch");
+	enum Channel { file, watch, enqueue, status }
+
+	static Process channel(Channel op) throws IOException {
+		String command = "exec /data/adb/tailscale/bin/tb-guard " + op.name();
 		return new ProcessBuilder("/system/bin/su", "-c", command)
 				.redirectError(new java.io.File("/dev/null")).start();
 	}
@@ -108,7 +92,6 @@ final class Root {
 		return GENERAL.once(cmd, timeoutMs);
 	}
 
-	static Session transfer() { return new Session(Root::start); }
 
 	static final class Session implements AutoCloseable {
 		private static final String MARK = "__tailbridge_root_done__";
@@ -233,10 +216,6 @@ final class Root {
 
 	static String sh(String cmd) throws Exception {
 		return sh(cmd, 120_000);
-	}
-
-	static String shClipboard(String cmd, long timeoutMs) throws Exception {
-		return CLIPBOARD.once(cmd, timeoutMs);
 	}
 
 	static String shBypass(String cmd, long timeoutMs) throws Exception {

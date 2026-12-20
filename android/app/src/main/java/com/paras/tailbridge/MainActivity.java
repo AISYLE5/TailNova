@@ -1618,13 +1618,14 @@ public class MainActivity extends Activity {
 			return;
 		}
 
-		final String direct = targets.size() == 1 && status != null && status.optBoolean("bridge")
+		final List<Api.Peer> selected = new ArrayList<>(peerList);
+		final String direct = targets.size() == 1
 				? targets.get(0) : null;
 		final TransferDialog progress = new TransferDialog(this,
 				getString(R.string.send_progress_staging));
 
 		new Thread(() -> {
-			try (Root.Session transfer = Root.transfer()) {
+			try {
 				java.io.File dir = new java.io.File(getCacheDir(), "send");
 				List<java.io.File> files = new ArrayList<>();
 				int failed = 0, streamed = 0;
@@ -1655,7 +1656,7 @@ public class MainActivity extends Activity {
 					if (files.isEmpty()) break;
 					Api.Peer peer;
 					try {
-						peer = Api.resolve(Api.status(), id);
+						peer = Api.resolve(selected, id);
 					} catch (Exception unavailable) {
 						failed += files.size();
 						done += files.size();
@@ -1669,7 +1670,7 @@ public class MainActivity extends Activity {
 								R.string.send_progress_current, n, total,
 								f.getName(), label)));
 						try {
-							Api.send(transfer, peer.ip, f);
+							Stage.send(id, f);
 							ok++;
 						} catch (Root.Denied e) {
 							failed++;
@@ -2222,13 +2223,6 @@ public class MainActivity extends Activity {
 			try {
 				final JSONObject r = Api.login();
 				ui.post(() -> {
-					if (!r.optBoolean("ok", true)) {
-						String why = r.optString("raw", "");
-						Sheet.info(this, getString(R.string.sign_in),
-								why.trim().isEmpty()
-										? getString(R.string.no_login_url) : why.trim());
-						return;
-					}
 					if (r.optBoolean("alreadyLoggedIn", false)) {
 						toast(getString(R.string.already_signed_in));
 						refresh();
@@ -2236,11 +2230,7 @@ public class MainActivity extends Activity {
 					}
 					String url = r.optString("url", "");
 					if (url.isEmpty()) {
-						String raw = r.optString("raw", "").trim();
-						Sheet.info(this, getString(R.string.sign_in),
-								raw.isEmpty()
-										? getString(R.string.no_login_url)
-										: raw);
+						Sheet.info(this, getString(R.string.sign_in), getString(R.string.no_login_url));
 						return;
 					}
 					open(url);

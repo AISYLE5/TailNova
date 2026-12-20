@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// ts-bypass owns only its tagged policy rules and ts-input exceptions.
-package main
+// The core owns only its tagged policy rules and ts-input exceptions.
+package bridge
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -64,7 +63,7 @@ func read(path string) (string, error) {
 func run(dir, names string, args []string) (result, error) {
 	var res result
 	if len(args) == 0 || len(args) > 3 || (args[0] == "set") != (len(args) >= 2) {
-		return res, errors.New("usage: ts-bypass show | set TEXT [EXPECTED] | sync | clear")
+		return res, errors.New("invalid policy arguments")
 	}
 	lock, err := os.Open(dir)
 	if err != nil {
@@ -154,21 +153,4 @@ func run(dir, names string, args []string) (result, error) {
 	}
 	res.Active = len(want)
 	return res, nil
-}
-
-func main() {
-	exe, err := os.Executable()
-	var res result
-	if err == nil {
-		res, err = run(filepath.Dir(filepath.Dir(exe)), "/data/misc/net/rt_tables", os.Args[1:])
-	}
-	res.OK = err == nil
-	if err != nil {
-		res.Config = ""
-		res.Error = err.Error()
-	}
-	json.NewEncoder(os.Stdout).Encode(res)
-	if err != nil {
-		os.Exit(1)
-	}
 }

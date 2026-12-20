@@ -1,34 +1,47 @@
 // SPDX-License-Identifier: BSD-3-Clause
 package com.paras.tailbridge;
 
-import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
-import java.util.Base64;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
 
 final class ClipSubmit {
-	private static final String CLIENT = "/data/adb/tailscale/scripts/tailscaled.clipboard";
 	private ClipSubmit() {}
-
 	static final class Busy extends Exception {}
 
-	static String enqueue(String target, String text) throws Exception {
+	static boolean send(String target, String text, Runnable queued) throws Exception {
 		String id = ClipRequest.newId();
-		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-		try (DataOutputStream out = new DataOutputStream(bytes)) {
-			new ClipRequest(id, target, text).write(out);
-		}
-		// Only the root shell's stdin and IPC carry the payload, never a process
-		// argument, public Intent, temporary file or log. Retries use the same ID.
-		String reply = invoke("enqueue", Base64.getEncoder().encodeToString(bytes.toByteArray()));
-		if ("busy".equals(reply)) throw new Busy();
-		if (!"queued".equals(reply)) throw new java.io.IOException();
-		return id;
+		ClipRequest request = new ClipRequest(id, target, text);
+		return exchange(id, request, queued);
 	}
 
-	static String status(String id) throws Exception { return invoke("status", id); }
-
-	private static String invoke(String op, String input) throws Exception {
-		return Root.shClipboard("( printf '%s' '" + input + "' | /system/bin/sh "
-				+ CLIENT + " " + op + " )", 14_000);
+	private static boolean exchange(String id, ClipRequest request, Runnable queued) throws Exception {
+		Process channel = Root.channel(request == null ? Root.Channel.status : Root.Channel.enqueue);
+		java.util.concurrent.ScheduledFuture<?> timeout = Root.after(120_000, channel::destroy);
+		try (BufferedReader reply = new BufferedReader(new InputStreamReader(
+				channel.getInputStream(), StandardCharsets.US_ASCII))) {
+			try (DataOutputStream out = new DataOutputStream(channel.getOutputStream())) {
+				if (request == null) out.writeBytes(id);
+				else request.write(out);
+			}
+			if (request != null) {
+				String ack = reply.readLine();
+				if ("busy".equals(ack)) throw new Busy();
+				if (!"queued".equals(ack)) throw new IOException();
+				queued.run();
+			}
+			try {
+				String result = reply.readLine();
+				if (result == null) throw new EOFException();
+				return "done 1".equals(result);
+			} catch (IOException disconnected) {
+				// Reconnect by ID only. Never submit the same body again.
+				if (request == null) return false;
+				try { return exchange(id, null, null); }
+				catch (Exception unavailable) { return false; }
+			}
+		} finally {
+			timeout.cancel(false);
+			channel.destroy();
+		}
 	}
 }

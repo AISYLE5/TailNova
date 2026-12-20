@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// A real loopback HTTP exchange with the Android JVM transport and a mock CLI.
+// A real loopback HTTP exchange with the Android Go transport and a mock CLI.
 #include "native.hpp"
 #include <iphlpapi.h>
 #include "queue.hpp"

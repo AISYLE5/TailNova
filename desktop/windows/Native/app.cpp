@@ -261,7 +261,8 @@ int receive() {
     require(WTSRegisterSessionNotification(hwnd,NOTIFY_FOR_THIS_SESSION));
     locked=!sessionAvailable();
     SendMessageW(hwnd,WM_APP+1,0,0);
-    Handle texts,outgoing,drop=worker(tray);
+    Handle texts,outgoing,drop=worker(tray),files;
+    if (readString(settings,L"collectFiles")==L"1") files=worker([]{collectFiles(true);});
     while (!stopped()) {
         // Each lane waits for work or its existing sender, never both.
         HANDLE events[]={stopping,drop,listener.changes,outgoing?outgoing.h:queue(false).ready.h,
@@ -293,9 +294,9 @@ int receive() {
     SetEvent(stop);
     WTSUnRegisterSessionNotification(hwnd);
     DestroyWindow(hwnd);
-    HANDLE workers[5]={drop};
+    HANDLE workers[6]={drop};
     DWORD count=1;
-    for (HANDLE h:{listener.client.h,outgoing.h,texts.h,reading.h}) if (h) workers[count++]=h;
+    for (HANDLE h:{listener.client.h,outgoing.h,texts.h,reading.h,files.h}) if (h) workers[count++]=h;
     if (WaitForMultipleObjects(count,workers,TRUE,2500)!=WAIT_OBJECT_0) ExitProcess(0);
     reading.close();
     stopping=nullptr;
@@ -311,7 +312,14 @@ int run(int argc,wchar_t** argv) {
     wstring mode=argc==1?L"--menu":argv[1];
     try {
         if (mode==L"--receive") return receive();
-        if (mode==L"--install") install(true);
+        if (mode==L"--get-files") collectFiles(false);
+        else if (mode==L"--auto-files" && argc==3) {
+            wstring value=argv[2];
+            require(value==L"on" || value==L"off");
+            writeString(settings,L"collectFiles",value==L"on"?L"1":L"0");
+            if (installed()) install(true);
+        }
+        else if (mode==L"--install") install(true);
         else if (mode==L"--uninstall") install(false);
         else if (mode==L"--stop") { require(installed()); stopReceiver(); }
         else if (mode==L"--menu") dialog();

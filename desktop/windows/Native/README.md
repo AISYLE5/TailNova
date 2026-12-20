@@ -10,6 +10,10 @@ Windows x64 原生客户端，支持 Windows 10 1703 及以上版本和 Windows 
 - **手动发送：** 设置中的「发送剪贴板」会预览内容和目标，按 Enter 发送、Esc 取消。也可把文件、文件夹或选中文字拖到官方 Tailscale 托盘图标。
 - **手机端：** 首次刷入完整模块并重启，打开 TailBridge 授予 Root 权限。手机发文字用 TailBridge 的「发送文本」；接收 Windows 发来的文字由 Root 模块处理，无需让 APK 保持运行，主用户开机后首次解锁即可，之后锁屏和熄屏也会直接覆盖剪贴板。
 
+## 文件收件
+
+运行 `TailBridge.exe --get-files` 可收取一次文件，保存到 `%LOCALAPPDATA%\TailBridge\Received`，重名时自动改名。运行 `TailBridge.exe --auto-files on` 后，已安装的接收器会重启并通过官方 CLI 阻塞等待新文件。未安装时该选项在安装插件后生效。使用 `--auto-files off` 关闭。更改前请等待传输完成。默认关闭，避免与官方客户端同时收件。
+
 ## 传输说明
 
 图片以 PNG、文件夹以 ZIP 通过 Taildrop 发送，不会写入手机剪贴板或移动源文件。文本与文件分别排队，队内按顺序发送，排队时请勿移动或修改源文件；退出后队列不会保留。
@@ -26,7 +30,7 @@ Windows x64 原生客户端，支持 Windows 10 1703 及以上版本和 Windows 
 
 ## 构建与验证
 
-在仓库根目录用 PowerShell 7 运行。需要 CMake 3.25+、Ninja、带 Windows UI Automation 头文件的 x64 MinGW-w64。
+在仓库根目录用 PowerShell 7 运行。互操作测试还需要 Go 1.27.4+。构建需要 CMake 3.25+、Ninja、带 Windows UI Automation 头文件的 x64 MinGW-w64。
 
 ```powershell
 ./desktop/windows/Native/build.ps1 -Publish

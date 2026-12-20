@@ -48,11 +48,8 @@
 
 	<!-- home -->
 	<string name="this_device">This device</string>
-	<string name="device_name">Device name</string>
-	<string name="relay">Relay</string>
 	<string name="ipv4">IPv4 address</string>
 	<string name="ipv6">IPv6 address</string>
-	<string name="direct">Direct</string>
 	<string name="console">Open admin console</string>
 	<string name="no_browser">No browser available</string>
 
@@ -66,9 +63,6 @@
 	<string name="t_accept_routes">Accept routes</string>
 	<string name="t_shields_up">Shields up</string>
 	<string name="t_ssh">Tailscale SSH</string>
-	<string name="hostname">Device name</string>
-	<string name="hostname_hint">Device name</string>
-	<string name="apply">Apply</string>
 	<string name="daemon_stopped_note">Start the daemon from the System tab to change these.</string>
 
 	<!-- system -->
@@ -98,8 +92,6 @@
 	<string name="update_check_hint">Look for a newer tailscaled</string>
 	<string name="supervisor">Supervisor</string>
 	<string name="link_direct">direct</string>
-	<string name="link_relay">relay %1$s</string>
-	<string name="link_none">not connected</string>
 	<string name="up_to_date">Already on the latest version (%1$s)</string>
 	<string name="installing_update">Installing tailscaled %1$s\u2026</string>
 	<string name="update_done">Updated %1$s to %2$s</string>
@@ -136,7 +128,6 @@
 	<string name="peer_offline_label">offline</string>
 	<string name="peer_offline_toast">That device is offline. It cannot receive files right now.</string>
 	<string name="state_no_internet">No internet</string>
-	<string name="state_daemon_stopped">Stopped</string>
 	<string name="send_no_online">No device online</string>
 	<string name="send_need_signin">Sign in to send</string>
 	<string name="time_now">just now</string>
@@ -144,11 +135,9 @@
 	<string name="time_hour">h ago</string>
 	<string name="time_day">d ago</string>
 	<string name="module_broken_short">Module not working</string>
-	<string name="module_broken_hint">Root is granted, but the module is not answering. Reflash the module zip.</string>
 	<string name="module_broken_title">Module not\nanswering</string>
 	<string name="module_broken_body">Root is granted, so the app can run, but the Tailscale module did not answer. It may still be starting, or its files are missing. Reflash the module zip if this keeps happening.</string>
 	<string name="daemon_slow_short">Daemon slow to answer</string>
-	<string name="daemon_slow_hint">The module is installed and root works. The daemon did not reply in time; retrying usually works.</string>
 	<string name="daemon_slow_title">The daemon is\nslow to answer</string>
 	<string name="daemon_slow_body">The command was sent to the daemon, but it did not finish in time. A daemon that is still starting or busy with a transfer can take longer than the app is willing to wait. Tap Retry.</string>
 	<string name="retry">Retry</string>
@@ -156,7 +145,6 @@
 	<string name="taildrop_group">Taildrop</string>
 	<string name="receive_folder">Receive folder</string>
 	<string name="receive_folder_sub">%1$s</string>
-	<string name="receive_folder_default">Download/Tailscale</string>
 	<string name="receive_folder_title">Where should files land?</string>
 	<string name="receive_folder_body">Taildrop creates the folder if needed and keeps this location after a restart.</string>
 	<string name="receive_folder_choose">Choose a folder</string>
@@ -164,7 +152,7 @@
 	<string name="receive_folder_changed">Incoming files will arrive in %1$s</string>
 	<string name="receive_folder_reset_done">Receiving in Download/Tailscale again</string>
 	<string name="receive_folder_bad">That folder is not on this phone\u2019s storage</string>
-	<string name="receive_folder_failed">Folder saved, but the receiver could not be restarted: %1$s</string>
+	<string name="receive_folder_failed">Could not save the receive folder: %1$s</string>
 	<string name="folder_open_with">Open with</string>
 	<string name="folder_system">System file manager</string>
 	<string name="folder_unavailable">App unavailable. Choose another app in Open with.</string>
@@ -188,45 +176,25 @@
 	<!-- ── send ────────────────────────────────────────────────── -->
 	<string name="send_online">%1$d online</string>
 	<string name="no_peers_body">Bring another device onto this tailnet, or check that it is awake. Only devices that are online can receive a file.</string>
-	<string name="forget_targets">Forget saved send targets</string>
-	<string name="forget_targets_sub">Clear the devices this screen selects for you</string>
-	<string name="forget_targets_done">Saved targets cleared</string>
 
 	<string name="t_accept_routes_sub">Reach subnets advertised by other devices</string>
 	<string name="t_shields_up_sub">Block all incoming connections</string>
 	<string name="t_ssh_sub">Allow Tailscale SSH to this device</string>
-	<string name="daemon_running">Daemon running</string>
-	<string name="daemon_off">Daemon stopped</string>
 
 	<!-- ── expressive chrome ─────────────────────────────────────── -->
-	<string name="page_send">Taildrop</string>
-	<string name="page_settings">Preferences</string>
 	<string name="system_exit_node">Exit node</string>
 	<string name="system_copy_address">Copy %1$s</string>
-	<string name="page_system">This phone</string>
 	<string name="needs_daemon">start the daemon first</string>
 
-	<string name="theme_system_sub">Matches the phone\u2019s light or dark setting</string>
-	<string name="theme_light_sub">Always light, even at night</string>
-	<string name="theme_dark_sub">Always dark, even in daylight</string>
-	<string name="hostname_saved">Device name saved</string>
 	<string name="turned_on">%1$s is on</string>
 	<string name="turned_off">%1$s is off</string>
-
 
 	<!-- ── DNS ─────────────────────────────────────────────────── -->
 	<string name="dns_open_console">Open DNS console</string>
 
 	<!-- ── subnet router &amp; services ───────────────────────────── -->
-	<string name="routing">Subnet router</string>
-	<string name="t_snat">Source NAT for subnet routes</string>
-	<string name="t_snat_sub">Rewrite source addresses so other devices can reach the subnets you advertise</string>
 	<string name="t_webclient">Web client</string>
 	<string name="t_webclient_sub">Serve a small web interface from this device on port 5252</string>
-	<string name="advertise_routes">Advertised subnet routes</string>
-	<string name="advertise_routes_sub">Ranges other devices can reach through this phone</string>
-	<string name="routes_hint">192.168.1.0/24, 10.0.0.0/16</string>
-	<string name="routes_saved">Subnet routes saved</string>
 	<string name="routes_invalid">Use CIDR ranges, separated by commas</string>
 
 	<string name="sd_card">SD card</string>
@@ -238,7 +206,6 @@
 	<string name="backend_none">NoState</string>
 	<string name="backend_use">InUseOtherUser</string>
 	<string name="unknown_error">Unknown error</string>
-	<string name="storage_error">Secure storage: %1$s</string>
 	<string name="err_limit">Rate limited, try again later</string>
 	<string name="err_timeout">Command timed out</string>
 	<string name="err_logout">Sign out failed</string>
@@ -248,7 +215,6 @@
 	<string name="err_root">Root access denied</string>
 	<string name="err_name">Invalid device name</string>
 
-	<string name="clip_title">Clipboard</string>
 	<string name="clip_hint">Type or paste text here</string>
 	<string name="clip_send">Send text</string>
 	<string name="clip_paste">Paste</string>
@@ -260,7 +226,6 @@
 	<string name="clip_size">Enter 1 to 262144 UTF-8 bytes without NUL</string>
 	<string name="clip_result">Text copied to the PC clipboard</string>
 	<string name="bypass_title">Custom bypass rules</string>
-	<string name="bypass_sub">Manage destinations, ports and outbound interfaces</string>
 	<string name="bypass_empty_title">No bypass rules yet</string>
 	<string name="bypass_loading">Reading local rules…</string>
 	<string name="bypass_read_failed">Could not load bypass rules</string>
@@ -285,7 +250,6 @@
 	<string name="bypass_device">Outbound interface</string>
 	<string name="bypass_scope">Local subnet (optional, blank for any network)</string>
 	<string name="bypass_current">Current Wi-Fi network %1$s</string>
-	<string name="bypass_scoped">Local subnet %1$s</string>
 	<string name="bypass_ports">Destination ports (comma-separated)</string>
 	<string name="bypass_status">%1$d / %2$d rules active</string>
 	<string name="bypass_invalid">Check destination, interface, subnet, protocol and port format</string>

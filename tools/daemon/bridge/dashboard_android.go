@@ -19,7 +19,7 @@ import (
 )
 
 // Verify both route and rule for each TUN family with an online destination.
-// An unavailable dump is inconclusive; let the compatibility probe decide.
+// An unavailable dump is inconclusive and must not trigger a restart.
 func table52(family, index int) (bool, error) {
 	for _, op := range []int{syscall.RTM_GETRULE, syscall.RTM_GETROUTE} {
 		raw, err := syscall.NetlinkRIB(op, family)
@@ -133,9 +133,6 @@ func (s *service) dashboard(w io.Writer, meta []string) {
 		return
 	}
 	state := health(st)
-	if state == "unknown" {
-		return
-	}
 	doc := map[string]any{"ok": true, "daemon": "running", "health": state, "bridge": true,
 		"supervisor": meta[0], "udpPort": meta[1], "adbPort": meta[2], "module": meta[3],
 		"backend": st.BackendState, "version": version.Short(), "exitNode": nil, "self": map[string]any{}, "tailnet": map[string]string{},
