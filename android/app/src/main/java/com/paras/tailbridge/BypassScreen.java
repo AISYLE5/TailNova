@@ -226,8 +226,7 @@ final class BypassScreen {
 	private void addRuleCard(int index, BypassRule r) {
 		LinearLayout card = col();
 		card.setPadding(dp(14), dp(6), dp(12), dp(10));
-		card.setBackground(Ui.ripple(activity, Ui.rounded(activity, Theme.surfaceContainer, 20),
-				Theme.withAlpha(Theme.primary, 0x20), null));
+		card.setBackground(Ui.groupedRow(activity, index == 0, index == lines.size() - 1));
 		LinearLayout top = new LinearLayout(activity);
 		top.setGravity(Gravity.CENTER_VERTICAL);
 
@@ -267,12 +266,12 @@ final class BypassScreen {
 			state.setTypeface(null, android.graphics.Typeface.BOLD);
 			state.setPadding(0, dp(7), 0, 0);
 			card.addView(state);
-		}		card.setFocusable(true);
+		}
+		card.setFocusable(true);
 		card.setOnClickListener(v -> edit(index));
-		Ui.pressable(card);
 
 		LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-		lp.topMargin = dp(8);
+		if (index == 0) lp.topMargin = dp(8);
 		rows.addView(card, lp);
 	}
 

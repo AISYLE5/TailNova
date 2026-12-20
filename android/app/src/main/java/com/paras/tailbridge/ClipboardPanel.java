@@ -47,13 +47,14 @@ final class ClipboardPanel {
 		if (clipInput.getParent() != null) ((ViewGroup) clipInput.getParent()).removeView(clipInput);
 		clipInput.setTextColor(Theme.text);
 		clipInput.setHintTextColor(Theme.hint);
-		clipInput.setBackground(Ui.fieldBg(activity));
+		clipInput.setBackground(Ui.cardBg(activity));
 		LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
 				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		inputLp.topMargin = dp(10);
+		inputLp.topMargin = dp(14);
 		panel.addView(clipInput, inputLp);
 		LinearLayout buttons = new LinearLayout(activity);
 		TextView paste = Ui.tonal(activity, activity.getString(R.string.clip_paste));
+		paste.setBackground(Ui.groupedRow(activity, true, true));
 		paste.setOnClickListener(v -> pasteClipboard());
 		TextView send = Ui.tonal(activity, activity.getString(R.string.clip_send));
 		send.setBackground(Ui.primaryButton(activity, true));
@@ -63,7 +64,8 @@ final class ClipboardPanel {
 		for (View button : new View[]{paste, send}) {
 			button.setMinimumHeight(dp(48));
 			LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
-			lp.setMargins(dp(3), dp(10), dp(3), 0);
+			lp.topMargin = dp(12);
+			if (button == send) lp.setMarginStart(dp(14));
 			buttons.addView(button, lp);
 		}
 		panel.addView(buttons);

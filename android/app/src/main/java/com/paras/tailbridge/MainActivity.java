@@ -17,7 +17,6 @@ import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -986,6 +985,7 @@ public class MainActivity extends Activity {
 			emptyPeers(t);
 		} else {
 			if (onlinePeers.size() > 1) {
+				t.setBackground(null);
 				t.addView(selectTools());
 			}
 		}
@@ -998,10 +998,10 @@ public class MainActivity extends Activity {
 		footerSignedIn = signedIn(status);
 		sendFooter.removeAllViews();
 		LinearLayout content = group(sendFooter, getString(R.string.send_content));
-		content.setPadding(dp(12), dp(10), dp(12), dp(12));
+		content.setBackground(null);
+		content.setClipToOutline(false);
 		if (!pendingUris.isEmpty()) {
 			pendingCard(content);
-			line(content);
 		}
 
 		// File selection and text transfer share the selected recipients above.
@@ -1011,10 +1011,9 @@ public class MainActivity extends Activity {
 		Ui.pressable(sendBtn);
 		LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
 				ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-		slp.topMargin = dp(2);
+		if (!pendingUris.isEmpty()) slp.topMargin = dp(8);
 		content.addView(sendBtn, slp);
 		if (signedIn(status)) {
-			line(content);
 			clipboard.attach(content);
 		}
 
@@ -1050,8 +1049,8 @@ public class MainActivity extends Activity {
 		JSONObject exit = st.optJSONObject("exitNode");
 		if (exit != null) {
 			String ip = exit.optString("ip", "");
-			String description = ip.isEmpty() ? "" : ip
-					+ (exit.optBoolean("online") ? "" : "  ·  " + getString(R.string.peer_offline));
+			String description = ip.isEmpty() || exit.optBoolean("online") ? ip
+					: ip + "\n" + getString(R.string.peer_offline);
 			overviewRow(network, R.string.system_exit_node, description, false);
 		}
 
@@ -1088,8 +1087,7 @@ public class MainActivity extends Activity {
 	private LinearLayout overviewBand(View... values) {
 		LinearLayout band = new LinearLayout(this);
 		band.setOrientation(LinearLayout.HORIZONTAL);
-		band.setPadding(dp(10), dp(10), dp(10), dp(10));
-		band.setBackground(Ui.rounded(this, Theme.surfaceContainerHigh, 16));
+		band.setPadding(0, dp(6), 0, 0);
 		LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
 				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
 		lp.topMargin = dp(10);
@@ -1143,8 +1141,7 @@ public class MainActivity extends Activity {
 		box.setGravity(Gravity.CENTER_HORIZONTAL);
 		box.setPadding(dp(28), dp(36), dp(28), dp(36));
 
-		box.addView(Ui.iconTile(this, R.drawable.ic_device,
-				Theme.surfaceContainerHighest, Theme.hint, 56),
+		box.addView(Ui.icon(this, R.drawable.ic_device, Theme.hint),
 				new LinearLayout.LayoutParams(dp(56), dp(56)));
 
 		TextView title = Ui.label(this, getString(R.string.no_peers_short), 18f, Theme.text);
@@ -1167,7 +1164,7 @@ public class MainActivity extends Activity {
 		LinearLayout tools = new LinearLayout(this);
 		tools.setOrientation(LinearLayout.HORIZONTAL);
 		tools.setGravity(Gravity.CENTER_VERTICAL);
-		tools.setPadding(dp(16), dp(11), dp(16), dp(11));
+		tools.setPadding(0, 0, 0, dp(4));
 
 		TextView all = chip(getString(R.string.select_all));
 		all.setOnClickListener(v -> {
@@ -1199,14 +1196,7 @@ public class MainActivity extends Activity {
 				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
 		parent.addView(card, lp);
 
-		ImageView icon = new ImageView(this);
-		icon.setImageResource(R.drawable.ic_send);
-		icon.setColorFilter(Theme.accent);
-		icon.setPadding(dp(9), dp(9), dp(9), dp(9));
-		icon.setBackground(Ui.rounded(this, Theme.accentDim, 12f));
-		LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(40), dp(40));
-		ilp.rightMargin = dp(14);
-		card.addView(icon, ilp);
+		card.addView(Ui.icon(this, R.drawable.ic_send, Theme.accent), settingsIconParams());
 
 		LinearLayout col = col();
 		TextView t = Ui.label(this, getString(R.string.pending_ready, pendingUris.size()),
@@ -1287,8 +1277,8 @@ public class MainActivity extends Activity {
 		LinearLayout head = new LinearLayout(this);
 		head.setOrientation(LinearLayout.HORIZONTAL);
 		head.setGravity(Gravity.CENTER_VERTICAL);
-		head.addView(Ui.iconTile(this, icon, Theme.withAlpha(tone, 0x1F), tone, 42),
-				tileParams());
+		head.addView(Ui.icon(this, icon, tone),
+				settingsIconParams());
 
 		LinearLayout col = col();
 		TextView t = Ui.label(this, title, 17f, Theme.text);
@@ -1342,43 +1332,42 @@ public class MainActivity extends Activity {
 		@Override public long getItemId(int index) { return index; }
 		@Override public View getView(int index, View recycled, ViewGroup parent) {
 			PeerRow holder = recycled == null ? new PeerRow() : (PeerRow) recycled.getTag();
-			holder.bind(getItem(index));
-			return holder.card;
+			holder.bind(getItem(index), index == 0, index == getCount() - 1);
+			return holder.row;
 		}
 	}
 
 	private final class PeerRow {
-		final LinearLayout card = col(), row = row();
+		final LinearLayout row = row();
+		final ImageView device = new ImageView(MainActivity.this);
 		final TextView name = Ui.label(MainActivity.this, "", 15.5f, Theme.text);
-		final TextView meta = Ui.label(MainActivity.this, "", 12.5f, Theme.text2);
+		final TextView address = Ui.label(MainActivity.this, "", 13f, Theme.text2);
+		final TextView state = Ui.label(MainActivity.this, "", 13f, Theme.text2);
 		final Ui.Toggle toggle = Ui.toggle(MainActivity.this, false);
 		final ImageView send;
 		Api.Peer item;
-		boolean enabled;
+		boolean enabled, top, bottom;
 
 		PeerRow() {
-			card.setTag(this);
-			card.setBackground(Ui.cardBg(MainActivity.this));
-			card.setClipToOutline(true);
-			card.addView(row);
+			row.setTag(this);
+			row.setPaddingRelative(dp(16), dp(12), dp(4), dp(12));
+			row.addView(device, new LinearLayout.LayoutParams(dp(28), dp(28)));
 			LinearLayout labels = col();
-			labels.setPadding(dp(13), 0, dp(6), 0);
+			labels.setPaddingRelative(dp(12), 0, dp(4), 0);
 			name.setTypeface(null, android.graphics.Typeface.BOLD);
-			name.setSingleLine(true);
-			name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-			labels.addView(name);
-			meta.setMaxLines(2);
-			meta.setLineSpacing(dp(2), 1f);
-			meta.setIncludeFontPadding(false);
-			meta.setPadding(0, dp(4), 0, 0);
-			labels.addView(meta);
+			address.setTextDirection(View.TEXT_DIRECTION_LTR);
+			for (TextView label : new TextView[]{name, address, state}) {
+				label.setSingleLine(true);
+				label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+				if (label != name) label.setPadding(0, dp(3), 0, 0);
+				labels.addView(label);
+			}
 			row.addView(labels, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 			row.addView(toggle);
 			send = (ImageView) iconButton(R.drawable.ic_send, Theme.accent, R.string.send,
 					v -> launchPicker(java.util.Collections.singletonList(item.id)));
 			row.addView(send, new LinearLayout.LayoutParams(dp(44), dp(44)));
 			row.setOnClickListener(v -> select());
-			Ui.pressable(row);
 			toggle.setOnCheckedChangeListener(on -> select());
 		}
 
@@ -1390,23 +1379,23 @@ public class MainActivity extends Activity {
 			boolean now = chosen.add(item.id);
 			if (!now) chosen.remove(item.id);
 			toggle.setChecked(now);
-			paintPeerRow(row, now);
 			saveTargets();
 			updateSendButton();
 		}
 
-		void bind(Api.Peer p) {
-			boolean up = p.online && peers.containsKey(p.id);
-			if (item == null || !p.name.equals(item.name) || enabled != up) {
-				if (item != null) row.removeViewAt(0);
-				row.addView(Ui.avatar(MainActivity.this, p.name, up), 0);
+		void bind(Api.Peer p, boolean first, boolean last) {
+			if (item == null || first != top || last != bottom) {
+				top = first;
+				bottom = last;
+				row.setBackground(Ui.groupedRow(MainActivity.this, top, bottom));
 			}
-			boolean picked = up && chosen.contains(p.id);
-			toggle.bindChecked(picked);
-			paintPeerRow(row, picked);
+			boolean up = p.online && peers.containsKey(p.id);
+			toggle.bindChecked(up && chosen.contains(p.id));
 			if (item == p && enabled == up) return;
 			enabled = up;
 			item = p;
+			device.setImageResource(Ui.deviceIcon(p.os, p.name));
+			device.setColorFilter(up ? Theme.text : Theme.hint);
 			name.setText(p.name);
 			name.setTextColor(up ? Theme.text : Theme.text2);
 			toggle.setEnabled(up);
@@ -1423,23 +1412,10 @@ public class MainActivity extends Activity {
 				case "idle": link = getString(R.string.link_idle); break;
 				default: link = getString(R.string.link_unknown);
 			}
-			meta.setText(p.ip
-					+ (p.os.isEmpty() ? "" : "  ·  " + p.os)
-					+ (up ? "  ·  " + link
-						: "  ·  " + getString(R.string.peer_offline_label)
-							+ (when.isEmpty() ? "" : "  ·  " + when)));
-		}
-	}
-
-	/** The row itself carries the selection, not just the switch on its end. */
-	private void paintPeerRow(View row, boolean picked) {
-		if (picked) {
-			row.setBackground(Ui.ripple(this,
-					Ui.rounded(this, Theme.withAlpha(Theme.secondaryContainer,
-							Theme.isDark ? 0x66 : 0x99), 24f),
-					Theme.withAlpha(Theme.onSurface, 0x1F), null));
-		} else {
-			row.setBackground(Ui.press(this, 24f));
+			address.setText(p.ip + (p.os.isEmpty() ? "" : "  ·  " + p.os));
+			state.setTextColor(up ? Theme.success : Theme.text2);
+			state.setText(up ? getString(R.string.peer_online) + "  ·  " + link
+					: getString(R.string.peer_offline_label) + (when.isEmpty() ? "" : "  ·  " + when));
 		}
 	}
 
@@ -1516,7 +1492,7 @@ public class MainActivity extends Activity {
 		int foreground = on ? (hasFiles ? Theme.onPrimary : Theme.onSecondaryContainer)
 				: Theme.onSurfaceVariant;
 		sendBtn.setTextColor(foreground);
-		sendBtn.setBackground(hasFiles ? Ui.primaryButton(this, on) : Ui.tonalButton(this));
+		sendBtn.setBackground(hasFiles ? Ui.primaryButton(this, on) : Ui.groupedRow(this, true, true));
 		android.graphics.drawable.Drawable action = getResources().getDrawable(
 				hasFiles ? R.drawable.ic_send : R.drawable.ic_folder, getTheme()).mutate();
 		action.setBounds(0, 0, dp(19), dp(19));
@@ -1917,7 +1893,6 @@ public class MainActivity extends Activity {
 		LinearLayout a = group(pSystem, getString(R.string.about));
 		action(a, R.drawable.ic_list, getString(R.string.logs),
 				getString(R.string.logs_sub), v -> showLogs());
-		line(a);
 		action(a, R.drawable.ic_globe, getString(R.string.github_link), null,
 				v -> open(GITHUB_URL));
 		note(pSystem, getString(R.string.credits_body));
@@ -1931,7 +1906,6 @@ public class MainActivity extends Activity {
 		action(td, R.drawable.ic_folder, getString(R.string.receive_folder),
 				getString(R.string.receive_folder_sub, Store.receiveLabel(this)),
 				v -> showReceiveFolderSheet());
-		line(td);
 		action(td, R.drawable.ic_send, getString(R.string.receive_open),
 				getString(R.string.taildrop_folder_sub),
 				v -> openTaildropFolder());
@@ -1953,19 +1927,10 @@ public class MainActivity extends Activity {
 
 		String ip = tsIpv4(st);
 		if (adbWireless && !ip.isEmpty()) {
-			w.addView(adbPanel(ip), insetBlockParams());
+			w.addView(adbPanel(ip));
 		} else if (!adbWireless) {
-			w.addView(adbOffNote(), insetBlockParams());
+			w.addView(adbOffNote());
 		}
-	}
-
-	private LinearLayout.LayoutParams insetBlockParams() {
-		LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		lp.leftMargin = dp(18);
-		lp.rightMargin = dp(18);
-		lp.bottomMargin = dp(18);
-		return lp;
 	}
 
 	private View adbOffNote() {
@@ -1973,12 +1938,7 @@ public class MainActivity extends Activity {
 		box.setOrientation(LinearLayout.HORIZONTAL);
 		box.setGravity(Gravity.CENTER_VERTICAL);
 		box.setPadding(dp(16), dp(15), dp(16), dp(15));
-		box.setBackground(Ui.outlined(this, Theme.surfaceContainerHigh,
-				Theme.hairline, 18f, 1f));
-		box.setClipToOutline(true);
-
-		box.addView(Ui.iconTile(this, R.drawable.ic_shield,
-				Theme.withAlpha(Theme.success, 0x1F), Theme.success, 40), tileParams());
+		box.addView(Ui.icon(this, R.drawable.ic_shield, Theme.success), settingsIconParams());
 
 		LinearLayout col = col();
 		TextView t = Ui.label(this, getString(R.string.adb_off_title), 14.5f, Theme.text);
@@ -2000,17 +1960,10 @@ public class MainActivity extends Activity {
 		LinearLayout box = new LinearLayout(this);
 		box.setOrientation(LinearLayout.VERTICAL);
 		box.setPadding(dp(16), dp(16), dp(16), dp(16));
-		box.setBackground(Ui.outlined(this,
-				Theme.mix(Theme.surfaceContainerHigh, Theme.errorContainer,
-						Theme.isDark ? 0.30f : 0.22f),
-				Theme.withAlpha(Theme.error, 0x40), 18f, 1f));
-		box.setClipToOutline(true);
-
 		LinearLayout head = new LinearLayout(this);
 		head.setOrientation(LinearLayout.HORIZONTAL);
 		head.setGravity(Gravity.CENTER_VERTICAL);
-		head.addView(Ui.iconTile(this, R.drawable.ic_warn,
-				Theme.withAlpha(Theme.error, 0x1F), Theme.error, 42), tileParams());
+		head.addView(Ui.icon(this, R.drawable.ic_warn, Theme.error), settingsIconParams());
 
 		LinearLayout hc = col();
 		TextView t = Ui.label(this, getString(R.string.adb_risk_title), 15.5f, Theme.error);
@@ -2262,9 +2215,7 @@ public class MainActivity extends Activity {
 		b.setGravity(Gravity.CENTER);
 		b.setMinHeight(dp(38));
 		b.setPadding(dp(16), dp(9), dp(16), dp(9));
-		b.setBackground(Ui.ripple(this,
-				Ui.rounded(this, Theme.secondaryContainer, 999f),
-				Theme.withAlpha(Theme.onSecondaryContainer, 0x33), null));
+		b.setBackground(Ui.textButton(this));
 		b.setClickable(true);
 		b.setFocusable(true);
 		Ui.pressable(b);
@@ -2499,6 +2450,8 @@ public class MainActivity extends Activity {
 			LinearLayout head = Ui.section(this, heading);
 			if (trailing != null && !trailing.isEmpty()) {
 				TextView tail = Ui.label(this, trailing, 13f, Theme.text2);
+				tail.setSingleLine(true);
+				tail.setEllipsize(android.text.TextUtils.TruncateAt.END);
 				tail.setMaxWidth(getResources().getDisplayMetrics().widthPixels / 2);
 				head.addView(tail);
 			}
@@ -2520,25 +2473,11 @@ public class MainActivity extends Activity {
 		return g;
 	}
 
-	private void line(LinearLayout g) {
-		if (g.getChildCount() == 0) {
-			return;
-		}
-		View v = new View(this);
-		v.setBackgroundColor(Theme.hairline);
-		LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, 1);
-		lp.leftMargin = dp(18);
-		lp.rightMargin = dp(18);
-		g.addView(v, lp);
-	}
-
 	private TextView value(LinearLayout g, String label, String v) {
 		return value(g, 0, label, v);
 	}
 
 	private TextView value(LinearLayout g, int icon, String label, String v) {
-		line(g);
 		LinearLayout row = row();
 
 		if (icon != 0) {
@@ -2567,7 +2506,6 @@ public class MainActivity extends Activity {
 	}
 
 	private void copyRow(LinearLayout g, int icon, String label, String v) {
-		line(g);
 		LinearLayout row = row();
 		row.setBackground(Ui.press(this, 0f));
 		row.setClickable(true);
@@ -2603,7 +2541,6 @@ public class MainActivity extends Activity {
 
 	private View action(LinearLayout g, int icon, String title, String sub,
 			View.OnClickListener l) {
-		line(g);
 		LinearLayout row = row();
 
 		if (icon != 0) {
@@ -2651,7 +2588,6 @@ public class MainActivity extends Activity {
 
 	private Ui.Toggle addSwitch(LinearLayout g, int icon, String title, String sub, boolean on,
 			OnChecked l) {
-		line(g);
 		LinearLayout row = row();
 
 		if (icon != 0) {
@@ -2695,14 +2631,8 @@ public class MainActivity extends Activity {
 	}
 
 	private LinearLayout.LayoutParams settingsIconParams() {
-		LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(30), dp(30));
+		LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(24), dp(24));
 		lp.setMarginEnd(dp(12));
-		return lp;
-	}
-
-	private LinearLayout.LayoutParams tileParams() {
-		LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(40), dp(40));
-		lp.rightMargin = dp(14);
 		return lp;
 	}
 

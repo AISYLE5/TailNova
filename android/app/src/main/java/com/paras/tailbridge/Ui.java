@@ -19,7 +19,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.PathInterpolator;
-import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -240,22 +239,24 @@ final class Ui {
 		return row;
 	}
 
-	static FrameLayout settingsIcon(Context c, int icon) {
-		return iconTile(c, icon, Theme.secondaryContainer, Theme.primary, 30);
-	}
-
-	/** A tonal tile that gives a settings row something to look at first. */
-	static FrameLayout iconTile(Context c, int drawable, int background, int tint, int sizeDp) {
-		FrameLayout frame = new FrameLayout(c);
-		frame.setBackground(rounded(c, background, sizeDp == 30 ? 7f : 12f));
+	static ImageView icon(Context c, int drawable, int tint) {
 		ImageView icon = new ImageView(c);
 		icon.setImageResource(drawable);
 		icon.setColorFilter(tint);
-		int pad = sizeDp == 30 ? 5 : Math.round(sizeDp * 0.27f);
-		icon.setPadding(dp(c, pad), dp(c, pad), dp(c, pad), dp(c, pad));
-		frame.addView(icon, new FrameLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-		return frame;
+		return icon;
+	}
+
+	static ImageView settingsIcon(Context c, int drawable) {
+		return icon(c, drawable, Theme.primary);
+	}
+
+	static Drawable groupedRow(Context c, boolean first, boolean last) {
+		float top = first ? dp(c, 14) : 0;
+		float bottom = last ? dp(c, 14) : 0;
+		GradientDrawable surface = new GradientDrawable();
+		surface.setColor(Theme.surfaceContainer);
+		surface.setCornerRadii(new float[]{top, top, top, top, bottom, bottom, bottom, bottom});
+		return ripple(c, surface, Theme.withAlpha(Theme.onSurface, 0x1F), null);
 	}
 
 	static TextView button(Context c, CharSequence s, boolean enabled) {
@@ -396,36 +397,17 @@ final class Ui {
 		return new Toggle(c, on);
 	}
 
-	/** A tonal monogram tile with a presence dot: who the row is about. */
-	static FrameLayout avatar(Context c, String name, boolean up) {
-		FrameLayout frame = new FrameLayout(c);
-		int size = dp(c, 46);
-
-		TextView letter = label(c, monogram(name), 17f,
-				up ? Theme.onSecondaryContainer : Theme.text2);
-		letter.setTypeface(null, android.graphics.Typeface.BOLD);
-		letter.setGravity(Gravity.CENTER);
-		letter.setBackground(rounded(c,
-				up ? Theme.secondaryContainer : Theme.surfaceContainerHighest, 16f));
-		frame.addView(letter, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
-
-		View dot = new View(c);
-		dot.setBackground(outlined(c, up ? Theme.success : Theme.outline,
-				Theme.surfaceContainer, 999f, 2f));
-		FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(
-				dp(c, 14), dp(c, 14), Gravity.BOTTOM | Gravity.END);
-		frame.addView(dot, dlp);
-		frame.setLayoutParams(new LinearLayout.LayoutParams(size, size));
-		return frame;
-	}
-
-	private static String monogram(String name) {
-		if (name == null || name.isEmpty()) {
-			return "?";
+	static int deviceIcon(String os, String name) {
+		String host = name.toLowerCase(java.util.Locale.ROOT);
+		if (host.startsWith("ipad")) return R.drawable.ic_tablet;
+		switch (os.toLowerCase(java.util.Locale.ROOT)) {
+			case "android": case "ios": return R.drawable.ic_device;
+			case "ipados": return R.drawable.ic_tablet;
+			case "windows": case "macos": case "darwin": case "linux":
+				return host.startsWith("laptop") || host.contains("macbook")
+						? R.drawable.ic_laptop : R.drawable.ic_desktop;
+			default: return R.drawable.ic_chip;
 		}
-		// Device names are usually hostnames; the first letter is enough and
-		// survives any script, unlike a "first two letters" rule.
-		return name.substring(0, 1).toUpperCase(java.util.Locale.ROOT);
 	}
 
 	static View spacer(Context c, int heightDp) {
