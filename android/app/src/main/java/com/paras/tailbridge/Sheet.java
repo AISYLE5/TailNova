@@ -103,7 +103,7 @@ public final class Sheet {
 		body.setOrientation(LinearLayout.VERTICAL);
 
 		footer = new LinearLayout(a);
-		footer.setOrientation(LinearLayout.HORIZONTAL);
+		footer.setOrientation(bottom ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
 		footer.setVisibility(View.GONE);
 		LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
 				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -112,7 +112,7 @@ public final class Sheet {
 
 		card.addView(head);
 		card.addView(body, new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 		card.addView(footer);
 
 		Window w = d.getWindow();
@@ -192,13 +192,13 @@ public final class Sheet {
 
 		boolean longText = text != null
 				&& (text.length() > 520 || countLines(text) > 12);
-		if (longText) {
+		if (bottom || longText) {
 			ScrollView sc = new ScrollView(a);
 			sc.setVerticalScrollBarEnabled(false);
 			sc.addView(t, new ScrollView.LayoutParams(
 					ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 			body.addView(sc, new LinearLayout.LayoutParams(
-					ViewGroup.LayoutParams.MATCH_PARENT, dp(a, 330)));
+					ViewGroup.LayoutParams.MATCH_PARENT, bottom ? ViewGroup.LayoutParams.WRAP_CONTENT : dp(a, 330)));
 		} else {
 			body.addView(t);
 		}
@@ -239,7 +239,12 @@ public final class Sheet {
 		b.setText(label);
 		b.setTextSize(15);
 		b.setGravity(Gravity.CENTER);
-		b.setSingleLine(true);
+		if (bottom) {
+			b.setMinHeight(dp(a, 50));
+			b.setPadding(dp(a, 16), dp(a, 12), dp(a, 16), dp(a, 12));
+		} else {
+			b.setSingleLine(true);
+		}
 		b.setIncludeFontPadding(false);
 		b.setTypeface(null, kind == SECONDARY
 				? android.graphics.Typeface.NORMAL : android.graphics.Typeface.BOLD);
@@ -268,11 +273,12 @@ public final class Sheet {
 			}
 		});
 
-		int count = footer.getChildCount();
-		LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-				0, dp(a, 50), 1f);
-		if (count > 0) {
-			lp.leftMargin = dp(a, 10);
+		LinearLayout.LayoutParams lp = bottom
+				? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+				: new LinearLayout.LayoutParams(0, dp(a, 50), 1f);
+		if (footer.getChildCount() > 0) {
+			if (bottom) lp.topMargin = dp(a, 12);
+			else lp.setMarginStart(dp(a, 10));
 		}
 		footer.addView(b, lp);
 		footer.setVisibility(View.VISIBLE);
@@ -423,12 +429,6 @@ public final class Sheet {
 		list.setOrientation(LinearLayout.VERTICAL);
 
 		for (int i = 0; i < labels.length; i++) {
-			if (i > 0) {
-				View line = new View(a);
-				line.setBackgroundColor(Theme.divider);
-				list.addView(line, new LinearLayout.LayoutParams(
-						ViewGroup.LayoutParams.MATCH_PARENT, 1));
-			}
 			LinearLayout row = new LinearLayout(a);
 			row.setOrientation(LinearLayout.HORIZONTAL);
 			row.setGravity(Gravity.CENTER_VERTICAL);
@@ -461,7 +461,9 @@ public final class Sheet {
 			});
 			list.addView(row);
 		}
-		s.add(list);
+		ScrollView scroll = new ScrollView(a);
+		scroll.addView(list);
+		s.add(scroll);
 		s.secondary(a.getString(android.R.string.cancel)).show();
 	}
 }

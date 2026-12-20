@@ -77,6 +77,16 @@ final class Store {
 		return u == null || u.isEmpty() ? null : u;
 	}
 
+	private static final String KEY_VIEWER = "folder_viewer";
+
+	static String folderViewer(Context context) {
+		return prefs(context).getString(KEY_VIEWER, "");
+	}
+
+	static void setFolderViewer(Context context, String component) {
+		prefs(context).edit().putString(KEY_VIEWER, component).apply();
+	}
+
 	private static android.content.SharedPreferences prefs(Context c) {
 		return c.getApplicationContext()
 				.getSharedPreferences(PREFS, Context.MODE_PRIVATE);

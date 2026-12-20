@@ -11,6 +11,8 @@ import java.util.List;
 
 /** Client for the module's tailscaled.api. Every call runs as root. */
 final class Api {
+	static final String ADB_WIRELESS_PORT = "5555";
+
 
 	private static final String PATH = "/data/adb/tailscale/scripts/tailscaled.api";
 
@@ -220,7 +222,8 @@ final class Api {
 	 */
 	static void adbWireless(boolean on) throws Exception {
 		String cmd = on
-				? "setprop persist.adb.tcp.port 5555; setprop service.adb.tcp.port 5555"
+				? "setprop persist.adb.tcp.port " + ADB_WIRELESS_PORT
+						+ "; setprop service.adb.tcp.port " + ADB_WIRELESS_PORT
 				: "setprop persist.adb.tcp.port ''; setprop service.adb.tcp.port ''";
 		String out = Root.once(cmd + "; setprop ctl.restart adbd", 30_000);
 		if (!out.isEmpty()) {

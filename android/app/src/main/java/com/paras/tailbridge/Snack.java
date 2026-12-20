@@ -18,8 +18,8 @@ import android.widget.TextView;
  * A short message that rises above the nav bar and leaves on its own.
  *
  * <p>This replaces {@code Toast}. A toast is a grey rectangle from another
- * decade in the middle of the screen; this is the app's own surface, with a
- * small accent light and a rounded edge, sitting where the thumb already is.
+ * decade in the middle of the screen; this is the app's own rounded surface
+ * sitting where the thumb already is.
  * One at a time: a burst of writes should not stack five of them.
  */
 final class Snack {
@@ -49,7 +49,7 @@ final class Snack {
 		LinearLayout pill = new LinearLayout(a);
 		pill.setOrientation(LinearLayout.HORIZONTAL);
 		pill.setGravity(Gravity.CENTER_VERTICAL);
-		pill.setPadding(Sheet.dp(a, 16), Sheet.dp(a, 13),
+		pill.setPadding(Sheet.dp(a, 18), Sheet.dp(a, 13),
 				Sheet.dp(a, 18), Sheet.dp(a, 13));
 
 		GradientDrawable bg = new GradientDrawable();
@@ -58,16 +58,6 @@ final class Snack {
 		bg.setStroke(1, Theme.hairline);
 		pill.setBackground(bg);
 		pill.setElevation(Sheet.dp(a, 8));
-
-		TextView dot = new TextView(a);
-		dot.setText("●");
-		dot.setTextColor(Theme.accent);
-		dot.setTextSize(8);
-		dot.setIncludeFontPadding(false);
-		LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		dlp.rightMargin = Sheet.dp(a, 11);
-		pill.addView(dot, dlp);
 
 		TextView text = new TextView(a);
 		text.setText(msg);
@@ -78,7 +68,7 @@ final class Snack {
 		text.setEllipsize(android.text.TextUtils.TruncateAt.END);
 		text.setLineSpacing(Sheet.dp(a, 2), 1f);
 		pill.addView(text, new LinearLayout.LayoutParams(
-				0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
 		FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
 				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);

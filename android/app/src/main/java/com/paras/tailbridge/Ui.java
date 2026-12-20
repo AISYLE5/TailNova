@@ -204,22 +204,6 @@ final class Ui {
 		return t;
 	}
 
-	/**
-	 * The small tracked line above a heading.
-	 *
-	 * <p>An eyebrow carries the category; the heading underneath carries the
-	 * name. Two sizes and two colours for one idea is what gives a page an
-	 * editorial rhythm instead of a list of equal labels.
-	 */
-	static TextView eyebrow(Context c, CharSequence s) {
-		TextView t = label(c, s, 10.5f, Theme.primary);
-		t.setTypeface(null, android.graphics.Typeface.BOLD);
-		t.setLetterSpacing(0.16f);
-		t.setAllCaps(true);
-		t.setIncludeFontPadding(false);
-		return t;
-	}
-
 	static TextView pageTitle(Context c, int res) {
 		TextView title = label(c, c.getString(res), 32f, Theme.text);
 		title.setTypeface(null, android.graphics.Typeface.BOLD);

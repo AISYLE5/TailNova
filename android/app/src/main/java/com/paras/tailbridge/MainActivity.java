@@ -130,8 +130,6 @@ public class MainActivity extends Activity {
 		}
 	};
 	private volatile String latestVersion = "";
-	/** Whether adbd is listening for TCP connections. */
-	private volatile boolean adbWireless;
 
 	private final List<Uri> pendingUris = new ArrayList<>();
 	/** Destinations of the in-flight picker, handed straight to dispatch. */
@@ -456,15 +454,18 @@ public class MainActivity extends Activity {
 
 	private void openTaildropFolder() {
 		try {
-			Intent files = ReceiveFolderOpener.systemIntent(this);
+			Intent files = ReceiveFolderOpener.openIntent(this);
 			if (files != null) {
 				startActivity(files);
 				return;
 			}
-		} catch (android.content.ActivityNotFoundException | SecurityException ignored) {
+			Log.w(TAG, "open receive folder unresolved: " + Store.folderViewer(this));
+		} catch (android.content.ActivityNotFoundException | SecurityException e) {
 			// System app was disabled or the folder grant changed after resolution.
+			Log.w(TAG, "open receive folder failed", e);
 		}
-		toast(Store.receivePath(this));
+		toast(Store.folderViewer(this).isEmpty() ? Store.receivePath(this)
+				: getString(R.string.folder_unavailable));
 	}
 
 	/** The receive folder, explained and changeable in one small sheet. */
@@ -481,16 +482,32 @@ public class MainActivity extends Activity {
 	}
 
 	private void pickReceiveFolder() {
-		Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-		i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-				| Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-				| Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-				| Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+		Intent i = ReceiveFolderOpener.pickIntent(this);
+		if (i == null) {
+			toast(getString(R.string.folder_unavailable));
+			return;
+		}
 		try {
 			startActivityForResult(i, REQ_TREE);
 		} catch (Exception e) {
-			toast(getString(R.string.receive_folder_bad));
+			toast(getString(Store.folderViewer(this).isEmpty()
+					? R.string.receive_folder_bad : R.string.folder_unavailable));
 		}
+	}
+
+	private void adoptReceiveResult(Intent data) {
+		Uri tree = data.getData();
+		if (tree != null) {
+			adoptReceiveTree(tree);
+			return;
+		}
+		// Third-party pickers return the chosen directory as a plain path.
+		String path = usableReceivePath(ReceiveFolderOpener.pickedPath(data));
+		if (path == null) {
+			toast(getString(R.string.receive_folder_bad));
+			return;
+		}
+		writeReceiveDir(path, null, false);
 	}
 
 	private void adoptReceiveTree(Uri tree) {
@@ -507,22 +524,22 @@ public class MainActivity extends Activity {
 			// The path is still usable: the receiver writes as root, and the
 			// stored tree URI is only for opening the folder in Files.
 		}
-		writeReceiveDir(path, tree);
+		writeReceiveDir(path, tree, false);
 	}
 
 	private void resetReceiveFolder() {
-		writeReceiveDir(Store.defaultDir().getAbsolutePath(), null);
+		writeReceiveDir(Store.defaultDir().getAbsolutePath(), null, true);
 	}
 
-	private void writeReceiveDir(String path, Uri tree) {
+	private void writeReceiveDir(String path, Uri tree, boolean reset) {
 		new Thread(() -> {
 			try {
 				Api.setReceiveDir(path);
-				if (tree == null) Store.clearReceive(this);
-				else Store.setReceive(this, path, tree.toString());
+				if (reset) Store.clearReceive(this);
+				else Store.setReceive(this, path, tree == null ? null : tree.toString());
 				ui.post(() -> {
 					if (isDestroyed()) return;
-					toast(tree == null ? getString(R.string.receive_folder_reset_done)
+					toast(reset ? getString(R.string.receive_folder_reset_done)
 							: getString(R.string.receive_folder_changed, Store.receiveLabel(this)));
 					dirty[TAB_SETTINGS] = true;
 					buildVisible();
@@ -553,7 +570,17 @@ public class MainActivity extends Activity {
 			} else {
 				base = "/storage/" + volume;
 			}
-			String path = new java.io.File(base, rel).getCanonicalPath();
+			return usableReceivePath(new java.io.File(base, rel).getPath());
+		} catch (Exception e) {
+			return null;
+		}
+	}
+
+	/** Only usable paths on this phone's shared storage can receive files. */
+	private static String usableReceivePath(String raw) {
+		if (raw == null || raw.isEmpty() || raw.indexOf('\0') >= 0) return null;
+		try {
+			String path = new java.io.File(raw).getCanonicalPath();
 			java.io.File drop = new java.io.File(android.os.Environment.getExternalStorageDirectory(),
 					"Download/Taildrop");
 			if (path.equalsIgnoreCase(drop.getCanonicalPath())) return null;
@@ -730,7 +757,6 @@ public class MainActivity extends Activity {
 		status = st;
 		String latest = st.optString("latest");
 		latestVersion = latest.equals(st.optString("version")) ? "" : latest;
-		adbWireless = Api.adbWirelessOn(st);
 		pSend.setGravity(Gravity.NO_GRAVITY);
 		setStatusRecovery(false);
 		applyHeader(st);
@@ -743,7 +769,7 @@ public class MainActivity extends Activity {
 		boolean changed = old == null || accountChanged || !old.optString("peers").equals(st.optString("peers"));
 		if (changed) indexPeers(st);
 		dirty[TAB_SEND] |= changed || daemonUp(old) != daemonUp(st) || signedIn(old) != signedIn(st);
-		dirty[TAB_SETTINGS] |= different(old, st, "prefs", "backend", "daemon", "adbPort", "exitNode", "account");
+		dirty[TAB_SETTINGS] |= different(old, st, "prefs", "backend", "daemon", "adbPort", "self", "exitNode", "account");
 		dirty[TAB_SYSTEM] |= different(old, st, "backend", "daemon", "health", "supervisor", "module",
 				"version", "latest", "udpPort", "self", "tailnet", "exitNode", "adbPort", "prefs");
 		buildVisible();
@@ -1433,13 +1459,16 @@ public class MainActivity extends Activity {
 	}
 
 
-	private void copy(String ip) {
+	private boolean setClipboard(String text) {
 		android.content.ClipboardManager cm = (android.content.ClipboardManager)
 				getSystemService(CLIPBOARD_SERVICE);
-		if (cm != null) {
-			cm.setPrimaryClip(android.content.ClipData.newPlainText("tailscale", ip));
-			toast(getString(R.string.copied, ip));
-		}
+		if (cm == null) return false;
+		cm.setPrimaryClip(android.content.ClipData.newPlainText("tailscale", text));
+		return true;
+	}
+
+	private void copy(String text) {
+		if (setClipboard(text)) toast(getString(R.string.copied, text));
 	}
 
 	private final ClipboardPanel clipboard = new ClipboardPanel(this, ui, () ->
@@ -1535,9 +1564,7 @@ public class MainActivity extends Activity {
 	protected void onActivityResult(int req, int result, Intent data) {
 		super.onActivityResult(req, result, data);
 		if (req == REQ_TREE) {
-			if (result == RESULT_OK && data != null && data.getData() != null) {
-				adoptReceiveTree(data.getData());
-			}
+			if (result == RESULT_OK && data != null) adoptReceiveResult(data);
 			return;
 		}
 		if (req != REQ_PICK || result != RESULT_OK || data == null) {
@@ -1688,10 +1715,10 @@ public class MainActivity extends Activity {
 		LinearLayout c2 = group(pSettings, getString(R.string.services));
 		addToggle(c2, R.drawable.ic_terminal, "run-ssh", getString(R.string.t_ssh),
 				getString(R.string.t_ssh_sub), flags, online);
+		addWirelessAdb(c2, st);
 		addToggle(c2, R.drawable.ic_globe, "run-webclient", getString(R.string.t_webclient),
 				getString(R.string.t_webclient_sub), flags, online);
 
-		buildWirelessAdb(st);
 		buildTaildropSettings();
 
 		// Appearance sits last on purpose: it is the group someone goes
@@ -1909,141 +1936,28 @@ public class MainActivity extends Activity {
 		action(td, R.drawable.ic_send, getString(R.string.receive_open),
 				getString(R.string.taildrop_folder_sub),
 				v -> openTaildropFolder());
+		action(td, R.drawable.ic_list, getString(R.string.folder_open_with),
+				ReceiveFolderOpener.label(this), v -> chooseFolderViewer());
 	}
 
-	/**
-	 * Wireless debugging, with the warning treated like one.
-	 *
-	 * <p>The old version ended the card in a single small grey paragraph,
-	 * which is exactly what a warning should never be: the least visible
-	 * text on the page describing the most dangerous switch on it. Now the
-	 * port, the command and the risk are three full-size blocks.
-	 */
-	private void buildWirelessAdb(JSONObject st) {
-		LinearLayout w = group(pSettings, getString(R.string.wireless_adb_group));
-		addSwitch(w, R.drawable.ic_wifi, getString(R.string.wireless_adb_switch),
-				getString(R.string.wireless_adb_sub), adbWireless,
-				on -> confirmWirelessAdb(on));
-
-		String ip = tsIpv4(st);
-		if (adbWireless && !ip.isEmpty()) {
-			w.addView(adbPanel(ip));
-		} else if (!adbWireless) {
-			w.addView(adbOffNote());
-		}
+	private void chooseFolderViewer() {
+		Map<String, String> apps = ReceiveFolderOpener.choices(this);
+		List<String> keys = new ArrayList<>(apps.keySet());
+		int checked = keys.indexOf(Store.folderViewer(this));
+		Sheet.choice(this, getString(R.string.folder_open_with), apps.values().toArray(new String[0]), checked, choice -> {
+			if (isFinishing() || isDestroyed()) return;
+			Store.setFolderViewer(this, keys.get(choice));
+			dirty[TAB_SETTINGS] = true;
+			buildTab(TAB_SETTINGS);
+		});
 	}
 
-	private View adbOffNote() {
-		LinearLayout box = new LinearLayout(this);
-		box.setOrientation(LinearLayout.HORIZONTAL);
-		box.setGravity(Gravity.CENTER_VERTICAL);
-		box.setPadding(dp(16), dp(15), dp(16), dp(15));
-		box.addView(Ui.icon(this, R.drawable.ic_shield, Theme.success), settingsIconParams());
-
-		LinearLayout col = col();
-		TextView t = Ui.label(this, getString(R.string.adb_off_title), 14.5f, Theme.text);
-		t.setTypeface(null, android.graphics.Typeface.BOLD);
-		col.addView(t);
-		TextView b = Ui.label(this, getString(R.string.adb_off_body), 12.5f, Theme.text2);
-		b.setLineSpacing(dp(3), 1f);
-		b.setPadding(0, dp(3), 0, 0);
-		col.addView(b);
-		box.addView(col, new LinearLayout.LayoutParams(0,
-				ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-		return box;
-	}
-
-	private View adbPanel(String ip) {
-		final String address = ip + ":5555";
-		final String command = "adb connect " + address;
-
-		LinearLayout box = new LinearLayout(this);
-		box.setOrientation(LinearLayout.VERTICAL);
-		box.setPadding(dp(16), dp(16), dp(16), dp(16));
-		LinearLayout head = new LinearLayout(this);
-		head.setOrientation(LinearLayout.HORIZONTAL);
-		head.setGravity(Gravity.CENTER_VERTICAL);
-		head.addView(Ui.icon(this, R.drawable.ic_warn, Theme.error), settingsIconParams());
-
-		LinearLayout hc = col();
-		TextView t = Ui.label(this, getString(R.string.adb_risk_title), 15.5f, Theme.error);
-		t.setTypeface(null, android.graphics.Typeface.BOLD);
-		hc.addView(t);
-		TextView b = Ui.label(this, getString(R.string.adb_risk_body), 13f, Theme.text2);
-		b.setLineSpacing(dp(4), 1f);
-		b.setPadding(0, dp(4), 0, 0);
-		hc.addView(b);
-		head.addView(hc, new LinearLayout.LayoutParams(0,
-				ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-		box.addView(head);
-
-		// The address and the exact command: what you need, at a size you
-		// can read while holding the phone at arm's length. The old panel
-		// set the command at 12.5sp, which is caption size for the one
-		// string this whole switch exists to give you. The copy action moved
-		// up beside the step label so the value gets the full plate width
-		// instead of being squeezed by a button on its right.
-		box.addView(adbStepHead(getString(R.string.adb_address_eyebrow), address,
-				R.string.wireless_adb_copy), blockGap(18));
-
-		LinearLayout addrRow = new LinearLayout(this);
-		addrRow.setOrientation(LinearLayout.HORIZONTAL);
-		addrRow.setGravity(Gravity.CENTER_VERTICAL);
-		addrRow.setPadding(dp(16), dp(10), dp(16), dp(10));
-		addrRow.setBackground(Ui.fieldBg(this));
-
-		TextView addr = Ui.label(this, address, 21f, Theme.text);
-		addr.setTypeface(android.graphics.Typeface.MONOSPACE,
-				android.graphics.Typeface.BOLD);
-		addr.setLetterSpacing(0.01f);
-		addr.setSingleLine(true);
-		addr.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-		addrRow.addView(addr, new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-		box.addView(addrRow, blockGap(5));
-
-		box.addView(adbStepHead(getString(R.string.adb_command_eyebrow), command,
-				R.string.wireless_adb_copy_command), blockGap(18));
-
-		LinearLayout cmdRow = new LinearLayout(this);
-		cmdRow.setOrientation(LinearLayout.HORIZONTAL);
-		cmdRow.setGravity(Gravity.CENTER_VERTICAL);
-		cmdRow.setPadding(dp(16), dp(10), dp(16), dp(10));
-		cmdRow.setBackground(Ui.fieldBg(this));
-
-		TextView cmd = Ui.label(this, command, 16f, Theme.text);
-		cmd.setTypeface(android.graphics.Typeface.MONOSPACE,
-				android.graphics.Typeface.BOLD);
-		cmd.setSingleLine(true);
-		cmd.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-		cmdRow.addView(cmd, new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-		box.addView(cmdRow, blockGap(5));
-
-		TextView done = Ui.label(this, getString(R.string.adb_turn_off_hint),
-				12f, Theme.hint);
-		done.setPadding(0, dp(10), 0, 0);
-		box.addView(done);
-		return box;
-	}
-
-	private View adbStepHead(String label, final String value, int copyLabel) {
-		LinearLayout head = new LinearLayout(this);
-		head.setOrientation(LinearLayout.HORIZONTAL);
-		head.setGravity(Gravity.CENTER_VERTICAL);
-		head.addView(Ui.eyebrow(this, label), new LinearLayout.LayoutParams(
-				0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-		View cp = iconButton(R.drawable.ic_copy, Theme.accent, copyLabel,
-				v -> copy(value));
-		head.addView(cp, new LinearLayout.LayoutParams(dp(36), dp(36)));
-		return head;
-	}
-
-	private LinearLayout.LayoutParams blockGap(int topDp) {
-		LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		lp.topMargin = dp(topDp);
-		return lp;
+	private void addWirelessAdb(LinearLayout services, JSONObject st) {
+		boolean enabled = Api.adbWirelessOn(st);
+		String ip = tsAddress(st, false);
+		String address = enabled && !ip.isEmpty() ? ip + ":" + st.optString("adbPort").trim() : "";
+		addSwitch(services, R.drawable.ic_wifi, getString(R.string.wireless_adb_switch),
+				address, enabled, this::setWirelessAdb);
 	}
 
 	private void paintUpdateRow() {
@@ -2322,46 +2236,34 @@ public class MainActivity extends Activity {
 		}).start();
 	}
 
-	private void confirmWirelessAdb(boolean on) {
-		if (!on) {
-			setWirelessAdb(false);
-			return;
-		}
-		Sheet s = Sheet.card(this)
-				.title(getString(R.string.wireless_adb_switch))
-				.message(getString(R.string.wireless_adb_confirm));
-		s.primary(getString(R.string.wireless_adb_turn_on),
-				() -> setWirelessAdb(true));
-		s.secondary(getString(android.R.string.cancel), () -> {
-			if (status != null) {
-				render(status);
-			}
-		});
-		s.show();
-	}
-
 	private void setWirelessAdb(boolean on) {
 		new Thread(() -> {
 			try {
 				Api.adbWireless(on);
 				ui.post(() -> {
-					toast(getString(on ? R.string.wireless_adb_on_toast
-							: R.string.wireless_adb_off_toast));
+					String command = null;
+					if (on) {
+						String ip = tsAddress(status, false);
+						if (!ip.isEmpty()) {
+							String candidate = "adb connect " + ip + ":" + Api.ADB_WIRELESS_PORT;
+							if (setClipboard(candidate)) command = candidate;
+						}
+					}
+					toast(command != null ? getString(R.string.copied, command)
+							: getString(on ? R.string.wireless_adb_on_toast
+									: R.string.wireless_adb_off_toast));
 					refresh();
 				});
 			} catch (Exception e) {
 				ui.post(() -> {
 					toast(getString(R.string.failed, errorText(e)));
 					if (status != null) {
+						dirty[TAB_SETTINGS] = true;
 						render(status);
 					}
 				});
 			}
 		}).start();
-	}
-
-	private String tsIpv4(JSONObject st) {
-		return tsAddress(st, false);
 	}
 
 	private String tsAddress(JSONObject st, boolean ipv6) {
