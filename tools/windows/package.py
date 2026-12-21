@@ -163,13 +163,10 @@ def build_modules(work, version, apk):
     modules = []
     for full in (False, True):
         if full:
-            for name in ("tailscaled-arm64", "jq-arm64"):
-                source = BUILD / "seed-bin" / name
-                if name == "tailscaled-arm64" and os.environ.get("TS_ANDROID_CORE"):
-                    source = Path(os.environ["TS_ANDROID_CORE"])
-                contents["tailscale/bin/" + name] = arm64(source)
-            if b"TailNova-ABI-3" not in contents["tailscale/bin/tailscaled-arm64"]:
-                raise ValueError("需要定制核心 ABI 3，请设置 TS_ANDROID_CORE")
+            source = Path(os.getenv("TS_ANDROID_CORE") or BUILD / "seed-bin/tailscaled-arm64")
+            contents["tailscale/bin/tailscaled-arm64"] = arm64(source)
+            if b"TailNova-ABI-4" not in contents["tailscale/bin/tailscaled-arm64"]:
+                raise ValueError("需要定制核心 ABI 4，请设置 TS_ANDROID_CORE")
         path = work / ("TailNova-" + version + ("-full" if full else "") + ".zip")
         with zipfile.ZipFile(path, "w") as z:
             for name, data in contents.items():

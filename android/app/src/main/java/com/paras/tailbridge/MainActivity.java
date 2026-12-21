@@ -2012,28 +2012,8 @@ public class MainActivity extends Activity {
 		toast(getString(R.string.checking));
 		new Thread(() -> {
 			try {
-				final JSONObject info = Api.updateCheckInfo();
-				final String cur = info.optString("current", "");
-				final String latest = info.optString("latest", "");
-				final boolean available = info.optBoolean("available", false)
-						&& !latest.isEmpty() && !latest.equals(cur);
-
-				if (!available) {
-					final boolean knowLatest = !latest.isEmpty() && !latest.equals(cur);
-					ui.post(() -> {
-						latestVersion = "";
-						paintUpdateRow();
-						toast(knowLatest
-								? getString(R.string.up_to_date, cur.isEmpty() ? latest : cur)
-								: getString(R.string.update_unchanged,
-										cur.isEmpty() ? "?" : cur));
-						refresh();
-					});
-					return;
-				}
-
-				ui.post(() -> toast(getString(R.string.installing_update, latest)));
 				final JSONObject res = Api.update();
+				final String cur = res.optString("current", "?");
 				final boolean moved = res.optBoolean("updated", false);
 				final String after = res.optString("after", cur);
 				ui.post(() -> {

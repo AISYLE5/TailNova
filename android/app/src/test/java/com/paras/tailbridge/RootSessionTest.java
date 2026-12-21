@@ -13,7 +13,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
-/** Exercises the root shell scheduler without starting su or using a network. */
+/** Exercises the guard session scheduler without starting su or using a network. */
 public final class RootSessionTest {
 	private static void check(boolean condition, String message) {
 		if (!condition) throw new AssertionError(message);
@@ -41,9 +41,9 @@ public final class RootSessionTest {
 		Root.Session bypass = new Root.Session(() -> bypassShell);
 		ExecutorService workers = Executors.newFixedThreadPool(2);
 		try {
-			Future<String> status = workers.submit(() -> general.sh("update-check", 10_000));
+			Future<String> status = workers.submit(() -> general.once("update-check", 10_000));
 			check(statusShell.started.await(3, TimeUnit.SECONDS), "Slow command did not start");
-			Future<String> rules = workers.submit(() -> bypass.sh("bypass", 5_000));
+			Future<String> rules = workers.submit(() -> bypass.once("bypass", 5_000));
 			check("rules".equals(rules.get(3, TimeUnit.SECONDS)), "Local rules were not returned");
 			check(!status.isDone(), "Local rules must finish before the network command");
 			statusShell.unblock();
@@ -61,11 +61,11 @@ public final class RootSessionTest {
 		Root.Session bypass = new Root.Session(() -> bypassShell);
 		ExecutorService workers = Executors.newFixedThreadPool(2);
 		try {
-			Future<String> rules = workers.submit(() -> bypass.sh("bypass", 5_000));
+			Future<String> rules = workers.submit(() -> bypass.once("bypass", 5_000));
 			check(bypassShell.started.await(3, TimeUnit.SECONDS), "Local command did not start");
 			Future<Boolean> timedOut = workers.submit(() -> {
 				try {
-					general.sh("update-check", 100);
+					general.once("update-check", 100);
 					return false;
 				} catch (Root.Timeout expected) {
 					return true;
@@ -91,7 +91,7 @@ public final class RootSessionTest {
 
 		FakeShell(String response, boolean ready) {
 			this.response = new ByteArrayInputStream(
-					(response + "\n__tailnova_root_done__ 0\n").getBytes(StandardCharsets.UTF_8));
+					(response + "\n").getBytes(StandardCharsets.UTF_8));
 			if (ready) unblock();
 		}
 

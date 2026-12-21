@@ -4,7 +4,7 @@
 
 ## 构建
 
-在仓库根目录运行命令。构建完整模块时，先准备 ARM64 核心和 jq。**打包模块不会自动重编译网络核心**。
+在仓库根目录运行命令。构建完整模块时，先准备 ARM64 核心。**打包模块不会自动重编译网络核心**。
 
 | 目标 | 命令 | 产物 |
 | --- | --- | --- |
@@ -18,8 +18,8 @@
 
 - Linux 模块打包使用 Bash、JDK 17、Android SDK Platform 34、Build Tools 34.0.0、Android NDK r27d、zip 和 unzip。设置 `ANDROID_SDK_ROOT` 和 `ANDROID_NDK_HOME`。Windows 依赖见[本机依赖](../tools/windows/README.md#本机依赖)。
 - [核心构建脚本](../tools/daemon/build-binaries.sh)以指定上游标签为输入。示例使用 1.106.6。脚本需要 Git、Python 3、上游标签要求的 Go 工具链及常用 Linux 构建工具。修改 [Go 桥接](../tools/daemon/bridge/)、[移植补丁](../tools/daemon/patches/android-core.patch)或核心内的绕行逻辑后，应重新构建核心。
-- 两套打包工具共用 [module-files.txt](../tools/module-files.txt)。从自行构建的压缩包或已核验的 Android 发布包解出 `tailscaled`，放到 `build/seed-bin/tailscaled-arm64`。另行准备 `jq-aarch64-linux-android`，核对发布清单后放到 `build/seed-bin/jq-arm64`。单独运行核心构建脚本不会生成 jq。
-- Linux 可用 `TS_SEED_DIR` 指定两个文件所在的目录。Windows 可用 `TS_ANDROID_CORE` 指定单个 ARM64 核心文件，jq 仍取自默认目录。精简包在安装时下载这两个文件，更新源未发布时使用完整包。
+- 两套打包工具共用 [module-files.txt](../tools/module-files.txt)。从自行构建的压缩包或已核验的 Android 发布包解出 `tailscaled`，放到 `build/seed-bin/tailscaled-arm64`。
+- Linux 可用 `TS_SEED_DIR` 指定核心文件所在的目录。Windows 可用 `TS_ANDROID_CORE` 指定单个 ARM64 核心文件。精简包在安装时下载核心，更新源未发布时使用完整包。
 
 ### APK 与模块接口
 
@@ -27,26 +27,25 @@
 
 APK 默认使用 R8，设置 `TAILBRIDGE_R8=0` 可用 D8 做体积对照。升级沿用原签名，妥善备份 `android/app/keystore/tailbridge.jks`，禁止提交密钥。
 
-Android 包名为 `com.paras.tailbridge`，模块 ID 为 `paras-tailscaled`。核心只提供 `TailNova-ABI-3` 和 `--tailnova-*` 参数。构建时使用 `TAILBRIDGE_*` 环境变量指定签名和工具选项。
+Android 包名为 `com.paras.tailbridge`，模块 ID 为 `paras-tailscaled`。核心只提供 `TailNova-ABI-4` 和 `--tailnova-*` 参数。构建时使用 `TAILBRIDGE_*` 环境变量指定签名和工具选项。
 
 ## 运行检查
 
-在手机 Root 终端执行以下只读命令。输出仅保留服务状态和计数，便于排查时避免公开设备名称与地址。
+在手机 Root 终端执行以下只读命令。输出含设备名称、地址和绕行配置，请勿公开。
 
 ```sh
 cd /data/adb/tailscale || exit 1
 bin/tb-guard ping && echo "guard OK"
-bin/tailscaled --tailnova-abi
+bin/tailscaled --tailnova-info
 bin/tb-guard health </dev/null
-scripts/tailscaled.api status | bin/jq '{daemon, supervisor, backend, online: .self.online, peers: (.peers | length)}'
-bin/tailscale status --json | bin/jq '{state: .BackendState, online: .Self.Online, warnings: (.Health | length)}'
-scripts/tailscaled.api bypass | bin/jq '{ok, active, total}'
+bin/tb-guard api status
+bin/tb-guard api bypass
 ```
 
 | 观察结果 | 含义与下一步 |
 | --- | --- |
 | `guard OK` | 原生监督进程响应正常。若未响应，检查模块启用状态、Root 权限和安装版本 |
-| `TailNova-ABI-3` | 本地核心支持桥接协议。未返回时先检查核心是否启动，再确认完整包实际包含的核心版本 |
+| `TailNova-ABI-4` | 本地核心支持桥接协议。未返回时先检查核心是否启动，再确认完整包实际包含的核心版本 |
 | `Running` 且 `online=true` | 核心报告本机在线。目标设备是否可达仍需单独验证 |
 | `NoState` 或 `online=false` | 启动初期可能尚未同步。持续出现时检查登录状态、网络、DNS 和控制服务器连接 |
 | `active` 小于 `total` | 当前生效的绕行规则少于配置总数，检查暂停状态、接口和地址条件 |
@@ -67,7 +66,7 @@ Root 配置目录为 `/data/adb/tailscale/`。
 | `TS_UPDATE_AUTO` | true | true / false |
 | `TS_UPDATE_INTERVAL_HOURS` | 24 | 1–168 小时 |
 
-健康检查同时补扫收件目录。更新清单须含正整数 `publishedAtEpoch`，并与仓库、版本、标签和 ARM64 资产名称匹配。网络错误时更新脚本释放锁，监督进程约一小时后重试。
+健康检查同时补扫收件目录。更新清单须含正整数 `publishedAtEpoch`，并与仓库、版本、标签和 ARM64 资产名称匹配。网络错误时更新进程释放锁，监督进程约一小时后重试。
 
 ## 剪贴板直传
 
@@ -92,7 +91,6 @@ Android 锁屏写入后，[解锁刷新](../android/app/src/module/java/com/para
 | 全新安装模拟 | 在仓库根目录执行 `bash tests/install.sh dist/TailNova-v1.0.0-full.zip`。使用隔离目录模拟 Android 命令，仅用于本地可信构建。 |
 | 成品检查 | `python tests/package.py dist/TailNova-v1.0.0.zip dist/TailNova-v1.0.0-full.zip`，按实际版本替换文件名 |
 | Windows 互操作 | `.\tests\clipboard\test.ps1` |
-| 停机状态与更新源模拟，需 jq | `sh tests/android-network.sh` |
 | Linux 文件接收 | `bash tests/linux-receiver.sh` |
 
 真机验收方法和已完成范围见[性能验证](ARCHITECTURE.md#本地验证)。发布前需覆盖设备重启、切换账号、隧道重建、锁屏与解锁、端口被阻止，以及大文本和文件同时传输。核对收到的实际文本和发件端结果。

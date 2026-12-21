@@ -18,7 +18,6 @@ jobs:
       - run: sh tests/android.sh
       - run: sh tests/module.sh
       - run: python3 tests/guard.py
-      - run: sh tests/android-network.sh
       - run: bash tests/linux-receiver.sh
       - run: go -C tools/daemon test -race ./bridge
       - uses: android-actions/setup-android@v3

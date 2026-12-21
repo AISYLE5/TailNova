@@ -10,15 +10,15 @@ Requires ARM64, Android 8.0 or later, and Magisk or KernelSU. KernelSU requires 
 
 | Download | Purpose |
 | --- | --- |
-| `TailNova-<version>-full.zip` | **Recommended for a fresh installation.** Includes the APK, root module, daemon and jq for offline installation. |
-| `TailNova-<version>.zip` | Slim module. Downloads and verifies the daemon and jq during installation. Use the full package when the [update feed](../tailscale-latest.json) says `unpublished`. |
+| `TailNova-<version>-full.zip` | **Recommended for a fresh installation.** Includes the APK, root module, daemon for offline installation. |
+| `TailNova-<version>.zip` | Slim module. Downloads and verifies the daemon during installation. Use the full package when the [update feed](../tailscale-latest.json) says `unpublished`. |
 | `TailNova-<version>.apk` | Updates the Android interface only. Requires a compatible root module. |
 | `TailNova.exe` | Windows x64 companion. Keep the official Tailscale client installed. |
 
 1. Download the package ending in `-full.zip`. Install it from storage in Magisk or KernelSU and reboot. Recovery installation is unsupported.
 2. Open TailNova, grant root access, enable **Run tailscaled** under **System** and sign in.
 
-Use a fresh installation with a matching APK, module and custom core. The installer requires `TailNova-ABI-3`. **System → Software → Check for updates** updates only the daemon.
+Use a fresh installation with a matching APK, module and custom core. The installer requires `TailNova-ABI-4`. **System → Software → Check for updates** updates only the daemon.
 
 If the service is running but the device is offline, check network access and DNS, then run the [read-only diagnostics](DEVELOPMENT.md#运行检查).
 
@@ -48,6 +48,6 @@ Text travels directly over Tailscale. Both devices must be online, untagged and 
 
 ## Credits and license
 
-Thanks to [paras-moharle/Tailscaled Reborn](https://github.com/paras-moharle/tailscaled-reborn), [anasfanani/Magisk-Tailscaled](https://github.com/anasfanani/Magisk-Tailscaled), [kxxt](https://github.com/kxxt) for the Android port, and [the Tailscale project](https://github.com/tailscale/tailscale). Also thanks to the maintainers of Magisk, KernelSU and jq.
+Thanks to [paras-moharle/Tailscaled Reborn](https://github.com/paras-moharle/tailscaled-reborn), [anasfanani/Magisk-Tailscaled](https://github.com/anasfanani/Magisk-Tailscaled), [kxxt](https://github.com/kxxt) for the Android port, and [the Tailscale project](https://github.com/tailscale/tailscale). Also thanks to the maintainers of Magisk and KernelSU.
 
 This independent project is not affiliated with Tailscale Inc. Tailscale is a trademark of Tailscale Inc. The project uses the [BSD 3-Clause License](../LICENSE); see [third-party notices](THIRD-PARTY-NOTICES.md) for bundled components.

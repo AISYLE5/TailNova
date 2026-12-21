@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# Shared by the installer and the running module. No insecure fallback.
+# Shared by the installer and the module build.
 ts_language() {
 	_ts_locale="$(getprop persist.sys.locale 2>/dev/null || true)"
 	[ -n "$_ts_locale" ] || _ts_locale="$(getprop ro.product.locale 2>/dev/null || true)"
@@ -11,6 +11,26 @@ ts_language() {
 
 ts_fetch() {
 	curl -q --proto '=https' --proto-redir '=https' --max-time "${2:-30}" -fsSL "$1"
+}
+
+# Read only release identifiers. Construct the download URL from pinned constants.
+feed_version() {
+	awk -F '"' -v repo="$1" '
+	{
+		for (i=2; i+2<=NF; i+=2)
+			if ($(i+1) ~ /^[[:space:]]*:[[:space:]]*$/) {
+				key=$i
+				if (++seen[key]>1) exit 1
+				f[key]=$(i+2)
+			}
+	}
+	END {
+		v=f["version"]
+		if (tolower(f["repo"])!=tolower(repo) || f["status"]=="unpublished" ||
+		    v !~ /^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$/ ||
+		    f["tag"]!="v" v "-android" || f["arm64"]!="tailscale_" v "_arm64.tgz") exit 1
+		print v
+	}'
 }
 
 verified_asset() {
@@ -29,30 +49,7 @@ verified_asset() {
 	ts_fetch "$base/$name" 300 > "$dest" || return 1
 	[ -s "$dest" ] || return 1
 	ASSET_ERROR=checksum-failed
-	if command -v sha256sum >/dev/null 2>&1; then
-		actual="$(sha256sum < "$dest")" || return 1
-	else
-		actual="$(busybox sha256sum < "$dest")" || return 1
-	fi
+	actual="$(sha256sum < "$dest")" || return 1
 	[ "${actual%% *}" = "$expected" ] || return 1
 	ASSET_ERROR=""
-}
-
-# Compare up to four numeric components, ignoring the daemon build suffix.
-version_is_newer() {
-	local a b left right i value
-	left=${1%%[-+]*}
-	right=${2%%[-+]*}
-	for value in "$left" "$right"; do
-		case "$value" in ''|.*|*.|*..*|*[!0-9.]*) return 1 ;; esac
-	done
-	for i in 1 2 3 4; do
-		a=${left%%.*}
-		b=${right%%.*}
-		[ "$a" -gt "$b" ] && return 0
-		[ "$a" -lt "$b" ] && return 1
-		case "$left" in *.*) left=${left#*.} ;; *) left=0 ;; esac
-		case "$right" in *.*) right=${right#*.} ;; *) right=0 ;; esac
-	done
-	return 1
 }

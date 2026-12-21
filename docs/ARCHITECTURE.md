@@ -2,14 +2,14 @@
 
 [使用说明](../README.md) · [开发指南](DEVELOPMENT.md)
 
-安装、启动、更新和回滚均要求定制核心 `TailNova-ABI-3`。Android 本地控制协议为 `TN3`。
+安装、启动、更新和回滚均要求定制核心 `TailNova-ABI-4`。Android 本地控制协议为 `TN4`。
 
 ## 组件与进程
 
 | 组件 | 技术栈 | 职责 |
 | --- | --- | --- |
 | Android APK | Java 11 语言级别、平台 Views / XML、ART、AAPT2、发布版使用 R8 | 只在界面或系统文件访问需要时运行。前台订阅状态，按节点更新列表。保留分享入口和 DocumentsProvider |
-| Root 生命周期 | NDK C++20、Bionic、RAII、epoll、signalfd、inotify、timerfd | 单线程父进程直接托管 tailscaled，负责启动、停机、崩溃恢复、升级交接。Shell 限于安装、卸载、引导及低频维护 |
+| Root 生命周期 | NDK C++20、Bionic、RAII、epoll、signalfd、inotify、timerfd | 单线程父进程直接托管 tailscaled，负责启动、停机、崩溃恢复、升级交接。Shell 限于安装、卸载、引导 |
 | Android 系统剪贴板 | 小型 Java DEX、app_process、Android Binder | 按需校验系统状态和写入剪贴板。Go 核心负责网络监听、队列和节点校验 |
 | Windows | C++20、Win32、COM / OLE、Direct2D、DirectWrite、WIC、Winsock | 保留官方 Tailscale。TailNova 每会话一个接收实例，消息驱动，按需执行传输与绘制 |
 | 网络核心与绕行 | 上游 Go tailscaled、系统 TUN、Linux 策略路由、现有 netmon 与 Taildrop | 在核心内处理网络事件和绕行规则，普通数据包不经过独立代理 |
@@ -42,10 +42,10 @@ Android 在线空闲时，模块保留 `tb-guard` 与 `tailscaled`。独立父�
 
 ### Root 生命周期和网络核心
 
-- [启动脚本](../android/module/tailscale/scripts/start.sh)直接启动[原生监督进程](../android/guard/guard.cpp)。单线程通过 epoll 等待子进程退出、控制请求、目录事件和定时器。目录补扫复用启动和健康检查，空队列跳过收件命令。
+- [启动脚本](../android/module/service.sh)直接启动[原生监督进程](../android/guard/guard.cpp)。通过 Bionic 属性通知等待系统启动完成，再由单线程通过 epoll 等待子进程退出、控制请求、目录事件和定时器。目录补扫复用启动和健康检查，空队列跳过收件命令。
 - [移植脚本](../tools/daemon/port-android.sh)给上游 Go 核心应用[平台补丁](../tools/daemon/patches/android-core.patch)，并[编入桥接与绕行代码](../tools/daemon/embed.py)。复用现有网络监控、隧道状态、Taildrop 和路由逻辑，避免再维护一个网络节点。
 - [核心桥接](../tools/daemon/bridge/)通过本地 Unix 套接字提供状态、文件和文本接口。TCP 43821 绑定隧道 IPv4 和 `tailscale0`。登录通过 LocalAPI 订阅授权事件，登录链接只保留在内存中。偏好更新仅提交指定字段。需要访问 Android 系统剪贴板时才启动 Java 桥。每次发送通过一个二进制通道返回入队和完成结果，回执丢失时只按任务 ID 查询。
-- [模块安装器](../android/module/customize.sh)在替换程序前停止旧服务、检查旧进程归属并备份模块文件。核心更新由[更新脚本](../android/module/tailscale/scripts/tailscaled.update)单独管理。双栈 DNS、SSH 身份检查与更新回滚仍需专项真机验收。
+- [模块安装器](../android/module/customize.sh)在替换程序前停止旧服务、检查旧进程归属并备份模块文件。APK 通过可复用的原生会话传输带长度的参数帧。运行中的核心直接响应控制请求，停机时按需执行同一套处理逻辑。核心更新由[按需运行的 Go 更新进程](../tools/daemon/bridge/update_android.go)单独管理。双栈 DNS、SSH 身份检查与更新回滚仍需专项真机验收。
 
 ### Windows 客户端
 

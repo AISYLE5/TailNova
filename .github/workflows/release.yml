@@ -202,8 +202,12 @@ jobs:
         run: |
           VCODE=$(sed -n 's/^versionCode=//p' android/module/module.prop)
           BASE="https://github.com/$GITHUB_REPOSITORY/releases/download/$VERSION"
-          jq -n --arg v "$VERSION" --arg c "$VCODE" --arg base "$BASE" \
-            '{version: $v, versionCode: $c, zipUrl: ($base + "/TailNova-" + $v + "-full.zip"), changelog: ($base + "/release-notes.md")}' > update.json
+          python3 - "$VERSION" "$VCODE" "$BASE" <<'PY' > update.json
+          import json, sys
+          v, c, base = sys.argv[1:]
+          print(json.dumps(dict(version=v, versionCode=c, zipUrl=f"{base}/TailNova-{v}-full.zip",
+                                changelog=f"{base}/release-notes.md"), indent=2))
+          PY
           git add update.json
           if ! git diff --staged --quiet; then
             git commit -m "Update module feed for $VERSION"

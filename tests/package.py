@@ -5,9 +5,9 @@ import sys
 
 root = Path(__file__).resolve().parents[1]
 manifest = set((root / "tools/module-files.txt").read_text().splitlines())
-common = manifest | {"LICENSE", "THIRD-PARTY-NOTICES.md", "app/TailNova.apk",
+common = manifest | {"customize.sh", "service.sh", "uninstall.sh", "LICENSE", "THIRD-PARTY-NOTICES.md", "app/TailNova.apk",
                      "tailscale/clipboard/bridge.dex", "tailscale/bin/tb-guard-arm64"}
-full = common | {"tailscale/bin/tailscaled-arm64", "tailscale/bin/jq-arm64"}
+full = common | {"tailscale/bin/tailscaled-arm64"}
 
 
 def check(path, expected):
@@ -16,10 +16,10 @@ def check(path, expected):
         if len(entries) != len(expected) or set(entries) != expected or archive.testzip():
             raise ValueError(f"Unexpected or corrupt entries in {path}: {set(entries) ^ expected}")
         for name in entries:
-            if any(old in name for old in ("ts-bypass", "keepalive.sh", "tailscaled.inotify", "tailscaled.clipboard")):
+            if any(old in name for old in ("jq-arm64", "settings.sh", "scripts/tailscaled.", "ts-bypass", "keepalive.sh", "tailscaled.inotify", "tailscaled.clipboard")):
                 raise ValueError(name)
         guard = archive.read("tailscale/bin/tb-guard-arm64")
-        if b"TN3 health" not in guard or b"TN3 " not in guard:
+        if b"TN4 health" not in guard or b"TN4 admin" not in guard:
             raise ValueError("Incompatible guard protocol")
         dex = archive.read("tailscale/clipboard/bridge.dex")
         if b"SystemClipboard;" not in dex or any(token in dex for token in (
@@ -27,7 +27,10 @@ def check(path, expected):
             raise ValueError("Unexpected Binder DEX")
         if "tailscale/bin/tailscaled-arm64" in expected:
             core = archive.read("tailscale/bin/tailscaled-arm64")
-            if b"TailNova-ABI-3" not in core or b"tailscale.com/feature/tailbridge.(*service).handle" not in core:
+            # Short string comparisons can compile to inline integer comparisons.
+            bridge = b"tailscale.com/feature/tailbridge."
+            handlers = (b"(*service).handle", b"(*service).admin", b"(*service).deliver", b"maintenance")
+            if b"TailNova-ABI-4" not in core or any(bridge + h not in core for h in handlers):
                 raise ValueError("Incompatible core")
         print(f"{path.name}: {len(entries)} files, Binder DEX {len(dex)} bytes, PASS")
         return archive.read("app/TailNova.apk")

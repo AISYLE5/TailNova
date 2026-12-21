@@ -6,7 +6,7 @@ package com.paras.tailbridge;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
-import java.io.OutputStreamWriter;
+import java.io.DataOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.ScheduledFuture;
@@ -51,7 +51,7 @@ final class Root {
 	/**
 	 * The command did not finish inside its budget.
 	 *
-	 * <p>Distinct from a dead shell on purpose: a timed-out command may have
+	 * <p>Distinct from a dead channel on purpose: a timed-out command may have
 	 * already taken effect (a Taildrop send, a service start), so repeating it
 	 * can duplicate the work. This is never retried.
 	 */
@@ -61,26 +61,26 @@ final class Root {
 		}
 	}
 
-	// Keep a root shell per command lane. The local bypass lane cannot wait on
-	// a status query or an update download occupying the general-purpose shell.
+	// Keep a root channel per command lane. The local bypass lane cannot wait on
+	// a status query or an update download occupying the general-purpose channel.
 	private static final Session GENERAL = new Session(Root::start);
 	private static final Session BYPASS = new Session(Root::start);
 	private static Process start() throws Exception {
 		// /system/bin/su is provided by every supported root solution and is
 		// what triggers their permission prompt.
 		try {
-			return Runtime.getRuntime().exec(new String[] { "/system/bin/su" });
+			return channel(Channel.session);
 		} catch (IOException denied) {
 			throw new Denied("root permission denied");
 		}
 	}
 
 	@FunctionalInterface
-	interface ShellFactory {
+	interface ChannelFactory {
 		Process open() throws Exception;
 	}
 
-	enum Channel { file, watch, enqueue, status }
+	enum Channel { session, file, watch, enqueue, status }
 
 	static Process channel(Channel op) throws IOException {
 		String command = "exec /data/adb/tailscale/bin/tb-guard " + op.name();
@@ -88,29 +88,31 @@ final class Root {
 				.redirectError(new java.io.File("/dev/null")).start();
 	}
 
-	static String once(String cmd, long timeoutMs) throws Exception {
-		return GENERAL.once(cmd, timeoutMs);
+	static String request(long timeoutMs, String... args) throws Exception {
+		for (String arg : args) {
+			if (arg.indexOf('\0') >= 0) throw new IllegalArgumentException("NUL in argument");
+		}
+		String payload = String.join("\0", args) + '\0';
+		return ("bypass".equals(args[0]) ? BYPASS : GENERAL).once(payload, timeoutMs);
 	}
 
-
 	static final class Session implements AutoCloseable {
-		private static final String MARK = "__tailnova_root_done__";
 		private static final int RUNNING = 0, FINISHED = 1, EXPIRED = 2;
 
-		private final ShellFactory factory;
+		private final ChannelFactory factory;
 		private Process proc;
 		private ScheduledFuture<?> idle;
 		private final java.util.concurrent.atomic.AtomicReference<Process> parked = new java.util.concurrent.atomic.AtomicReference<>();
-		private OutputStreamWriter in;
+		private DataOutputStream in;
 		private BufferedReader out;
 
-		Session(ShellFactory factory) {
+		Session(ChannelFactory factory) {
 			this.factory = factory;
 		}
 
 		private void open() throws Exception {
 			proc = factory.open();
-			in = new OutputStreamWriter(proc.getOutputStream(), StandardCharsets.UTF_8);
+			in = new DataOutputStream(proc.getOutputStream());
 			out = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8));
 		}
 
@@ -143,48 +145,25 @@ final class Root {
 			}
 		}
 
-		/** Serialize commands within this lane. */
-		synchronized String sh(String cmd, long timeoutMs) throws Exception {
-			for (int attempt = 0; attempt < 2; attempt++) {
-				try {
-					return run(cmd, timeoutMs);
-				} catch (Denied | Timeout e) {
-					// Never retry a timeout: the command may already have taken effect.
-					throw e;
-				} catch (Exception e) {
-					close();
-				}
-			}
-			throw new Denied("root permission denied");
-		}
-
 		private String run(String cmd, long timeoutMs) throws Exception {
 			cancelIdle();
 			if (proc == null || !proc.isAlive()) open();
-			StringBuilder sb = new StringBuilder();
+			String text;
 			Process running = proc;
 			AtomicInteger deadline = new AtomicInteger(RUNNING);
 			ScheduledFuture<?> watchdog = after(timeoutMs, () -> {
 				if (deadline.compareAndSet(RUNNING, EXPIRED)) running.destroy();
 			});
-			int code = 0;
 			try {
-				// Keep the shell open; the end marker carries the exit status.
-				in.write("{ " + cmd + " < /dev/null ; } 2>&1\n");
-				in.write("printf '%s %s\\n' '" + MARK + "' \"$?\"\n");
+				byte[] frame = cmd.getBytes(StandardCharsets.UTF_8);
+				if (frame.length > 16000) throw new IOException("Request too large");
+				in.writeInt(frame.length);
+				in.write(frame);
 				in.flush();
-				while (true) {
-					String line = out.readLine();
-					if (line == null) throw new IOException("the root shell ended");
-					if (line.startsWith(MARK)) {
-						try {
-							code = Integer.parseInt(line.substring(MARK.length()).trim());
-						} catch (NumberFormatException ignored) {
-							code = 0;
-						}
-						break;
-					}
-					sb.append(line).append('\n');
+				text = out.readLine();
+				if (text == null) {
+					if (!proc.isAlive() && proc.exitValue() == 1) throw new Denied("root permission denied");
+					throw new IOException("Guard disconnected");
 				}
 			} finally {
 				boolean finished = deadline.compareAndSet(RUNNING, FINISHED);
@@ -201,24 +180,7 @@ final class Root {
 			idle = after(5_000, () -> {
 				if (parked.compareAndSet(running, null)) running.destroy();
 			});
-			String text = sb.toString().trim();
-			if ((text.isEmpty() && code != 0) || text.contains("Permission denied")
-					|| text.contains("not allowed")) {
-				throw new Denied(text.isEmpty() ? "root permission denied" : text);
-			}
 			return text;
 		}
-	}
-
-	static String sh(String cmd, long timeoutMs) throws Exception {
-		return GENERAL.sh(cmd, timeoutMs);
-	}
-
-	static String sh(String cmd) throws Exception {
-		return sh(cmd, 120_000);
-	}
-
-	static String shBypass(String cmd, long timeoutMs) throws Exception {
-		return BYPASS.once(cmd, timeoutMs);
 	}
 }

@@ -15,10 +15,10 @@ import (
 
 // The daemon owns browser login even after the requesting UI disconnects.
 // Never persist the sign-in URL or stream backend diagnostics to the app.
-func (s *service) account(ctx context.Context, w io.Writer, command string) {
+func (s *service) account(ctx context.Context, w io.Writer, command string) bool {
 	if !s.accountLock.TryLock() {
 		io.WriteString(w, "{\"ok\":false,\"error\":\"account busy\"}\n")
-		return
+		return false
 	}
 	defer s.accountLock.Unlock()
 	lc := &s.client
@@ -36,10 +36,10 @@ func (s *service) account(ctx context.Context, w io.Writer, command string) {
 		reply = map[string]any{"ok": false, "error": "account operation failed"}
 	}
 	if err == nil && command != "login" {
-		io.WriteString(w, "ok\n")
-		return
+		return true
 	}
 	json.NewEncoder(w).Encode(reply)
+	return false
 }
 
 func setPreference(ctx context.Context, lc *local.Client, command string) error {

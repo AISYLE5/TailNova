@@ -2,7 +2,7 @@
 # Build the installable module zip.
 #
 #   tools/build-module.sh            slim zip (installer downloads tailscaled)
-#   tools/build-module.sh --full     also bundle the daemon + jq, for offline installs
+#   tools/build-module.sh --full     also bundle the daemon, for offline installs
 #
 # The app APK is always bundled and installed by customize.sh, so a flash gives
 # you a working interface with no second download.
@@ -77,7 +77,7 @@ fail() { say "!! $1"; exit 1; }
 
 # Everything Magisk/KernelSU runs at install time or boot must parse, or the
 # device silently ends up with a half-installed module.
-for f in "$stage"/*.sh "$stage/tailscale/settings.sh" "$stage/tailscale/scripts/"*; do
+for f in "$stage"/*.sh "$stage/tailscale/scripts/"*; do
 	[ -f "$f" ] || continue
 	sh -n "$f" 2>/dev/null || fail "shell syntax error in ${f#$stage/}"
 done
@@ -92,15 +92,13 @@ crlf=$(find "$stage" -type f \
 for req in module.prop customize.sh service.sh uninstall.sh \
 	   META-INF/com/google/android/update-binary \
 	   META-INF/com/google/android/updater-script \
-	   tailscale/settings.sh app/TailNova.apk \
-	   tailscale/scripts/start.sh \
-	   tailscale/scripts/tailscaled.service \
-	   tailscale/scripts/tailscaled.receive \
+	   app/TailNova.apk \
+	   tailscale/scripts/release.sh \
 	   tailscale/clipboard/bridge.dex tailscale/bin/tb-guard-arm64; do
 	[ -e "$stage/$req" ] || fail "missing $req"
 done
 
-[ -s "$stage/service.sh" ] && [ -s "$stage/tailscale/scripts/start.sh" ] || fail "empty boot script"
+[ -s "$stage/service.sh" ] && [ -s "$stage/tailscale/scripts/release.sh" ] || fail "empty module script"
 # The APK is the only interface this fork has, so an empty one is a broken zip.
 [ -s "$stage/app/TailNova.apk" ] || fail "app APK is empty"
 unzip -l "$stage/app/TailNova.apk" | grep -q 'classes.dex' || fail "app APK has no classes.dex"
@@ -127,11 +125,9 @@ pack() {
 pack ""
 if [ "$FULL" = 1 ]; then
 	seed="${TS_SEED_DIR:-$root/build/seed-bin}"
-	for bin in tailscaled-arm64 jq-arm64; do
-		[ -s "$seed/$bin" ] || fail "$bin missing from $seed"
-		cp "$seed/$bin" "$stage/tailscale/bin/$bin"
-	done
-	grep -aFq TailNova-ABI-3 "$stage/tailscale/bin/tailscaled-arm64" || fail "Incompatible custom core"
+	[ -s "$seed/tailscaled-arm64" ] || fail "tailscaled-arm64 missing from $seed"
+	cp "$seed/tailscaled-arm64" "$stage/tailscale/bin/"
+	grep -aFq TailNova-ABI-4 "$stage/tailscale/bin/tailscaled-arm64" || fail "Incompatible custom core"
 	pack -full
 fi
 say ""

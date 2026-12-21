@@ -56,23 +56,8 @@ jobs:
       - name: Build binaries
         run: ./tools/daemon/build-binaries.sh "${{ steps.src.outputs.tag }}"
 
-      # The slim installer retrieves both runtime dependencies from the same
-      # immutable Android prerelease. Keep the original jq project's credit
-      # and record the pinned binary's checksum next to the daemon checksum.
-      - name: Stage the pinned Android jq binary
-        run: |
-          set -euo pipefail
-          curl --fail --silent --show-error --location --retry 3 \
-            https://github.com/theshoqanebi/jq-build-for-android/releases/download/v1.6/jq-aarch64-linux-android \
-            -o dist/jq-aarch64-linux-android
-          (
-            cd dist
-            printf '%s  %s\n' '100d88b043eb9286eb71f1a28fd3f7f92adca98f78796af82a738c930e57f87b' \
-              jq-aarch64-linux-android | sha256sum --check --strict -
-            sha256sum jq-aarch64-linux-android >> SHA256SUMS
-            cp ../docs/THIRD-PARTY-NOTICES.md .
-            cp ../LICENSE .
-          )
+      - name: Stage notices
+        run: cp docs/THIRD-PARTY-NOTICES.md LICENSE dist/
 
       # NOTE: deliberately no module packaging here. Building the module zip
       # here meant downloading binaries from the very feed this run is about to
@@ -96,7 +81,7 @@ jobs:
             Android build of Tailscale, built from upstream `${{ steps.src.outputs.tag }}`
             with the Android port applied by `tools/daemon/port-android.sh`.
 
-            Installed by Magisk-Tailscaled on first install, and by
+            Installed by TailNova on first install, and by
             `tailscale update` / `tailscaled.update run` afterwards.
 
             **Verify before flashing:**
@@ -105,7 +90,6 @@ jobs:
             ```
           files: |
             dist/tailscale_*.tgz
-            dist/jq-aarch64-linux-android
             dist/SHA256SUMS
             dist/latest.json
             dist/THIRD-PARTY-NOTICES.md
@@ -128,10 +112,13 @@ jobs:
           # consumer has to assume, and the assumption breaks the moment the
           # daemon build and the module zip share a repo: /releases/latest is
           # then whichever was published last, not whichever holds the daemon.
-          jq --argjson ts "$(date +%s)" \
-             --arg repo "${GITHUB_REPOSITORY}" \
-             '.publishedAtEpoch = $ts | .repo = $repo' \
-             dist/latest.json > tailscale-latest.json
+          python3 - <<'PY' > tailscale-latest.json
+          import json, os, time
+          with open("dist/latest.json") as src:
+              feed = json.load(src)
+          feed.update(publishedAtEpoch=int(time.time()), repo=os.environ["GITHUB_REPOSITORY"])
+          print(json.dumps(feed, indent=2))
+          PY
           if git diff --quiet -- tailscale-latest.json; then
             echo "feed already current"
           else

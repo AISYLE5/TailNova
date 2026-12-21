@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // One owner for the daemon. All service transitions still take service.lock.
 #include <dirent.h>
+#include <netinet/in.h>
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
 #include <initializer_list>
 #include <errno.h>
 #include <fcntl.h>
@@ -22,6 +26,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <netdb.h>
 
 namespace {
 struct Fd {
@@ -33,8 +38,8 @@ struct Fd {
 };
 constexpr sockaddr_un endpoint{AF_UNIX,"/data/adb/tailscale/run/guard.sock"};
 constexpr char daemonPath[]="/data/adb/tailscale/bin/tailscaled";
-constexpr char service[]="scripts/tailscaled.service";
-enum Op { Ping, Start, Child, Delivery, Stop };
+constexpr char service[]="bin/tb-guard";
+enum Op { Ping, Start, Child, Delivery, Stop, Shutdown };
 struct Request { int version, op, port; };
 bool root(int fd) {
     ucred cred{};
@@ -59,13 +64,13 @@ int relay(const char* op) {
     constexpr sockaddr_un core{AF_UNIX,"/data/adb/tailscale/run/core.sock"};
     Fd fd(socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0));
     if(connect(fd,reinterpret_cast<const sockaddr*>(&core),sizeof core) || !root(fd)) return 1;
-    if(!copyAll(fd,"TN3 ",4) || !copyAll(fd,op,strlen(op)) || !copyAll(fd,"\n",1)) return 1;
+    if(!copyAll(fd,"TN4 ",4) || !copyAll(fd,op,strlen(op)) || !copyAll(fd,"\n",1)) return 1;
     pollfd fds[]={{fd,POLLIN,0},{0,POLLIN,0}};
     char data[32768];
     const bool watch=!strcmp(op,"watch");
     int timeout=!strcmp(op,"file")?-1:
         (!strcmp(op,"enqueue") || !strcmp(op,"status"))?115000:
-        !strcmp(op,"account")?24000:10000;
+        10000;
     while(poll(fds,2,timeout)>0) {
         if(fds[0].revents) {
             ssize_t n=read(fd,data,sizeof data);
@@ -85,20 +90,179 @@ int relay(const char* op) {
     }
     return 1;
 }
-int client(int argc,char** argv) {
-    for(const char* op : {"watch","file","enqueue","status","snapshot","health","policy","account"})
-        if(!strcmp(argv[1],op)) return relay(op);
+int query(Request req) {
     Fd s(socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0));
-    if(connect(s,reinterpret_cast<const sockaddr*>(&endpoint),sizeof endpoint) || !root(s)) return 1;
+    if(connect(s,reinterpret_cast<const sockaddr*>(&endpoint),sizeof endpoint) || !root(s)) return -1;
+    int pid=0;
+    if(send(s,&req,sizeof req,MSG_NOSIGNAL)!=sizeof req || !readable(s,req.op==Stop?7000:2000) ||
+       recv(s,&pid,sizeof pid,0)!=sizeof pid) return -1;
+    return pid;
+}
+int client(int argc,char** argv) {
+    for(const char* op : {"watch","file","enqueue","status","health"})
+        if(!strcmp(argv[1],op)) return relay(op);
     Request req{1,Ping,0};
     if(!strcmp(argv[1],"start") && argc==3) req={1,Start,atoi(argv[2])};
     else if(!strcmp(argv[1],"child")) req.op=Child;
     else if(!strcmp(argv[1],"stop") && argc==3) req={1,Stop,atoi(argv[2])};
     else if(strcmp(argv[1],"ping")) return 1;
-    int pid=0;
-    if(send(s,&req,sizeof req,MSG_NOSIGNAL)!=sizeof req || !readable(s,req.op==Stop?7000:2000) ||
-       recv(s,&pid,sizeof pid,0)!=sizeof pid || pid<=0) return 1;
+    int pid=query(req);
+    if(pid<=0) return 1;
     if(req.op!=Ping) printf("%d\n",pid);
+    return 0;
+}
+bool wanted();
+int supervise(int ready=-1);
+int ensureGuard(){
+    int pid=query({1,Child,0});
+    if(pid>=0) return pid;
+    int pipes[2];
+    if(pipe2(pipes,O_CLOEXEC)) return -1;
+    Fd reader(pipes[0]),writer(pipes[1]);
+    pid_t child=fork();
+    if(child<0) return -1;
+    if(child==0){
+        setsid();
+        int input=open("/dev/null",O_RDONLY|O_CLOEXEC);
+        int output=open("run/runs.log",O_WRONLY|O_APPEND|O_CREAT|O_CLOEXEC,0600);
+        if(input<0||output<0||dup2(input,0)<0||dup2(output,1)<0||dup2(output,2)<0) _exit(1);
+        _exit(supervise(writer));
+    }
+    close(writer);writer.fd=-1;
+    readable(reader,2500);
+    return query({1,Child,0});
+}
+int configuredPort(){
+    char buf[16]{};
+    Fd file(open("udp.port",O_RDONLY|O_CLOEXEC));
+    if(file<0||read(file,buf,sizeof buf-1)<=0) return 41641;
+    char* end=nullptr;
+    long port=strtol(buf,&end,10);
+    return end!=buf && (!*end||!strcmp(end,"\n")) && port>=0 && port<=65535 ? int(port):41641;
+}
+bool lifecycle(const char* action){
+    bool stop=!strcmp(action,"stop"),start=!strcmp(action,"start"),restart=!strcmp(action,"restart");
+    bool repair=!strcmp(action,"repair"),refresh=!strcmp(action,"refresh"),recover=!strcmp(action,"recover");
+    if(!stop&&!start&&!restart&&!repair&&!refresh&&!recover) return false;
+    Fd update(repair?open("run/update.lock",O_CREAT|O_WRONLY|O_CLOEXEC,0600):-1);
+    if(repair && (update<0||flock(update,LOCK_EX|LOCK_NB))) return false;
+    int pid=ensureGuard();
+    if(pid<0) return false;
+    Fd lock(open("run/service.lock",O_CREAT|O_WRONLY|O_CLOEXEC,0600));
+    if(lock<0||flock(lock,LOCK_EX)) return false;
+    if(recover||refresh||repair){
+        if(!wanted()) return true;
+    } else {
+        Fd state(open("run/daemon.wanted.new",O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0600));
+        if(state<0||!copyAll(state,stop?"stopped\n":"running\n",8)||
+           rename("run/daemon.wanted.new","run/daemon.wanted")) return false;
+    }
+    if(!start&&!recover){
+        pid=query({1,Child,0});
+        if(pid<0||(pid>0&&query({1,Stop,pid})!=pid&&query({1,Child,0})!=0)) return false;
+        struct stat st{};
+        if(!stat("bypass.conf",&st)&&st.st_size){
+            pid_t cleaner=fork();
+            if(!cleaner){execl(daemonPath,daemonPath,"--tailnova-clear",nullptr);_exit(1);}
+            int status;
+            if(cleaner<0||waitpid(cleaner,&status,0)<0||status) return false;
+        }
+    }
+    if(stop) return true;
+    int port=configuredPort();
+    if(port){
+        Fd udp(socket(AF_INET,SOCK_DGRAM|SOCK_CLOEXEC,0));
+        sockaddr_in address{};
+        address.sin_family=AF_INET;
+        address.sin_port=htons(port);
+        if(bind(udp,reinterpret_cast<sockaddr*>(&address),sizeof address)&&errno==EADDRINUSE) port=0;
+    }
+    return query({1,Start,port})>0;
+}
+int api(int count,const char*const* args,bool session=false){
+    if(count<1||count>5) return 1;
+#ifdef __ANDROID__
+    if(!strcmp(args[0],"adb")&&count==2&&(!*args[1]||!strcmp(args[1],"5555"))){
+        bool ok=!__system_property_set("persist.adb.tcp.port",args[1])&&
+                !__system_property_set("service.adb.tcp.port",args[1])&&
+                !__system_property_set("ctl.restart","adbd");
+        puts(ok?"{\"ok\":true}":"{\"ok\":false,\"error\":\"adbd restart failed\"}");
+        return 0;
+    }
+#endif
+    const char* status[]={"status"};
+    if(!strcmp(args[0],"service")){
+        if(count!=2||(strcmp(args[1],"status")&&!lifecycle(args[1]))){
+            puts("{\"ok\":false,\"error\":\"service-failed\"}");return 1;
+        }
+        args=status;count=1;
+    }
+    bool maintenance=!strcmp(args[0],"update")||!strcmp(args[0],"rollback")||
+                     !strcmp(args[0],"scheduled")||!strcmp(args[0],"update-status");
+    char adb[128]{};
+#ifdef __ANDROID__
+    __system_property_get("persist.adb.tcp.port",adb);
+#endif
+    constexpr sockaddr_un core{AF_UNIX,"/data/adb/tailscale/run/core.sock"};
+    Fd fd(maintenance?-1:socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0));
+    if(fd>=0&&!connect(fd,reinterpret_cast<const sockaddr*>(&core),sizeof core)&&root(fd)){
+        constexpr char header[]="TN4 admin\nrunning";
+        if(!copyAll(fd,header,sizeof header)||!copyAll(fd,adb,strlen(adb)+1)) return 1;
+        for(int i=0;i<count;i++) if(!copyAll(fd,args[i],strlen(args[i])+1)) return 1;
+        shutdown(fd,SHUT_WR);
+        bool received=false;
+        while(readable(fd,27000)){
+            char buf[8192];
+            ssize_t n=read(fd,buf,sizeof buf);
+            if(!n) return received?0:1;
+            if(n<0||!copyAll(1,buf,n)) return 1;
+            received=true;
+        }
+        return 1;
+    }
+    int pid=maintenance?0:ensureGuard();
+    char port[8];
+    snprintf(port,sizeof port,"%d",configuredPort());
+    setenv("TS_PORT",port,1);
+    const char* cmd[10]={daemonPath,"--tailnova-admin",pid<0?"absent":pid?"running":"stopped",adb};
+    for(int i=0;i<count;i++) cmd[4+i]=args[i];
+    if(session){
+        pid_t worker=fork();
+        if(worker<0) return 1;
+        if(worker>0){
+            int result;
+            return waitpid(worker,&result,0)==worker&&!result?0:1;
+        }
+    }
+    execv(daemonPath,const_cast<char**>(cmd));
+    return 1;
+}
+bool readAll(void* dest,size_t n){
+    auto p=static_cast<char*>(dest);
+    while(n){
+        ssize_t count=read(0,p,n);
+        if(count<=0) return false;
+        p+=count;
+        n-=count;
+    }
+    return true;
+}
+// One bounded request and one line of JSON per transaction. Never replay a mutation.
+int session(){
+    uint32_t length;
+    while(readAll(&length,sizeof length)){
+        size_t n=ntohl(length);
+        char data[16000];
+        if(!n||n>sizeof data||!readAll(data,n)||data[n-1]) return 1;
+        const char* args[5];
+        int count=0;
+        for(size_t pos=0;pos<n;pos+=strlen(data+pos)+1){
+            if(count==5) return 1;
+            args[count++]=data+pos;
+        }
+        if(!strcmp(args[0],"report")||api(count,args,true))return 1;
+        fflush(stdout);
+    }
     return 0;
 }
 bool wanted() {
@@ -117,7 +281,7 @@ int probeCore() {
     constexpr sockaddr_un core{AF_UNIX,"/data/adb/tailscale/run/core.sock"};
     Fd fd(socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC|SOCK_NONBLOCK,0));
     if(connect(fd,reinterpret_cast<const sockaddr*>(&core),sizeof core) || !root(fd)) return -1;
-    constexpr char query[]="TN3 health\n";
+    constexpr char query[]="TN4 health\n";
     if(send(fd,query,sizeof query-1,MSG_NOSIGNAL)!=sizeof query-1) return -1;
     int result=fd;
     fd.fd=-1;
@@ -135,7 +299,8 @@ pid_t spawn(const char* path,const char* arg,const char* extra=nullptr) {
         int log=open("run/tailscaled.log",O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC,0600);
         if(log<0 || dup2(log,1)<0 || dup2(log,2)<0) _exit(126);
         execl(path,"tailscaled","-no-logs-no-support","-port",arg,nullptr);
-    } else execl(path,path,arg,extra,nullptr);
+    } else if(extra) execl(path,path,"api",arg,nullptr);
+    else execl(path,path,"service",arg,nullptr);
     _exit(127);
 }
 bool ticket(int fd,int target) {
@@ -170,10 +335,50 @@ bool waiting(const char* dir,bool nested=false) {
     closedir(list);
     return found;
 }
-int supervise() {
+#ifdef __ANDROID__
+// Wait on Bionic's property serial, including the initial creation of the key.
+void waitForBoot(){
+    const long until=now()+300;
+    uint32_t serial=0;
+    for(;;){
+        const auto* prop=__system_property_find("sys.boot_completed");
+        if(prop){
+            struct State{uint32_t serial;bool ready;} state{};
+            __system_property_read_callback(prop,[](void* ctx,const char*,const char* value,uint32_t version){
+                *static_cast<State*>(ctx)={version,!strcmp(value,"1")};
+            },&state);
+            if(state.ready) return;
+            serial=state.serial;
+        }
+        timespec left{until-now(),0};
+        if(left.tv_sec<=0||!__system_property_wait(prop,serial,&serial,&left))return;
+    }
+}
+#endif
+int supervise(int ready) {
+    setenv("TS_UPDATE_AUTO","true",0);
+    if(FILE* config=fopen("runtime.conf","r")){
+        char line[128];
+        while(fgets(line,sizeof line,config)){
+            line[strcspn(line,"\r\n")]=0;
+            char* value=strchr(line,'=');
+            if(!value)continue;
+            *value++=0;
+            if(!strcmp(line,"TS_UPDATE_AUTO")){
+                if(!strcmp(value,"true")||!strcmp(value,"false"))setenv(line,value,1);
+            }else if(*value>='1'&&*value<='9'&&strlen(value)<=3&&strspn(value,"0123456789")==strlen(value)){
+                if((!strcmp(line,"TS_HEALTH_CYCLES")&&atoi(value)<=4)||
+                   (!strcmp(line,"TS_UPDATE_INTERVAL_HOURS")&&atoi(value)<=168))setenv(line,value,1);
+            }
+        }
+        fclose(config);
+    }
     Fd lock(open("run/supervisor.lock",O_WRONLY|O_CREAT|O_CLOEXEC,0600));
     if(lock<0) return 1;
     if(flock(lock,LOCK_EX|LOCK_NB)) return errno==EWOULDBLOCK?0:1;
+    struct stat logfile{};
+    if(!fstat(1,&logfile)&&S_ISREG(logfile.st_mode)&&logfile.st_size>2*1024*1024)
+        ftruncate(1,0);
     const char* mod=getenv("TS_MOD_DIR");
     const char* drop=getenv("TS_DROP_DIR");
     if(!mod || !drop) return 1;
@@ -190,27 +395,27 @@ int supervise() {
     constexpr auto changes=IN_CLOSE_WRITE|IN_MOVED_TO|IN_DELETE_SELF|IN_MOVE_SELF;
     int module=inotify_add_watch(files,mod,changes|IN_CREATE|IN_DELETE|IN_MOVED_FROM);
     int run=inotify_add_watch(files,"run",changes);
+    if(module<0 && errno==ENOENT) {
+        mod="/data/adb/modules_update/paras-tailscaled";
+        snprintf(disable,sizeof disable,"%s/disable",mod);
+        module=inotify_add_watch(files,mod,changes|IN_CREATE|IN_DELETE|IN_MOVED_FROM);
+    }
     if(module<0 || run<0) return 1;
-    mkdir("inbox",0700);
-    int inbox=-1,direct=-1;
+    int direct=-1;
     sockaddr_un tmp=endpoint;
     // Keep the endpoint private and replace a stale socket atomically.
     snprintf(tmp.sun_path,sizeof tmp.sun_path,"run/guard.%d.sock",getpid());
     if(bind(server,reinterpret_cast<sockaddr*>(&tmp),sizeof tmp) || listen(server,8) ||
        rename(tmp.sun_path,endpoint.sun_path)) return 1;
-    {
-        Fd pidfile(open("run/guard.pid",O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0600));
-        if(pidfile<0 || dprintf(pidfile,"%d\n",getpid())<0) return 1;
-    }
+    if(ready>=0){write(ready,"1",1);close(ready);}
     Fd stopping(-1);
     long force=0;
-    pid_t child=0,control=0,delivery=0,update=0;
+    pid_t child=0,control=0,update=0;
     bool disabled=access(disable,F_OK)==0,pending=false,pull=false;
     auto scanDeliveries=[&](){
-        if(inbox<0) inbox=inotify_add_watch(files,"inbox",changes);
         if(direct<0) direct=inotify_add_watch(files,drop,changes);
         if(waiting("files",true)) pending=pull=true;
-        else if(waiting("inbox") || waiting(drop)) pending=true;
+        else if(waiting(drop)) pending=true;
     };
     const int interval=setting("TS_HEALTH_CYCLES",3)*30;
     long check=now()+interval,recover=now(),started=0;
@@ -275,13 +480,17 @@ int supervise() {
                 }
             }
             if(child) schedule(check);
-            if(pending && !delivery && !control && child) {
-                delivery=spawn("scripts/tailscaled.receive",pull?"pull":"event");
-                if(delivery) pending=pull=false;
+            if(pending && !control && child) {
+                constexpr sockaddr_un core{AF_UNIX,"/data/adb/tailscale/run/core.sock"};
+                Fd c(socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC|SOCK_NONBLOCK,0));
+                const char* cmd=pull?"TN4 pull\n":"TN4 drain\n";
+                if(!connect(c,reinterpret_cast<const sockaddr*>(&core),sizeof core)&&root(c)&&
+                   send(c,cmd,strlen(cmd),MSG_NOSIGNAL)==ssize_t(strlen(cmd))) pending=pull=false;
+                else pending=false; // core.sock publication or the next health scan retries delivery.
             }
             if(automatic && !update) {
                 if(t>=upgrade) {
-                    update=spawn("scripts/tailscaled.update","run","--scheduled");
+                    update=spawn(service,"scheduled","api");
                     upgrade=t+3600;
                 }
                 schedule(upgrade);
@@ -317,9 +526,17 @@ int supervise() {
             Request req{};
             if(peer<0 || !root(peer) || !readable(peer,100) ||
                recv(peer,&req,sizeof req,MSG_TRUNC)!=sizeof req || req.version!=1) continue;
+            if(req.op==Shutdown){
+                if(child||control||update||wanted()) continue;
+                int ok=1;
+                send(peer,&ok,sizeof ok,MSG_NOSIGNAL);
+                return 0;
+            }
             if(req.op==Start && !child && req.port>=0 && req.port<=65535 && wanted() && access(disable,F_OK)) {
                 char port[8];
                 snprintf(port,sizeof port,"%d",req.port);
+                setenv("TS_PORT",port,1);
+                rename("run/tailscaled.log","run/tailscaled.log.bak");
                 child=spawn(daemonPath,port);
                 started=now();
                 check=started+interval;
@@ -358,8 +575,7 @@ int supervise() {
                     } else if(pid==control) {
                         control=0;
                         if(status && !child) recover=now()+30;
-                    } else if(pid==delivery) delivery=0;
-                    else if(pid==update) {
+                    } else if(pid==update) {
                         update=0;
                         long next=nextUpdate();
                         upgrade=next>now()+30?next:now()+3600;
@@ -378,11 +594,11 @@ int supervise() {
                     continue;
                 }
                 if(ev->wd==run && ev->len && !strcmp(ev->name,"daemon.wanted")) recover=now()+1;
-                if(ev->wd==direct || ev->wd==inbox) {
+                if(child && ev->wd==run && ev->len && !strcmp(ev->name,"core.sock")) scanDeliveries();
+                if(ev->wd==direct) {
                     if(ev->mask&(IN_IGNORED|IN_MOVE_SELF|IN_DELETE_SELF)) {
                         if(ev->mask&IN_MOVE_SELF) inotify_rm_watch(files,ev->wd);
-                        if(ev->wd==direct) direct=-1;
-                        else inbox=-1;
+                        direct=-1;
                     }
                     const char* ext=ev->len?strrchr(ev->name,'.'):nullptr;
                     if(ev->len && !(ev->mask&IN_ISDIR) && (!ext || strcmp(ext,".partial"))) pending=true;
@@ -393,8 +609,67 @@ int supervise() {
 }
 }
 int main(int argc,char** argv) {
-    if(getuid()!=0 || argc<2 || chdir("/data/adb/tailscale")) return 1;
+    if(getuid()!=0 || argc<2 || chdir("/data/adb/tailscale")) return 2;
     umask(077);
-    if(strcmp(argv[1],"serve")) return client(argc,argv);
-    return supervise();
+    const char* name=strrchr(argv[0],'/');
+    name=name?name+1:argv[0];
+    // Bionic uses Android's per-network DNS, unavailable to a CGO-free Go binary.
+    if(!strcmp(name,"tb-guard") && !strcmp(argv[1],"resolve") && argc==3){
+        addrinfo hints{},*list=nullptr;
+        hints.ai_socktype=SOCK_STREAM;
+        if(getaddrinfo(argv[2],nullptr,&hints,&list)) return 1;
+        for(auto* a=list;a;a=a->ai_next){
+            char ip[NI_MAXHOST];
+            if(!getnameinfo(a->ai_addr,a->ai_addrlen,ip,sizeof ip,nullptr,0,NI_NUMERICHOST)) puts(ip);
+        }
+        freeaddrinfo(list);
+        return 0;
+    }
+    if(!strcmp(name,"tb-guard") && strcmp(argv[1],"session")&&strcmp(argv[1],"serve")&&strcmp(argv[1],"boot")&&strcmp(argv[1],"api")&&strcmp(argv[1],"service"))
+        return client(argc,argv);
+    mkdir("run",0700);mkdir("tmp",0700);
+    setenv("HOME","/data/adb/tailscale/",1);
+    setenv("TMPDIR","/data/adb/tailscale/tmp",1);
+    setenv("TS_MOD_DIR","/data/adb/modules/paras-tailscaled",0);
+    setenv("TS_DROP_DIR","/sdcard/Download/Taildrop",0);
+    if(!strcmp(name,"tailscaled.update")){
+        const char* op=!strcmp(argv[1],"run")?"update":!strcmp(argv[1],"rollback")?"rollback":
+                       !strcmp(argv[1],"check")?"update-check":!strcmp(argv[1],"status")?"update-status":nullptr;
+        if(!op)return 1;
+        return api(1,&op);
+    }
+    if(!strcmp(name,"tailscaled.service")){
+        if(!strcmp(argv[1],"status")){
+            const char* report[]={"report",argc>2?argv[2]:"summary"};
+            return api(2,report);
+        }
+        if(!strcmp(argv[1],"log")){
+            if(argc>2&&!strcmp(argv[2],"service")) execl("/system/bin/tail","tail","-n","120","run/runs.log",nullptr);
+            else execl("/system/bin/tail","tail","-f","run/tailscaled.log",nullptr);
+            return 1;
+        }
+        if(!strcmp(argv[1],"help")){puts("start | stop | restart | status [summary|peer|exit-node|all] | log [daemon|service]");return 0;}
+        return lifecycle(argv[1])?0:1;
+    }
+    if(!strcmp(argv[1],"session"))return session()?2:0;
+    if(!strcmp(argv[1],"api")) return api(argc-2,argv+2);
+    if(!strcmp(argv[1],"service") && argc==3){
+        if(strcmp(argv[2],"shutdown")) return lifecycle(argv[2])?0:1;
+        Fd update(open("run/update.lock",O_CREAT|O_WRONLY|O_CLOEXEC,0600));
+        Fd owner(open("run/supervisor.lock",O_CREAT|O_WRONLY|O_CLOEXEC,0600));
+        if(update<0||owner<0||flock(update,LOCK_EX|LOCK_NB)) return 1;
+        if(!flock(owner,LOCK_EX|LOCK_NB)) return 0;
+        if(!lifecycle("stop")||query({1,Shutdown,0})!=1) return 1;
+        alarm(10);
+        return flock(owner,LOCK_EX)?1:0;
+    }
+#ifdef __ANDROID__
+    if(!strcmp(argv[1],"boot")){
+        signal(SIGHUP,SIG_IGN);
+        waitForBoot();
+        return supervise();
+    }
+#endif
+    if(!strcmp(argv[1],"serve")) return supervise();
+    return client(argc,argv);
 }

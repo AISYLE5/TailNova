@@ -4,7 +4,6 @@ package bridge
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -23,6 +22,7 @@ import (
 	"tailscale.com/ipn/ipnlocal"
 	"tailscale.com/net/netmon"
 	"tailscale.com/tailcfg"
+	"tailscale.com/version"
 )
 
 const home = "/data/adb/tailscale"
@@ -30,10 +30,14 @@ const socket = home + "/run/core.sock"
 
 type service struct {
 	accountLock sync.Mutex
-	lb          *ipnlocal.LocalBackend
-	client      local.Client
-	jobs        queue
-	refresh     struct {
+	delivery    struct {
+		sync.Mutex
+		active, again, pull bool
+	}
+	lb      *ipnlocal.LocalBackend
+	client  local.Client
+	jobs    queue
+	refresh struct {
 		sync.Mutex
 		cancel context.CancelFunc
 	}
@@ -159,30 +163,24 @@ func (s *service) handle(c net.Conn) {
 	}
 	op := string(line)
 	switch op {
-	case "TN3 account\n":
-		cmd, err := r.ReadSlice('\n')
-		if err != nil || len(cmd) > 64 {
+	case "TN4 admin\n":
+		raw, err := io.ReadAll(io.LimitReader(r, 16385))
+		if err != nil || len(raw) == 0 || len(raw) > 16384 || raw[len(raw)-1] != 0 {
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		c.SetDeadline(time.Now().Add(22 * time.Second))
-		s.account(ctx, c, string(cmd[:len(cmd)-1]))
-	case "TN3 policy\n":
-		policy(r, c)
-	case "TN3 health\n":
+		c.SetDeadline(time.Now().Add(25 * time.Second))
+		s.admin(c, strings.Split(string(raw[:len(raw)-1]), "\x00"))
+	case "TN4 drain\n", "TN4 pull\n":
+		s.deliver(op == "TN4 pull\n")
+	case "TN4 health\n":
 		fmt.Fprintln(c, s.probe())
-	case "TN3 snapshot\n", "TN3 watch\n":
+	case "TN4 watch\n":
 		line, err := r.ReadSlice('\n')
 		if err != nil {
 			return
 		}
 		meta := strings.Split(string(line[:len(line)-1]), "\t")
 		if len(meta) != 4 {
-			return
-		}
-		if op == "TN3 snapshot\n" {
-			s.dashboard(c, meta)
 			return
 		}
 		c.SetDeadline(time.Time{})
@@ -210,7 +208,7 @@ func (s *service) handle(c net.Conn) {
 			c.SetWriteDeadline(time.Now().Add(5 * time.Second))
 			return s.dashboard(c, meta)
 		})
-	case "TN3 status\n":
+	case "TN4 status\n":
 		var id [32]byte
 		if _, err := io.ReadFull(r, id[:]); err != nil {
 			return
@@ -220,7 +218,7 @@ func (s *service) handle(c net.Conn) {
 		}
 		c.SetDeadline(time.Now().Add(110 * time.Second))
 		fmt.Fprintln(c, s.jobs.status(string(id[:])))
-	case "TN3 enqueue\n":
+	case "TN4 enqueue\n":
 		data := readFrame(r)
 		ack := s.jobs.enqueue(data, s.send)
 		fmt.Fprintln(c, ack)
@@ -228,7 +226,7 @@ func (s *service) handle(c net.Conn) {
 			c.SetDeadline(time.Now().Add(110 * time.Second))
 			fmt.Fprintln(c, s.jobs.status(string(data[2:34])))
 		}
-	case "TN3 file\n":
+	case "TN4 file\n":
 		header, err := r.ReadSlice('\n')
 		if err != nil {
 			return
@@ -275,44 +273,29 @@ func (s *service) handle(c net.Conn) {
 }
 
 // Called by the monolithic binary before flag parsing, including when stopped.
+const abi = "TailNova-ABI-4"
+
 func Command() {
-	if len(os.Args) != 2 {
+	if len(os.Args) < 2 {
 		return
 	}
 	switch os.Args[1] {
-	case "--tailnova-abi":
-		fmt.Println("TailNova-ABI-3")
-	case "--tailnova-policy":
-		if os.Getuid() != 0 || !policy(os.Stdin, os.Stdout) {
+	case "--tailnova-info":
+		fmt.Println(abi, version.Short())
+	case "--tailnova-admin":
+		if os.Getuid() != 0 || len(os.Args) < 5 {
 			os.Exit(1)
 		}
+		(*service)(nil).admin(os.Stdout, os.Args[2:])
 	case "--tailnova-clear":
 		if os.Getuid() != 0 {
 			os.Exit(1)
 		}
-		if _, err := run(home, "/data/misc/net/rt_tables", []string{"clear"}); err != nil {
+		if _, e := run(home, "/data/misc/net/rt_tables", []string{"clear"}); e != nil {
 			os.Exit(1)
 		}
 	default:
 		return
 	}
 	os.Exit(0)
-}
-
-func policy(r io.Reader, w io.Writer) bool {
-	raw, err := io.ReadAll(io.LimitReader(r, 8210))
-	if err != nil || len(raw) == 0 || len(raw) >= 8210 || raw[len(raw)-1] != 0 {
-		return false
-	}
-	args := strings.Split(string(raw[:len(raw)-1]), "\x00")
-	if !(len(args) == 1 && args[0] == "show" || len(args) == 3 && args[0] == "set") {
-		return false
-	}
-	result, err := run(home, "/data/misc/net/rt_tables", args)
-	result.OK = err == nil
-	if err != nil {
-		result.Config = ""
-		result.Error = err.Error()
-	}
-	return json.NewEncoder(w).Encode(result) == nil
 }

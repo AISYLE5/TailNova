@@ -49,7 +49,7 @@ jobs:
           FEED=https://raw.githubusercontent.com/${GITHUB_REPOSITORY,,}/main/tailscale-latest.json
           # An inherited pointer to another repository is not our release.
           OURS=$(curl -fsSL "$FEED" 2>/dev/null |
-            jq -r --arg repo "$GITHUB_REPOSITORY" 'select(((.repo // "") | ascii_downcase) == ($repo | ascii_downcase)) | .version // empty' || true)
+            python3 -c 'import json,os,sys; f=json.load(sys.stdin); print(f.get("version","") if f.get("repo","").lower()==os.environ["GITHUB_REPOSITORY"].lower() else "")' || true)
 
           echo "upstream=$UPSTREAM" >> "$GITHUB_OUTPUT"
           echo "ours=${OURS:-none}" >> "$GITHUB_OUTPUT"

@@ -115,12 +115,8 @@ func run(dir, names string, args []string) (result, error) {
 	if err != nil {
 		return res, err
 	}
-	module, err := read(filepath.Join(dir, "module-dir"))
-	if err != nil {
-		return res, err
-	}
-	if module != "" {
-		if _, err = os.Stat(filepath.Join(module, "disable")); err == nil {
+	if dir == "/data/adb/tailscale" {
+		if _, e := os.Stat("/data/adb/modules/paras-tailscaled/disable"); e == nil {
 			state = "stopped"
 		}
 	}

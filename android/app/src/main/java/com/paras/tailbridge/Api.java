@@ -9,11 +9,9 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Client for the module's tailscaled.api. Every call runs as root. */
+/** Client for the native guard. Every call runs as root. */
 final class Api {
 	static final String ADB_WIRELESS_PORT = "5555";
-
-	private static final String PATH = "/data/adb/tailscale/scripts/tailscaled.api";
 
 	private Api() {}
 
@@ -42,22 +40,8 @@ final class Api {
 	}
 
 	private static String callRaw(long timeoutMs, String... args) throws Exception {
-		if ("status".equals(args[0])) return callRaw(Root::sh, timeoutMs, args);
-		return callRaw(Root::once, timeoutMs, args);
-	}
-
-	@FunctionalInterface
-	private interface RootCommand {
-		String run(String command, long timeoutMs) throws Exception;
-	}
-
-	private static String callRaw(RootCommand root, long timeoutMs, String... args) throws Exception {
-		StringBuilder cmd = new StringBuilder(PATH);
-		for (String a : args) {
-			cmd.append(" '").append(a.replace("'", "'\\''")).append('\'');
-		}
 		try {
-			return root.run(cmd.toString(), timeoutMs).trim();
+			return Root.request(timeoutMs, args);
 		} catch (Root.Denied d) {
 			throw d;
 		} catch (Root.Timeout t) {
@@ -96,11 +80,11 @@ final class Api {
 	}
 
 	static JSONObject bypass() throws Exception {
-		return parseObject(callRaw(Root::shBypass, DEFAULT_TIMEOUT_MS, "bypass"));
+		return parseObject(callRaw(DEFAULT_TIMEOUT_MS, "bypass"));
 	}
 
 	static JSONObject saveBypass(String config, String expected) throws Exception {
-		return parseObject(callRaw(Root::shBypass, DEFAULT_TIMEOUT_MS, "bypass", config, expected));
+		return parseObject(callRaw(DEFAULT_TIMEOUT_MS, "bypass", config, expected));
 	}
 
 	static final class Peer {
@@ -175,35 +159,8 @@ final class Api {
 	 * which is how the update row used to end up promising an install that had
 	 * nothing to install.
 	 */
-	static JSONObject updateCheckInfo() throws Exception {
-		return call("update-check");
-	}
-
-	/**
-	 * Wireless debugging: adb over TCP, on the phone's Tailscale address.
-	 *
-	 * <p>The port is set twice: once as the property that survives a
-	 * reboot, and once as the running one. adbd is then restarted, because
-	 * it reads the port when it starts and nothing else makes it listen.
-	 *
-	 * <p>This needs no help from the module. It is a property and a
-	 * restart, and the app already has root.
-	 */
 	static void adbWireless(boolean on) throws Exception {
-		String cmd = on
-				? "setprop persist.adb.tcp.port " + ADB_WIRELESS_PORT
-						+ "; setprop service.adb.tcp.port " + ADB_WIRELESS_PORT
-				: "setprop persist.adb.tcp.port ''; setprop service.adb.tcp.port ''";
-		String out = Root.once(cmd + "; setprop ctl.restart adbd", 30_000);
-		if (!out.isEmpty()) {
-			throw new IllegalStateException(out);
-		}
-		// adbd needs a moment to come back up.
-		try {
-			Thread.sleep(2000);
-		} catch (InterruptedException ignored) {
-			Thread.currentThread().interrupt();
-		}
+		call("adb", on ? ADB_WIRELESS_PORT : "");
 	}
 
 	/**

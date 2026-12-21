@@ -16,14 +16,14 @@ new file mode 100644
 index 0000000..104def8
 --- /dev/null
 +++ b/clientupdate/clientupdate_android.go
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,85 @@
 +//go:build android
 +
 +package clientupdate
 +
 +import (
 +	"fmt"
-+	"os"
++	"encoding/json"
 +	"os/exec"
 +	"strings"
 +
@@ -33,21 +33,35 @@ index 0000000..104def8
 +func (up *Updater) updateAndroid() error {
 +	// Managed installations use the same verified feed, lock and rollback
 +	// as the module UI. Never let a second installer replace its executable.
-+	const manager = "/data/adb/tailscale/scripts/tailscaled.update"
-+	raw, err := exec.Command(manager, "candidate").Output()
-+	if err != nil {
-+		return fmt.Errorf("cannot read module update candidate: %w", err)
++	call := func(args ...string) (string, error) {
++		raw, err := exec.Command("/data/adb/tailscale/bin/tb-guard", append([]string{"api"}, args...)...).Output()
++		if err != nil {
++			return "", err
++		}
++		var result struct {
++			OK bool
++			Latest, Error string
++		}
++		if err := json.Unmarshal(raw, &result); err != nil {
++			return "", err
++		}
++		if !result.OK {
++			return "", fmt.Errorf("module update: %s", result.Error)
++		}
++		return result.Latest, nil
 +	}
-+	candidate := strings.TrimSpace(string(raw))
++	candidate, err := call("update-check")
++	if err != nil || candidate == "" {
++		return fmt.Errorf("cannot read module update candidate: %v", err)
++	}
 +	if up.Version != "" && up.Version != candidate {
 +		return fmt.Errorf("managed installation only accepts the verified feed version %s", candidate)
 +	}
 +	if !confirmAndroidUpdate(up, candidate) {
 +		return nil
 +	}
-+	cmd := exec.Command(manager, "run", "--expected", candidate)
-+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-+	return cmd.Run()
++	_, err = call("update", candidate)
++	return err
 +}
 +
 +// confirmAndroidUpdate confirms the update with the user, allowing downgrades when a specific version is requested

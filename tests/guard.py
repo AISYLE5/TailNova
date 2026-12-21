@@ -2,6 +2,8 @@
 import os
 from pathlib import Path
 import signal
+import socket
+import struct
 import subprocess
 import tempfile
 import time
@@ -12,6 +14,8 @@ source = Path("android/guard/guard.cpp").read_text()
 # daemon executable point into a fresh private directory.
 source = source.replace("/data/adb/tailscale", str(root))
 source = source.replace("getuid()!=0", "getuid()!=geteuid()").replace("!cred.uid", "cred.uid==geteuid()")
+source = source.replace("/data/adb/modules/paras-tailscaled", str(root / "mod"))
+source = source.replace("/data/adb/modules_update/paras-tailscaled", str(root / "staged"))
 assert "/data/adb" not in source
 os.chdir(root)
 Path("guard.cpp").write_text(source)
@@ -41,14 +45,11 @@ def wait(condition):
 
 
 executable("bin/tailscaled", "exec sleep 120\n")
-executable("scripts/tailscaled.receive", 'echo "$1" >> run/deliveries\n')
-executable("scripts/tailscaled.service", """
-case "$1" in
-  stop) echo stopped >run/daemon.wanted; exec ./guard stop "$(./guard child)" ;;
-  start) echo running >run/daemon.wanted ;;
-esac
-[ "$(cat run/daemon.wanted)" = running ] && exec ./guard start 0
-""")
+Path("bin/tb-guard").symlink_to("../guard")
+server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+server.bind("run/core.sock")
+server.listen()
+server.settimeout(6)
 wanted = Path("run/daemon.wanted")
 wanted.write_text("stopped\n")
 guard = subprocess.Popen(["./guard", "serve"], stdout=subprocess.DEVNULL)
@@ -63,13 +64,23 @@ try:
     child = request("child")
     assert request("stop", str(int(child) + 1)) is None
     assert request("child") == child
-    deliveries = Path("run/deliveries")
-    wait(lambda: deliveries.exists() and "pull" in deliveries.read_text())
-    assert deliveries.read_text().splitlines() == ["pull"]
+    with server.accept()[0] as c:
+        assert c.makefile("rb").readline() == b"TN4 pull\n"
+    with subprocess.Popen(["./guard", "session"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as session:
+        for body in (b"status\0", b"receive-dir\0/storage/a b\0"):
+            session.stdin.write(struct.pack(">I", len(body)) + body)
+            session.stdin.flush()
+            with server.accept()[0] as c:
+                assert c.makefile("rb").read() == b"TN4 admin\nrunning\0\0" + body
+                c.sendall(b'{"ok":true}\n')
+            assert session.stdout.readline() == b'{"ok":true}\n'
+        session.stdin.close()
+        assert session.wait(timeout=2) == 0
     Path("files/user/incoming").rename("exported")
     Path("drop/test.partial").write_text("hello")
     Path("drop/test.partial").rename("drop/test")
-    wait(lambda: "event" in deliveries.read_text())
+    with server.accept()[0] as c:
+        assert c.makefile("rb").readline() == b"TN4 drain\n"
     os.kill(int(child), signal.SIGTERM)
     wait(lambda: request("child") not in (None, child))
     child = request("child")

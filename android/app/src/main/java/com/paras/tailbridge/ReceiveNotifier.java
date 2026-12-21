@@ -14,7 +14,7 @@ import android.os.Bundle;
 /**
  * Posts a Taildrop notification for newly delivered files.
  *
- * <p>The receiver script runs outside the app as root and starts this
+ * <p>The network core runs outside the app as root and starts this
  * invisible activity. A broadcast would sit in MIUI's frozen-process queue
  * when background restrictions are enabled; an explicit activity start wakes
  * the app immediately. Tapping the notification opens the configured receive

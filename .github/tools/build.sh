@@ -11,11 +11,7 @@ repo="${TS_BIN_REPO:-$installer}"
 	exit 1
 }
 feed=$(ts_fetch "${TS_BIN_FEED:-https://raw.githubusercontent.com/$repo/main/tailscale-latest.json}")
-version=$(jq -er --arg repo "$repo" '
-	select((.repo | ascii_downcase) == ($repo | ascii_downcase)) |
-	select(.version | test("^[0-9]+(\\.[0-9]+){2,3}$")) |
-	select(.tag == ("v"+.version+"-android") and .assets.arm64 == ("tailscale_"+.version+"_arm64.tgz")) |
-	.version' <<<"$feed") || {
+version=$(feed_version "$repo" <<<"$feed") || {
 	echo "Missing or invalid ARM64 release in the pinned feed" >&2
 	exit 1
 }
@@ -26,6 +22,5 @@ base="https://github.com/$repo/releases/download/v$version-android"
 verified_asset "$base" "tailscale_${version}_arm64.tgz" "$TS_SEED_DIR/daemon.tgz"
 tar -xzf "$TS_SEED_DIR/daemon.tgz" -C "$TS_SEED_DIR" tailscaled
 mv "$TS_SEED_DIR/tailscaled" "$TS_SEED_DIR/tailscaled-arm64"
-verified_asset "$base" jq-aarch64-linux-android "$TS_SEED_DIR/jq-arm64"
 chmod 0755 "$TS_SEED_DIR/"*-arm64
 ./tools/build-module.sh --full

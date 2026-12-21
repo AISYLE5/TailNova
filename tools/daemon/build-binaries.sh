@@ -50,7 +50,7 @@ export CGO_ENABLED=0 GOOS=android GOARCH=arm64
 go test -c -tags="$BUILD_TAGS" -o "$WORKDIR/bridge.test" ./feature/tailbridge
 go build -trimpath \
 	-tags="$BUILD_TAGS" -ldflags="$LDFLAGS" -o "$WORKDIR/tailscaled" ./cmd/tailscaled
-grep -aFq TailNova-ABI-3 "$WORKDIR/tailscaled" || exit 1
+grep -aFq TailNova-ABI-4 "$WORKDIR/tailscaled" || exit 1
 file "$WORKDIR/tailscaled" | grep -Eq 'ELF.*aarch64.*linker64' || {
 	echo "!! Expected an Android ARM64 executable" >&2
 	exit 1

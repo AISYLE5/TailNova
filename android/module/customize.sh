@@ -23,27 +23,21 @@ install_fail() {
 
 # Verify all online dependencies before touching the installed module.
 prepare_binaries() {
-	local feed tag repo asset base
+	local feed version asset base
 	[ -s "$stage/tb-guard" ] || return 1
-	if [ ! -s "$stage/tailscaled" ] || [ ! -s "$stage/jq" ]; then
+	if [ ! -s "$stage/tailscaled" ]; then
 		feed="$(ts_fetch "https://raw.githubusercontent.com/$TS_BIN_REPO/main/tailscale-latest.json")" || return 1
-		repo="$(printf '%s' "$feed" | grep -oE '"repo"[[:space:]]*:[[:space:]]*"[^"]+"' | cut -d'"' -f4)"
-		[ "$(echo "$repo" | tr A-Z a-z)" = "$(echo "$TS_BIN_REPO" | tr A-Z a-z)" ] || return 1
-		tag="$(printf '%s' "$feed" | grep -oE '"tag"[[:space:]]*:[[:space:]]*"[^"]+"' | cut -d'"' -f4)"
-		case "$tag" in ''|.*|*[!a-zA-Z0-9_.-]*) return 1 ;; esac
-		base="https://github.com/$TS_BIN_REPO/releases/download/$tag"
-		if [ ! -s "$stage/tailscaled" ]; then
-			asset="$(printf '%s' "$feed" | grep -oE '"arm64"[[:space:]]*:[[:space:]]*"[^"]+"' | cut -d'"' -f4)"
-			verified_asset "$base" "$asset" "$stage/bin.tgz" || return 1
-			tar -xzf "$stage/bin.tgz" -C "$stage" tailscaled || return 1
-		fi
-		if [ ! -s "$stage/jq" ]; then
-			verified_asset "$base" jq-aarch64-linux-android "$stage/jq" || return 1
-		fi
+		version="$(printf '%s' "$feed" | feed_version "$TS_BIN_REPO")" || return 1
+		base="https://github.com/$TS_BIN_REPO/releases/download/v$version-android"
+		asset="tailscale_${version}_arm64.tgz"
+		verified_asset "$base" "$asset" "$stage/bin.tgz" || return 1
+		tar -xzf "$stage/bin.tgz" -C "$stage" tailscaled || return 1
 	fi
-	chmod 0755 "$stage/tailscaled" "$stage/jq" || return 1
-	[ "$("$stage/tailscaled" --tailnova-abi)" = TailNova-ABI-3 ] &&
-		"$stage/tailscaled" --version >/dev/null && "$stage/jq" --version >/dev/null
+	chmod 0755 "$stage/tailscaled" || return 1
+	case "$("$stage/tailscaled" --tailnova-info)" in
+		"TailNova-ABI-4 "?*) return 0 ;;
+		*) return 1 ;;
+	esac
 }
 
 # shellcheck disable=SC2034
@@ -63,7 +57,6 @@ TS_BIN_REPO="AISYLE5/TailNova"
 
 TS_DIR="/data/adb/tailscale"
 TS_BIN_DIR="$TS_DIR/bin"
-TS_SCRIPTS_DIR="$TS_DIR/scripts"
 
 [ "$ARCH" = arm64 ] || install_fail "Only arm64 is supported" "仅支持 arm64"
 unzip -qqjo "$ZIPFILE" "tailscale/bin/*-$ARCH" -d "$stage" || install_fail "Missing binaries" "缺少组件"
@@ -74,29 +67,13 @@ prepare_binaries || install_fail "Could not verify binaries. Use the full ZIP." 
 
 if [ -d "$TS_DIR" ]; then
 	install_msg "- Stopping installed service" "- 正在停止已安装的服务"
-	# Stop the old generation before moving executables or locks. Never signal
-	# a PID unless it still owns the exact module script or native executable.
-	if [ -x "$TS_SCRIPTS_DIR/tailscaled.service" ] && [ -d "$TS_DIR/run" ]; then
-		(
-			exec 9>"$TS_DIR/run/update.lock"
-			busybox flock -n 9 9>&9 || exit 1
-			"$TS_SCRIPTS_DIR/tailscaled.service" stop 9>&- || exit 1
-			if [ -r "$TS_DIR/run/guard.pid" ] && read -r pid < "$TS_DIR/run/guard.pid"; then
-				case "$pid" in ''|*[!0-9]*) exit 1 ;; esac
-				if [ "$pid" -gt 1 ] && [ "$(readlink "/proc/$pid/exe")" = "$TS_BIN_DIR/tb-guard" ]; then
-					kill -TERM "$pid" || exit 1
-				fi
-			fi
-			exec 6>"$TS_DIR/run/supervisor.lock"
-			timeout 10 busybox flock -x 6 6>&6 || exit 1
-			exec 8>"$TS_DIR/run/drain.lock"
-			timeout 65 busybox flock -x 8 8>&8 || exit 1
-		) || install_fail "Service busy, retry later" "服务忙，请稍后重试"
+	if [ -x "$TS_BIN_DIR/tb-guard" ]; then
+		"$TS_BIN_DIR/tb-guard" service shutdown || install_fail "Service busy, retry later" "服务忙，请稍后重试"
 	fi
 	# Replace only package-owned files. Never move user data or private queues.
 	mkdir -p "$TS_DIR/backups" || install_fail "Backup failed" "备份失败"
 	backup="$(mktemp -d "$TS_DIR/backups/install.XXXXXX")" || install_fail "Backup failed" "备份失败"
-	for part in app bin scripts settings.sh clipboard run; do
+	for part in app bin clipboard run; do
 		p="$TS_DIR/$part"
 		[ -e "$p" ] || continue
 		mv -- "$p" "$backup/" || install_fail "Backup failed" "备份失败"
@@ -104,7 +81,7 @@ if [ -d "$TS_DIR" ]; then
 fi
 
 mkdir -p "$TS_BIN_DIR" || install_fail "Cannot create bin" "创建程序目录失败"
-for name in tailscaled jq tb-guard; do
+for name in tailscaled tb-guard; do
 	mv "$stage/$name" "$TS_BIN_DIR/$name" || install_fail "Cannot install $name" "无法安装 $name"
 done
 
@@ -115,9 +92,7 @@ if [ "$TS_ZH" = 1 ]; then
 	sed -i 's/^description=.*/description=在已获取 Root 权限的手机上运行 Tailscale 守护进程，支持通过应用发送文件和桌面集成。/' "$MODPATH/module.prop"
 fi
 
-mkdir -p "$TS_DIR" "$TS_SCRIPTS_DIR" "$MODPATH/system/bin/"
-unzip -qqjo "$ZIPFILE" 'tailscale/scripts/*' -d "$TS_SCRIPTS_DIR" || install_fail "Missing scripts" "缺少服务脚本"
-unzip -qqjo "$ZIPFILE" 'tailscale/settings.sh' -d "$TS_DIR" || install_fail "Missing settings" "缺少配置脚本"
+mkdir -p "$MODPATH/system/bin/"
 mkdir -p "$TS_DIR/clipboard"
 # Extract under a temporary name in the same private directory; the running
 # module never sees a partial dex during an update.
@@ -132,12 +107,12 @@ mv -f "$TS_DIR/clipboard/bridge.dex.new" "$TS_DIR/clipboard/bridge.dex"
 ln -sf tailscaled "$TS_BIN_DIR/tailscale" || install_fail "Cannot link CLI" "创建命令行入口失败"
 ln -sf "$TS_BIN_DIR/"* "$MODPATH/system/bin/"
 
-ln -sf "$TS_SCRIPTS_DIR/tailscaled.service" "$MODPATH/system/bin/"
-ln -sf "$TS_SCRIPTS_DIR/tailscaled.update" "$MODPATH/system/bin/"
+for cmd in tailscaled.service tailscaled.update; do
+	ln -sf "$TS_BIN_DIR/tb-guard" "$MODPATH/system/bin/$cmd" || install_fail "Cannot link $cmd" "无法创建 $cmd"
+done
 
 install_msg "- Setting permissions" "- 正在设置权限"
 set_perm_recursive "$TS_BIN_DIR/" 0 0 0755 0755 "u:object_r:system_file:s0"
-set_perm_recursive "$TS_SCRIPTS_DIR/" 0 0 0755 0755 "u:object_r:system_file:s0"
 set_perm_recursive "$MODPATH/system/bin/" 0 0 0755 0755 "u:object_r:system_file:s0"
 set_perm "$MODPATH/service.sh" 0 0 0755 "u:object_r:system_file:s0"
 
@@ -175,6 +150,6 @@ install_msg "  KernelSU Manager -> Superuser -> TailNova -> allow." "  KernelSU 
 install_msg "  Without it TailNova cannot reach the daemon and will say so." "  未授权时 TailNova 无法连接守护进程。"
 
 install_msg "- Starting service in background." "- 正在后台启动服务。"
-${TS_SCRIPTS_DIR}/start.sh 2>&1 &
+( . "$MODPATH/service.sh" )
 install_msg "- Before reboot, use /data/adb/tailscale/bin/tailscale." "- 重启前可使用 /data/adb/tailscale/bin/tailscale。"
 [ -n "${DEBUG:-}" ] && { set +ue; } || true

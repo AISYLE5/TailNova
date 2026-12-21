@@ -10,15 +10,15 @@
 
 | 下载文件 | 用途 |
 | --- | --- |
-| `TailNova-<version>-full.zip` | **推荐全新安装**。包含 APK、Root 模块、网络核心和 jq，安装时无需下载组件 |
-| `TailNova-<version>.zip` | 精简模块，安装时联网下载并校验核心和 jq。[更新源](tailscale-latest.json)标记为 `unpublished` 时请使用完整包 |
+| `TailNova-<version>-full.zip` | **推荐全新安装**。包含 APK、Root 模块、网络核心，安装时无需下载组件 |
+| `TailNova-<version>.zip` | 精简模块，安装时联网下载并校验核心。[更新源](tailscale-latest.json)标记为 `unpublished` 时请使用完整包 |
 | `TailNova-<version>.apk` | 单独更新 Android 界面，需配套的 Root 模块 |
 | `TailNova.exe` | Windows x64 配套工具，需保留官方 Tailscale 客户端 |
 
 1. 在 Magisk 或 KernelSU 管理器中从本地安装完整包并重启手机。请勿使用 Recovery 刷入。
 2. 打开 TailNova，授予 Root 权限，在 **系统** 页开启 **运行 tailscaled** 并登录。
 
-请全新安装并使用同一构建的 APK、模块和定制核心。安装器要求核心返回 `TailNova-ABI-3`。**系统 → 软件 → 检查更新** 仅更新网络核心。
+请全新安装并使用同一构建的 APK、模块和定制核心。安装器要求核心返回 `TailNova-ABI-4`。**系统 → 软件 → 检查更新** 仅更新网络核心。
 
 如果安装后无法连接，先在 **系统** 页分别检查服务状态和本机是否在线。服务运行但本机离线时，先检查手机网络和 DNS，再使用[只读检查命令](docs/DEVELOPMENT.md#运行检查)定位问题。
 
@@ -48,6 +48,6 @@
 
 ## 致谢与许可
 
-感谢 [paras-moharle/Tailscaled Reborn](https://github.com/paras-moharle/tailscaled-reborn)、[anasfanani/Magisk-Tailscaled](https://github.com/anasfanani/Magisk-Tailscaled)、[kxxt](https://github.com/kxxt) 的 Android 移植，以及 [Tailscale 项目](https://github.com/tailscale/tailscale)。也感谢 Magisk、KernelSU 和 jq 的维护者。
+感谢 [paras-moharle/Tailscaled Reborn](https://github.com/paras-moharle/tailscaled-reborn)、[anasfanani/Magisk-Tailscaled](https://github.com/anasfanani/Magisk-Tailscaled)、[kxxt](https://github.com/kxxt) 的 Android 移植，以及 [Tailscale 项目](https://github.com/tailscale/tailscale)。也感谢 Magisk 和 KernelSU 的维护者。
 
 本独立项目与 Tailscale Inc. 无关联。Tailscale 是 Tailscale Inc. 的商标。本项目采用 [BSD 3-Clause 许可](LICENSE)；随包组件的许可见[第三方声明](docs/THIRD-PARTY-NOTICES.md)。

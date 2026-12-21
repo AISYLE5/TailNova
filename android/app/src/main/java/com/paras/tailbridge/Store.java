@@ -13,9 +13,9 @@ import java.io.File;
  *
  * The document provider can read the configured folder before any activity starts.
  *
- * <p>The receiver script gets the same path through
+ * <p>The network core gets the same path through
  * {@code /data/adb/tailscale/taildrop.dir}, written when the folder changes.
- * The default stays in tailscaled.receive, so a phone that never opens this screen
+ * The default stays in the core, so a phone that never opens this screen
  * behaves exactly as before.
  */
 final class Store {

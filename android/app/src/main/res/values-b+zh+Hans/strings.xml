@@ -92,8 +92,6 @@
 	<string name="update_check_hint">检查 tailscaled 是否有新版本</string>
 	<string name="supervisor">进程监控</string>
 	<string name="link_direct">直连</string>
-	<string name="up_to_date">已是最新版本（%1$s）</string>
-	<string name="installing_update">正在安装 tailscaled %1$s…</string>
 	<string name="update_done">已从 %1$s 更新至 %2$s</string>
 	<string name="update_unchanged">当前已是 %1$s，无需更新。</string>
 	<string name="rollback">回滚至上一版本</string>

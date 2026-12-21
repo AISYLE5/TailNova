@@ -7,7 +7,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import org.json.JSONObject;
 
-/** One foreground subscription. Only bootstrap, explicit refresh and recovery need a shell. */
+/** One foreground subscription. Bootstrap, explicit refresh and recovery reuse the control session. */
 final class StatusMonitor {
 	interface Listener {
 		void updated(JSONObject status);
