@@ -15,25 +15,30 @@ import (
 func TestReleaseValidation(t *testing.T) {
 	const valid = `{"repo":"AISYLE5/TailNova","version":"1.2.3","tag":"v1.2.3-android","assets":{"arm64":"tailscale_1.2.3_arm64.tgz"},"publishedAtEpoch":123}`
 	f, err := parseRelease([]byte(valid))
-	if err != nil || f.Version != "1.2.3" {
-		t.Fatal(f, err)
+	if err != nil || f.Version != "1.2.3" || f.PublishedAtEpoch != 123 {
+		t.Fatalf("parseRelease(valid) = %+v, %v", f, err)
 	}
 	for _, field := range []string{"AISYLE5", "v1.", "arm64.tgz", "123", "1.2.3"} {
 		if _, e := parseRelease([]byte(strings.Replace(valid, field, "", 1))); e == nil {
-			t.Fatal(field)
+			t.Fatalf("accepted feed without %q", field)
+		}
+	}
+	for _, stamp := range []string{"0", "100000000000"} {
+		if _, e := parseRelease([]byte(strings.Replace(valid, `"publishedAtEpoch":123`, `"publishedAtEpoch":`+stamp, 1))); e == nil {
+			t.Fatalf("accepted publishedAtEpoch=%s", stamp)
 		}
 	}
 	if _, err := parseRelease([]byte(`{"repo":"AISYLE5/TailNova","status":"unpublished"}`)); err == nil || err.Error() != "unpublished" {
-		t.Fatal(err)
+		t.Fatalf("unpublished feed: %v", err)
 	}
 	sum := sha256.Sum256([]byte("data"))
 	line := fmt.Sprintf("%x  %s\n", sum, f.Assets.Arm64)
 	if err := verifyArchive(sum[:], line, f.Assets.Arm64); err != nil {
-		t.Fatal(err)
+		t.Fatalf("valid manifest rejected: %v", err)
 	}
 	for _, bad := range []string{"", line + line, "a" + line, line[:64] + "  other"} {
 		if verifyArchive(sum[:], bad, f.Assets.Arm64) == nil {
-			t.Fatal(bad)
+			t.Fatalf("accepted invalid manifest %q", bad)
 		}
 	}
 }
@@ -47,14 +52,20 @@ func TestCoreArchive(t *testing.T) {
 			if err := w.WriteHeader(&tar.Header{Name: name, Size: 4, Mode: 0755}); err != nil {
 				t.Fatal(err)
 			}
-			w.Write([]byte("core"))
+			if _, err := w.Write([]byte("core")); err != nil {
+				t.Fatal(err)
+			}
 		}
-		w.Close()
-		z.Close()
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
 		err := unpackCore(&b, &out)
 		valid := len(names) == 1 && names[0] == "tailscaled"
 		if valid != (err == nil) || valid && out.String() != "core" {
-			t.Fatal(names, err)
+			t.Fatalf("entries %v: err=%v, output=%q", names, err, out.String())
 		}
 	}
 }
@@ -67,13 +78,13 @@ func TestDeliveryCollision(t *testing.T) {
 	defer dst.Close()
 	for _, content := range []string{"original", "new"} {
 		if e := exportFile(dst, ".", "sample.tar.gz", strings.NewReader(content), int64(len(content))); e != nil {
-			t.Fatal(e)
+			t.Fatalf("export %q: %v", content, e)
 		}
 	}
 	for name, want := range map[string]string{"sample.tar.gz": "original", "sample-1.tar.gz": "new"} {
 		data, e := dst.ReadFile(name)
 		if e != nil || string(data) != want {
-			t.Fatal(name, e)
+			t.Fatalf("%s = %q, %v; want %q", name, data, e, want)
 		}
 	}
 	if exportFile(dst, ".", "../unsafe", strings.NewReader("a"), 1) == nil {

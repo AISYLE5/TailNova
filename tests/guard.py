@@ -15,17 +15,31 @@ import time
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-def main():
-    root = Path(tempfile.mkdtemp(prefix="tn-guard-"))
-    source = (REPO_ROOT / "android/guard/guard.cpp").read_text()
+def require(ok, message):
+    if not ok:
+        raise AssertionError(message)
 
+
+def main():
+    old_cwd = os.getcwd()
+    with tempfile.TemporaryDirectory(prefix="tn-guard-") as temp:
+        try:
+            run(Path(temp))
+        finally:
+            os.chdir(old_cwd)
+
+
+def run(root):
+    source = (REPO_ROOT / "android/guard/guard.cpp").read_text(encoding="utf-8")
     # Use the invoking UID on both ends of the socket. All paths including the
     # daemon executable point into a fresh private directory.
     source = source.replace("/data/adb/tailscale", str(root))
     source = source.replace("getuid()!=0", "getuid()!=geteuid()").replace("!cred.uid", "cred.uid==geteuid()")
     source = source.replace("/data/adb/modules/tailnova", str(root / "mod"))
     source = source.replace("/data/adb/modules_update/tailnova", str(root / "staged"))
-    assert "/data/adb" not in source
+    require("/data/adb" not in source, "guard source still references device paths")
+    require("getuid()!=geteuid()" in source and "cred.uid==geteuid()" in source,
+            "guard ownership checks were not rewritten")
 
     os.chdir(root)
     Path("guard.cpp").write_text(source)
@@ -48,14 +62,20 @@ def main():
 
     def request(*args):
         result = subprocess.run(["./guard", *args], capture_output=True, text=True, timeout=9)
-        return result.stdout.strip() if not result.returncode else None
+        return result.stdout.strip() if result.returncode == 0 else None
 
-    def wait(condition, label):
-        for _ in range(150):
+    def require_request(*args):
+        value = request(*args)
+        require(value is not None, f"guard {' '.join(args)} failed")
+        return value
+
+    def wait(condition, label, timeout=7.5):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
             if condition():
                 return
             time.sleep(0.05)
-        raise AssertionError("timeout waiting for " + label)
+        raise AssertionError("timed out waiting for " + label)
 
     executable("bin/tailscaled", "exec sleep 120\n")
     Path("bin/tn-guard").symlink_to("../guard")
@@ -80,26 +100,26 @@ def main():
     try:
         wait(lambda: request("ping") == "", "ping")
         wait_description("tailscaled stopped")
-        assert "version=test" in props.read_text()
+        require("version=test" in props.read_text(), "module.prop fields were not preserved")
 
         # While stopped or explicitly requested, start requests are rejected.
-        assert request("child") is None and request("start", "0") is None
-        assert request("serve") == ""  # second instance loses the lock
+        require(request("child") is None and request("start", "0") is None, "stopped daemon accepted start")
+        require(request("serve") == "", "second supervisor acquired the lock")
 
         # Turning the wanted flag on starts the daemon.
         Path("files/user").mkdir(parents=True, exist_ok=True)
         Path("files/user/incoming").write_text("private")
         wanted.write_text("running\n")
-        wait(lambda: request("child"), "daemon start")
+        wait(lambda: request("child") not in (None, ""), "daemon start")
         wait_description("tailscaled running")
-        child = request("child")
+        child = require_request("child")
 
-        assert request("stop", str(int(child) + 1)) is None
-        assert request("child") == child
+        require(request("stop", str(int(child) + 1)) is None, "wrong PID stopped the daemon")
+        require(request("child") == child, "daemon changed after a rejected stop")
 
         # A completed private delivery gets a pull hint.
-        with server.accept()[0] as connection:
-            assert connection.makefile("rb").readline() == b"TN4 pull\n"
+        with server.accept()[0] as connection, connection.makefile("rb") as reader:
+            require(reader.readline() == b"TN4 pull\n", "missing pull hint")
 
         # The admin session forwards requests to the daemon and relays replies.
         with subprocess.Popen(
@@ -108,39 +128,39 @@ def main():
             for body in (b"status\0", b"receive-dir\0/storage/a b\0"):
                 session.stdin.write(struct.pack(">I", len(body)) + body)
                 session.stdin.flush()
-                with server.accept()[0] as connection:
-                    assert connection.makefile("rb").read() == b"TN4 admin\nrunning\0\0" + body
+                with server.accept()[0] as connection, connection.makefile("rb") as reader:
+                    require(reader.read() == b"TN4 admin\nrunning\0\0" + body,
+                            "admin request was not framed")
                     connection.sendall(b'{"ok":true}\n')
-                assert session.stdout.readline() == b'{"ok":true}\n'
+                require(session.stdout.readline() == b'{"ok":true}\n', "admin reply was not relayed")
             session.stdin.close()
-            assert session.wait(timeout=2) == 0
+            require(session.wait(timeout=2) == 0, "session did not exit cleanly")
 
         # Exported private files and new public arrivals trigger hints.
         Path("files/user/incoming").rename("exported")
         Path("drop/test.partial").write_text("hello")
         Path("drop/test.partial").rename("drop/test")
-        with server.accept()[0] as connection:
-            assert connection.makefile("rb").readline() == b"TN4 arrival\n"
+        with server.accept()[0] as connection, connection.makefile("rb") as reader:
+            require(reader.readline() == b"TN4 arrival\n", "missing arrival hint")
 
         # A killed daemon is restarted without touching module.prop.new.
         os.kill(int(child), signal.SIGTERM)
-        wait(lambda: request("child") not in (None, child), "daemon restart")
+        wait(lambda: request("child") not in (None, "", child), "daemon restart")
         wait_description("tailscaled running")
-        child = request("child")
+        child = require_request("child")
 
         # Replacing the daemon binary and stopping it keeps the wanted flag
         # honored only for a matching stop request.
         Path("bin/tailscaled").rename("bin/previous")
         executable("bin/tailscaled", "exec sleep 121\n")
         wanted.write_text("stopped\n")
-        assert request("stop", child) == child
-        time.sleep(1.2)
-        assert request("child") is None
+        require(request("stop", child) == child, "matching stop was rejected")
+        wait(lambda: request("child") is None, "daemon stop")
         wait_description("tailscaled stopped")
 
         # Re-enabling the wanted flag starts the new daemon.
         wanted.write_text("running\n")
-        wait(lambda: request("child"), "daemon restart after stop")
+        wait(lambda: request("child") not in (None, ""), "restart after stop")
         wait_description("tailscaled running")
 
         # A module disable file stops it; removing it restarts it.
@@ -148,18 +168,28 @@ def main():
         wait(lambda: request("child") is None, "module disable")
         wait_description("tailscaled stopped")
         Path("mod/disable").rename("mod/enabled")
-        wait(lambda: request("child"), "module re-enable")
+        wait(lambda: request("child") not in (None, ""), "module re-enable")
         wait_description("tailscaled running")
-        assert not Path("mod/module.prop.new").exists()
+        require(not Path("mod/module.prop.new").exists(), "stale module.prop.new left behind")
 
-        print("guard ownership, delivery, crash recovery, stop and disable: PASS")
+        print("PASS guard")
     finally:
-        wanted.write_text("stopped\n")
-        child = request("child")
-        if child:
-            request("stop", child)
-        guard.terminate()
-        guard.wait(timeout=5)
+        try:
+            try:
+                wanted.write_text("stopped\n")
+                child = request("child")
+                if child:
+                    request("stop", child)
+            except Exception:
+                pass  # Cleanup must not hide the original failure.
+        finally:
+            guard.terminate()
+            try:
+                guard.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                guard.kill()
+                guard.wait(timeout=5)
+            server.close()
 
 
 if __name__ == "__main__":

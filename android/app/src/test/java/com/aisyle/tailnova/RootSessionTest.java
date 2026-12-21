@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 package com.aisyle.tailnova;
 
+import static com.aisyle.tailnova.TestSupport.check;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -15,10 +17,6 @@ import java.util.concurrent.TimeUnit;
 
 /** Exercises the guard session scheduler without starting su or using a network. */
 public final class RootSessionTest {
-	private static void check(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
-	}
-
 	public static void main(String[] args) throws Exception {
 		blockedStatusDoesNotDelayBypass();
 		timeoutDoesNotCloseOtherSession();
@@ -31,7 +29,7 @@ public final class RootSessionTest {
 		} catch (IOException expected) {
 			check(starts[0] == 1, "A lost transfer reply must not cause a second send");
 		}
-		System.out.println("Root session isolation tests passed");
+		System.out.println("PASS RootSession");
 	}
 
 	private static void blockedStatusDoesNotDelayBypass() throws Exception {
@@ -89,10 +87,10 @@ public final class RootSessionTest {
 		private final ByteArrayInputStream response;
 		volatile boolean destroyed;
 
-		FakeShell(String response, boolean ready) {
+		FakeShell(String response, boolean immediate) {
 			this.response = new ByteArrayInputStream(
 					(response + "\n").getBytes(StandardCharsets.UTF_8));
-			if (ready) unblock();
+			if (immediate) unblock();
 		}
 
 		void unblock() { allowReply.countDown(); }
@@ -105,22 +103,19 @@ public final class RootSessionTest {
 
 		@Override public InputStream getInputStream() {
 			return new InputStream() {
-				private void awaitReply() throws IOException {
+				@Override public int read() throws IOException {
+					byte[] one = new byte[1];
+					int n = read(one, 0, 1);
+					return n < 0 ? -1 : one[0] & 0xff;
+				}
+
+				@Override public int read(byte[] b, int off, int len) throws IOException {
 					try {
 						allowReply.await();
 					} catch (InterruptedException e) {
 						Thread.currentThread().interrupt();
 						throw new IOException(e);
 					}
-				}
-
-				@Override public int read() throws IOException {
-					awaitReply();
-					return destroyed ? -1 : response.read();
-				}
-
-				@Override public int read(byte[] b, int off, int len) throws IOException {
-					awaitReply();
 					return destroyed ? -1 : response.read(b, off, len);
 				}
 			};

@@ -176,19 +176,8 @@ void renderPreview(UINT dpi, bool picker, bool dark, bool zh)
     auto previous = SelectObject(dc, bitmap);
     preview(dc, {0, 0, width, height}, dpi, dark, picker);
     GdiFlush();
-
-    BITMAPFILEHEADER file{};
-    file.bfType = 0x4d42;
-    file.bfOffBits = sizeof file + sizeof header;
-    file.bfSize = file.bfOffBits + width * height * 4;
-    const auto name = wstring(picker ? L"picker" : L"menu")
-        + (zh ? L"-zh" : L"-en")
-        + (dark ? L"-dark-" : L"-light-")
-        + std::to_wstring(dpi) + L".bmp";
-    auto out = createOutput(name);
-    writeAll(out, &file, sizeof file);
-    writeAll(out, &header, sizeof header);
-    writeAll(out, data, width * height * 4);
+    const auto pixels = static_cast<const DWORD*>(data);
+    require(std::any_of(pixels, pixels + width * height, [](DWORD pixel) { return pixel != 0; }));
 
     SelectObject(dc, previous);
     DeleteObject(bitmap);
@@ -198,10 +187,14 @@ void renderPreview(UINT dpi, bool picker, bool dark, bool zh)
 
 int wmain(int argc, wchar_t** argv)
 {
-    if (argc != 2) return 2;
+    if (argc != 2) {
+        fputs("usage: native-tests FIXTURE_DIR\n", stderr);
+        return 2;
+    }
     outputDir = argv[1];
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    OleInitialize(nullptr);
+    check(OleInitialize(nullptr));
+    Finally oleUninitialize{[] { OleUninitialize(); }};
 
     const char* step = "network, hotkeys and queue";
     try {
@@ -209,14 +202,14 @@ int wmain(int argc, wchar_t** argv)
         testPeerStatus();
         testKeysAndTrayIcon();
         testQueue();
-        puts("Network, hotkeys, tray names and FIFO: PASS");
+        puts("ok: network, hotkeys, tray labels, queue");
 
-        step = "zip";
+        step = "archive";
         testArchive();
 
         step = "image";
         testImage();
-        puts("WIC: PASS");
+        puts("ok: archive, image");
 
         step = "render";
         const bool originalChinese = chinese;
@@ -226,16 +219,9 @@ int wmain(int argc, wchar_t** argv)
                     for (UINT dpi : {96, 144, 192})
                         renderPreview(dpi, picker, dark, zh);
         chinese = originalChinese;
-        puts("Direct2D previews: PASS");
+        puts("ok: previews");
 
-        step = "tray";
-        RECT rect{};
-        if (locate(rect))
-            printf("Live Tailscale tray icon: %ld x %ld px\n", rect.right - rect.left, rect.bottom - rect.top);
-        else
-            puts("Live tray icon not visible or ambiguous");
-
-        OleUninitialize();
+        puts("PASS windows-native-unit");
         return 0;
     } catch (...) {
         fprintf(stderr, "Failed: %s\n", step);

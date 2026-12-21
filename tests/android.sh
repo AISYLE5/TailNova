@@ -3,21 +3,24 @@
 # no Android SDK is required.
 set -eu
 
-mkdir -p build
-work=$(mktemp -d build/android-tests.XXXXXX)
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
 src=android/app/src
 tests="$src/test/java/com/aisyle/tailnova"
+
+mkdir -p build
+work=$(mktemp -d build/android-tests.XXXXXX)
+trap 'rm -rf "$work"' EXIT HUP INT TERM
 
 javac -encoding UTF-8 --release 11 \
     -sourcepath "$src/main/java" \
     "$src/module/java/com/aisyle/tailnova/ClipRefresh.java" \
     "$src"/shared/java/com/aisyle/tailnova/*.java \
     -d "$work" \
-    "$tests"/*Test.java
+    "$tests"/*.java
 
 for file in "$tests"/*Test.java; do
     class=${file##*/}
     class=${class%.java}
-    echo "== $class =="
     java -cp "$work" "com.aisyle.tailnova.$class"
 done

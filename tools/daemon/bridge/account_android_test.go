@@ -20,8 +20,8 @@ func (f fixtureTransport) RoundTrip(r *http.Request) (*http.Response, error) { r
 func TestAccount(t *testing.T) {
 	const address = "https://login.tailscale.com/a/abc"
 	for _, bad := range []string{"http://login.tailscale.com/a/abc", "https://login.tailscale.com.invalid/a/abc", "https://user@login.tailscale.com/a/abc"} {
-		if loginURL(bad, map[string]any{}) == nil {
-			t.Fatal(bad)
+		if err := loginURL(bad, map[string]any{}); err == nil {
+			t.Fatalf("accepted sign-in URL %q", bad)
 		}
 	}
 	var calls []string
@@ -49,18 +49,18 @@ func TestAccount(t *testing.T) {
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
 	reply := map[string]any{}
-	if e := login(context.Background(), &lc, reply); e != nil || reply["url"] != address {
-		t.Fatal(e, reply)
+	if err := login(context.Background(), &lc, reply); err != nil || reply["url"] != address {
+		t.Fatalf("login: err=%v, reply=%v", err, reply)
 	}
 	if strings.Join(calls, ",") != "status,profiles/,watch-ipn-bus,start,login-interactive" {
-		t.Fatal(calls)
+		t.Fatalf("LocalAPI calls = %v", calls)
 	}
-	if setPreference(context.Background(), &lc, "shields-up=true") != nil {
-		t.Fatal("edit")
+	if err := setPreference(context.Background(), &lc, "shields-up=true"); err != nil {
+		t.Fatalf("save preference: %v", err)
 	}
 	for _, bad := range []string{"run-ssh=1", "unknown=true", "shields-up=true\nlogout"} {
-		if setPreference(context.Background(), &lc, bad) == nil {
-			t.Fatal(bad)
+		if err := setPreference(context.Background(), &lc, bad); err == nil {
+			t.Fatalf("accepted preference %q", bad)
 		}
 	}
 }

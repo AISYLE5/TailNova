@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 package com.aisyle.tailnova;
 
+import static com.aisyle.tailnova.TestSupport.check;
+
 import java.util.ArrayDeque;
 
 public class ClipRefreshTest implements ClipRefresh.Platform {
@@ -22,8 +24,9 @@ public class ClipRefreshTest implements ClipRefresh.Platform {
 		marker = token;
 		return true;
 	}
-	private void check(int count, String text) {
-		if (writes != count || !text.equals(value)) throw new AssertionError("unexpected clipboard change");
+	private void expect(int count, String text) {
+		check(writes == count && text.equals(value),
+				"unexpected clipboard state: writes=" + writes + " value=" + value);
 	}
 	private void initial() throws Exception { refresh.write("a", "one", 120000, () -> true); }
 	private void unlock() {
@@ -35,57 +38,57 @@ public class ClipRefreshTest implements ClipRefresh.Platform {
 			ClipRefreshTest expired = new ClipRefreshTest();
 			expired.initial();
 			expired.lockDelay = 20;
-			if (expired.refresh.write("late","two",ttl,()->true)) throw new AssertionError();
-			expired.check(1,"a");
+			check(!expired.refresh.write("late", "two", ttl, () -> true), "expired write accepted: " + ttl);
+			expired.expect(1, "a");
 			expired.unlock();
-			expired.check(2,"a");
+			expired.expect(2, "a");
 		}
 		ClipRefreshTest idle = new ClipRefreshTest();
 		idle.initial();
 		int polls = 0;
 		while (!idle.tasks.isEmpty()) {
-			if (++polls > 42 || idle.scheduled > 3000) throw new AssertionError();
+			check(++polls <= 42 && idle.scheduled <= 3000, "poll backoff is not bounded");
 			idle.now += idle.scheduled;
 			idle.tasks.remove().run();
 		}
-		if (idle.now != 120000) throw new AssertionError();
-		idle.check(1, "a");
+		check(idle.now == 120000, "refresh deadline");
+		idle.expect(1, "a");
 		ClipRefreshTest normal = new ClipRefreshTest();
 		normal.initial();
-		normal.check(1,"a");
+		normal.expect(1, "a");
 		normal.tasks.remove().run();
-		normal.check(1,"a");
+		normal.expect(1, "a");
 		normal.unlock();
-		normal.check(2,"a");
-		if (normal.marker != null) throw new AssertionError();
+		normal.expect(2, "a");
+		check(normal.marker == null, "marker must be cleared after the rewrite");
 		normal.initial();
 		normal.unlock();
-		normal.check(3,"a");
+		normal.expect(3, "a");
 
 		ClipRefreshTest local = new ClipRefreshTest();
 		local.initial();
-		local.put("local",null,null,Long.MAX_VALUE);
+		local.put("local", null, null, Long.MAX_VALUE);
 		local.unlock();
-		local.check(2,"local");
+		local.expect(2, "local");
 
 		ClipRefreshTest newer = new ClipRefreshTest();
 		newer.initial();
-		newer.refresh.write("b","two",120000,()->true);
+		newer.refresh.write("b", "two", 120000, () -> true);
 		newer.unlock();
-		newer.check(3,"b");
+		newer.expect(3, "b");
 
 		ClipRefreshTest concurrent = new ClipRefreshTest();
-		concurrent.refresh.write("a","one",120000,()->{
-			concurrent.refresh.write("b","two",120000,()->true);
+		concurrent.refresh.write("a", "one", 120000, () -> {
+			concurrent.refresh.write("b", "two", 120000, () -> true);
 			return true;
 		});
 		concurrent.unlock();
-		concurrent.check(2,"b");
+		concurrent.expect(2, "b");
 
-		for (int i=0; i<5; i++) {
+		for (int i = 0; i < 5; i++) {
 			ClipRefreshTest denied = new ClipRefreshTest();
 			int mode = i;
-			denied.refresh.write("a","one",1000,()->{
+			denied.refresh.write("a", "one", 1000, () -> {
 				if (mode == 3) throw new Exception();
 				if (mode == 4) denied.now = 1000;
 				return mode != 2;
@@ -93,8 +96,8 @@ public class ClipRefreshTest implements ClipRefresh.Platform {
 			if (mode == 0) denied.now = 1000;
 			if (mode == 1) denied.owner = false;
 			denied.unlock();
-			denied.check(1,"a");
+			denied.expect(1, "a");
 		}
-		System.out.println("Locked clipboard refresh: PASS");
+		System.out.println("PASS ClipRefresh");
 	}
 }

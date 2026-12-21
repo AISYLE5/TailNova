@@ -3,10 +3,12 @@
 set -euo pipefail
 
 ZIPFILE="$(realpath "$1")"
-ROOT="$(pwd)"
-mkdir -p "$ROOT/build"
-TMPDIR=$(mktemp -d "$ROOT/build/install.XXXXXX")
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+mkdir -p build
+TMPDIR=$(mktemp -d "$root/build/install.XXXXXX")
 MODPATH="$TMPDIR/module"
+trap 'cd "$root"; rm -rf "$TMPDIR"' EXIT HUP INT TERM
 
 fail() {
     echo "FAIL: $*" >&2
@@ -70,6 +72,7 @@ source "$TMPDIR/install.sh"
 check_line 'install -r -g ./private/app/TailNova.apk' pm.log
 check_line './private/clipboard/bridge.dex.new 0400' modes
 check_line '-sf tailscaled ./private/bin/tailscale' links
+check_line 'description=tailscaled 已停止' "$MODPATH/module.prop"
 for alias in tailscaled.service tailscaled.update; do
     check_line "-sf ./private/bin/tn-guard $MODPATH/system/bin/$alias" links
 done
@@ -84,4 +87,4 @@ test -s private/bin/tn-guard || fail "tn-guard missing"
 command unzip -p "$ZIPFILE" app/TailNova.apk | cmp - private/app/TailNova.apk ||
     fail "installed APK differs from the packaged APK"
 
-echo 'Fresh full installation fixture: PASS'
+echo 'PASS install'

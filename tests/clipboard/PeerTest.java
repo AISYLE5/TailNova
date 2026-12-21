@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 package com.aisyle.tailnova;
 
+import static com.aisyle.tailnova.TestSupport.check;
+
 import java.util.List;
 
 public class PeerTest {
@@ -9,10 +11,7 @@ public class PeerTest {
 	}
 
 	private static void expectBudget(long sent, long expected) {
-		long actual = Api.sendBudgetMs(sent);
-		if (actual != expected) {
-			throw new AssertionError("sendBudgetMs(" + sent + ") = " + actual + ", expected " + expected);
-		}
+		check(Api.sendBudgetMs(sent) == expected, "sendBudgetMs(" + sent + ")");
 	}
 
 	public static void main(String[] args) {
@@ -23,14 +22,10 @@ public class PeerTest {
 
 		Api.Peer first = windows("a", "100.64.0.1", true);
 		Api.Peer second = windows("b", "100.64.0.2", true);
-		if (Api.resolve(List.of(first, second), "a") != first) {
-			throw new AssertionError("Resolve by node ID failed");
-		}
+		check(Api.resolve(List.of(first, second), "a") == first, "resolve by node ID");
 
 		Api.Peer moved = windows("a", "100.64.0.3", true);
-		if (Api.resolve(List.of(second, moved), "a") != moved) {
-			throw new AssertionError("Resolve by address failed");
-		}
+		check(Api.resolve(List.of(second, moved), "a") == moved, "resolve by node ID after address change");
 
 		Api.Peer offline = windows("a", first.ip, false);
 		for (String id : List.of("", "DESKTOP", "100.64.0.1", "a")) {
@@ -42,6 +37,6 @@ public class PeerTest {
 			}
 		}
 
-		System.out.println("Android peer selection: PASS");
+		System.out.println("PASS PeerTest");
 	}
 }

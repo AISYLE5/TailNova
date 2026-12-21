@@ -23,7 +23,7 @@ func TestWindowsPeer(t *testing.T) {
 	const pc = "127.0.0.1"
 	l, e := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP(phone), Port: 43821})
 	if e != nil {
-		t.Fatal(e)
+		t.Fatalf("listen: %v", e)
 	}
 	defer l.Close()
 	l.SetDeadline(time.Now().Add(12 * time.Second))
@@ -32,17 +32,17 @@ func TestWindowsPeer(t *testing.T) {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if e = cmd.Start(); e != nil {
-		t.Fatal(e)
+		t.Fatalf("start native fixture: %v", e)
 	}
 	defer cmd.Process.Kill()
 	c, e := l.Accept()
 	if e != nil {
-		t.Fatal(e)
+		t.Fatalf("accept: %v", e)
 	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(4 * time.Second))
 	if c.RemoteAddr().(*net.TCPAddr).IP.String() != pc {
-		t.Fatal("source")
+		t.Fatalf("source = %s, want %s", c.RemoteAddr(), pc)
 	}
 	r := bufio.NewReader(c)
 	receiveText(c, r, header(r), "123:phone", phone, func(text []byte) bool {
@@ -57,19 +57,19 @@ func TestWindowsPeer(t *testing.T) {
 		d := net.Dialer{Timeout: 2 * time.Second, LocalAddr: &net.TCPAddr{IP: net.ParseIP(tc.src)}}
 		conn, e := d.Dial("tcp4", pc+":"+port)
 		if e != nil {
-			t.Fatal(e)
+			t.Fatalf("dial: %v", e)
 		}
 		conn.SetDeadline(time.Now().Add(4 * time.Second))
 		ok := sendText(conn, tc.id, pc, []byte("手机 → Windows\r\n"), func() bool { return true })
 		conn.Close()
 		if ok != tc.ok {
-			t.Fatal(tc)
+			t.Fatalf("send from %s as %s: ok=%v, want %v", tc.src, tc.id, ok, tc.ok)
 		}
 	}
 	if e = os.WriteFile(dir+"/finish", []byte("ok"), 0600); e != nil {
 		t.Fatal(e)
 	}
 	if e = cmd.Wait(); e != nil {
-		t.Fatal(e)
+		t.Fatalf("native fixture failed: %v", e)
 	}
 }

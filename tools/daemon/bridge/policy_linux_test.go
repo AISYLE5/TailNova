@@ -6,11 +6,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 )
 
 // Run the cross-compiled test with TN_NETNS=1 under busybox unshare -n.
@@ -20,27 +18,33 @@ func TestPolicy(t *testing.T) {
 		t.Skip("requires isolated Android network namespace")
 	}
 	initNS, err := os.Readlink("/proc/1/ns/net")
-	selfNS, e := os.Readlink("/proc/self/ns/net")
-	if err != nil || e != nil || initNS == selfNS {
-		t.Fatal("not isolated")
+	if err != nil {
+		t.Fatalf("read PID 1 network namespace: %v", err)
 	}
-	cmd := func(s string) string {
-		f := strings.Fields(s)
-		b, err := exec.Command(f[0], f[1:]...).CombinedOutput()
+	selfNS, err := os.Readlink("/proc/self/ns/net")
+	if err != nil {
+		t.Fatalf("read own network namespace: %v", err)
+	}
+	if initNS == selfNS {
+		t.Fatal("not isolated from PID 1 network namespace")
+	}
+	sh := func(line string) string {
+		fields := strings.Fields(line)
+		out, err := exec.Command(fields[0], fields[1:]...).CombinedOutput()
 		if err != nil {
-			t.Fatalf("%s: %s %v", s, b, err)
+			t.Fatalf("%s: %s (%v)", line, out, err)
 		}
-		return string(b)
+		return string(out)
 	}
 	dir := os.Getenv("TN_TEST_DIR")
 	if dir == "" {
 		t.Fatal("set TN_TEST_DIR to a private scratch directory")
 	}
 	names := filepath.Join(dir, "rt_tables")
-	if err = os.WriteFile(names, []byte("2024 wlan0\n2025 tun0\n"), 0600); err != nil {
+	if err := os.WriteFile(names, []byte("2024 wlan0\n2025 tun0\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{
+	for _, line := range []string{
 		"ip link set lo up",
 		"ip link add tailscale0 type dummy",
 		"ip link set tailscale0 up",
@@ -59,17 +63,16 @@ func TestPolicy(t *testing.T) {
 		"iptables -N ts-input",
 		"iptables -A ts-input -s 100.64.0.0/10 ! -i tailscale0 -j DROP",
 	} {
-		cmd(s)
+		sh(line)
 	}
 	apply := func(count int, args ...string) {
 		res, err := run(dir, names, args)
 		if err != nil || res.Active != count {
-			t.Fatalf("%v: %+v %v", args, res, err)
+			t.Fatalf("run(%v) = %+v, %v; want %d active", args, res, err, count)
 		}
-		rules := cmd("ip rule")
-		chain := cmd("iptables -S ts-input")
+		rules, chain := sh("ip rule"), sh("iptables -S ts-input")
 		if strings.Count(rules, "12400:") != count+1 || strings.Count(chain, tag) != count || !strings.Contains(chain, "-j DROP") {
-			t.Fatal(rules, chain)
+			t.Fatalf("kernel state after %v:\n%s\n%s", args, rules, chain)
 		}
 	}
 	check := func(proto, port int, dst [4]byte, src string) {
@@ -78,9 +81,8 @@ func TestPolicy(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer syscall.Close(fd)
-		err = syscall.Connect(fd, &syscall.SockaddrInet4{Port: port, Addr: dst})
-		if err != nil && err != syscall.EINPROGRESS {
-			t.Fatal(err)
+		if err := syscall.Connect(fd, &syscall.SockaddrInet4{Port: port, Addr: dst}); err != nil && err != syscall.EINPROGRESS {
+			t.Fatalf("connect %v:%d: %v", dst, port, err)
 		}
 		a, err := syscall.Getsockname(fd)
 		if err != nil {
@@ -88,7 +90,7 @@ func TestPolicy(t *testing.T) {
 		}
 		b := a.(*syscall.SockaddrInet4).Addr
 		if net.IP(b[:]).String() != src {
-			t.Fatalf("%v:%d from %v, want %s", dst, port, b, src)
+			t.Fatalf("%v:%d from %v, want %s", dst, port, net.IP(b[:]), src)
 		}
 	}
 	quad := quad100.As4()
@@ -102,7 +104,7 @@ func TestPolicy(t *testing.T) {
 	apply(0, "show")
 	apply(1, "set", partlyDisabled)
 	apply(4, "set", cfg)
-	t.Log(cmd("iptables -S ts-input"))
+	t.Log(sh("iptables -S ts-input"))
 	apply(4, "sync")
 	for _, p := range []int{80, 443, 801} {
 		check(syscall.SOCK_STREAM, p, quad, "10.252.2.3")
@@ -121,38 +123,39 @@ func TestPolicy(t *testing.T) {
 	}
 	// A failed configuration write must restore the previous live policy.
 	cfgPath := filepath.Join(dir, "bypass.conf")
-	if err = os.Mkdir(cfgPath+".new", 0700); err != nil {
+	blocked := cfgPath + ".new"
+	if err := os.Mkdir(blocked, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = run(dir, names, []string{"set", "100.100.100.100 wlan0 tcp 8080"}); err == nil {
+	if _, err := run(dir, names, []string{"set", "100.100.100.100 wlan0 tcp 8080"}); err == nil {
 		t.Fatal("write should have failed")
 	}
-	if err = os.Rename(cfgPath+".new", cfgPath+".blocked-"+strconv.FormatInt(time.Now().UnixNano(), 10)); err != nil {
+	if err := os.Rename(blocked, cfgPath+".blocked"); err != nil {
 		t.Fatal(err)
 	}
 	apply(4, "show")
 	check(syscall.SOCK_STREAM, 80, quad, "10.252.2.3")
 	check(syscall.SOCK_STREAM, 8080, quad, "100.88.0.1")
-	if err = os.MkdirAll(filepath.Join(dir, "run"), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "run"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	wanted := filepath.Join(dir, "run/daemon.wanted")
-	if err = os.WriteFile(wanted, []byte("stopped"), 0600); err != nil {
+	if err := os.WriteFile(wanted, []byte("stopped"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	apply(0, "sync")
-	if err = os.WriteFile(wanted, []byte("running"), 0600); err != nil {
+	if err := os.WriteFile(wanted, []byte("running"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	apply(4, "sync")
-	cmd("iptables -F ts-input")
-	cmd("iptables -A ts-input -s 100.64.0.0/10 ! -i tailscale0 -j DROP")
+	sh("iptables -F ts-input")
+	sh("iptables -A ts-input -s 100.64.0.0/10 ! -i tailscale0 -j DROP")
 	apply(4, "sync")
-	cmd("ip link set wlan0 down")
+	sh("ip link set wlan0 down")
 	apply(1, "sync")
 	check(syscall.SOCK_STREAM, 80, quad, "100.88.0.1")
-	cmd("ip link set wlan0 up")
-	cmd("ip route replace default dev wlan0 table 2024")
+	sh("ip link set wlan0 up")
+	sh("ip route replace default dev wlan0 table 2024")
 	apply(4, "sync")
 	apply(1, "set", strings.ReplaceAll(cfg, "10.252.0.0/15", "172.16.0.0/16"))
 	apply(0, "clear")

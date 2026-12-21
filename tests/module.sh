@@ -2,11 +2,9 @@
 # Fixture tests for the release helpers shared by the installer and module build.
 set -eu
 
-scripts="$PWD/android/module/tailscale/scripts"
-mkdir -p build
-work=$(mktemp -d build/module-test.XXXXXX)
-cd "$work"
-. "$scripts/release.sh"
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+. android/module/tailscale/scripts/release.sh
 
 fail() {
     echo "FAIL: $*" >&2
@@ -31,8 +29,16 @@ expect_version "$feed" 1.2.3 Owner/Project
 expect_invalid "$feed" Another/Project "repository mismatch"
 expect_invalid "$(printf '%s' "$feed" | sed 's/_arm64/_arm/')" owner/project "asset name mismatch"
 expect_invalid "$(printf '%s' "$feed" | sed 's/"version"/"status":"unpublished","version"/')" owner/project "unpublished feed"
+expect_invalid "$(printf '%s' "$feed" | sed 's/v1.2.3-android/v1.2.4-android/')" owner/project "tag mismatch"
+expect_invalid "$(printf '%s' "$feed" | sed 's/"version":"1.2.3"/"version":"1.2.3","version":"1.2.3"/')" owner/project "duplicate field"
+expect_invalid "$(printf '%s' "$feed" | sed 's/"version":"1.2.3"/"version":"1.2"/')" owner/project "version format"
+
+mkdir -p build
+work=$(mktemp -d build/module.XXXXXX)
+trap 'rm -rf "$work"' EXIT HUP INT TERM
 
 (
+    cd "$work" || exit 1
     printf sample > source
     sum=$(sha256sum < source | cut -d' ' -f1)
 
@@ -46,7 +52,7 @@ expect_invalid "$(printf '%s' "$feed" | sed 's/"version"/"status":"unpublished",
 
     manifest="$sum  asset"
     verified_asset https://fixture asset output || fail "rejected valid asset"
-    cmp source output || fail "downloaded asset differs"
+    cmp -s source output || fail "downloaded asset differs"
 
     for manifest in "" "$sum  different" "bad  asset" "$sum  asset
 $sum  asset"; do
@@ -54,8 +60,13 @@ $sum  asset"; do
             fail "accepted invalid manifest: $manifest"
         fi
     done
-
     manifest="$sum  asset"
+    for name in "" ".hidden" "../asset" "a/b" "asset;id"; do
+        if verified_asset https://fixture "$name" output; then
+            fail "accepted invalid asset name: $name"
+        fi
+    done
+
     printf changed > source
     if verified_asset https://fixture asset output; then
         fail "accepted changed asset"
@@ -67,4 +78,4 @@ $sum  asset"; do
     fi
 )
 
-echo "Mandatory release checks: PASS"
+echo "PASS module"

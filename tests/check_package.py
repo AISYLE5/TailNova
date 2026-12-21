@@ -75,7 +75,7 @@ def check(path, expected):
         if any(bridge + handler not in core for handler in handlers):
             raise ValueError("Incompatible core")
 
-    print(f"{path.name}: {len(files)} files, Binder DEX {len(dex)} bytes, PASS")
+    print(f"{path.name}: {len(files)} files, bridge.dex {len(dex)} bytes")
     return files["app/TailNova.apk"]
 
 
@@ -85,6 +85,7 @@ def main(argv):
     slim, full = map(Path, argv)
     if check(slim, COMMON) != check(full, FULL):
         raise ValueError("APK mismatch")
+    print("PASS check_package")
 
 
 if __name__ == "__main__":

@@ -12,33 +12,38 @@ import (
 	"time"
 )
 
-func request(id int, peer, text string) []byte {
-	var b bytes.Buffer
-	for _, v := range []string{fmt.Sprintf("%032x", id), peer} {
-		binary.Write(&b, binary.BigEndian, uint16(len(v)))
-		b.WriteString(v)
-	}
-	binary.Write(&b, binary.BigEndian, uint32(len(text)))
-	b.WriteString(text)
-	return b.Bytes()
+func frame(id int, peer, text string) []byte {
+	b := binary.BigEndian.AppendUint16(nil, 32)
+	b = append(b, fmt.Sprintf("%032x", id)...)
+	b = binary.BigEndian.AppendUint16(b, uint16(len(peer)))
+	b = append(b, peer...)
+	b = binary.BigEndian.AppendUint32(b, uint32(len(text)))
+	return append(b, text...)
 }
+
 func TestQueue(t *testing.T) {
 	var q queue
 	gate := make(chan struct{})
 	sent := make(chan string, 8)
 	send := func(j *job) bool { <-gate; sent <- string(j.text); return j.target == "node" }
 	for i := range 8 {
-		if q.enqueue(request(i, "node", fmt.Sprint(i)), send) != "queued" {
-			t.Fatal(i)
+		if got := q.enqueue(frame(i, "node", fmt.Sprint(i)), send); got != "queued" {
+			t.Fatalf("enqueue %d: %s", i, got)
 		}
 	}
-	if q.enqueue(request(8, "node", "busy"), send) != "busy" || q.enqueue(request(1, "node", "duplicate"), send) != "queued" {
-		t.Fatal("capacity or deduplication")
+	if got := q.enqueue(frame(8, "node", "busy"), send); got != "busy" {
+		t.Fatalf("full queue: %s", got)
+	}
+	if got := q.enqueue(frame(1, "node", "duplicate"), send); got != "queued" {
+		t.Fatalf("duplicate id: %s", got)
 	}
 	close(gate)
 	for i := range 8 {
-		if q.status(fmt.Sprintf("%032x", i)) != "done 1" || <-sent != fmt.Sprint(i) {
-			t.Fatal("FIFO", i)
+		if got := q.status(fmt.Sprintf("%032x", i)); got != "done 1" {
+			t.Fatalf("status %d: %s", i, got)
+		}
+		if got := <-sent; got != fmt.Sprint(i) {
+			t.Fatalf("delivery %d: got %s", i, got)
 		}
 	}
 	if q.status("missing") != "unknown" {
@@ -47,34 +52,46 @@ func TestQueue(t *testing.T) {
 	q.Lock()
 	for _, j := range q.history {
 		if j.text != nil {
-			t.Error("retained body")
+			t.Error("finished job retained its body")
 		}
 		j.finished = time.Now().Add(-11 * time.Minute)
 	}
 	q.Unlock()
 	if q.status(fmt.Sprintf("%032x", 0)) != "unknown" {
-		t.Fatal("expired")
+		t.Fatal("expired job still reported")
 	}
 }
+
 func TestReject(t *testing.T) {
 	var q queue
-	for _, input := range [][]byte{nil, []byte("%%%"), request(1, "", "x"), request(2, "a/b", "x"), request(3, "b", "\x00"), request(4, "c", "\xff"), request(5, "n", strings.Repeat("x", limit+1))} {
-		if q.enqueue(input, func(*job) bool { return false }) != "invalid" {
-			t.Fatal("bad request accepted")
+	bad := [][]byte{nil, []byte("%%%"), frame(1, "", "x"), frame(2, "a/b", "x"), frame(3, "b", "\x00"),
+		frame(4, "c", "\xff"), frame(5, "n", strings.Repeat("x", limit+1))}
+	for _, c := range []byte{'A', 'g', '/', 0} {
+		f := frame(1, "node", "x")
+		f[2] = c
+		bad = append(bad, f)
+	}
+	for i, input := range bad {
+		if got := q.enqueue(input, nil); got != "invalid" {
+			t.Fatalf("case %d: got %q", i, got)
 		}
 	}
 	if !valid([]byte("手机")) || !valid(bytes.Repeat([]byte("z"), limit)) {
 		t.Fatal("valid text rejected")
 	}
+	if valid(nil) || valid(bytes.Repeat([]byte("z"), limit+1)) {
+		t.Fatal("invalid text accepted")
+	}
 }
+
 func TestHeaders(t *testing.T) {
 	for _, h := range []string{ready, accepted, written, clipPrefix("9007199254740993:node", "100.64.0.1") + "2\r\n\r\n"} {
 		if header(bufio.NewReader(strings.NewReader(h))) != h {
-			t.Fatal(h)
+			t.Fatalf("header round trip: %q", h)
 		}
 		for _, invalid := range []string{h + "unexpected", h[:len(h)-1], strings.Repeat("x", 516) + h} {
 			if header(bufio.NewReader(strings.NewReader(invalid))) != "" {
-				t.Fatal("malformed header")
+				t.Fatalf("malformed header accepted: %.32q", invalid)
 			}
 		}
 	}
@@ -82,24 +99,24 @@ func TestHeaders(t *testing.T) {
 
 // Measure validation and duplicate suppression without network or Binder latency.
 func BenchmarkClipboardFrame(b *testing.B) {
-	frame := request(1, "node", strings.Repeat("x", limit))
+	data := frame(1, "node", strings.Repeat("x", limit))
 	id := fmt.Sprintf("%032x", 1)
 	q := queue{history: map[string]*job{id: {id: id}}}
 	b.ReportAllocs()
 	for b.Loop() {
-		if q.enqueue(frame, nil) != "queued" {
+		if q.enqueue(data, nil) != "queued" {
 			b.Fatal("rejected frame")
 		}
 	}
-	b.ReportMetric(float64(len(frame)), "wire-B")
+	b.ReportMetric(float64(len(data)), "wire-B")
 }
 
 func TestReadFrame(t *testing.T) {
-	frame := request(2, strings.Repeat("a", 96), strings.Repeat("x", limit))
-	if !bytes.Equal(frame, readFrame(bufio.NewReaderSize(bytes.NewReader(frame), 1024))) {
+	data := frame(2, strings.Repeat("a", 96), strings.Repeat("x", limit))
+	if !bytes.Equal(data, readFrame(bufio.NewReaderSize(bytes.NewReader(data), 1024))) {
 		t.Fatal("maximum frame")
 	}
-	for _, bad := range [][]byte{frame[:35], frame[:len(frame)-1], append(frame, 0), request(2, "x", strings.Repeat("x", limit+1))} {
+	for _, bad := range [][]byte{data[:35], data[:len(data)-1], append(data, 0), frame(2, "x", strings.Repeat("x", limit+1))} {
 		if readFrame(bufio.NewReader(bytes.NewReader(bad))) != nil {
 			t.Fatal("accepted malformed frame")
 		}
@@ -123,17 +140,6 @@ func TestStreamChanges(t *testing.T) {
 	cancel()
 	streamChanges(ctx, events, 0, func() bool { t.Fatal("write after disconnect"); return false })
 	if writes != 2 {
-		t.Fatal(writes)
-	}
-}
-
-func TestInvalidJobID(t *testing.T) {
-	var q queue
-	for _, c := range []byte{'A', 'g', '/', 0} {
-		frame := request(1, "node", "x")
-		frame[2] = c
-		if q.enqueue(frame, nil) != "invalid" {
-			t.Fatal(c)
-		}
+		t.Fatalf("writes = %d, want 2", writes)
 	}
 }

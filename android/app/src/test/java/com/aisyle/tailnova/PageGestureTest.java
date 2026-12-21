@@ -2,12 +2,9 @@
 package com.aisyle.tailnova;
 
 import static com.aisyle.tailnova.PageGesture.Mode.*;
+import static com.aisyle.tailnova.TestSupport.check;
 
 public final class PageGestureTest {
-	private static void check(boolean condition, String name) {
-		if (!condition) throw new AssertionError(name);
-	}
-
 	public static void main(String[] args) {
 		PageGesture g = new PageGesture(8);
 		check(g.move(100, 950, true) == NATIVE, "missing down");
@@ -44,6 +41,6 @@ public final class PageGestureTest {
 			g.end();
 			check(g.swipe(250 + 100 * sign, 56) == 0, "cancelled swipe");
 		}
-		System.out.println("PageGesture: PASS");
+		System.out.println("PASS PageGesture");
 	}
 }

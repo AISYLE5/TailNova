@@ -374,13 +374,22 @@ void testClipboardExchange()
         }
         if (listener.client) WaitForSingleObject(listener.client, INFINITE);
     });
+    bool joined = false;
     Finally finish{[&] {
-        SetEvent(stop);
-        WaitForSingleObject(thread, INFINITE);
-        stopping = nullptr;
+        if (!joined) {
+            SetEvent(stop);
+            WaitForSingleObject(thread, INFINITE);
+            stopping = nullptr;
+        }
     }};
 
     testClipboardAndRouting();
+    SetEvent(stop);
+    require(WaitForSingleObject(thread, INFINITE) == WAIT_OBJECT_0);
+    DWORD result = 1;
+    require(GetExitCodeThread(thread, &result) && result == 0);
+    stopping = nullptr;
+    joined = true;
     require(readFixture(L"finish") == "ok" && writes == 1);
 }
 }
@@ -445,7 +454,7 @@ int wmain(int argc, wchar_t** argv)
             DWORD code = 1;
             require(!child.output && WaitForSingleObject(child.process, 5000) == WAIT_OBJECT_0
                     && GetExitCodeProcess(child.process, &code) && !code);
-            puts("File collector without output pipe: PASS");
+            puts("ok: file collector without output pipe");
         }
 
         WSADATA sockets{};
@@ -453,17 +462,17 @@ int wmain(int argc, wchar_t** argv)
         Finally cleanup{[] { WSACleanup(); }};
         writeFixture(L"test & 文本.txt", "test");
         check(OleInitialize(nullptr));
+        Finally oleUninitialize{[] { OleUninitialize(); }};
 
         step = "direct clipboard";
         testClipboardExchange();
-        puts("Clipboard shortcut: direct to default only, no preview or picker; text, files and PNG mocked sends: PASS");
+        puts("ok: clipboard capture and routing");
 
         step = "OLE and mocked send";
         testDrops();
-        puts("OLE drop, text, files and ZIP pipe: PASS");
-        puts("Direct clipboard HTTP exchange with Android: PASS");
+        puts("ok: drops and mocked sends");
 
-        OleUninitialize();
+        puts("PASS windows-native-integration");
         return 0;
     } catch (...) {
         fprintf(stderr, "Failed: %s\n", step);

@@ -2,13 +2,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 
-# Runs the native clipboard, queue and Go bridge interop tests first.
-& "$PSScriptRoot/../windows-native/test.ps1"
-
 $javaRoot = "$root/android/app/src/main/java/com/aisyle/tailnova"
-$out = Join-Path $root ("build/interop-" + [guid]::NewGuid())
-New-Item -ItemType Directory -Path $out | Out-Null
-
 $sdk = $env:ANDROID_SDK_ROOT ?? $env:ANDROID_HOME
 $jar = "$root/build/android-34/android.jar"
 if ($sdk) {
@@ -19,10 +13,20 @@ if ($sdk) {
 }
 
 if (-not (Test-Path -LiteralPath $jar)) {
-    Write-Warning 'Android peer test skipped. Set ANDROID_SDK_ROOT to an SDK with platform 34.'
-    exit 0
+    throw 'Missing android-34/android.jar. Set ANDROID_SDK_ROOT or build the Android artifacts first.'
 }
 
-& javac -encoding UTF-8 --release 11 -cp $jar -d $out `
-    "$javaRoot/Root.java" "$javaRoot/Api.java" "$PSScriptRoot/PeerTest.java"
-& java -cp "$out;$jar" com.aisyle.tailnova.PeerTest
+$out = Join-Path $root ("build/clipboard-peer-" + [guid]::NewGuid().ToString('N'))
+try {
+    New-Item -ItemType Directory -Force -Path $out | Out-Null
+    & javac -encoding UTF-8 --release 11 -cp $jar -d $out `
+        "$javaRoot/Root.java" "$javaRoot/Api.java" `
+        "$PSScriptRoot/PeerTest.java" `
+        "$root/android/app/src/test/java/com/aisyle/tailnova/TestSupport.java"
+    & java -cp "$out;$jar" com.aisyle.tailnova.PeerTest
+} finally {
+    if (Test-Path -LiteralPath $out) {
+        Remove-Item -LiteralPath $out -Recurse -Force
+    }
+}
+Write-Host 'PASS clipboard-peer'

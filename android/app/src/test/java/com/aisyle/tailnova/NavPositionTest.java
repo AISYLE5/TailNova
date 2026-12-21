@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 package com.aisyle.tailnova;
 
-public final class NavPositionTest {
-	private static void check(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
-	}
+import static com.aisyle.tailnova.TestSupport.check;
 
+public final class NavPositionTest {
 	public static void main(String[] args) {
 		NavPosition p = new NavPosition(8);
 		check(!p.move(100, 20), "no down");
@@ -40,6 +38,6 @@ public final class NavPositionTest {
 			check(NavPosition.center(-1, width, 4) == width / 8f, "left clip");
 			check(NavPosition.center(width, width, 4) == width * 7f / 8f, "right clip");
 		}
-		System.out.println("NavPosition: PASS");
+		System.out.println("PASS NavPosition");
 	}
 }

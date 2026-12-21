@@ -83,13 +83,15 @@ Android 锁屏写入后，[解锁刷新](../android/app/src/module/java/com/aisy
 
 | 范围 | 命令 |
 | --- | --- |
-| Android 和模块 | `sh tests/android.sh`、`sh tests/module.sh` |
-| Go 桥接协议，工具链版本见 [go.mod](../tools/daemon/go.mod) | `go -C tools/daemon test -race ./bridge` |
+| Android JVM 测试（仅需 JDK） | `sh tests/android.sh` |
+| 模块发布校验 | `sh tests/module.sh` |
+| Go 桥接（主机可运行部分，工具链版本见 [go.mod](../tools/daemon/go.mod)） | `go -C tools/daemon test -race ./bridge` |
 | 原生监督进程，Linux 普通用户，需支持 C++20 的 g++ | `python3 tests/guard.py` |
 | 绕行内核验证 | 在独立 Android 网络命名空间中运行 ARM64 Linux 测试程序，指定 `TN_NETNS=1` 和私有 `TN_TEST_DIR`。测试会校验与 PID 1 的网络命名空间不同 |
 | 全新安装模拟 | 在仓库根目录执行 `bash tests/install.sh dist/TailNova-1.0.0-full.zip`。使用隔离目录模拟 Android 命令，仅用于本地可信构建。 |
 | 成品检查 | `python tests/check_package.py dist/TailNova-1.0.0.zip dist/TailNova-1.0.0-full.zip`，按实际版本替换文件名 |
-| Windows 互操作 | `.\tests\clipboard\test.ps1` |
+| Windows 原生与 Go 互操作 | `.\tests\windows-native\test.ps1`（需 Go 在 PATH 中，或设置 `GO` 指向 go 可执行文件） |
+| Android 对端选择（需要 Android 34 的 `android.jar`） | `.\tests\clipboard\test.ps1` |
 | Linux 文件接收 | `bash tests/linux-receiver.sh` |
 
 发布前需覆盖设备重启、切换账号、隧道重建、锁屏与解锁、端口被阻止，以及大文本和文件同时传输。核对收到的实际文本和发件端结果。
