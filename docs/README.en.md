@@ -11,7 +11,7 @@ Your phone must have an ARM64 processor, run Android 8.0 or later, and have Magi
 | Download | Purpose |
 | --- | --- |
 | `TailNova-<version>-full.zip` | Full package. Includes the APK, root module, and networking core for offline installation. |
-| `TailNova-<version>.zip` | Lightweight module. Downloads and verifies the networking core during installation. [Update feed](../tailscale-latest.json) |
+| `TailNova-<version>.zip` | Lightweight module. Downloads and verifies the networking core during installation. [Update feed](../feeds/tailscaled-update.json) |
 | `TailNova-<version>.exe` | Windows x64 plugin. Requires the [official Tailscale client](https://github.com/tailscale/tailscale). |
 
 1. In the Magisk or KernelSU manager, install the full package from local storage, then restart your phone.

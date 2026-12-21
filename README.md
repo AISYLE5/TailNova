@@ -11,7 +11,7 @@
 | 下载文件 | 用途 |
 | --- | --- |
 | `TailNova-<version>-full.zip` | 完整安装。包含 APK、Root 模块、网络核心，安装时无需下载组件 |
-| `TailNova-<version>.zip` | 精简模块，安装时联网下载并校验核心。[更新源](tailscale-latest.json) |
+| `TailNova-<version>.zip` | 精简模块，安装时联网下载并校验核心。[更新源](feeds/tailscaled-update.json) |
 | `TailNova-<version>.exe` | Windows x64 插件，需与[官方 Tailscale 客户端](https://github.com/tailscale/tailscale)配套使用 |
 
 1. 在 Magisk 或 KernelSU 管理器中从本地安装完整包并重启手机

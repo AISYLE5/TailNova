@@ -4,4 +4,4 @@ version=1.0.0
 versionCode=01000000
 author=aisyle5
 description=tailscaled stopped
-updateJson=https://raw.githubusercontent.com/AISYLE5/TailNova/main/update.json
+updateJson=https://raw.githubusercontent.com/AISYLE5/TailNova/main/feeds/module-update.json

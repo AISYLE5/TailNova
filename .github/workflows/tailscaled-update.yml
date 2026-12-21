@@ -1,4 +1,4 @@
-name: Build Android daemon
+name: tailscaled update
 
 # Build tailscaled for Android from an upstream Tailscale release and publish
 # it with the release feed. Runs on new upstream versions, pushed tags, or
@@ -49,7 +49,7 @@ jobs:
 
           # Scheduled runs skip versions already present in the published feed.
           if [ "$EVENT" = schedule ]; then
-            feed="https://raw.githubusercontent.com/${GITHUB_REPOSITORY,,}/main/tailscale-latest.json"
+            feed="https://raw.githubusercontent.com/${GITHUB_REPOSITORY,,}/main/feeds/tailscaled-update.json"
             ours=$(curl -fsSL "$feed" 2>/dev/null | python3 -c 'import json,os,sys; f=json.load(sys.stdin); print(f.get("version","") if f.get("repo","").lower()==os.environ["GITHUB_REPOSITORY"].lower() and f.get("status")!="unpublished" else "")' 2>/dev/null || true)
             version="${tag#v}"
             newer=$(printf '%s\n%s\n' "$version" "${ours:-0.0.0}" | sort -V | tail -1)
@@ -115,20 +115,20 @@ jobs:
         if: steps.src.outputs.needed == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.publish == false)
         run: |
           set -euo pipefail
-          python3 - <<'PY' > tailscale-latest.json
+          python3 - <<'PY' > feeds/tailscaled-update.json
           import json, os, time
           with open("dist/latest.json") as src:
               feed = json.load(src)
           feed.update(publishedAtEpoch=int(time.time()), repo=os.environ["GITHUB_REPOSITORY"])
           print(json.dumps(feed, indent=2))
           PY
-          if git diff --quiet -- tailscale-latest.json; then
+          if git diff --quiet -- feeds/tailscaled-update.json; then
             echo "feed already current"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add tailscale-latest.json
+          git add feeds/tailscaled-update.json
           git commit -m "tailscaled ${{ steps.src.outputs.tag }} is the current Android build"
           # Tag pushes check out a detached HEAD, so push explicitly to main.
           git push origin HEAD:main
