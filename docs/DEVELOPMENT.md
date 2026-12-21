@@ -1,6 +1,6 @@
 # 开发指南
 
-[安装](../README.md#安装) · [架构](ARCHITECTURE.md) · [Windows 打包](../tools/windows/README.md) · [运行检查](#运行检查) · [运行测试](#运行测试)
+[安装](../README.md#安装) · [架构](ARCHITECTURE.md) · [本地打包](../tools/README.md) · [运行检查](#运行检查) · [运行测试](#运行测试)
 
 ## 构建
 
@@ -8,18 +8,17 @@
 
 | 目标 | 命令 | 产物 |
 | --- | --- | --- |
-| Windows 全量打包 | `.\tools\windows\package.cmd all` | APK、精简模块、完整模块、Windows EXE 和校验清单 |
-| Windows 仅打包 Android | `.\tools\windows\package.cmd android` | APK、精简模块和完整模块 |
-| Linux 构建 APK | `./android/app/build.sh` | `android/app/build/TailNova.apk` |
-| Linux 构建完整模块 | `./tools/build-module.sh --full` | `dist/*-full.zip` |
-| Linux 构建 ARM64 核心 | `./tools/daemon/build-binaries.sh v1.106.6` | `dist/tailscale_1.106.6_arm64.tgz`、`SHA256SUMS` 和 `latest.json` |
+| 当前平台全部产物 | `python tools/package.py all` | APK、精简模块、完整模块和校验清单；Windows 另含 EXE |
+| 仅 Android | `python tools/package.py android` | APK、精简模块、完整模块和校验清单 |
+| 仅 APK | `python tools/package.py apk` | APK 和校验清单 |
+| 仅 Windows 桌面端 | `python tools/package.py windows` | EXE 和校验清单（仅 Windows） |
+| ARM64 核心（Linux 或 WSL） | `./tools/daemon/build-binaries.sh v1.106.6` | `dist/tailscale_1.106.6_arm64.tgz`、`SHA256SUMS` 和 `latest.json` |
 
 ### 环境与输入
 
-- Linux 模块打包使用 Bash、JDK 17、Android SDK Platform 34、Build Tools 34.0.0、Android NDK r27d、zip 和 unzip。设置 `ANDROID_SDK_ROOT` 和 `ANDROID_NDK_HOME`。Windows 依赖见[本机依赖](../tools/windows/README.md#本机依赖)。
-- [核心构建脚本](../tools/daemon/build-binaries.sh)以指定上游标签为输入。示例使用 1.106.6。脚本需要 Git、Python 3、上游标签要求的 Go 工具链及常用 Linux 构建工具。修改 [Go 桥接](../tools/daemon/bridge/)、[移植补丁](../tools/daemon/patches/android-core.patch)或核心内的绕行逻辑后，应重新构建核心。
-- 两套打包工具共用 [module-files.txt](../tools/module-files.txt)。从自行构建的压缩包或已核验的 Android 发布包解出 `tailscaled`，放到 `build/seed-bin/tailscaled-arm64`。
-- Linux 可用 `TS_SEED_DIR` 指定核心文件所在的目录。Windows 可用 `TS_ANDROID_CORE` 指定单个 ARM64 核心文件。精简包在安装时下载核心，更新源未发布时使用完整包。
+- 本机打包依赖 Python 3.9+、JDK 17+、Git，以及 Android SDK Platform 34、Build Tools 34.0.0、Android NDK r27d；用 `ANDROID_SDK_ROOT`（或 `ANDROID_HOME`）和 `ANDROID_NDK_HOME` 指定 SDK/NDK 位置。Windows 构建桌面端还需 PowerShell 7、CMake 3.25+、Ninja 和 x64 MinGW-w64。详见[打包说明](../tools/README.md#本机依赖)。
+- [核心构建脚本](../tools/daemon/build-binaries.sh)以指定上游标签为输入。示例使用 1.106.6。脚本面向 Linux（或 WSL），需要 Git、Python 3、上游标签要求的 Go 工具链及常用 Linux 构建工具。修改 [Go 桥接](../tools/daemon/bridge/)、[移植补丁](../tools/daemon/patches/android-core.patch)或核心内的绕行逻辑后，应重新构建核心。
+- 打包工具从 [module-files.txt](../tools/module-files.txt) 收集模块文件。从自行构建的压缩包或已核验的 Android 发布包解出 `tailscaled`，放到 `build/seed-bin/tailscaled-arm64`；也可用 `TS_ANDROID_CORE` 指定单个 ARM64 核心文件。精简包在安装时下载核心，更新源未发布时使用完整包。
 
 ### APK 与模块接口
 

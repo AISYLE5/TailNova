@@ -1,4 +1,7 @@
-"""Local Windows builds. Run package.cmd or python package.py --help."""
+"""Build TailNova APK, Android modules and the Windows desktop app.
+
+Run `python tools/package.py --help`.
+"""
 import argparse
 import hashlib
 import os
@@ -10,13 +13,15 @@ import sys
 import tempfile
 import zipfile
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
 BUILD = ROOT / "build"
 ANDROID = ROOT / "android"
 MODULE = ANDROID / "module"
 APP = ANDROID / "app"
 SRC = APP / "src/main"
+IS_WINDOWS = sys.platform == "win32"
+EXE = ".exe" if IS_WINDOWS else ""
 
 
 def require(path):
@@ -36,6 +41,8 @@ def tool(name, *candidates):
 
 
 def git_shell():
+    if not IS_WINDOWS:
+        return tool("sh")
     git = shutil.which("git")
     roots = list(Path(git).resolve().parents)[:3] if git else []
     return tool("sh", *(root / "bin/sh.exe" for root in roots))
@@ -66,7 +73,6 @@ def version_info():
 
 def argfile(work, name, files, *, quote=True):
     # Keep javac and D8 below Windows command-line length limits.
-    # D8 reads raw lines, while javac uses shell-like quoting.
     lines = [f'"{p.as_posix()}"' if quote else p.as_posix() for p in sorted(files)]
     (work / name).write_bytes(("\n".join(lines) + "\n").encode())
     return "@" + name
@@ -74,25 +80,39 @@ def argfile(work, name, files, *, quote=True):
 
 def build_apk(work, version, code):
     print("构建并签名 TailNova APK", flush=True)
-    sdk = Path(os.getenv("ANDROID_SDK_ROOT") or os.getenv("ANDROID_HOME") or BUILD)
+    default_sdk = BUILD if IS_WINDOWS else Path.home() / "Android/Sdk"
+    sdk = Path(os.getenv("ANDROID_SDK_ROOT") or os.getenv("ANDROID_HOME") or default_sdk)
     bt = BUILD / "android-14"
-    if not (bt / "aapt2.exe").is_file():
+    if not (bt / f"aapt2{EXE}").is_file():
         bt = sdk / "build-tools/34.0.0"
     jar = BUILD / "android-34/android.jar"
     if not jar.is_file():
         jar = sdk / "platforms/android-34/android.jar"
     require(jar)
-    key = require(Path(os.getenv("TAILBRIDGE_KEYSTORE") or APP / "keystore/tailbridge.jks").resolve())
+
+    ks_pass = os.getenv("TAILBRIDGE_KS_PASS") or "tailbridge"
+    key_env = os.getenv("TAILBRIDGE_KEYSTORE")
+    key = Path(key_env).resolve() if key_env else APP / "keystore/tailbridge.jks"
+    if key_env:
+        require(key)
+    elif not key.is_file():
+        print("生成 TailNova 签名密钥", flush=True)
+        key.parent.mkdir(parents=True, exist_ok=True)
+        run(tool("keytool"), "-genkeypair", "-keystore", key, "-storepass", ks_pass,
+            "-keypass", ks_pass, "-alias", "tailbridge", "-keyalg", "RSA",
+            "-keysize", "2048", "-validity", "10950",
+            "-dname", "CN=TailNova, OU=Community, O=aisyle5, C=IN")
+
     java, javac = tool("java"), tool("javac")
     manifest = (SRC / "AndroidManifest.xml").read_text("utf-8-sig")
     for field, value in (("versionName", version), ("versionCode", code)):
-        manifest, n = re.subn(fr'android:{field}="[^"]*"', f'android:{field}="{value}"', manifest)
+        manifest, n = re.subn(fr'android:{field}="[^"]*"', fr'android:{field}="{value}"', manifest)
         if n != 1:
             raise ValueError(f"Manifest 中 {field} 字段不唯一")
     (work / "AndroidManifest.xml").write_bytes(manifest.encode())
-    aapt = require(bt / "aapt2.exe")
-    run(aapt, "compile", "--dir", SRC / "res", "-o", "res.zip", cwd=work)
-    run(aapt, "link", "-o", "base.apk", "-I", jar, "--manifest", "AndroidManifest.xml",
+    aapt2 = require(bt / f"aapt2{EXE}")
+    run(aapt2, "compile", "--dir", SRC / "res", "-o", "res.zip", cwd=work)
+    run(aapt2, "link", "-o", "base.apk", "-I", jar, "--manifest", "AndroidManifest.xml",
         "--min-sdk-version", "26", "--target-sdk-version", "34", "-R", "res.zip",
         "--java", "gen", "--auto-add-overlay", cwd=work)
     shared = list((APP / "src/shared/java").rglob("*.java"))
@@ -115,18 +135,18 @@ def build_apk(work, version, code):
         require(work / "dex/classes.dex")
         for dex in sorted((work / "dex").glob("classes*.dex")):
             z.write(dex, dex.name)
-    align = require(bt / "zipalign.exe")
+    align = require(bt / f"zipalign{EXE}")
     run(align, "-p", "4", "base.apk", "aligned.apk", cwd=work)
     apk = work / f"TailNova-{version}.apk"
     sign = [java, "-jar", require(bt / "lib/apksigner.jar")]
     env = dict(os.environ)
-    env.setdefault("TAILBRIDGE_KS_PASS", "tailbridge")
+    env["TAILBRIDGE_KS_PASS"] = ks_pass
     run(*sign, "sign", "--ks", key, "--ks-pass", "env:TAILBRIDGE_KS_PASS",
         "--key-pass", "env:TAILBRIDGE_KS_PASS", "--ks-key-alias", "tailbridge",
         "--min-sdk-version", "26", "--out", apk, "aligned.apk", cwd=work, env=env)
     run(*sign, "verify", "--print-certs", apk, cwd=work)
     run(align, "-c", "4", apk, cwd=work)
-    meta = run(bt / "aapt.exe", "dump", "badging", apk, capture=True)
+    meta = run(require(bt / f"aapt{EXE}"), "dump", "badging", apk, capture=True)
     if f"versionCode='{int(code)}' versionName='{version}'" not in meta:
         raise ValueError("APK 与 module.prop 的版本不一致")
     return apk
@@ -142,8 +162,14 @@ def arm64(path):
 def build_modules(work, version, apk):
     print("编译 tb-guard 并打包 ARM64 模块", flush=True)
     guard = work / "tb-guard-arm64"
-    ndk = Path(os.environ.get("ANDROID_NDK_HOME", BUILD / "android-ndk-r27d"))
-    clang = require(ndk / "toolchains/llvm/prebuilt/windows-x86_64/bin/clang++.exe")
+    ndk = Path(os.environ.get("ANDROID_NDK_HOME") or BUILD / "android-ndk-r27d")
+    if IS_WINDOWS:
+        ndk_host = "windows-x86_64"
+    elif sys.platform.startswith("linux"):
+        ndk_host = "linux-x86_64"
+    else:
+        raise ValueError("模块打包仅支持 Windows 和 Linux")
+    clang = require(ndk / "toolchains/llvm/prebuilt" / ndk_host / "bin" / f"clang++{EXE}")
     run(clang, "--target=aarch64-linux-android26", "-std=c++20", "-Oz", "-Wall", "-Werror",
         "-fno-exceptions", "-fno-rtti", "-nostdlib++", "-Wl,-z,max-page-size=16384", "-s",
         ANDROID / "guard/guard.cpp", "-o", guard)
@@ -181,6 +207,8 @@ def build_modules(work, version, apk):
 
 
 def build_windows(work, version):
+    if not IS_WINDOWS:
+        raise ValueError("Windows 桌面端只能在 Windows 上构建")
     print("构建 Windows x64 桌面端", flush=True)
     script = require(ROOT / "desktop/windows/Native/build.ps1")
     run(tool("pwsh"), "-NoProfile", "-File", script)
@@ -230,27 +258,28 @@ def publish(work, products, version, target, dest_dir=DIST):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="构建 TailNova，默认全部构建。")
+    parser = argparse.ArgumentParser(description="构建 TailNova APK、Android 模块和 Windows 桌面端。")
     parser.add_argument("target", choices=["all", "android", "apk", "windows"], nargs="?", default="all",
-                        help="all 全部 / android APK 和两种模块 / apk 仅应用 / windows 仅桌面端")
+                        help="all 当前平台全部 / android APK 和两种模块 / apk 仅应用 / windows 仅桌面端（仅 Windows）")
     parser.add_argument("--subdir", help="在 dist 下使用独立输出目录")
     args = parser.parse_args()
+    if args.target == "windows" and not IS_WINDOWS:
+        parser.error("windows 目标仅支持 Windows")
     if args.subdir is not None and not re.fullmatch(r"[a-zA-Z0-9_-]+", args.subdir):
         parser.error("输出子目录仅允许字母、数字、下划线和连字符")
-    target = args.target
     version, code = version_info()
     BUILD.mkdir(exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="package-", dir=BUILD))
-    print(f"版本 {version} ({code})  目标 {target}\n工作目录 {work}", flush=True)
+    print(f"版本 {version} ({code})  目标 {args.target}\n工作目录 {work}", flush=True)
     products = []
-    if target != "windows":
+    if args.target != "windows":
         apk = build_apk(work, version, code)
         products.append(apk)
-        if target != "apk":
+        if args.target != "apk":
             products.extend(build_modules(work, version, apk))
-    if target in ("windows", "all"):
+    if args.target == "windows" or (args.target == "all" and IS_WINDOWS):
         products.append(build_windows(work, version))
-    publish(work, products, version, target, DIST / (args.subdir or ""))
+    publish(work, products, version, args.target, DIST / (args.subdir or ""))
 
 
 if __name__ == "__main__":
