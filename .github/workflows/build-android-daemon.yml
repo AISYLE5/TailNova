@@ -1,0 +1,165 @@
+name: Build Android daemon
+
+# Build tailscaled for Android from an upstream Tailscale release and publish
+# it with the release feed. Runs on new upstream versions, pushed tags, or
+# manually.
+
+on:
+  push:
+    tags: ['v*-android']
+  schedule:
+    # Daily upstream check (06:17 UTC, 14:17 UTC+8). Only a newer version builds.
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Upstream Tailscale tag (e.g. v1.106.6); empty uses latest'
+        required: false
+      publish:
+        description: 'Publish a release the phone updater can find'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve upstream tag
+        id: src
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          tag="$INPUT_TAG"
+          needed=true
+          if [ "$EVENT" = push ]; then
+            tag="${REF_NAME%-android}"
+          elif [ -z "$tag" ]; then
+            url=$(curl -fsSL -o /dev/null -w '%{url_effective}' \
+              https://github.com/tailscale/tailscale/releases/latest)
+            tag="${url##*/}"
+          fi
+          tag="v${tag#v}"
+
+          # Scheduled runs skip versions already present in the published feed.
+          if [ "$EVENT" = schedule ]; then
+            feed="https://raw.githubusercontent.com/${GITHUB_REPOSITORY,,}/main/tailscale-latest.json"
+            ours=$(curl -fsSL "$feed" 2>/dev/null | python3 -c 'import json,os,sys; f=json.load(sys.stdin); print(f.get("version","") if f.get("repo","").lower()==os.environ["GITHUB_REPOSITORY"].lower() and f.get("status")!="unpublished" else "")' 2>/dev/null || true)
+            version="${tag#v}"
+            newer=$(printf '%s\n%s\n' "$version" "${ours:-0.0.0}" | sort -V | tail -1)
+            if [ "$newer" = "$version" ] && [ "$version" != "${ours:-}" ]; then
+              echo "Upstream $version is newer than published ${ours:-none}."
+            else
+              needed=false
+              echo "Upstream $version is not newer than published ${ours:-none}; skipping build."
+            fi
+          fi
+          {
+            echo "tag=$tag"
+            echo "release=${tag}-android"
+            echo "needed=$needed"
+          } >> "$GITHUB_OUTPUT"
+          echo "Upstream tag: $tag (build: $needed)"
+
+      - name: Checkout
+        if: steps.src.outputs.needed == 'true'
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        if: steps.src.outputs.needed == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/daemon/go.mod
+
+      - name: Build binaries
+        if: steps.src.outputs.needed == 'true'
+        run: |
+          ./tools/daemon/build-binaries.sh "${{ steps.src.outputs.tag }}"
+          cp LICENSE dist/
+
+      - name: Create release
+        if: steps.src.outputs.needed == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.publish == false)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.src.outputs.release }}
+          name: tailscaled ${{ steps.src.outputs.tag }} (Android)
+          # Daemon builds are pre-releases; the module release, if any, stays Latest.
+          prerelease: true
+          make_latest: false
+          generate_release_notes: true
+          body: |
+            Android build of Tailscale, built from upstream `${{ steps.src.outputs.tag }}`
+            with the Android port applied by `tools/daemon/port-android.sh`.
+
+            Installed by TailNova on first install, and by
+            `tailscale update` / `tailscaled.update run` afterwards.
+
+            **Verify before flashing:**
+            ```
+            sha256sum -c SHA256SUMS
+            ```
+          files: |
+            dist/tailscale_*.tgz
+            dist/SHA256SUMS
+            dist/latest.json
+            dist/LICENSE
+          fail_on_unmatched_files: true
+
+      - name: Publish the feed pointer
+        if: steps.src.outputs.needed == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.publish == false)
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' > tailscale-latest.json
+          import json, os, time
+          with open("dist/latest.json") as src:
+              feed = json.load(src)
+          feed.update(publishedAtEpoch=int(time.time()), repo=os.environ["GITHUB_REPOSITORY"])
+          print(json.dumps(feed, indent=2))
+          PY
+          if git diff --quiet -- tailscale-latest.json; then
+            echo "feed already current"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add tailscale-latest.json
+          git commit -m "tailscaled ${{ steps.src.outputs.tag }} is the current Android build"
+          # Tag pushes check out a detached HEAD, so push explicitly to main.
+          git push origin HEAD:main
+
+      - name: Report the failure
+        if: failure() && steps.src.outputs.needed == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.publish == false)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          TAG="${{ steps.src.outputs.tag }}"
+          TITLE="Android port does not build against Tailscale ${TAG}"
+          LABEL="port-failure"
+          EXISTING=$(gh issue list --label "$LABEL" --state open \
+            --search "\"$TAG\" in:title" --json number --jq '.[0].number' 2>/dev/null || true)
+
+          BODY=$(cat <<EOF
+          The Android port failed to build against upstream Tailscale \`${TAG}\`.
+
+          Every phone stays on its current \`tailscaled\` until this is fixed.
+
+          **Usual cause:** upstream moved or refactored something the port
+          patches. \`tools/daemon/port-android.sh\` reports the exact file and the
+          text it expected.
+
+          Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EOF
+          )
+
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --body "$BODY" || true
+          else
+            gh issue create --title "$TITLE" --label "$LABEL" --body "$BODY" || true
+          fi
