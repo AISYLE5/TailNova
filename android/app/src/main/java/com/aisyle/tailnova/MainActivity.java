@@ -105,6 +105,8 @@ public class MainActivity extends Activity {
 
 	private JSONObject status;
 	private boolean statusRecovery;
+	/** The last status read failed because root access was denied. */
+	private boolean rootDenied;
 	/** Which tab bodies are stale. Only the visible one is rebuilt. */
 	private final boolean[] dirty = new boolean[TAB_COUNT];
 	private final boolean[] built = new boolean[TAB_COUNT];
@@ -741,12 +743,20 @@ public class MainActivity extends Activity {
 		}
 	}
 
+	/**
+	 * Send is the recovery screen. Bypass reads local rules, so it stays
+	 * available while root works but the daemon status is slow or broken;
+	 * without root there is nothing it could read, so it is disabled like
+	 * Settings and System.
+	 */
 	private boolean tabAvailable(int index) {
-		return !statusRecovery || index == TAB_SEND || index == TAB_BYPASS;
+		return !statusRecovery || index == TAB_SEND
+				|| (index == TAB_BYPASS && !rootDenied);
 	}
 
-	private void setStatusRecovery(boolean recovery) {
+	private void setStatusRecovery(boolean recovery, boolean noRoot) {
 		statusRecovery = recovery;
+		rootDenied = recovery && noRoot;
 		for (int i = 0; i < navs.length; i++) {
 			boolean available = tabAvailable(i);
 			navs[i].setEnabled(available);
@@ -773,7 +783,7 @@ public class MainActivity extends Activity {
 		String latest = st.optString("latest");
 		latestVersion = latest.equals(st.optString("version")) ? "" : latest;
 		pSend.setGravity(Gravity.NO_GRAVITY);
-		setStatusRecovery(false);
+		setStatusRecovery(false, false);
 		applyHeader(st);
 
 		boolean accountChanged = old != null && !old.optString("account").equals(st.optString("account"));
@@ -886,12 +896,13 @@ public class MainActivity extends Activity {
 				: noRoot ? R.string.need_root_short : R.string.module_broken_short,
 				slow || noRoot ? Theme.warn : Theme.err);
 
-		// Send hosts the recovery action. Keep the local Bypass tab available
-		// even when the daemon status cannot be read.
+		// Send hosts the recovery action. Bypass stays available while root
+		// works even when the daemon status cannot be read, but without root
+		// it is disabled together with Settings and System.
 		status = null;
 		ui.removeCallbacks(preparePage);
 		Arrays.fill(built, false);
-		setStatusRecovery(true);
+		setStatusRecovery(true, noRoot);
 		if (!tabAvailable(currentTab)) tab(TAB_SEND);
 		pSend.removeAllViews();
 		sendFooter.removeAllViews();
