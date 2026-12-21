@@ -97,13 +97,6 @@ struct Canvas {
         }
         dc->DrawText(s.c_str(),s.size(),font.Get(),r,paint(color),D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
-    void logo(const Color& colors) {
-        box({24,23,72,71},13,colors.button);
-        line(34,42,60,42,colors.onButton,3);
-        line(53,34,61,43,colors.onButton,3);
-        line(36,52,62,52,colors.onButton,3);
-        line(43,60,35,51,colors.onButton,3);
-    }
 };
 struct Result { Network net; bool failed=false; std::atomic_bool ready=false; };
 struct Area { int id; Rect r; };
@@ -195,11 +188,10 @@ struct Window:Canvas {
         text(label,{68,top,320,top+26},c.ink,Heading);
     }
     void settingsView() {
-        logo(c);
-        text(title,{86,18,310,51},c.ink,Title);
-        box({87,59,94,66},3.5f,active?c.good:c.muted);
+        text(title,{24,18,310,51},c.ink,Title);
+        box({25,59,32,66},3.5f,active?c.good:c.muted);
         text(active?tr(L"已安装 · 登录时启动",L"Installed · Starts at sign-in"):
-            tr(L"尚未安装插件",L"Plugin not installed"),{101,50,308,74},c.muted,Small);
+            tr(L"尚未安装插件",L"Plugin not installed"),{39,50,300,74},c.muted,Small);
         if (active) {
             button(installId,{310,28,400,66},tr(L"重新安装",L"Reinstall"));
             button(removeId,{408,28,484,66},tr(L"卸载",L"Uninstall"));
