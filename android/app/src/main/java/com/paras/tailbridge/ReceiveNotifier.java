@@ -27,33 +27,19 @@ public class ReceiveNotifier extends android.app.Activity {
 	private static final int ID = 1;
 
 	private static final String ACTION = "com.paras.tailbridge.RECEIVED";
-	private static final String EXTRA_NAMES = "names";
-	private static final String EXTRA_COUNT = "count";
 
 	@Override
 	protected void onCreate(Bundle saved) {
 		super.onCreate(saved);
 		Intent intent = getIntent();
 		if (intent != null && ACTION.equals(intent.getAction())) {
-			post(getApplicationContext(), intent);
+			post(getApplicationContext());
 		}
 		finish();
 		overridePendingTransition(0, 0);
 	}
 
-	private static void post(Context ctx, Intent intent) {
-		if (intent == null || !ACTION.equals(intent.getAction())) {
-			return;
-		}
-		int count = intent.getIntExtra(EXTRA_COUNT, 0);
-		if (count <= 0) {
-			return;
-		}
-		String names = intent.getStringExtra(EXTRA_NAMES);
-		if (names == null || names.trim().isEmpty()) {
-			names = "Taildrop";
-		}
-
+	private static void post(Context ctx) {
 		ctx = AppLanguage.localized(ctx);
 		NotificationManager nm =
 				(NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -75,12 +61,9 @@ public class ReceiveNotifier extends android.app.Activity {
 		PendingIntent pi = PendingIntent.getActivity(ctx, 0, open,
 				PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-		String title = ctx.getResources().getQuantityString(R.plurals.taildrop_title, count, count);
 		Notification.Builder b = new Notification.Builder(ctx, CHANNEL)
 				.setSmallIcon(R.drawable.ic_folder)
-				.setContentTitle(title)
-				.setContentText(names)
-				.setStyle(new Notification.BigTextStyle().bigText(names))
+				.setContentTitle(ctx.getString(R.string.taildrop_title))
 				.setAutoCancel(true)
 				.setContentIntent(pi);
 

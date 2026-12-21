@@ -20,17 +20,14 @@ log_line() {
 }
 
 notify() {
-	# $1 = count, $2 = exported names. The app owns the notification so it
-	# can open the receive folder when tapped. Start the app's invisible
-	# notifier activity: broadcasts stay queued in MIUI's frozen-process
-	# freezer, while an activity start wakes even a stopped app immediately.
-	[ "$1" -gt 0 ] 2>/dev/null || return 0
+	# The app owns the notification so it can open the receive folder when
+	# tapped. Start the app's invisible notifier activity: broadcasts stay
+	# queued in MIUI's frozen-process freezer, while an activity start wakes
+	# even a stopped app immediately.
 	am start \
 		-f 0x10000000 \
 		-n "com.paras.tailbridge/.ReceiveNotifier" \
-		-a "com.paras.tailbridge.RECEIVED" \
-		--ei count "$1" \
-		--es names "$2" >/dev/null 2>&1 || true
+		-a "com.paras.tailbridge.RECEIVED" >/dev/null 2>&1 || true
 }
 
 copy_out() {
@@ -120,7 +117,6 @@ drain() {
 	fi
 
 	count=0
-	names=""
 	# Aliases such as /sdcard and /storage/emulated/0 can name the same directory.
 	if [ "$DEST" -ef "$DROP_DIR" ] || [ "$DEST" -ef "$INBOX" ]; then
 		DEST=/sdcard/Download/Tailscale
@@ -146,7 +142,6 @@ drain() {
 				continue
 			fi
 			count=$((count + 1))
-			names="${names}${names:+, }$(basename "$out")"
 			# Compare against the actual export, including any collision suffix.
 			if [ "$_dir" = "$DROP_DIR" ] && [ -f "$INBOX/$base" ] &&
 				[ ! -L "$INBOX/$base" ] && busybox cmp -s "$out" "$INBOX/$base"; then
@@ -160,7 +155,7 @@ drain() {
 
 	if [ "$count" -gt 0 ]; then
 		log_line "received $count file(s)"
-		notify "$count" "$names"
+		notify
 	fi
 	[ "$count" -gt 0 ]
 }

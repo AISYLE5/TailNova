@@ -49,6 +49,7 @@ log_line() { :; }
 busybox() { "$@"; }
 rm() { test "$2" = inbox/same.txt && mv "$2" duplicate; }
 am() { printf '%s\n' "$*" >> run/notify.log; }
+notify_start='start -f 0x10000000 -n com.paras.tailbridge/.ReceiveNotifier -a com.paras.tailbridge.RECEIVED'
 sed -n '/^notify() {/,/^}/p; /^copy_out() {/,/^}/p; /^note_stuck() {/,/^}/p; /^drain() {/,/^}/p' "$scripts/tailscaled.receive" |
 	sed 's|DEST=/sdcard/Download/Tailscale|DEST=dest|' > drain.sh
 . ./drain.sh
@@ -61,12 +62,12 @@ test "$(cat dest/report.txt)" = AAAA
 test "$(cat dest/report-1.txt)" = BBBB
 test "$(cat duplicate)" = CCCC
 test "$count" = 3
-grep -Fx 'start -f 0x10000000 -n com.paras.tailbridge/.ReceiveNotifier -a com.paras.tailbridge.RECEIVED --ei count 3 --es names report.txt, same.txt, report-1.txt' run/notify.log >/dev/null
+test "$(grep -Fxc "$notify_start" run/notify.log)" -eq 1
 DEST=./drop
 printf item > drop/item
 drain
 test "$(cat dest/item)" = item
-grep -Fx 'start -f 0x10000000 -n com.paras.tailbridge/.ReceiveNotifier -a com.paras.tailbridge.RECEIVED --ei count 1 --es names item' run/notify.log >/dev/null
+test "$(grep -Fxc "$notify_start" run/notify.log)" -eq 2
 if drain; then exit 1; fi
 (
     mkdir custom
