@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# build.sh — build the TailBridge APK and root clipboard bridge.
+# build.sh — build the TailNova APK and root clipboard bridge.
 #
 # Deliberately avoids Gradle: the app has zero dependencies (no AndroidX, no
 # libraries) so the raw SDK toolchain is enough. That keeps the build fast,
 # hermetic and free of network access.
 #
-#   ./build.sh            -> android/app/build/TailBridge.apk
+#   ./build.sh            -> android/app/build/TailNova.apk
 #
 # The signing key is generated once and cached in android/app/keystore/. Keep it
 # if you want updates to install over each other.
@@ -48,7 +48,7 @@ esac
 echo "==> toolchain"
 echo "    build-tools $BT_VER, platform android-$PLATFORM_VER, target $TARGET_SDK"
 
-APK_NAME="TailBridge"
+APK_NAME="TailNova"
 KS_DIR="$HERE/keystore"
 KS="$KS_DIR/tailbridge.jks"
 KS_PASS="${TAILBRIDGE_KS_PASS:-tailbridge}"
@@ -74,7 +74,7 @@ if [ ! -f "$KS" ]; then
 	keytool -genkeypair -v \
 		-keystore "$KS" -storepass "$KS_PASS" -keypass "$KS_PASS" \
 		-alias "$ALIAS" -keyalg RSA -keysize 2048 -validity 10950 \
-		-dname "CN=TailBridge, OU=Community, O=paras-moharle, C=IN" >/dev/null 2>&1 ||
+		-dname "CN=TailNova, OU=Community, O=aisyle5, C=IN" >/dev/null 2>&1 ||
 		{ echo "    keytool failed"; exit 1; }
 fi
 

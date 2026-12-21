@@ -1,8 +1,8 @@
-# Tailscaled Reborn
+# TailNova
 
-English | [简体中文](../README.md) · [Download](https://github.com/AISYLE5/tailscaled-reborn/releases)
+Author: [aisyle5](https://github.com/AISYLE5) · English | [简体中文](../README.md) · [Download](https://github.com/AISYLE5/TailNova/releases)
 
-Run Tailscale on rooted Android without Google Play Services. TailBridge supports file transfers, clipboard sharing with Windows and port-based bypass rules.
+Run Tailscale on rooted Android without Google Play Services. TailNova supports file transfers, clipboard sharing with Windows and port-based bypass rules.
 
 ## Install and upgrade
 
@@ -10,28 +10,28 @@ Requires ARM64, Android 8.0 or later, and Magisk or KernelSU. KernelSU requires 
 
 | Download | Purpose |
 | --- | --- |
-| `Tailscaled-Reborn-<version>-full.zip` | **Recommended for installs and upgrades.** Includes the APK, root module, daemon and jq for offline installation. |
-| `Tailscaled-Reborn-<version>.zip` | Slim module. Downloads and verifies the daemon and jq during installation. Use the full package when the [update feed](../tailscale-latest.json) says `unpublished`. |
-| `TailBridge-<version>.apk` | Updates the Android interface only. Requires a compatible root module. |
-| `TailBridge.exe` | Windows x64 companion. Keep the official Tailscale client installed. |
+| `TailNova-<version>-full.zip` | **Recommended for installs and upgrades.** Includes the APK, root module, daemon and jq for offline installation. |
+| `TailNova-<version>.zip` | Slim module. Downloads and verifies the daemon and jq during installation. Use the full package when the [update feed](../tailscale-latest.json) says `unpublished`. |
+| `TailNova-<version>.apk` | Updates the Android interface only. Requires a compatible root module. |
+| `TailNova.exe` | Windows x64 companion. Keep the official Tailscale client installed. |
 
 1. Download the package ending in `-full.zip`. Install it from storage in Magisk or KernelSU and reboot. Recovery installation is unsupported.
-2. Open TailBridge, grant root access, enable **Run tailscaled** under **System** and sign in.
+2. Open TailNova, grant root access, enable **Run tailscaled** under **System** and sign in.
 
-Use a fresh installation with a matching APK, module and custom core. The installer requires `TailBridge-ABI-2`. **System → Software → Check for updates** updates only the daemon.
+Use a fresh installation with a matching APK, module and custom core. The installer requires `TailBridge-ABI-2` (kept for compatibility). **System → Software → Check for updates** updates only the daemon.
 
 If the service is running but the device is offline, check network access and DNS, then run the [read-only diagnostics](DEVELOPMENT.md#运行检查).
 
-## Use TailBridge
+## Use TailNova
 
-- **Send** files or text to a device, or share files to TailBridge from another app.
+- **Send** files or text to a device, or share files to TailNova from another app.
 - **Bypass** routes traffic through a chosen interface by destination IPv4 address, protocol and port. Matching traffic leaves the Tailscale tunnel. Use only on trusted networks.
 - **Settings → Taildrop** opens or changes the receive folder. Files arrive in `Download/Tailscale` by default and post a notification; tap it to open the current receive folder. Allow notifications on Android 13 and later.
 - **System** shows device addresses, network health and service status. Start, stop or restart the daemon here.
 
 ## Share with Windows
 
-Keep the official Tailscale client installed. Open [TailBridge for Windows](../desktop/windows/Native/README.md), select **Install plugin** and set your phone as the default send device.
+Keep the official Tailscale client installed. Open [TailNova for Windows](../desktop/windows/Native/README.md), select **Install plugin** and set your phone as the default send device.
 
 Text travels directly over Tailscale. Both devices must be online, untagged and signed in to the same account. Allow TCP 43821 between them. Any eligible device on that account with port access can write to the clipboard. Files, images and folders use Taildrop.
 

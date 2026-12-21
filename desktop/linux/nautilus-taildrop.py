@@ -56,7 +56,7 @@ else:
 
 from gi.repository import Gio, GLib, GObject, Nautilus  # noqa: E402
 
-MENU_PREFIX = "TailBridgeExtensions"
+MENU_PREFIX = "TailNovaExtensions"
 LABEL = "Send via Taildrop"
 
 # How long one `tailscale file cp` may take.

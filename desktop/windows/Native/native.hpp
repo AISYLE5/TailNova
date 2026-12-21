@@ -24,11 +24,11 @@ using std::vector;
 using Microsoft::WRL::ComPtr;
 using PathList = vector<wstring>;
 constexpr size_t textLimit = 256*1024, imageLimit = 64*1024*1024;
-constexpr auto title = L"TailBridge";
-constexpr auto guardName = L"Local\\TailBridge.Clipboard";
-constexpr auto stopName = L"Local\\TailBridge.Clipboard.Stop";
-constexpr auto shortcutName = L"TailBridge.Clipboard.Shortcut";
-constexpr auto fieldName = L"TailBridge.Clipboard.ShortcutField";
+constexpr auto title = L"TailNova";
+constexpr auto guardName = L"Local\\TailNova.Clipboard";
+constexpr auto stopName = L"Local\\TailNova.Clipboard.Stop";
+constexpr auto shortcutName = L"TailNova.Clipboard.Shortcut";
+constexpr auto fieldName = L"TailNova.Clipboard.ShortcutField";
 constexpr DWORD defaultKey = ('C' << 16) | MOD_CONTROL | MOD_SHIFT;
 inline bool chinese = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE;
 inline const wchar_t* tr(const wchar_t* zh, const wchar_t* en) { return chinese ? zh : en; }

@@ -83,7 +83,7 @@ final class SystemClipboard {
 	private static boolean writeClip(String text, String token, String expected, long deadline) throws Exception {
 		Class<?> type = Class.forName("android.content.IClipboard");
 		Object manager = service(Context.CLIPBOARD_SERVICE, type);
-		ClipData clip = ClipData.newPlainText("TailBridge", text);
+		ClipData clip = ClipData.newPlainText("TailNova", text);
 		PersistableBundle flags = new PersistableBundle();
 		flags.putBoolean("android.content.extra.IS_SENSITIVE", true);
 		if (token != null) flags.putString(TOKEN, token);

@@ -123,7 +123,7 @@ struct Window:Canvas {
     bool picker() const { return item!=nullptr; }
     void bindingHint() {
         if (picker() || !active) return;
-        auto w=FindWindowExW(HWND_MESSAGE,nullptr,L"TailBridge.Receiver",shortcutName);
+        auto w=FindWindowExW(HWND_MESSAGE,nullptr,L"TailNova.Receiver",shortcutName);
         DWORD_PTR result=0;
         if (!w || !SendMessageTimeoutW(w,WM_APP+3,0,0,SMTO_ABORTIFHUNG,500,&result)) {
             invalid=true;
@@ -478,15 +478,15 @@ string dialog(const Payload* item) {
     cls.lpfnWndProc=proc; cls.hInstance=GetModuleHandleW(nullptr);
     cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     cls.hIcon=LoadIconW(cls.hInstance,MAKEINTRESOURCEW(101));
-    cls.lpszClassName=L"TailBridge.UI";
+    cls.lpszClassName=L"TailNova.UI";
     RegisterClassW(&cls);
     POINT pt{}; GetCursorPos(&pt);
     MONITORINFO mon{sizeof mon};
     GetMonitorInfoW(MonitorFromPoint(pt,MONITOR_DEFAULTTOPRIMARY),&mon);
     auto r=mon.rcWork;
     DWORD style=WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX;
-    auto hwnd=CreateWindowExW(0,cls.lpszClassName,item?tr(L"TailBridge · 发送",L"TailBridge · Send"):
-        tr(L"TailBridge · 设置",L"TailBridge · Settings"),style,r.left,r.top,1,1,nullptr,nullptr,cls.hInstance,&state);
+    auto hwnd=CreateWindowExW(0,cls.lpszClassName,item?tr(L"TailNova · 发送",L"TailNova · Send"):
+        tr(L"TailNova · 设置",L"TailNova · Settings"),style,r.left,r.top,1,1,nullptr,nullptr,cls.hInstance,&state);
     require(hwnd);
     state.dpi=GetDpiForWindow(hwnd);
     RECT box{0,0,MulDiv(width,state.dpi,96),MulDiv(height,state.dpi,96)};

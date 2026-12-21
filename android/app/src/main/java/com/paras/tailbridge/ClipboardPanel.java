@@ -119,6 +119,6 @@ final class ClipboardPanel {
 					toast(activity.getString(error instanceof ClipSubmit.Busy ? R.string.clip_busy : R.string.clip_failed));
 				});
 			}
-		}, "tailbridge-clip-submit").start();
+		}, "tailnova-clip-submit").start();
 	}
 }

@@ -11,8 +11,8 @@ struct Job {
     SendMode mode=SendMode::PickIfNeeded;
 };
 inline void requireDefaultDevice(const string& destination) {
-    require(!destination.empty(),tr(L"请先在 TailBridge 设置中选择默认发送设备。",
-        L"Choose a default send device in TailBridge settings first."));
+    require(!destination.empty(),tr(L"请先在 TailNova 设置中选择默认发送设备。",
+        L"Choose a default send device in TailNova settings first."));
 }
 Job captureClipboardJob(SendMode mode,string destination,ClipboardObject getClipboard=OleGetClipboard);
 

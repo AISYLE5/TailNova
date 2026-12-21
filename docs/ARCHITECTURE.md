@@ -1,4 +1,4 @@
-# TailBridge 架构与性能验证
+# TailNova 架构与性能验证
 
 [使用说明](../README.md) · [开发指南](DEVELOPMENT.md)
 
@@ -11,7 +11,7 @@
 | Android APK | Java 11 语言级别、平台 Views / XML、ART、AAPT2、发布版使用 R8 | 只在界面或系统文件访问需要时运行。前台订阅状态，按节点更新列表。保留分享入口和 DocumentsProvider |
 | Root 生命周期 | NDK C++20、Bionic、RAII、epoll、signalfd、inotify、timerfd | 单线程父进程直接托管 tailscaled，负责启动、停机、崩溃恢复、升级交接。Shell 限于安装、卸载、引导及低频维护 |
 | Android 系统剪贴板 | 小型 Java DEX、app_process、Android Binder | 按需校验系统状态和写入剪贴板。Go 核心负责网络监听、队列和节点校验 |
-| Windows | C++20、Win32、COM / OLE、Direct2D、DirectWrite、WIC、Winsock | 保留官方 Tailscale。TailBridge 每会话一个接收实例，消息驱动，按需执行传输与绘制 |
+| Windows | C++20、Win32、COM / OLE、Direct2D、DirectWrite、WIC、Winsock | 保留官方 Tailscale。TailNova 每会话一个接收实例，消息驱动，按需执行传输与绘制 |
 | 网络核心与绕行 | 上游 Go tailscaled、系统 TUN、Linux 策略路由、现有 netmon 与 Taildrop | 在核心内处理网络事件和绕行规则，普通数据包不经过独立代理 |
 
 ```mermaid
@@ -24,7 +24,7 @@ flowchart TB
         Core <-->|"路由与数据包"| Tun["系统 TUN"]
     end
     subgraph PC["Windows"]
-        Client["C++ TailBridge · 每会话一实例"] <-->|"受保护管道或官方 CLI"| Service["官方 Tailscale 服务"]
+        Client["C++ TailNova · 每会话一实例"] <-->|"受保护管道或官方 CLI"| Service["官方 Tailscale 服务"]
     end
     Core <-->|"Taildrop 文件"| Service
     Core <-->|"隧道内 TCP 43821 文本"| Client

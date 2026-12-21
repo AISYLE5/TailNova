@@ -9,7 +9,7 @@ else
 	TS_BIN_DIR=$PWD/bin
 fi
 JQ="$TS_BIN_DIR/jq"
-TS_UPDATE_REPO=AISYLE5/tailscaled-reborn
+TS_UPDATE_REPO=AISYLE5/TailNova
 TS_PORT=41641
 . ./scripts/release.sh
 eval "$(sed -n '/^latest_version() {/,/^}/p; /^fetch_feed() {/,/^}/p; /^feed_field() {/,/^}/p' settings.sh)"
@@ -27,12 +27,12 @@ ts_fetch() { [ -n "$fixture" ] && echo "$fixture"; }
 err() { echo "$1"; exit 0; }
 fixture=''
 test "$(api_update_check)" = feed-unreachable
-fixture='{"repo":"AISYLE5/tailscaled-reborn","status":"unpublished"}'
+fixture='{"repo":"AISYLE5/TailNova","status":"unpublished"}'
 test "$(api_update_check)" = unpublished
-fixture='{"repo":"AISYLE5/tailscaled-reborn","version":"1.107.0"}'
+fixture='{"repo":"AISYLE5/TailNova","version":"1.107.0"}'
 test "$(api_update_check)" = feed-invalid
 for ver in 1.106.6 1.107.0; do
-	fixture="{\"repo\":\"AISYLE5/tailscaled-reborn\",\"version\":\"$ver\",\"tag\":\"v$ver-android\",\"assets\":{\"arm64\":\"tailscale_${ver}_arm64.tgz\"}}"
+	fixture="{\"repo\":\"AISYLE5/TailNova\",\"version\":\"$ver\",\"tag\":\"v$ver-android\",\"assets\":{\"arm64\":\"tailscale_${ver}_arm64.tgz\"}}"
 	api_update_check | "$JQ" -e '.available == (.latest != .current)' >/dev/null
 done
 echo "Feed states: PASS"

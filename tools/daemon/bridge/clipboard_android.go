@@ -211,7 +211,7 @@ func (s *service) send(j *job) bool {
 }
 
 func binder(ctx context.Context, op string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "/system/bin/app_process", "/system/bin", "--nice-name=tailbridge-ipc", "com.paras.tailbridge.ClipService", op)
+	cmd := exec.CommandContext(ctx, "/system/bin/app_process", "/system/bin", "--nice-name=tailnova-ipc", "com.paras.tailbridge.ClipService", op)
 	cmd.Env = append(os.Environ(), "CLASSPATH="+home+"/clipboard/bridge.dex")
 	return cmd
 }

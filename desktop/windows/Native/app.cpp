@@ -37,9 +37,11 @@ bool unlocked() {
     return true;
 }
 namespace {
-constexpr auto settings=L"Software\\TailBridge\\Clipboard";
+constexpr auto settings=L"Software\\TailNova\\Clipboard";
+constexpr auto legacySettings=L"Software\\TailBridge\\Clipboard";
 constexpr auto runPath=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-constexpr auto runName=L"TailBridge Clipboard";
+constexpr auto runName=L"TailNova Clipboard";
+constexpr auto legacyRunName=L"TailBridge Clipboard";
 constexpr auto hotName=L"sendHotKey";
 constexpr auto peerName=L"defaultPeer";
 wstring exe() {
@@ -58,20 +60,25 @@ wstring readString(LPCWSTR path,LPCWSTR name) {
 void writeString(LPCWSTR path,LPCWSTR name,const wstring& value) {
     require(RegSetKeyValueW(HKEY_CURRENT_USER,path,name,REG_SZ,value.c_str(),(value.size()+1)*2)==ERROR_SUCCESS);
 }
-void stopReceiver() {
-    Handle stop(OpenEventW(EVENT_MODIFY_STATE,FALSE,stopName));
+void stopNamed(LPCWSTR guard,LPCWSTR stopEvent) {
+    Handle stop(OpenEventW(EVENT_MODIFY_STATE,FALSE,stopEvent));
     if (!stop) return;
     require(SetEvent(stop));
     stop.close();
     for (int i=0;i<100;++i) {
-        Handle guard(OpenMutexW(SYNCHRONIZE,FALSE,guardName));
-        Handle other(OpenEventW(SYNCHRONIZE,FALSE,stopName));
-        if (!guard && !other) return;
-        guard.close();
+        Handle active(OpenMutexW(SYNCHRONIZE,FALSE,guard));
+        Handle other(OpenEventW(SYNCHRONIZE,FALSE,stopEvent));
+        if (!active && !other) return;
+        active.close();
         other.close();
         Sleep(50);
     }
     throw Error{tr(L"旧接收器尚未退出，请稍后重试。",L"Previous receiver is still stopping. Try again shortly.")};
+}
+void stopReceiver() {
+    stopNamed(guardName,stopName);
+    // Stop a receiver left behind by an older TailBridge install as well.
+    stopNamed(L"Local\\TailBridge.Clipboard",L"Local\\TailBridge.Clipboard.Stop");
 }
 SendQueue& queue(bool text) { static SendQueue files, texts; return text?texts:files; }
 Handle reading;
@@ -165,7 +172,7 @@ LRESULT CALLBACK messages(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         auto owner=reinterpret_cast<HWND>(wp);
         wchar_t kind[64]{};
         if (!owner || owner!=GetForegroundWindow() || !GetClassNameW(owner,kind,64) ||
-            wcscmp(kind,L"TailBridge.UI")) return 0;
+            wcscmp(kind,L"TailNova.UI")) return 0;
         return queueClipboardSend(SendMode::ClipboardButton,owner);
     }
     case WM_HOTKEY:
@@ -208,14 +215,18 @@ bool saveKey(DWORD code) {
     return false;
 }
 bool requestClipboard(HWND owner) {
-    auto receiver=FindWindowExW(HWND_MESSAGE,nullptr,L"TailBridge.Receiver",shortcutName);
+    auto receiver=FindWindowExW(HWND_MESSAGE,nullptr,L"TailNova.Receiver",shortcutName);
     DWORD_PTR accepted=0;
     return receiver && SendMessageTimeoutW(receiver,WM_APP+4,WPARAM(owner),0,SMTO_ABORTIFHUNG,1200,&accepted) && accepted;
 }
-bool installed() { return !_wcsicmp(readString(runPath,runName).c_str(),receiverCommand().c_str()); }
+bool installed() {
+    if (!_wcsicmp(readString(runPath,runName).c_str(),receiverCommand().c_str())) return true;
+    return readString(runPath,legacyRunName).find(L"--receive")!=wstring::npos;
+}
 void install(bool enable) {
     if (enable) {
         stopReceiver();
+        RegDeleteKeyValueW(HKEY_CURRENT_USER,runPath,legacyRunName);
         auto cmd=receiverCommand();
         writeString(runPath,runName,cmd);
         STARTUPINFOW si{sizeof si};
@@ -223,16 +234,18 @@ void install(bool enable) {
         require(CreateProcessW(exe().c_str(),cmd.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi));
         Handle process(pi.hProcess),thread(pi.hThread);
         for (int i=0;i<60;++i) {
-            auto window=FindWindowExW(HWND_MESSAGE,nullptr,L"TailBridge.Receiver",shortcutName);
+            auto window=FindWindowExW(HWND_MESSAGE,nullptr,L"TailNova.Receiver",shortcutName);
             DWORD pid=0;
             if (window && GetWindowThreadProcessId(window,&pid) && pid==pi.dwProcessId) return;
             if (WaitForSingleObject(process,25)!=WAIT_TIMEOUT) break;
         }
         throw Error{tr(L"接收器未能启动。",L"Receiver did not start.")};
-    } else if (installed()) {
+    } else {
         stopReceiver();
-        require(!RegDeleteKeyValueW(HKEY_CURRENT_USER,runPath,runName));
+        RegDeleteKeyValueW(HKEY_CURRENT_USER,runPath,runName);
+        RegDeleteKeyValueW(HKEY_CURRENT_USER,runPath,legacyRunName);
         RegDeleteTreeW(HKEY_CURRENT_USER,settings);
+        RegDeleteTreeW(HKEY_CURRENT_USER,legacySettings);
     }
 }
 void enqueue(Payload item) {
@@ -252,7 +265,7 @@ int receive() {
     require(guard && stop);
     stopping=stop;
     WNDCLASSW cls{};
-    cls.lpfnWndProc=messages; cls.hInstance=GetModuleHandleW(nullptr); cls.lpszClassName=L"TailBridge.Receiver";
+    cls.lpfnWndProc=messages; cls.hInstance=GetModuleHandleW(nullptr); cls.lpszClassName=L"TailNova.Receiver";
     RegisterClassW(&cls);
     HWND hwnd=CreateWindowExW(0,cls.lpszClassName,shortcutName,0,0,0,0,0,HWND_MESSAGE,nullptr,cls.hInstance,nullptr);
     require(hwnd);

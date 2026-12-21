@@ -189,7 +189,7 @@ if ! git apply --verbose "$HERE/patches/android-core.patch" 2>&1 | sed 's/^/    
 	exit 1
 fi
 
-echo "==> Embedding TailBridge in tailscaled"
+echo "==> Embedding TailNova in tailscaled"
 python3 "$HERE/embed.py" .
 echo "==> Android port complete"
 

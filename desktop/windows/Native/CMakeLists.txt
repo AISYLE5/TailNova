@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(TailBridgeNative LANGUAGES C CXX RC)
+project(TailNovaNative LANGUAGES C CXX RC)
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "Use a 64-bit Windows toolchain")
 endif()
@@ -21,8 +21,8 @@ target_compile_definitions(bridge PUBLIC UNICODE _UNICODE _WIN32_WINNT=0x0A00 WI
 target_include_directories(bridge PUBLIC .)
 target_link_libraries(bridge PUBLIC deflate ole32 oleaut32 uuid shell32 user32 advapi32
     gdi32 windowscodecs bcrypt iphlpapi ws2_32 shlwapi d2d1 dwrite dwmapi wtsapi32)
-add_executable(TailBridge WIN32 main.cpp native.rc)
-target_link_libraries(TailBridge PRIVATE bridge)
+add_executable(TailNova WIN32 main.cpp native.rc)
+target_link_libraries(TailNova PRIVATE bridge)
 if(MINGW)
     target_compile_options(bridge PRIVATE -Wall -Wextra -Wno-missing-field-initializers -ffunction-sections -fdata-sections)
     target_link_options(bridge PUBLIC -static -municode -Wl,--gc-sections -s)

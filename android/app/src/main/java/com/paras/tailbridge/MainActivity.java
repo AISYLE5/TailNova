@@ -45,7 +45,7 @@ import java.util.Set;
  */
 public class MainActivity extends Activity {
 
-	private static final String TAG = "TailBridge";
+	private static final String TAG = "TailNova";
 
 	private static final String CONSOLE_URL = "https://login.tailscale.com/admin/machines";
 	private static final String DNS_CONSOLE_URL = "https://login.tailscale.com/admin/dns";
@@ -56,7 +56,7 @@ public class MainActivity extends Activity {
 	private static final int TAB_COUNT = 4;
 	private static final String STATE_TAB = "mainTab";
 	private static final String[] TAB_KEYS = { "send", "bypass", "settings", "system" };
-	private static final String GITHUB_URL = "https://github.com/AISYLE5/tailscaled-reborn";
+	private static final String GITHUB_URL = "https://github.com/AISYLE5/TailNova";
 	private static final int REQ_PICK = 1001;
 	/** SAF tree picker for the Taildrop receive folder. */
 	private static final int REQ_TREE = 1002;
@@ -357,7 +357,7 @@ public class MainActivity extends Activity {
 			} catch (Exception error) {
 				ui.post(() -> toast(getString(R.string.send_no_files)));
 			}
-		}, "tailbridge-share").start();
+		}, "tailnova-share").start();
 	}
 
 	private static int restoreTab(Bundle saved) {
@@ -563,7 +563,7 @@ public class MainActivity extends Activity {
 			} catch (Exception error) {
 				ui.post(() -> toast(getString(R.string.receive_folder_failed, errorText(error))));
 			}
-		}, "tailbridge-receive-dir").start();
+		}, "tailnova-receive-dir").start();
 	}
 
 	/** Turn a SAF tree into a filesystem path the root receiver can write. */

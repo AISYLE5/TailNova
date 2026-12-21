@@ -46,7 +46,7 @@ jobs:
           name: windows-x64
           if-no-files-found: error
           path: |
-            build/native/TailBridge.exe
+            build/native/TailNova.exe
 
   release:
     needs: windows
@@ -140,13 +140,13 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          python3 tests/package.py "dist/Tailscaled-Reborn-$VERSION.zip" "dist/Tailscaled-Reborn-$VERSION-full.zip"
-          cp android/app/build/TailBridge.apk "dist/TailBridge-$VERSION.apk"
-          mv dist/TailBridge.exe "dist/TailBridge-$VERSION.exe"
+          python3 tests/package.py "dist/TailNova-$VERSION.zip" "dist/TailNova-$VERSION-full.zip"
+          cp android/app/build/TailNova.apk "dist/TailNova-$VERSION.apk"
+          mv dist/TailNova.exe "dist/TailNova-$VERSION.exe"
           (
             cd dist
-            sha256sum "TailBridge-$VERSION.apk" "TailBridge-$VERSION.exe" \
-              "Tailscaled-Reborn-$VERSION.zip" "Tailscaled-Reborn-$VERSION-full.zip" > SHA256SUMS
+            sha256sum "TailNova-$VERSION.apk" "TailNova-$VERSION.exe" \
+              "TailNova-$VERSION.zip" "TailNova-$VERSION-full.zip" > SHA256SUMS
           )
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -161,7 +161,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.version }}
-          name: Tailscaled Reborn ${{ steps.version.outputs.version }}
+          name: TailNova ${{ steps.version.outputs.version }}
           target_commitish: ${{ steps.source.outputs.sha }}
           fail_on_unmatched_files: true
           files: |
@@ -180,11 +180,11 @@ jobs:
           append_body: true
           body: |
             ## Downloads
-            - **Tailscaled-Reborn-${{ steps.version.outputs.version }}.zip** - Lightweight (downloads binaries on install)
-            - **Tailscaled-Reborn-${{ steps.version.outputs.version }}-full.zip** - Complete package (includes all binaries)
+            - **TailNova-${{ steps.version.outputs.version }}.zip** - Lightweight (downloads binaries on install)
+            - **TailNova-${{ steps.version.outputs.version }}-full.zip** - Complete package (includes all binaries)
 
-            - **TailBridge-${{ steps.version.outputs.version }}.apk** - Android companion app
-            - **TailBridge-${{ steps.version.outputs.version }}.exe** - Windows x64 client
+            - **TailNova-${{ steps.version.outputs.version }}.apk** - Android companion app
+            - **TailNova-${{ steps.version.outputs.version }}.exe** - Windows x64 client
 
       - name: Attach release notes for module managers
         env:
@@ -203,7 +203,7 @@ jobs:
           VCODE=$(sed -n 's/^versionCode=//p' android/module/module.prop)
           BASE="https://github.com/$GITHUB_REPOSITORY/releases/download/$VERSION"
           jq -n --arg v "$VERSION" --arg c "$VCODE" --arg base "$BASE" \
-            '{version: $v, versionCode: $c, zipUrl: ($base + "/Tailscaled-Reborn-" + $v + "-full.zip"), changelog: ($base + "/release-notes.md")}' > update.json
+            '{version: $v, versionCode: $c, zipUrl: ($base + "/TailNova-" + $v + "-full.zip"), changelog: ($base + "/release-notes.md")}' > update.json
           git add update.json
           if ! git diff --staged --quiet; then
             git commit -m "Update module feed for $VERSION"

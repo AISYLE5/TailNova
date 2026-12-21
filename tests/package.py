@@ -5,7 +5,7 @@ import sys
 
 root = Path(__file__).resolve().parents[1]
 manifest = set((root / "tools/module-files.txt").read_text().splitlines())
-common = manifest | {"LICENSE", "THIRD-PARTY-NOTICES.md", "app/TailBridge.apk",
+common = manifest | {"LICENSE", "THIRD-PARTY-NOTICES.md", "app/TailNova.apk",
                      "tailscale/clipboard/bridge.dex", "tailscale/bin/tb-guard-arm64"}
 full = common | {"tailscale/bin/tailscaled-arm64", "tailscale/bin/jq-arm64"}
 
@@ -27,7 +27,7 @@ def check(path, expected):
             if b"TailBridge-ABI-2" not in core or b"tailscale.com/feature/tailbridge.(*service).handle" not in core:
                 raise ValueError("Incompatible core")
         print(f"{path.name}: {len(entries)} files, Binder DEX {len(dex)} bytes, PASS")
-        return archive.read("app/TailBridge.apk")
+        return archive.read("app/TailNova.apk")
 
 
 if __name__ == "__main__":

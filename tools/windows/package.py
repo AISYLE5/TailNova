@@ -73,7 +73,7 @@ def argfile(work, name, files, *, quote=True):
 
 
 def build_apk(work, version, code):
-    print("构建并签名 TailBridge APK", flush=True)
+    print("构建并签名 TailNova APK", flush=True)
     sdk = Path(os.getenv("ANDROID_SDK_ROOT") or os.getenv("ANDROID_HOME") or BUILD)
     bt = BUILD / "android-14"
     if not (bt / "aapt2.exe").is_file():
@@ -117,7 +117,7 @@ def build_apk(work, version, code):
             z.write(dex, dex.name)
     align = require(bt / "zipalign.exe")
     run(align, "-p", "4", "base.apk", "aligned.apk", cwd=work)
-    apk = work / f"TailBridge-{version}.apk"
+    apk = work / f"TailNova-{version}.apk"
     sign = [java, "-jar", require(bt / "lib/apksigner.jar")]
     env = dict(os.environ)
     env.setdefault("TAILBRIDGE_KS_PASS", "tailbridge")
@@ -157,7 +157,7 @@ def build_modules(work, version, apk):
         if data.startswith(b"#!") or name.startswith("tailscale/scripts/"):
             run(sh, "-n", data=data)
         contents[name] = data
-    contents["app/TailBridge.apk"] = apk.read_bytes()
+    contents["app/TailNova.apk"] = apk.read_bytes()
     contents["tailscale/clipboard/bridge.dex"] = require(work / "module-dex/classes.dex").read_bytes()
     contents["tailscale/bin/tb-guard-arm64"] = arm64(guard)
     modules = []
@@ -170,7 +170,7 @@ def build_modules(work, version, apk):
                 contents["tailscale/bin/" + name] = arm64(source)
             if b"TailBridge-ABI-2" not in contents["tailscale/bin/tailscaled-arm64"]:
                 raise ValueError("需要定制核心 ABI 2，请设置 TS_ANDROID_CORE")
-        path = work / ("Tailscaled-Reborn-" + version + ("-full" if full else "") + ".zip")
+        path = work / ("TailNova-" + version + ("-full" if full else "") + ".zip")
         with zipfile.ZipFile(path, "w") as z:
             for name, data in contents.items():
                 info = zipfile.ZipInfo(name)
@@ -179,7 +179,7 @@ def build_modules(work, version, apk):
                 info.external_attr = (0o100755 if exe else 0o100644) << 16
                 z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
         with zipfile.ZipFile(path) as z:
-            if z.testzip() or set(z.namelist()) != set(contents) or z.read("app/TailBridge.apk") != contents["app/TailBridge.apk"]:
+            if z.testzip() or set(z.namelist()) != set(contents) or z.read("app/TailNova.apk") != contents["app/TailNova.apk"]:
                 raise ValueError(f"模块校验失败: {path.name}")
         modules.append(path)
     return modules
@@ -189,12 +189,12 @@ def build_windows(work, version):
     print("构建 Windows x64 桌面端", flush=True)
     script = require(ROOT / "desktop/windows/Native/build.ps1")
     run(tool("pwsh"), "-NoProfile", "-File", script)
-    exe = require(BUILD / "native/TailBridge.exe")
+    exe = require(BUILD / "native/TailNova.exe")
     with exe.open("rb") as f:
         if f.read(2) != b"MZ":
             raise ValueError("Windows 可执行文件格式错误")
-    # dist/TailBridge.exe may be the user's running tray receiver.
-    product = work / f"TailBridge-{version}.exe"
+    # dist/TailNova.exe may be the user's running tray receiver.
+    product = work / f"TailNova-{version}.exe"
     shutil.copy2(exe, product)
     return product
 
@@ -235,7 +235,7 @@ def publish(work, products, version, target, dest_dir=DIST):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="构建 TailBridge 与 Tailscaled Reborn，默认全部构建。")
+    parser = argparse.ArgumentParser(description="构建 TailNova，默认全部构建。")
     parser.add_argument("target", choices=["all", "android", "apk", "windows"], nargs="?", default="all",
                         help="all 全部 / android APK 和两种模块 / apk 仅应用 / windows 仅桌面端")
     parser.add_argument("--subdir", help="在 dist 下使用独立输出目录")

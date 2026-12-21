@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-	<string name="app_name">TailBridge</string>
+	<string name="app_name">TailNova</string>
 	<string name="loading">Starting…</string>
 	<string name="refresh">Refresh</string>
 	<string name="copy">Copy</string>
@@ -107,15 +107,15 @@
 	<string name="filter_problems">Problems</string>
 
 	<string name="about">About</string>
-	<string name="credits_body">Tailscale daemon built from upstream Tailscale with the Android port (kxxt) by paras-moharle.\n\nModule: Magisk-Tailscaled, originally by anasfanani.\nDaemon interface: Tailscale, Inc.\n\nTailscale is a trademark of Tailscale Inc. This app is not affiliated with them.</string>
+	<string name="credits_body">TailNova is maintained by aisyle5. The Tailscale daemon builds on upstream Tailscale with the Android port (kxxt) by paras-moharle.\n\nModule: Magisk-Tailscaled, originally by anasfanani.\nDaemon interface: Tailscale, Inc.\n\nTailscale is a trademark of Tailscale Inc. This app is not affiliated with them.</string>
 	<string name="github_link">Project on GitHub</string>
 
 	<!-- root -->
 	<string name="need_root_short">Root needed</string>
 	<string name="grant_root">Grant root permission</string>
 	<string name="grant_root_title">Grant root\npermission</string>
-	<string name="grant_root_body">TailBridge talks to the tailscaled daemon, which lives in a root-only directory. Your root manager has to be told to trust this app.</string>
-	<string name="grant_root_back">Then come back here \u2014 TailBridge checks again on its own.</string>
+	<string name="grant_root_body">TailNova talks to the tailscaled daemon, which lives in a root-only directory. Your root manager has to be told to trust this app.</string>
+	<string name="grant_root_back">Then come back here \u2014 TailNova checks again on its own.</string>
 	<string name="open_root_manager">Open root manager</string>
 	<string name="taildrop_channel">Taildrop</string>
 	<string name="taildrop_channel_desc">Files received from your Tailnet</string>
@@ -217,7 +217,7 @@
 	<string name="clip_paste">Paste</string>
 	<string name="clip_empty">No readable text on the clipboard</string>
 	<string name="clip_choose">Select one online Windows PC on the same account</string>
-	<string name="clip_queued">Text queued. You can close TailBridge.</string>
+	<string name="clip_queued">Text queued. You can close TailNova.</string>
 	<string name="clip_busy">The text send queue is full. Try again shortly.</string>
 	<string name="clip_failed">Write unconfirmed. Check the PC clipboard and Tailscale TCP port 43821.</string>
 	<string name="clip_size">Enter 1 to 262144 UTF-8 bytes without NUL</string>

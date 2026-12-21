@@ -20,12 +20,12 @@ FULL=0
 [ "${1:-}" = "--full" ] && FULL=1
 
 version="$(sed -n 's/^version=//p' "$module/module.prop")"
-name="Tailscaled-Reborn-${version}"
+name="TailNova-${version}"
 
 say() { printf '%s\n' "$*"; }
 
-apk="$app/build/TailBridge.apk"
-say "==> building TailBridge"
+apk="$app/build/TailNova.apk"
+say "==> building TailNova"
 "$app/build.sh" >/dev/null
 [ -f "$apk" ] || { say "!! app APK missing"; exit 1; }
 
@@ -63,7 +63,7 @@ while IFS= read -r file; do
 done < "$here/module-files.txt"
 cp "$root/LICENSE" "$root/docs/THIRD-PARTY-NOTICES.md" "$stage/"
 mkdir -p "$stage/app" "$stage/tailscale/clipboard"
-cp "$apk" "$stage/app/TailBridge.apk"
+cp "$apk" "$stage/app/TailNova.apk"
 cp "$app/build/module-dex/classes.dex" "$stage/tailscale/clipboard/bridge.dex"
 
 mkdir -p "$stage/tailscale/bin"
@@ -92,7 +92,7 @@ crlf=$(find "$stage" -type f \
 for req in module.prop customize.sh service.sh uninstall.sh \
 	   META-INF/com/google/android/update-binary \
 	   META-INF/com/google/android/updater-script \
-	   tailscale/settings.sh app/TailBridge.apk \
+	   tailscale/settings.sh app/TailNova.apk \
 	   tailscale/scripts/start.sh \
 	   tailscale/scripts/tailscaled.service \
 	   tailscale/scripts/tailscaled.receive \
@@ -102,14 +102,14 @@ done
 
 [ -s "$stage/service.sh" ] && [ -s "$stage/tailscale/scripts/start.sh" ] || fail "empty boot script"
 # The APK is the only interface this fork has, so an empty one is a broken zip.
-[ -s "$stage/app/TailBridge.apk" ] || fail "app APK is empty"
-unzip -l "$stage/app/TailBridge.apk" | grep -q 'classes.dex' || fail "app APK has no classes.dex"
+[ -s "$stage/app/TailNova.apk" ] || fail "app APK is empty"
+unzip -l "$stage/app/TailNova.apk" | grep -q 'classes.dex' || fail "app APK has no classes.dex"
 
 say "    checks passed"
 
 # Magisk and KernelSU execute uninstall.sh as a program, not through sh, so a
 # non-executable one fails with permission denied: the module is removed and
-# everything it installed -- including the TailBridge app -- stays behind.
+# everything it installed -- including the TailNova app -- stays behind.
 chmod +x "$stage"/*.sh
 
 say "==> zipping"

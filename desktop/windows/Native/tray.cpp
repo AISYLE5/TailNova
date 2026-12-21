@@ -221,7 +221,7 @@ void tray() {
     check(OleInitialize(nullptr));
     Finally ole{[]{OleUninitialize();}};
     WNDCLASSW cls{};
-    cls.lpfnWndProc=overlay; cls.hInstance=GetModuleHandleW(nullptr); cls.lpszClassName=L"TailBridge.Drop";
+    cls.lpfnWndProc=overlay; cls.hInstance=GetModuleHandleW(nullptr); cls.lpszClassName=L"TailNova.Drop";
     RegisterClassW(&cls);
     Target target;
     target.window=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_TOPMOST,

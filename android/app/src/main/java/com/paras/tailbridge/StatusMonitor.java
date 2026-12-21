@@ -54,7 +54,7 @@ final class StatusMonitor {
 					if (active) schedule(2_000);
 				});
 			}
-		}, "tailbridge-watch").start();
+		}, "tailnova-watch").start();
 	}
 
 	StatusMonitor(Handler ui, Listener listener) {
@@ -121,7 +121,7 @@ final class StatusMonitor {
 			} catch (Exception error) {
 				ui.post(() -> finish(null, null, error, explicit));
 			}
-		}, "tailbridge-status").start();
+		}, "tailnova-status").start();
 	}
 
 	private void finish(String raw, JSONObject doc, Exception error, boolean explicit) {

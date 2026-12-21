@@ -40,7 +40,7 @@ export TS_MOD_PROP="${TS_MOD_DIR}/module.prop"
 # this repo publishes BOTH module releases and (for historical builds) daemon binaries
 # (v1.105.0-android), so "latest" would flip between the two and break the
 # check roughly half the time. One pinned URL cannot do that.
-export TS_UPDATE_REPO="${TS_UPDATE_REPO:-AISYLE5/tailscaled-reborn}"
+export TS_UPDATE_REPO="${TS_UPDATE_REPO:-AISYLE5/TailNova}"
 export TS_LATEST_URL="${TS_LATEST_URL:-https://raw.githubusercontent.com/${TS_UPDATE_REPO}/main/tailscale-latest.json}"
 
 # Set path environment for busybox & other.

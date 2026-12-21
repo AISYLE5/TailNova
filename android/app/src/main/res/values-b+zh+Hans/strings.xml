@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-	<string name="app_name">TailBridge</string>
+	<string name="app_name">TailNova</string>
 	<string name="loading">正在启动…</string>
 	<string name="refresh">刷新</string>
 	<string name="copy">复制</string>
@@ -107,15 +107,15 @@
 	<string name="filter_problems">异常</string>
 
 	<string name="about">关于</string>
-	<string name="credits_body">paras-moharle 基于 Tailscale 上游源码和 kxxt 的 Android 移植构建了此守护进程。\n\n模块：Magisk-Tailscaled，原作者为 anasfanani。\n守护进程接口：Tailscale, Inc.\n\nTailscale 是 Tailscale Inc. 的商标。本应用与该公司无关联。</string>
+	<string name="credits_body">TailNova 由 aisyle5 维护，守护进程基于 paras-moharle 对 Tailscale 上游源码和 kxxt Android 移植的构建。\n\n模块：Magisk-Tailscaled，原作者为 anasfanani。\n守护进程接口：Tailscale, Inc.\n\nTailscale 是 Tailscale Inc. 的商标。本应用与该公司无关联。</string>
 	<string name="github_link">GitHub 项目主页</string>
 
 	<!-- root -->
 	<string name="need_root_short">需要 Root 权限</string>
 	<string name="grant_root">授予 Root 权限</string>
 	<string name="grant_root_title">授予 Root 权限</string>
-	<string name="grant_root_body">TailBridge 需要与 tailscaled 守护进程通信，其所在目录仅限 Root 用户访问。请在 Root 管理器中授权本应用。</string>
-	<string name="grant_root_back">授权后请返回此处，TailBridge 会自动重新检查。</string>
+	<string name="grant_root_body">TailNova 需要与 tailscaled 守护进程通信，其所在目录仅限 Root 用户访问。请在 Root 管理器中授权本应用。</string>
+	<string name="grant_root_back">授权后请返回此处，TailNova 会自动重新检查。</string>
 	<string name="open_root_manager">打开 Root 管理器</string>
 	<string name="taildrop_channel">Taildrop</string>
 	<string name="taildrop_channel_desc">从 Tailscale 网络收到的文件</string>
@@ -217,7 +217,7 @@
 	<string name="clip_paste">粘贴</string>
 	<string name="clip_empty">剪贴板中没有可读取的文本</string>
 	<string name="clip_choose">请选择一台同账号的在线 Windows 电脑</string>
-	<string name="clip_queued">文本已入队，可以关闭 TailBridge。</string>
+	<string name="clip_queued">文本已入队，可以关闭 TailNova。</string>
 	<string name="clip_busy">文本发送队列已满，请稍后再试。</string>
 	<string name="clip_failed">未确认写入，请检查电脑剪贴板和 Tailscale TCP 43821 连接</string>
 	<string name="clip_size">请输入 1 至 262144 字节的 UTF-8 文本，不能含空字符</string>

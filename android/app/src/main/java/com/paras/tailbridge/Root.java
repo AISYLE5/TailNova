@@ -27,7 +27,7 @@ final class Root {
 	private Root() {}
 
 	private static final ScheduledThreadPoolExecutor deadlines = new ScheduledThreadPoolExecutor(1, work -> {
-		Thread thread = new Thread(work, "tailbridge-deadlines");
+		Thread thread = new Thread(work, "tailnova-deadlines");
 		thread.setDaemon(true);
 		return thread;
 	});
@@ -94,7 +94,7 @@ final class Root {
 
 
 	static final class Session implements AutoCloseable {
-		private static final String MARK = "__tailbridge_root_done__";
+		private static final String MARK = "__tailnova_root_done__";
 		private static final int RUNNING = 0, FINISHED = 1, EXPIRED = 2;
 
 		private final ShellFactory factory;

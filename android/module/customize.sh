@@ -66,14 +66,14 @@ elif [ "$KSU" = true ] && [ "$KSU_VER_CODE" -lt 10670 ]; then
 	install_fail "error: Please update your KernelSU and KernelSU Manager" "错误：请更新 KernelSU 及其管理器"
 fi
 
-TS_BIN_REPO="AISYLE5/tailscaled-reborn"
+TS_BIN_REPO="AISYLE5/TailNova"
 
 TS_DIR="/data/adb/tailscale"
 TS_BIN_DIR="$TS_DIR/bin"
 TS_SCRIPTS_DIR="$TS_DIR/scripts"
 
 [ "$ARCH" = arm64 ] || install_fail "Only arm64 is supported" "仅支持 arm64"
-stage="$(mktemp -d "$TMPDIR/tailbridge.XXXXXX")" || install_fail "Cannot stage binaries" "创建临时目录失败"
+stage="$(mktemp -d "$TMPDIR/tailnova.XXXXXX")" || install_fail "Cannot stage binaries" "创建临时目录失败"
 unzip -qqjo "$ZIPFILE" "tailscale/bin/*-$ARCH" -d "$stage" || install_fail "Missing binaries" "缺少组件"
 for f in "$stage"/*-"$ARCH"; do
 	mv "$f" "${f%-$ARCH}" || install_fail "Cannot stage binaries" "准备组件失败"
@@ -175,27 +175,27 @@ _ts_id="$(sed -n 's/^id=//p' "$MODPATH/module.prop" 2>/dev/null | head -1)"
 [ -n "$_ts_id" ] || _ts_id="paras-tailscaled"
 echo "/data/adb/modules/${_ts_id}" > "$TS_DIR/module-dir" 2>/dev/null || true
 
-install_msg "- Installing the TailBridge app..." "- 正在安装 TailBridge…"
+install_msg "- Installing the TailNova app..." "- 正在安装 TailNova…"
 # The companion app is the only interface this fork ships: it provides Taildrop
 # (there is no other way to send a file, because this module deliberately leaves
 # the Android VPN slot free so the Play Store app cannot take it) plus every
 # setting known to take effect. A failed install must not abort the module --
 # the daemon is the part people cannot do without.
-APP_APK="$TS_DIR/app/TailBridge.apk"
+APP_APK="$TS_DIR/app/TailNova.apk"
 mkdir -p "${TS_DIR}/app"
-unzip -qqjo "$ZIPFILE" 'app/TailBridge.apk' -d "${TS_DIR}/app" 2>/dev/null || true
+unzip -qqjo "$ZIPFILE" 'app/TailNova.apk' -d "${TS_DIR}/app" 2>/dev/null || true
 if [ -f "$APP_APK" ]; then
 	set_perm "$APP_APK" 0 0 0644
 	if pm install -r -g "$APP_APK" >/dev/null 2>&1; then
-		install_msg "  TailBridge installed." "  已安装 TailBridge。"
+		install_msg "  TailNova installed." "  已安装 TailNova。"
 	elif pm install -r -g -d "$APP_APK" >/dev/null 2>&1; then
 		# Downgrading: the new build has a lower version code than the one
 		# installed, and Android refuses that without -d.
-		install_msg "  TailBridge installed (downgraded)." "  已降级安装 TailBridge。"
+		install_msg "  TailNova installed (downgraded)." "  已降级安装 TailNova。"
 	else
 		# A different signature cannot replace the app without losing its private data.
-		install_msg "! TailBridge install failed. Any existing app was kept." "! TailBridge 安装失败。若已安装旧版，旧版已保留。"
-		install_msg "  If signatures differ, back up settings, then manually uninstall only TailBridge." "  若签名冲突，请先备份设置，再手动卸载旧版 TailBridge。"
+		install_msg "! TailNova install failed. Any existing app was kept." "! TailNova 安装失败。若已安装旧版，旧版已保留。"
+		install_msg "  If signatures differ, back up settings, then manually uninstall only TailNova." "  若签名冲突，请先备份设置，再手动卸载旧版 TailNova。"
 		install_msg "  This clears app preferences. Then install with:" "  卸载应用会清除应用偏好。之后可执行以下命令安装："
 		ui_print "    pm install -r $APP_APK"
 	fi
@@ -203,9 +203,9 @@ else
 	install_msg "  APK missing from this package." "  安装包中缺少 APK。"
 fi
 ui_print ""
-install_msg "  AFTER REBOOT: open TailBridge and grant it root permission --" "  重启后请打开 TailBridge 并授予 Root 权限。"
-install_msg "  KernelSU Manager -> Superuser -> TailBridge -> allow." "  KernelSU 管理器 → 超级用户 → TailBridge → 允许。"
-install_msg "  Without it TailBridge cannot reach the daemon and will say so." "  未授权时 TailBridge 无法连接守护进程。"
+install_msg "  AFTER REBOOT: open TailNova and grant it root permission --" "  重启后请打开 TailNova 并授予 Root 权限。"
+install_msg "  KernelSU Manager -> Superuser -> TailNova -> allow." "  KernelSU 管理器 → 超级用户 → TailNova → 允许。"
+install_msg "  Without it TailNova cannot reach the daemon and will say so." "  未授权时 TailNova 无法连接守护进程。"
 
 install_msg "- Starting service in background." "- 正在后台启动服务。"
 ${TS_SCRIPTS_DIR}/start.sh 2>&1 &

@@ -91,7 +91,7 @@ public final class RootSessionTest {
 
 		FakeShell(String response, boolean ready) {
 			this.response = new ByteArrayInputStream(
-					(response + "\n__tailbridge_root_done__ 0\n").getBytes(StandardCharsets.UTF_8));
+					(response + "\n__tailnova_root_done__ 0\n").getBytes(StandardCharsets.UTF_8));
 			if (ready) unblock();
 		}
 

@@ -23,16 +23,16 @@ if ($Publish) {
     $dist = Join-Path $root 'dist'
     New-Item -ItemType Directory -Force $dist | Out-Null
     $id = [guid]::NewGuid().ToString('N')
-    $dest = Join-Path $dist 'TailBridge.exe'
-    $source = Join-Path $build 'TailBridge.exe'
+    $dest = Join-Path $dist 'TailNova.exe'
+    $source = Join-Path $build 'TailNova.exe'
     $hasOld = Test-Path -LiteralPath $dest
     if ($hasOld -and (Get-FileHash -LiteralPath $dest).Hash -eq (Get-FileHash -LiteralPath $source).Hash) { return }
-    $staged = Join-Path $dist ".TailBridge-$id.tmp"
+    $staged = Join-Path $dist ".TailNova-$id.tmp"
     Copy-Item -LiteralPath $source -Destination $staged
     if ($hasOld) {
         $history = Join-Path $dist '_history'
         New-Item -ItemType Directory -Force $history | Out-Null
-        [IO.File]::Replace($staged, $dest, (Join-Path $history "TailBridge-$id.exe"))
+        [IO.File]::Replace($staged, $dest, (Join-Path $history "TailNova-$id.exe"))
     } else {
         [IO.File]::Move($staged, $dest)
     }

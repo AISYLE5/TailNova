@@ -10,12 +10,13 @@ BEGIN
  BEGIN
   BLOCK "040904B0"
   BEGIN
-   VALUE "FileDescription", "TailBridge"
+   VALUE "CompanyName", "aisyle5"
+   VALUE "FileDescription", "TailNova"
    VALUE "FileVersion", "1.0.0.0"
-   VALUE "InternalName", "TailBridge"
-   VALUE "ProductName", "TailBridge"
+   VALUE "InternalName", "TailNova"
+   VALUE "ProductName", "TailNova"
    VALUE "ProductVersion", "1.0.0.0"
-   VALUE "OriginalFilename", "TailBridge.exe"
+   VALUE "OriginalFilename", "TailNova.exe"
   END
  END
  BLOCK "VarFileInfo"

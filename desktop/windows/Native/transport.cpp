@@ -66,7 +66,7 @@ string call(wstring args,DWORD timeout,Input input={},bool query=false,bool disc
 void collectFiles(bool watch) {
     do {
         try {
-            auto dir=known(FOLDERID_LocalAppData)+L"\\TailBridge\\Received";
+            auto dir=known(FOLDERID_LocalAppData)+L"\\TailNova\\Received";
             int result=SHCreateDirectoryExW(nullptr,dir.c_str(),nullptr);
             require(result==ERROR_SUCCESS || result==ERROR_ALREADY_EXISTS);
             wstring args=L"file get --conflict=rename ";

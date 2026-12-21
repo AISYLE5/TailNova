@@ -1,6 +1,6 @@
 [Unit]
 Description=Taildrop receiver (collect Taildrop deliveries into ~/Downloads/Tailscale)
-Documentation=https://github.com/paras-moharle/tailscaled-reborn
+Documentation=https://github.com/AISYLE5/TailNova
 After=network-online.target
 Wants=network-online.target
 

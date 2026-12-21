@@ -9,7 +9,7 @@ mkdir -p "$TS_RUN_DIR"
 # all never started, with nothing in any log to say so.
 module_version=$(busybox awk -F'=' '!/^ *#/ && /version=/ { print $2 }' "$TS_MOD_PROP" 2>/dev/null || true)
 [ -n "$module_version" ] || module_version="unknown"
-log Info "Tailscaled Reborn version : ${module_version}."
+log Info "TailNova version : ${module_version}."
 
 # The scratch directory. Files waiting to be pushed carry copies of
 # whatever was shared, so the directory holds them at root alone, and 0700
