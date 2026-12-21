@@ -1,50 +1,87 @@
 #!/usr/bin/env bash
 # Exercise the packaged installer with fake Android commands in a private tree.
 set -euo pipefail
+
 ZIPFILE="$(realpath "$1")"
-command unzip -p "$ZIPFILE" customize.sh | cmp - android/module/customize.sh
-command unzip -p "$ZIPFILE" tailscale/scripts/release.sh | cmp - android/module/tailscale/scripts/release.sh
-mkdir -p build
-TMPDIR=$(mktemp -d "$PWD/build/install.XXXXXX")
+ROOT="$(pwd)"
+mkdir -p "$ROOT/build"
+TMPDIR=$(mktemp -d "$ROOT/build/install.XXXXXX")
 MODPATH="$TMPDIR/module"
-BOOTMODE=true KSU=false ARCH=arm64
+
+fail() {
+    echo "FAIL: $*" >&2
+    exit 1
+}
+
+check_line() {
+    grep -Fxq -- "$1" "$2" || fail "missing '$1' in $2"
+}
+
+# The packaged installer scripts must be identical to the source tree.
+unzip -p "$ZIPFILE" customize.sh | cmp - android/module/customize.sh ||
+    fail "packaged customize.sh differs from source"
+unzip -p "$ZIPFILE" tailscale/scripts/release.sh | cmp - android/module/tailscale/scripts/release.sh ||
+    fail "packaged release.sh differs from source"
+
+# Redirect all device paths into the fixture and skip starting the service.
+unzip -p "$ZIPFILE" customize.sh |
+    sed 's|/data/adb/tailscale|./private|g; s|^( \. "$MODPATH/service.sh" )$|test -x "$MODPATH/service.sh"|' \
+    > "$TMPDIR/install.sh"
+check_line 'TS_DIR="./private"' "$TMPDIR/install.sh"
+check_line 'test -x "$MODPATH/service.sh"' "$TMPDIR/install.sh"
+if grep -q '/data/adb/' "$TMPDIR/install.sh"; then
+    fail "device path left in generated installer"
+fi
+
 mkdir "$MODPATH"
 cd "$TMPDIR"
-command unzip -p "$ZIPFILE" customize.sh |
-    sed 's|/data/adb/tailscale|./private|g; s|^( \. "$MODPATH/service.sh" )$|test -x "$MODPATH/service.sh"|' > install.sh
-grep -q '^TS_DIR="./private"$' install.sh
-grep -Fxq 'test -x "$MODPATH/service.sh"' install.sh
-if grep -q '/data/adb/' install.sh; then exit 1; fi
+
+# Minimal Android environment used by customize.sh.
+BOOTMODE=true KSU=false ARCH=arm64
 getprop() { echo zh-CN; }
 ui_print() { printf '%s\n' "$1"; }
 abort() { echo "$1" >&2; exit 1; }
 pm() { printf '%s\n' "$*" >> pm.log; }
-set_perm() { test -e "$1"; printf '%s %s\n' "$1" "$4" >> modes; chmod "$4" "$1"; }
-set_perm_recursive() { test -d "$1"; }
+set_perm() {
+    test -e "$1" || fail "set_perm target missing: $1"
+    printf '%s %s\n' "$1" "$4" >> modes
+    chmod "$4" "$1"
+}
+set_perm_recursive() { test -d "$1" || fail "set_perm_recursive target missing: $1"; }
 ln() { printf '%s\n' "$*" >> links; }
+
+# Pretend the ARM64 tailscaled is a shell stub that answers the ABI probe.
 unzip() {
     command unzip "$@" || return 1
-    if [[ $3 == 'tailscale/bin/*-arm64' ]]; then
+    if [[ ${3:-} == 'tailscale/bin/*-arm64' ]]; then
+        local binary
         for binary in tailscaled; do
             test -s "$5/$binary-arm64" || return 1
             mv "$5/$binary-arm64" "$5/$binary.elf"
-            printf '%s\n' '#!/bin/sh' 'case "$1" in --tailnova-info) echo TailNova-ABI-4 1.106.6 ;; *) exit 1 ;; esac' > "$5/$binary-arm64"
+            printf '%s\n' '#!/bin/sh' \
+                'case "$1" in --tailnova-info) echo TailNova-ABI-4 1.106.6 ;; *) exit 1 ;; esac' \
+                > "$5/$binary-arm64"
         done
     fi
 }
-source ./install.sh
-test "$(cat pm.log)" = 'install -r -g ./private/app/TailNova.apk'
-grep -Fxq './private/clipboard/bridge.dex.new 0400' modes
-grep -Fxq -- '-sf tailscaled ./private/bin/tailscale' links
-test ! -e private/bin/jq
-test -x "$MODPATH/uninstall.sh"
+
+source "$TMPDIR/install.sh"
+
+check_line 'install -r -g ./private/app/TailNova.apk' pm.log
+check_line './private/clipboard/bridge.dex.new 0400' modes
+check_line '-sf tailscaled ./private/bin/tailscale' links
 for alias in tailscaled.service tailscaled.update; do
-    grep -Fxq -- "-sf ./private/bin/tn-guard $MODPATH/system/bin/$alias" links
+    check_line "-sf ./private/bin/tn-guard $MODPATH/system/bin/$alias" links
 done
-test ! -d private/scripts
-test -s private/clipboard/bridge.dex
-test -s private/bin/tn-guard
-test ! -e "$MODPATH/app"
-test ! -e private/backups
-command unzip -p "$ZIPFILE" app/TailNova.apk | cmp - private/app/TailNova.apk
+
+test ! -e private/bin/jq || fail "legacy jq binary was installed"
+test ! -d private/scripts || fail "legacy scripts directory was installed"
+test ! -e "$MODPATH/app" || fail "APK should not be copied into the module"
+test ! -e private/backups || fail "fresh install created a backup"
+test -x "$MODPATH/uninstall.sh" || fail "uninstall.sh is not executable"
+test -s private/clipboard/bridge.dex || fail "bridge.dex missing"
+test -s private/bin/tn-guard || fail "tn-guard missing"
+command unzip -p "$ZIPFILE" app/TailNova.apk | cmp - private/app/TailNova.apk ||
+    fail "installed APK differs from the packaged APK"
+
 echo 'Fresh full installation fixture: PASS'
