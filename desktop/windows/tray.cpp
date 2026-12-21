@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "native.hpp"
 #include <uiautomation.h>
-namespace tb {
+namespace tn {
 bool matchesIcon(wstring s) {
     auto start=s.find_first_not_of(L" \t\r\n");
     if (start==wstring::npos || _wcsnicmp(s.c_str()+start,L"Tailscale",9)) return false;

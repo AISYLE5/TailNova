@@ -4,7 +4,7 @@
 #include <iphlpapi.h>
 #include "queue.hpp"
 #include <cstdio>
-using namespace tb;
+using namespace tn;
 namespace {
 wstring root;
 const string phone="127.0.0.2",key="123:phone";
@@ -278,7 +278,7 @@ void clipboardExchange() {
     require(read(L"finish")=="ok" && writes==1);
 }
 }
-namespace tb {
+namespace tn {
 std::atomic_bool locked=false;
 HANDLE stopping=nullptr;
 Network localStatus(ULONGLONG until) {

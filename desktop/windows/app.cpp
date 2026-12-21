@@ -3,7 +3,7 @@
 #include "archive.hpp"
 #include <wtsapi32.h>
 #include <iphlpapi.h>
-namespace tb {
+namespace tn {
 std::atomic_bool locked=false;
 HANDLE stopping=nullptr;
 wstring cli() { return known(FOLDERID_ProgramFiles)+L"\\Tailscale\\tailscale.exe"; }

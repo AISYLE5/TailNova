@@ -49,6 +49,6 @@ Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父�
 
 ### Windows 客户端
 
-- [状态查询](../desktop/windows/Native/localapi.cpp)只访问官方服务的受保护管道。官方 CLI 用于 Taildrop 文件传输。
-- [主循环](../desktop/windows/Native/app.cpp)等待窗口消息和网络事件。[托盘拖放](../desktop/windows/Native/tray.cpp)由输入或系统拖放事件触发，仅在按下鼠标期间定时跟踪。远程桌面会话依赖系统拖放事件。
-- [发送队列](../desktop/windows/Native/queue.hpp)分别管理文件和文本，计入正在发送的任务。[文件夹](../desktop/windows/Native/archive.cpp)以 ZIP 流发送。文本授权、锁屏和超时行为见[剪贴板直传](DEVELOPMENT.md#剪贴板直传)。
+- [状态查询](../desktop/windows/localapi.cpp)只访问官方服务的受保护管道。官方 CLI 用于 Taildrop 文件传输。
+- [主循环](../desktop/windows/app.cpp)等待窗口消息和网络事件。[托盘拖放](../desktop/windows/tray.cpp)由输入或系统拖放事件触发，仅在按下鼠标期间定时跟踪。远程桌面会话依赖系统拖放事件。
+- [发送队列](../desktop/windows/queue.hpp)分别管理文件和文本，计入正在发送的任务。[文件夹](../desktop/windows/archive.cpp)以 ZIP 流发送。文本授权、锁屏和超时行为见[剪贴板直传](DEVELOPMENT.md#剪贴板直传)。

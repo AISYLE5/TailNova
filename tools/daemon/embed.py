@@ -27,7 +27,7 @@ if "bridge.Command()" not in source:
 main.write_text(source, encoding="utf-8", newline="\n")
 
 drop = root / "feature/taildrop"
-shutil.copyfile(here / "delivery_android.go", drop / "delivery_android.go")
+shutil.copyfile(here / "overlay/taildrop/delivery_android.go", drop / "delivery_android.go")
 send = drop / "send.go"
 source = send.read_text("utf-8")
 marker = "m.totalReceived.Add(1)"

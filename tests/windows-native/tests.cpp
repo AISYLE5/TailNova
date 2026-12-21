@@ -2,8 +2,8 @@
 #include "archive.hpp"
 #include "queue.hpp"
 #include <cstdio>
-namespace tb { void preview(HDC,RECT,UINT,bool,bool); }
-using namespace tb;
+namespace tn { void preview(HDC,RECT,UINT,bool,bool); }
+using namespace tn;
 namespace {
 wstring dir;
 Handle output(const wstring& name) {
@@ -64,9 +64,9 @@ void basic() {
     rejects([&]{q.push(job);});
 }
 void archiveTest() {
-    rejects([]{tb::Folder f(L"C:\\");});
-    rejects([]{tb::Folder f(L"\\\\host\\share");});
-    tb::Folder folder(dir+L"\\测试目录");
+    rejects([]{tn::Folder f(L"C:\\");});
+    rejects([]{tn::Folder f(L"\\\\host\\share");});
+    tn::Folder folder(dir+L"\\测试目录");
     require(folder.name==L"测试目录.zip");
     auto h=output(L"sample.zip"); folder.write(h);
 }

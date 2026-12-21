@@ -2,7 +2,7 @@
 #include "native.hpp"
 #include <charconv>
 
-namespace tb {
+namespace tn {
 namespace {
 constexpr size_t headerLimit=8192, bodyLimit=32*1024*1024;
 

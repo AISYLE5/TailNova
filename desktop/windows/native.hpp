@@ -17,7 +17,7 @@
 #include <vector>
 #include <utility>
 
-namespace tb {
+namespace tn {
 using std::string;
 using std::wstring;
 using std::vector;

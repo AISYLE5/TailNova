@@ -4,7 +4,7 @@
 #include <shlwapi.h>
 #include <optional>
 
-namespace tb {
+namespace tn {
 namespace {
 struct Clipboard {
     Clipboard(HWND hwnd) {

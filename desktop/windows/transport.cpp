@@ -3,7 +3,7 @@
 #include "process.hpp"
 #include <bcrypt.h>
 #include <shlwapi.h>
-namespace tb {
+namespace tn {
 namespace {
 wstring imageName() {
     unsigned char random[16];

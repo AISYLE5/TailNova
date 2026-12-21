@@ -4,7 +4,7 @@
 #include <dwrite.h>
 #include <dwmapi.h>
 #include <cmath>
-namespace tb {
+namespace tn {
 wstring clipboardLabel(const Payload& item) {
     if (!item.paths.empty()) {
         const auto& first=item.paths.front();

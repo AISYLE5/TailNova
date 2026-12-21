@@ -210,7 +210,7 @@ def build_windows(work, version):
     if not IS_WINDOWS:
         raise ValueError("Windows 桌面端只能在 Windows 上构建")
     print("构建 Windows x64 桌面端", flush=True)
-    script = require(ROOT / "desktop/windows/Native/build.ps1")
+    script = require(ROOT / "desktop/windows/build.ps1")
     run(tool("pwsh"), "-NoProfile", "-File", script)
     exe = require(BUILD / "native/TailNova.exe")
     with exe.open("rb") as f:

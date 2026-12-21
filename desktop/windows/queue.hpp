@@ -3,7 +3,7 @@
 #include "native.hpp"
 #include <deque>
 
-namespace tb {
+namespace tn {
 enum class SendMode { PickIfNeeded, ClipboardButton, ClipboardHotkey };
 struct Job {
     Payload item;

@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
-& "$root/desktop/windows/Native/build.ps1" -Tests
+& "$root/desktop/windows/build.ps1" -Tests
 $out = Join-Path $root ("build/native-tests-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path "$out/测试目录/空文件夹" -Force | Out-Null
 [IO.File]::WriteAllText("$out/测试目录/中文.txt", "hello🌐")

@@ -16,6 +16,6 @@ func notifyPrivateDelivery() {
 	}
 	defer c.Close()
 	c.SetDeadline(until)
-	// TB guard protocol v1, Delivery, no argument (little-endian arm64).
+	// TN guard protocol v1, Delivery, no argument (little-endian arm64).
 	c.Write([]byte{1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0})
 }

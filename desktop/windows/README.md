@@ -20,12 +20,12 @@ Windows x64 原生客户端，支持 Windows 10 1703 及以上版本和 Windows 
 
 文本限 256 KiB（UTF-8），通过 Tailscale TCP 43821 直传。无需额外程序或配对。接收端仅在 Tailscale 网卡上监听。Windows 锁屏或会话断开时会释放端口，回到已解锁的桌面后自动恢复监听。若防火墙阻止连接，请仅允许对应应用、Tailscale 接口及受信任的对端地址，不要向公网开放端口。
 
-同账号且可以访问端口的在线 Android 设备都能写入本机剪贴板。默认设备只影响发送。超时后不会自动重发，请先核对对方剪贴板。[连接与权限](../../../docs/DEVELOPMENT.md#剪贴板直传)
+同账号且可以访问端口的在线 Android 设备都能写入本机剪贴板。默认设备只影响发送。超时后不会自动重发，请先核对对方剪贴板。[连接与权限](../../docs/DEVELOPMENT.md#剪贴板直传)
 
 ## 连接排查
 
 1. 在官方 Tailscale 客户端确认两端已登录并在线。运行 `TailNova.exe --check` 检查本机网卡和节点地址。退出码 0 表示本机检查通过，命令不会访问剪贴板、注册快捷键或发送内容。
-2. 文件能发、文本失败时，检查两端是否属于同一账号且无设备标签，确认 Windows 已解锁、Android 主用户已在开机后解锁过，再检查 TCP 43821。手机端可执行[运行检查](../../../docs/DEVELOPMENT.md#运行检查)。
+2. 文件能发、文本失败时，检查两端是否属于同一账号且无设备标签，确认 Windows 已解锁、Android 主用户已在开机后解锁过，再检查 TCP 43821。手机端可执行[运行检查](../../docs/DEVELOPMENT.md#运行检查)。
 3. 手动发送正常、快捷键无效时，检查默认设备是否在线，重新选择快捷键并保存。
 
 ## 构建与验证
@@ -33,7 +33,7 @@ Windows x64 原生客户端，支持 Windows 10 1703 及以上版本和 Windows 
 在仓库根目录用 PowerShell 7 运行。互操作测试还需要 Go 1.27.4+。构建需要 CMake 3.25+、Ninja、带 Windows UI Automation 头文件的 x64 MinGW-w64。
 
 ```powershell
-./desktop/windows/Native/build.ps1 -Publish
+./desktop/windows/build.ps1 -Publish
 ./tests/windows-native/test.ps1
 ```
 

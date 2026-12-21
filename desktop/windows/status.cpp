@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "native.hpp"
 
-namespace tb {
+namespace tn {
 namespace {
 // Walk only the fields needed by the picker. In particular, retain UserID as
 // decimal digits, without the precision loss of a floating-point JSON number.

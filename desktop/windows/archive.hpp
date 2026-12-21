@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 #include "native.hpp"
-namespace tb {
+namespace tn {
 struct Folder {
     struct Entry {
         string name;

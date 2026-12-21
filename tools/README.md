@@ -43,6 +43,6 @@ TS_ANDROID_CORE=build/local-core/tailscaled python tools/package.py android
 - APK 默认用 R8 压缩。设置 `TAILNOVA_R8=0` 可对照 D8 构建。
 - 原生监督进程使用 Android NDK r27d，设置 `ANDROID_NDK_HOME` 或放在 `build/android-ndk-r27d`。脚本按宿主系统选择 `windows-x86_64` 或 `linux-x86_64` 工具链。
 - 模块：要求定制核心返回 `TailNova-ABI-4`。完整版使用 `build/seed-bin/tailscaled-arm64` 或 `TS_ANDROID_CORE`，不会重新编译守护进程。
-- Windows 桌面端需要 PowerShell 7、CMake 3.25+、Ninja 和 x64 MinGW-w64。详见 [TailNova 原生构建说明](../desktop/windows/Native/README.md#构建与验证)。
+- Windows 桌面端需要 PowerShell 7、CMake 3.25+、Ninja 和 x64 MinGW-w64。详见 [TailNova 原生构建说明](../desktop/windows/README.md#构建与验证)。
 
 脚本会随 Git 仓库提供，但上述本机工具、预编译文件、签名密钥和产物不会随克隆带来。测试命令见[开发指南](../docs/DEVELOPMENT.md#运行测试)。

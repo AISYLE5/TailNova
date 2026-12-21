@@ -3,7 +3,7 @@
 #include <iphlpapi.h>
 #include <charconv>
 
-namespace tb {
+namespace tn {
 namespace {
 constexpr auto ready="HTTP/1.1 100 Continue\r\n\r\n";
 constexpr auto written="HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n";

@@ -1,7 +1,7 @@
 param([switch]$Tests, [switch]$Publish)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-$root = (Resolve-Path "$PSScriptRoot/../../..").Path
+$root = (Resolve-Path "$PSScriptRoot/../..").Path
 $build = "$root/build/native"
 New-Item -ItemType Directory -Force -Path $build | Out-Null
 $archive = "$build/zlib-1.4.tar.gz"

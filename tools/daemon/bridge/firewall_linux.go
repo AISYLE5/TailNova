@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const tag = "tb-bypass-v1"
+const tag = "tn-bypass-v1"
 
 func iptables(args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)

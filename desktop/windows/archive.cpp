@@ -3,7 +3,7 @@
 #include <shlwapi.h>
 #include <zlib.h>
 
-namespace tb {
+namespace tn {
 wstring absolute(const wstring& path) {
     require(!path.empty() && path.find_first_of(L"\"*?")==wstring::npos);
     wstring resolved(32768,0);
