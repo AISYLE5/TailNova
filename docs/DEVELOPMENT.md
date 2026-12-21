@@ -88,8 +88,8 @@ Android 锁屏写入后，[解锁刷新](../android/app/src/module/java/com/aisy
 | Go 桥接协议，工具链版本见 [go.mod](../tools/daemon/go.mod) | `go -C tools/daemon test -race ./bridge` |
 | 原生监督进程，Linux 普通用户，需支持 C++20 的 g++ | `python3 tests/guard.py` |
 | 绕行内核验证 | 在独立 Android 网络命名空间中运行 ARM64 Linux 测试程序，指定 `TB_NETNS=1` 和私有 `TB_TEST_DIR`。测试会校验与 PID 1 的网络命名空间不同 |
-| 全新安装模拟 | 在仓库根目录执行 `bash tests/install.sh dist/TailNova-v1.0.0-full.zip`。使用隔离目录模拟 Android 命令，仅用于本地可信构建。 |
-| 成品检查 | `python tests/package.py dist/TailNova-v1.0.0.zip dist/TailNova-v1.0.0-full.zip`，按实际版本替换文件名 |
+| 全新安装模拟 | 在仓库根目录执行 `bash tests/install.sh dist/TailNova-1.0.0-full.zip`。使用隔离目录模拟 Android 命令，仅用于本地可信构建。 |
+| 成品检查 | `python tests/package.py dist/TailNova-1.0.0.zip dist/TailNova-1.0.0-full.zip`，按实际版本替换文件名 |
 | Windows 互操作 | `.\tests\clipboard\test.ps1` |
 | Linux 文件接收 | `bash tests/linux-receiver.sh` |
 

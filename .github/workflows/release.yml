@@ -2,11 +2,9 @@ name: Release
 on:
   push:
     tags:
-      - 'v*'
-      # Daemon builds are tagged v<version>-android and have their own
-      # workflow. Without this exclusion this job also ran for them and tried
-      # to publish a module whose version is not a module version at all.
-      - '!v*-android'
+      # Module releases use bare MAJOR.MINOR.PATCH tags. Daemon builds use
+      # v<version>-android tags and are handled by build-android.yml.
+      - '[0-9]*'
   workflow_dispatch:
     inputs:
       bump:
@@ -78,8 +76,8 @@ jobs:
         run: |
           VERSION=$(grep '^version=' android/module/module.prop | cut -d'=' -f2)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          # vMAJOR.MINOR.PATCH is a stable module release. A fourth component
-          # (v1.0.34.1) is a build release and is marked prerelease.
+          # MAJOR.MINOR.PATCH is a stable module release. A fourth component
+          # (1.0.34.1) is a build release and is marked prerelease.
           BUILD=$(echo "$VERSION" | cut -d'.' -f4)
           if [ -n "$BUILD" ] && [ "$BUILD" != "0" ]; then
             echo "prerelease=true" >> "$GITHUB_OUTPUT"

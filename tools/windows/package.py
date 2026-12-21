@@ -57,7 +57,7 @@ def version_info():
     props = dict(s.split("=", 1) for s in (MODULE / "module.prop").read_text("utf-8-sig").splitlines()
                  if "=" in s and not s.startswith("#"))
     version, code = props["version"].strip(), props["versionCode"].strip()
-    if not re.fullmatch(r"v?\d+(?:\.\d+){1,3}(?:[-+][\w.-]+)?", version):
+    if not re.fullmatch(r"\d+(?:\.\d+){1,3}(?:[-+][\w.-]+)?", version):
         raise ValueError("module.prop 的 version 格式不正确")
     if not code.isdecimal() or not 0 < int(code) <= 2100000000:
         raise ValueError("module.prop 的 versionCode 格式不正确")

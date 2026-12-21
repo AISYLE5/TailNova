@@ -14,7 +14,7 @@ case "$BUMP_TYPE" in
     ;;
 esac
 
-CURRENT=$(grep '^version=' android/module/module.prop | cut -d'=' -f2 | tr -d 'v')
+CURRENT=$(grep '^version=' android/module/module.prop | cut -d'=' -f2)
 IFS='.' read -r MAJOR MINOR PATCH _ <<< "$CURRENT"
 MAJOR=${MAJOR:-0}
 MINOR=${MINOR:-0}
@@ -26,7 +26,7 @@ case "$BUMP_TYPE" in
   patch) PATCH=$((PATCH + 1)) ;;
 esac
 
-NEW_VERSION="v${MAJOR}.${MINOR}.${PATCH}"
+NEW_VERSION="${MAJOR}.${MINOR}.${PATCH}"
 if (( MAJOR > 99 || MINOR > 99 || PATCH > 99 )); then
   echo "Version exceeds the eight-digit module code format" >&2
   exit 1
@@ -42,4 +42,4 @@ sed -i "s/^version=.*/version=$NEW_VERSION/" android/module/module.prop
 sed -i "s/^versionCode=.*/versionCode=$NEW_VERSION_CODE/" android/module/module.prop
 
 # The release workflow updates the public feed only after uploading assets.
-echo "Bumped $BUMP_TYPE: v$CURRENT -> $NEW_VERSION (code: $NEW_VERSION_CODE)"
+echo "Bumped $BUMP_TYPE: $CURRENT -> $NEW_VERSION (code: $NEW_VERSION_CODE)"
