@@ -18,15 +18,25 @@ def check(path, expected):
         for name in entries:
             if any(old in name for old in ("jq-arm64", "settings.sh", "scripts/tailscaled.", "ts-bypass", "keepalive.sh", "tailscaled.inotify", "tailscaled.clipboard")):
                 raise ValueError(name)
+        if [line for line in archive.read("module.prop").splitlines() if line.startswith(b"id=")] != [b"id=tailnova"]:
+            raise ValueError("Unexpected module ID")
         guard = archive.read("tailscale/bin/tb-guard-arm64")
         if b"TN4 health" not in guard or b"TN4 admin" not in guard:
             raise ValueError("Incompatible guard protocol")
+        if b"/data/adb/modules/tailnova" not in guard or b"/data/adb/modules_update/tailnova" not in guard:
+            raise ValueError("Guard targets a different module")
         dex = archive.read("tailscale/clipboard/bridge.dex")
-        if b"SystemClipboard;" not in dex or any(token in dex for token in (
+        if b"Lcom/aisyle/tailnova/ClipService;" not in dex or b"SystemClipboard;" not in dex or any(token in dex for token in (
                 b"ClipDaemon;", b"ClipHttp;", b"ClipJobs;", b"LocalServerSocket;", b"Ljava/net/")):
             raise ValueError("Unexpected Binder DEX")
         if "tailscale/bin/tailscaled-arm64" in expected:
             core = archive.read("tailscale/bin/tailscaled-arm64")
+            if any(name not in core for name in (b"com.aisyle.tailnova.ClipService",
+                                                  b"com.aisyle.tailnova/.ReceiveNotifier",
+                                                  b"com.aisyle.tailnova.RECEIVED")):
+                raise ValueError("Core targets a different Android package")
+            if b"/data/adb/modules/tailnova/disable" not in core:
+                raise ValueError("Core targets a different module")
             # Short string comparisons can compile to inline integer comparisons.
             bridge = b"tailscale.com/feature/tailbridge."
             handlers = (b"(*service).handle", b"(*service).admin", b"(*service).deliver", b"maintenance")

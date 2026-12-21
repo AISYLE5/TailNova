@@ -396,7 +396,7 @@ int supervise(int ready) {
     int module=inotify_add_watch(files,mod,changes|IN_CREATE|IN_DELETE|IN_MOVED_FROM);
     int run=inotify_add_watch(files,"run",changes);
     if(module<0 && errno==ENOENT) {
-        mod="/data/adb/modules_update/paras-tailscaled";
+        mod="/data/adb/modules_update/tailnova";
         snprintf(disable,sizeof disable,"%s/disable",mod);
         module=inotify_add_watch(files,mod,changes|IN_CREATE|IN_DELETE|IN_MOVED_FROM);
     }
@@ -630,7 +630,7 @@ int main(int argc,char** argv) {
     mkdir("run",0700);mkdir("tmp",0700);
     setenv("HOME","/data/adb/tailscale/",1);
     setenv("TMPDIR","/data/adb/tailscale/tmp",1);
-    setenv("TS_MOD_DIR","/data/adb/modules/paras-tailscaled",0);
+    setenv("TS_MOD_DIR","/data/adb/modules/tailnova",0);
     setenv("TS_DROP_DIR","/sdcard/Download/Taildrop",0);
     if(!strcmp(name,"tailscaled.update")){
         const char* op=!strcmp(argv[1],"run")?"update":!strcmp(argv[1],"rollback")?"rollback":

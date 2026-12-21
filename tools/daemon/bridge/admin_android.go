@@ -16,8 +16,6 @@ import (
 	"tailscale.com/version"
 )
 
-const moduleDir = "/data/adb/modules/paras-tailscaled"
-
 type document = map[string]any
 
 func field(path, key string) string {

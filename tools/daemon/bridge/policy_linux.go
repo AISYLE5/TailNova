@@ -11,6 +11,8 @@ import (
 	"syscall"
 )
 
+const moduleDir = "/data/adb/modules/tailnova"
+
 type result struct {
 	WiFi   string `json:"wifi,omitempty"`
 	OK     bool   `json:"ok"`
@@ -116,7 +118,7 @@ func run(dir, names string, args []string) (result, error) {
 		return res, err
 	}
 	if dir == "/data/adb/tailscale" {
-		if _, e := os.Stat("/data/adb/modules/paras-tailscaled/disable"); e == nil {
+		if _, e := os.Stat(moduleDir + "/disable"); e == nil {
 			state = "stopped"
 		}
 	}

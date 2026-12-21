@@ -14,8 +14,8 @@ source = Path("android/guard/guard.cpp").read_text()
 # daemon executable point into a fresh private directory.
 source = source.replace("/data/adb/tailscale", str(root))
 source = source.replace("getuid()!=0", "getuid()!=geteuid()").replace("!cred.uid", "cred.uid==geteuid()")
-source = source.replace("/data/adb/modules/paras-tailscaled", str(root / "mod"))
-source = source.replace("/data/adb/modules_update/paras-tailscaled", str(root / "staged"))
+source = source.replace("/data/adb/modules/tailnova", str(root / "mod"))
+source = source.replace("/data/adb/modules_update/tailnova", str(root / "staged"))
 assert "/data/adb" not in source
 os.chdir(root)
 Path("guard.cpp").write_text(source)

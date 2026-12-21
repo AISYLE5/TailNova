@@ -6,8 +6,8 @@ fi
 
 rm -rf /data/adb/tailscale
 
-if pm path com.paras.tailbridge >/dev/null 2>&1; then
-    pm uninstall com.paras.tailbridge
+if pm path com.aisyle.tailnova >/dev/null 2>&1; then
+    pm uninstall com.aisyle.tailnova
 fi
 
 exit 0

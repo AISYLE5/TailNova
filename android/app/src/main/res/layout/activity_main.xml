@@ -46,7 +46,7 @@
 		android:layout_weight="1"
 		android:splitMotionEvents="false">
 
-		<com.paras.tailbridge.PageHost
+		<com.aisyle.tailnova.PageHost
 			android:id="@+id/pageHost"
 			android:layout_width="match_parent"
 			android:layout_height="match_parent">
@@ -128,9 +128,9 @@
 					android:paddingBottom="96dp" />
 			</ScrollView>
 
-		</com.paras.tailbridge.PageHost>
+		</com.aisyle.tailnova.PageHost>
 
-		<com.paras.tailbridge.FloatingNavHost
+		<com.aisyle.tailnova.FloatingNavHost
 			android:id="@+id/navBar"
 			android:layout_width="match_parent"
 			android:layout_height="wrap_content"
@@ -238,6 +238,6 @@
 				</LinearLayout>
 
 			</LinearLayout>
-		</com.paras.tailbridge.FloatingNavHost>
+		</com.aisyle.tailnova.FloatingNavHost>
 	</FrameLayout>
 </LinearLayout>

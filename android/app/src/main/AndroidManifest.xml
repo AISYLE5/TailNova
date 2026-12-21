@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-	package="com.paras.tailbridge"
+	package="com.aisyle.tailnova"
 	android:versionCode="1"
 	android:versionName="1.0.0">
 
@@ -97,7 +97,7 @@
 			android:excludeFromRecents="true"
 			android:taskAffinity="">
 			<intent-filter>
-				<action android:name="com.paras.tailbridge.RECEIVED" />
+				<action android:name="com.aisyle.tailnova.RECEIVED" />
 			</intent-filter>
 		</activity>
 
@@ -108,7 +108,7 @@
 		     our URI and falls back to Downloads. -->
 		<provider
 			android:name=".TailscaleDocuments"
-			android:authorities="com.paras.tailbridge.docs"
+			android:authorities="com.aisyle.tailnova.docs"
 			android:exported="true"
 			android:grantUriPermissions="true"
 			android:permission="android.permission.MANAGE_DOCUMENTS">

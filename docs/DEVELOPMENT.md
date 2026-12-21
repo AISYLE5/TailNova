@@ -27,7 +27,7 @@
 
 APK 默认使用 R8，设置 `TAILBRIDGE_R8=0` 可用 D8 做体积对照。升级沿用原签名，妥善备份 `android/app/keystore/tailbridge.jks`，禁止提交密钥。
 
-Android 包名为 `com.paras.tailbridge`，模块 ID 为 `paras-tailscaled`。核心只提供 `TailNova-ABI-4` 和 `--tailnova-*` 参数。构建时使用 `TAILBRIDGE_*` 环境变量指定签名和工具选项。
+Android 包名为 `com.aisyle.tailnova`，模块 ID 为 `tailnova`。核心只提供 `TailNova-ABI-4` 和 `--tailnova-*` 参数。构建时使用 `TAILBRIDGE_*` 环境变量指定签名和工具选项。
 
 ## 运行检查
 
@@ -78,7 +78,7 @@ Windows 托盘进程与 Android Root 服务在各自 Tailscale IPv4 地址上监
 
 [Android 核心](../tools/daemon/bridge/clipboard_android.go) 与 [Windows](../desktop/windows/Native/receiver.cpp) 使用一次连接一次 HTTP PUT，路径为 `/clipboard/<目标UserID>:<目标NodeID>`。仅接受固定请求头、明确长度和 1–262144 字节的 UTF-8 纯文本，拒绝 NUL。发送端收到 `100 Continue` 才发送正文。Windows 设置系统剪贴板成功后返回 `204 No Content`，Android 完成系统写入调用后返回 `202 Accepted`，无法确认每个输入法已经读取。超时或断开后不自动重发。
 
-Android 锁屏写入后，[解锁刷新](../android/app/src/module/java/com/paras/tailbridge/ClipRefresh.java)最多保留最新一条 120 秒。复核网络权限和原剪贴板标记后最多重写一次。系统检查与写入并非原子操作，可能覆盖并发复制的内容。
+Android 锁屏写入后，[解锁刷新](../android/app/src/module/java/com/aisyle/tailnova/ClipRefresh.java)最多保留最新一条 120 秒。复核网络权限和原剪贴板标记后最多重写一次。系统检查与写入并非原子操作，可能覆盖并发复制的内容。
 
 ## 运行测试
 

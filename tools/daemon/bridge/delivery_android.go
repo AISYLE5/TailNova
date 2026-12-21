@@ -135,6 +135,6 @@ func (s *service) drain(pull bool) {
 	if count > 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		exec.CommandContext(ctx, "/system/bin/am", "start", "-f", "0x10000000", "-n", "com.paras.tailbridge/.ReceiveNotifier", "-a", "com.paras.tailbridge.RECEIVED").Run()
+		exec.CommandContext(ctx, "/system/bin/am", "start", "-f", "0x10000000", "-n", "com.aisyle.tailnova/.ReceiveNotifier", "-a", "com.aisyle.tailnova.RECEIVED").Run()
 	}
 }

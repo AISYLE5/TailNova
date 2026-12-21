@@ -1,8 +1,8 @@
 # Manifest components and XML inflation entry points.
--keep public class com.paras.tailbridge.MainActivity { public <init>(); }
--keep public class com.paras.tailbridge.BypassActivity { public <init>(); }
--keep public class com.paras.tailbridge.ReceiveNotifier { public <init>(); }
--keep public class com.paras.tailbridge.TailscaleDocuments { public <init>(); }
--keep public class com.paras.tailbridge.PageHost { public <init>(android.content.Context, android.util.AttributeSet); }
--keep public class com.paras.tailbridge.FloatingNavHost { public <init>(android.content.Context, android.util.AttributeSet); }
+-keep public class com.aisyle.tailnova.MainActivity { public <init>(); }
+-keep public class com.aisyle.tailnova.BypassActivity { public <init>(); }
+-keep public class com.aisyle.tailnova.ReceiveNotifier { public <init>(); }
+-keep public class com.aisyle.tailnova.TailscaleDocuments { public <init>(); }
+-keep public class com.aisyle.tailnova.PageHost { public <init>(android.content.Context, android.util.AttributeSet); }
+-keep public class com.aisyle.tailnova.FloatingNavHost { public <init>(android.content.Context, android.util.AttributeSet); }
 -keepattributes SourceFile,LineNumberTable

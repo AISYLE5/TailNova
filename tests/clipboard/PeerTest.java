@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-package com.paras.tailbridge;
+package com.aisyle.tailnova;
 
 import java.util.List;
 
