@@ -1534,8 +1534,7 @@ public class MainActivity extends Activity {
 		boolean on = signedIn(status) && n > 0;
 		boolean hasFiles = !pendingUris.isEmpty();
 		sendBtn.setEnabled(on);
-		int foreground = on ? (hasFiles ? Theme.onPrimary : Theme.onSecondaryContainer)
-				: Theme.onSurfaceVariant;
+		int foreground = on ? Theme.primary : Theme.onSurfaceVariant;
 		sendBtn.setTextColor(foreground);
 		sendBtn.setBackground(hasFiles ? Ui.primaryButton(this, on) : Ui.groupedRow(this, true, true));
 		android.graphics.drawable.Drawable action = getResources().getDrawable(

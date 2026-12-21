@@ -109,8 +109,8 @@ final class Ui {
 		if (!enabled) {
 			return rounded(c, Theme.surfaceContainerHighest, 12f);
 		}
-		return ripple(c, rounded(c, Theme.primary, 12f),
-				Theme.withAlpha(Theme.onPrimary, 0x33), null);
+		return ripple(c, rounded(c, Theme.surfaceContainer, 12f),
+				Theme.withAlpha(Theme.onSurface, 0x1F), null);
 	}
 
 	static Drawable tonalButton(Context c) {
@@ -244,7 +244,7 @@ final class Ui {
 	}
 
 	static TextView button(Context c, CharSequence s, boolean enabled) {
-		TextView b = label(c, s, 16f, enabled ? Theme.onPrimary : Theme.onSurfaceVariant);
+		TextView b = label(c, s, 16f, enabled ? Theme.primary : Theme.onSurfaceVariant);
 		b.setTypeface(null, android.graphics.Typeface.BOLD);
 		b.setLetterSpacing(0.01f);
 		b.setGravity(Gravity.CENTER);

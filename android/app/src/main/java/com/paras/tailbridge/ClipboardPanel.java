@@ -57,7 +57,7 @@ final class ClipboardPanel {
 		paste.setOnClickListener(v -> pasteClipboard());
 		TextView send = Ui.tonal(activity, activity.getString(R.string.clip_send));
 		send.setBackground(Ui.primaryButton(activity, true));
-		send.setTextColor(Theme.onPrimary);
+		send.setTextColor(Theme.primary);
 		send.setOnClickListener(v -> sendClipboard());
 		buttons.setBaselineAligned(false);
 		for (View button : new View[]{paste, send}) {

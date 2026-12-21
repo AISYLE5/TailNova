@@ -35,14 +35,10 @@ import android.widget.TextView;
  *
  * <p>The card is a rounded surface on true black with a hairline edge and a
  * very slight vertical gradient, so it lifts off the page without a shadow.
- * The footer is two pill buttons: the action filled in the accent, the way
- * out quiet on a raised surface. That pairing is the whole visual grammar
- * of the app's popups.
+ * The footer is two matching pill buttons on the tonal surface. That
+ * pairing is the whole visual grammar of the app's popups.
  */
 public final class Sheet {
-
-	private static final int PRIMARY = 0;
-	private static final int SECONDARY = 1;
 
 	private final Activity a;
 	private final MotionDialog d;
@@ -217,24 +213,24 @@ public final class Sheet {
 
 	/** The filled action. Runs after the card has left the screen. */
 	public Sheet primary(String label, Runnable after) {
-		return button(label, PRIMARY, false, after);
+		return button(label, false, after);
 	}
 
 	/** The filled action, staying open so the caller can validate first. */
 	public Sheet primaryKeep(String label, Runnable action) {
-		return button(label, PRIMARY, true, action);
+		return button(label, true, action);
 	}
 
 	/** The quiet way out. */
 	public Sheet secondary(String label) {
-		return button(label, SECONDARY, false, null);
+		return button(label, false, null);
 	}
 
 	public Sheet secondary(String label, Runnable after) {
-		return button(label, SECONDARY, false, after);
+		return button(label, false, after);
 	}
 
-	private Sheet button(String label, int kind, boolean keepOpen, Runnable after) {
+	private Sheet button(String label, boolean keepOpen, Runnable after) {
 		TextView b = new TextView(a);
 		b.setText(label);
 		b.setTextSize(15);
@@ -246,16 +242,10 @@ public final class Sheet {
 			b.setSingleLine(true);
 		}
 		b.setIncludeFontPadding(false);
-		b.setTypeface(null, kind == SECONDARY
-				? android.graphics.Typeface.NORMAL : android.graphics.Typeface.BOLD);
-		if (kind == PRIMARY) {
-			b.setTextColor(Theme.onPrimary);
-			b.setBackground(pill(Theme.primary, Theme.withAlpha(Theme.onPrimary, 0x40)));
-		} else {
-			b.setTextColor(Theme.onSecondaryContainer);
-			b.setBackground(pill(Theme.secondaryContainer,
-					Theme.withAlpha(Theme.onSecondaryContainer, 0x40)));
-		}
+		b.setTypeface(null, android.graphics.Typeface.BOLD);
+		b.setTextColor(Theme.onSecondaryContainer);
+		b.setBackground(pill(Theme.secondaryContainer,
+				Theme.withAlpha(Theme.onSecondaryContainer, 0x33)));
 		b.setClickable(true);
 		b.setFocusable(true);
 
