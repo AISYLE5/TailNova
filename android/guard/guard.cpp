@@ -485,7 +485,7 @@ int supervise(int ready) {
     Fd stopping(-1);
     long force=0;
     pid_t child=0,control=0,update=0;
-    bool disabled=access(disable,F_OK)==0,pending=false,pull=false;
+    bool disabled=access(disable,F_OK)==0,pending=false,pull=false,arrival=false;
     auto scanDeliveries=[&](){
         if(direct<0) direct=inotify_add_watch(files,drop,changes);
         if(waiting("files",true)) pending=pull=true;
@@ -557,9 +557,14 @@ int supervise(int ready) {
             if(pending && !control && child) {
                 constexpr sockaddr_un core{AF_UNIX,"/data/adb/tailscale/run/core.sock"};
                 Fd c(socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC|SOCK_NONBLOCK,0));
-                const char* cmd=pull?"TN4 pull\n":"TN4 drain\n";
+                const char* cmd=arrival?"TN4 arrival\n":pull?"TN4 pull\n":"TN4 drain\n";
                 if(!connect(c,reinterpret_cast<const sockaddr*>(&core),sizeof core)&&root(c)&&
-                   send(c,cmd,strlen(cmd),MSG_NOSIGNAL)==ssize_t(strlen(cmd))) pending=pull=false;
+                   send(c,cmd,strlen(cmd),MSG_NOSIGNAL)==ssize_t(strlen(cmd))) {
+                    if(arrival) {
+                        arrival=false;
+                        pending=pull;
+                    } else pending=pull=false;
+                }
                 else pending=false; // core.sock publication or the next health scan retries delivery.
             }
             if(automatic && !update) {
@@ -570,7 +575,7 @@ int supervise(int ready) {
                 schedule(upgrade);
             }
         } else {
-            pending=pull=false;
+            pending=pull=arrival=false;
             if(probe>=0) finishProbe(true);
         }
         itimerspec alarm{};
@@ -683,7 +688,10 @@ int supervise(int ready) {
                         direct=-1;
                     }
                     const char* ext=ev->len?strrchr(ev->name,'.'):nullptr;
-                    if(ev->len && !(ev->mask&IN_ISDIR) && (!ext || strcmp(ext,".partial"))) pending=true;
+                    if(ev->len && !(ev->mask&IN_ISDIR) && (!ext || strcmp(ext,".partial"))) {
+                        pending=true;
+                        arrival=true;
+                    }
                 }
             }
         }

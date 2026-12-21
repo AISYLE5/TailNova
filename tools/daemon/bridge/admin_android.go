@@ -91,9 +91,8 @@ func (s *service) admin(w io.Writer, args []string) {
 			return
 		}
 		dst, e := root.Stat(dir)
-		reserved, _ := os.Stat(dropDir)
-		if e != nil || !dst.IsDir() || (reserved != nil && os.SameFile(dst, reserved)) {
-			fail("reserved delivery folder")
+		if e != nil || !dst.IsDir() {
+			fail("cannot create directory")
 			return
 		}
 		if writeSetting(home+"/taildrop.dir", args[1]) != nil {

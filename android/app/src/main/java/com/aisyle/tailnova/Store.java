@@ -37,14 +37,14 @@ final class Store {
 	static File defaultDir() {
 		File downloads = Environment.getExternalStoragePublicDirectory(
 				Environment.DIRECTORY_DOWNLOADS);
-		return new File(downloads, "Tailscale");
+		return new File(downloads, "Taildrop");
 	}
 
 	static String receivePath(Context c) {
 		return receiveDir(c).getAbsolutePath();
 	}
 
-	/** "Download/Tailscale" or "SD card/Photos", not the full storage path. */
+	/** "Download/Taildrop" or "SD card/Photos", not the full storage path. */
 	static String receiveLabel(Context c) {
 		String path = receivePath(c);
 		String primary = Environment.getExternalStorageDirectory().getAbsolutePath();

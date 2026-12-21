@@ -96,7 +96,7 @@ try:
     Path("drop/test.partial").write_text("hello")
     Path("drop/test.partial").rename("drop/test")
     with server.accept()[0] as c:
-        assert c.makefile("rb").readline() == b"TN4 drain\n"
+        assert c.makefile("rb").readline() == b"TN4 arrival\n"
     os.kill(int(child), signal.SIGTERM)
     wait(lambda: request("child") not in (None, child))
     wait_description("tailscaled running")

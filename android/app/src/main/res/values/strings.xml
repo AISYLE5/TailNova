@@ -143,9 +143,9 @@
 	<string name="receive_folder_title">Where should files land?</string>
 	<string name="receive_folder_body">Taildrop creates the folder if needed and keeps this location after a restart.</string>
 	<string name="receive_folder_choose">Choose a folder</string>
-	<string name="receive_folder_reset">Use Download/Tailscale</string>
+	<string name="receive_folder_reset">Use Download/Taildrop</string>
 	<string name="receive_folder_changed">Incoming files will arrive in %1$s</string>
-	<string name="receive_folder_reset_done">Receiving in Download/Tailscale again</string>
+	<string name="receive_folder_reset_done">Receiving in Download/Taildrop again</string>
 	<string name="receive_folder_bad">That folder is not on this phone\u2019s storage</string>
 	<string name="receive_folder_failed">Could not save the receive folder: %1$s</string>
 	<string name="folder_open_with">Open with</string>

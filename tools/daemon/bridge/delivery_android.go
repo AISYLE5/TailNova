@@ -49,9 +49,10 @@ func moveDelivery(dst *os.Root, dir, path string) error {
 
 const dropDir = "/sdcard/Download/Taildrop"
 
-func (s *service) deliver(pull bool) {
+func (s *service) deliver(pull, arrival bool) {
 	s.delivery.Lock()
 	s.delivery.pull = s.delivery.pull || pull
+	s.delivery.arrival = s.delivery.arrival || arrival
 	if s.delivery.active {
 		s.delivery.again = true
 		s.delivery.Unlock()
@@ -60,10 +61,12 @@ func (s *service) deliver(pull bool) {
 	s.delivery.active = true
 	for {
 		pull = s.delivery.pull
+		arrival = s.delivery.arrival
 		s.delivery.pull = false
+		s.delivery.arrival = false
 		s.delivery.again = false
 		s.delivery.Unlock()
-		s.drain(pull)
+		s.drain(pull, arrival)
 		s.delivery.Lock()
 		if !s.delivery.again {
 			break
@@ -73,7 +76,7 @@ func (s *service) deliver(pull bool) {
 	s.delivery.Unlock()
 }
 
-func (s *service) drain(pull bool) {
+func (s *service) drain(pull, arrival bool) {
 	if !wanted() {
 		return
 	}
@@ -84,7 +87,7 @@ func (s *service) drain(pull bool) {
 	defer dst.Close()
 	path, _ := read(home + "/taildrop.dir")
 	if path == "" {
-		path = "/storage/emulated/0/Download/Tailscale"
+		path = "/storage/emulated/0/Download/Taildrop"
 	}
 	if !strings.HasPrefix(path, "/storage/") {
 		return
@@ -97,17 +100,29 @@ func (s *service) drain(pull bool) {
 	if e != nil {
 		return
 	}
-	if drop, e := os.Stat(dropDir); e == nil && os.SameFile(drop, target) {
-		return
-	}
 	count := 0
-	entries, _ := os.ReadDir(dropDir)
-	for _, entry := range entries {
-		if !entry.Type().IsRegular() || strings.HasSuffix(entry.Name(), ".partial") {
-			continue
+	drop, dropErr := os.Stat(dropDir)
+	if dropErr == nil && os.SameFile(drop, target) {
+		// The core writes directly into the configured receive folder. Only
+		// a fresh inotify event, not a health-scan rescan, warrants an alert.
+		if arrival {
+			entries, _ := os.ReadDir(dropDir)
+			for _, entry := range entries {
+				if entry.Type().IsRegular() && !strings.HasSuffix(entry.Name(), ".partial") {
+					count = 1
+					break
+				}
+			}
 		}
-		if moveDelivery(dst, dir, filepath.Join(dropDir, entry.Name())) == nil {
-			count++
+	} else {
+		entries, _ := os.ReadDir(dropDir)
+		for _, entry := range entries {
+			if !entry.Type().IsRegular() || strings.HasSuffix(entry.Name(), ".partial") {
+				continue
+			}
+			if moveDelivery(dst, dir, filepath.Join(dropDir, entry.Name())) == nil {
+				count++
+			}
 		}
 	}
 	if pull {

@@ -143,9 +143,9 @@
 	<string name="receive_folder_title">将文件保存到哪里？</string>
 	<string name="receive_folder_body">Taildrop 会自动创建缺失的文件夹，重启后仍使用此位置。</string>
 	<string name="receive_folder_choose">选择文件夹</string>
-	<string name="receive_folder_reset">使用 Download/Tailscale</string>
+	<string name="receive_folder_reset">使用 Download/Taildrop</string>
 	<string name="receive_folder_changed">收到的文件将保存到 %1$s</string>
-	<string name="receive_folder_reset_done">已恢复保存到 Download/Tailscale</string>
+	<string name="receive_folder_reset_done">已恢复保存到 Download/Taildrop</string>
 	<string name="receive_folder_bad">该文件夹不在本机存储空间内</string>
 	<string name="receive_folder_failed">无法保存接收文件夹：%1$s</string>
 	<string name="folder_open_with">打开方式</string>
