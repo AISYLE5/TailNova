@@ -89,7 +89,7 @@ install_msg "- Extracting files..." "- 正在解压文件…"
 unzip -qqo "$ZIPFILE" module.prop service.sh uninstall.sh LICENSE THIRD-PARTY-NOTICES.md -d "$MODPATH" || install_fail "Cannot extract module" "解压模块失败"
 
 if [ "$TS_ZH" = 1 ]; then
-	sed -i 's/^description=.*/description=在已获取 Root 权限的手机上运行 Tailscale 守护进程，支持通过应用发送文件和桌面集成。/' "$MODPATH/module.prop"
+	sed -i 's/^description=.*/description=tailscaled 已停止/' "$MODPATH/module.prop"
 fi
 
 mkdir -p "$MODPATH/system/bin/"

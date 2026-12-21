@@ -46,21 +46,37 @@ def wait(condition):
 
 executable("bin/tailscaled", "exec sleep 120\n")
 Path("bin/tb-guard").symlink_to("../guard")
+props = Path("mod/module.prop")
+props.write_text("id=tailnova\nname=TailNova\nversion=test\nversionCode=1\nauthor=test\ndescription=prose\n")
+wanted = Path("run/daemon.wanted")
+wanted.write_text("stopped\n")
+
+
+def description():
+    lines = props.read_text().splitlines()
+    return next((line.split("=", 1)[1] for line in lines if line.startswith("description=")), None)
+
+
+def wait_description(expected):
+    wait(lambda: description() == expected)
+
+
 server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 server.bind("run/core.sock")
 server.listen()
 server.settimeout(6)
-wanted = Path("run/daemon.wanted")
-wanted.write_text("stopped\n")
 guard = subprocess.Popen(["./guard", "serve"], stdout=subprocess.DEVNULL)
 try:
     wait(lambda: request("ping") == "")
+    wait_description("tailscaled stopped")
+    assert "version=test" in props.read_text()
     assert request("child") is None and request("start", "0") is None
     assert request("serve") == ""  # second instance loses the lock
     Path("files/user").mkdir(parents=True,exist_ok=True)
     Path("files/user/incoming").write_text("private")
     wanted.write_text("running\n")
     wait(lambda: request("child"))
+    wait_description("tailscaled running")
     child = request("child")
     assert request("stop", str(int(child) + 1)) is None
     assert request("child") == child
@@ -83,6 +99,7 @@ try:
         assert c.makefile("rb").readline() == b"TN4 drain\n"
     os.kill(int(child), signal.SIGTERM)
     wait(lambda: request("child") not in (None, child))
+    wait_description("tailscaled running")
     child = request("child")
     Path("bin/tailscaled").rename("bin/previous")
     executable("bin/tailscaled", "exec sleep 121\n")
@@ -90,12 +107,17 @@ try:
     assert request("stop", child) == child
     time.sleep(1.2)
     assert request("child") is None
+    wait_description("tailscaled stopped")
     wanted.write_text("running\n")
     wait(lambda: request("child"))
+    wait_description("tailscaled running")
     Path("mod/disable").touch()
     wait(lambda: request("child") is None)
+    wait_description("tailscaled stopped")
     Path("mod/disable").rename("mod/enabled")
     wait(lambda: request("child"))
+    wait_description("tailscaled running")
+    assert not Path("mod/module.prop.new").exists()
     print("guard ownership, delivery, crash recovery, stop and disable: PASS")
 finally:
     wanted.write_text("stopped\n")

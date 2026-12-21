@@ -59,6 +59,77 @@ bool copyAll(int fd,const char* data,size_t len) {
     }
     return true;
 }
+bool chineseLocale() {
+#ifdef __ANDROID__
+    char locale[PROP_VALUE_MAX]{};
+    if(!__system_property_get("persist.sys.locale",locale) || !locale[0])
+        __system_property_get("ro.product.locale",locale);
+    char tag[32]{};
+    size_t n=0;
+    for(size_t i=0;locale[i] && locale[i]!=',' && n<sizeof tag-1;i++){
+        char c=locale[i];
+        if(c=='_') c='-';
+        else if(c>='A'&&c<='Z') c=char(c-'A'+'a');
+        tag[n++]=c;
+    }
+    tag[n]=0;
+    return !strcmp(tag,"zh") || !strncmp(tag,"zh-hans",7) ||
+        !strncmp(tag,"zh-cn",5) || !strncmp(tag,"zh-sg",5) || !strncmp(tag,"zh-my",5);
+#else
+    return false;
+#endif
+}
+// The module manager reads module.prop; show the real daemon state there
+// instead of prose. Transitions are rare, so no status cache is needed.
+void moduleStatus(const char* mod,bool running) {
+    const char* status=chineseLocale()
+        ?(running?"tailscaled 运行中":"tailscaled 已停止")
+        :(running?"tailscaled running":"tailscaled stopped");
+    char path[512],temp[512];
+    snprintf(path,sizeof path,"%s/module.prop",mod);
+    snprintf(temp,sizeof temp,"%s/module.prop.new",mod);
+    char before[4096];
+    ssize_t len;
+    {
+        Fd file(open(path,O_RDONLY|O_CLOEXEC));
+        if(file<0) return;
+        len=read(file,before,sizeof before);
+    }
+    if(len<=0 || size_t(len)==sizeof before) return;
+    char after[sizeof before+64];
+    size_t used=0;
+    bool replaced=false;
+    for(ssize_t at=0;at<len;){
+        ssize_t end=at;
+        while(end<len && before[end]!='\n') end++;
+        size_t next=end<len?size_t(end+1):size_t(end);
+        if(end-at>=12 && !memcmp(before+at,"description=",12)){
+            int n=snprintf(after+used,sizeof after-used,"description=%s\n",status);
+            if(n<0 || size_t(n)>=sizeof after-used) return;
+            used+=size_t(n);
+            replaced=true;
+        } else {
+            if(next-size_t(at)>sizeof after-used) return;
+            memcpy(after+used,before+at,next-size_t(at));
+            used+=next-size_t(at);
+        }
+        at=ssize_t(next);
+    }
+    if(!replaced) {
+        int n=snprintf(after+used,sizeof after-used,"%sdescription=%s\n",
+            (used && after[used-1]!='\n')?"\n":"",status);
+        if(n<0 || size_t(n)>=sizeof after-used) return;
+        used+=size_t(n);
+    }
+    if(used==size_t(len) && !memcmp(after,before,used)) return;
+    {
+        Fd out(open(temp,O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0644));
+        if(out<0) return;
+        fchmod(out,0644);
+        if(!copyAll(out,after,used)) { unlink(temp); return; }
+    }
+    if(rename(temp,path)) unlink(temp);
+}
 // Fixed protocol only. Keep the APK's stdin open for the duration of a watch.
 int relay(const char* op) {
     constexpr sockaddr_un core{AF_UNIX,"/data/adb/tailscale/run/core.sock"};
@@ -400,6 +471,9 @@ int supervise(int ready) {
         snprintf(disable,sizeof disable,"%s/disable",mod);
         module=inotify_add_watch(files,mod,changes|IN_CREATE|IN_DELETE|IN_MOVED_FROM);
     }
+    // Until a child is actually spawned, the daemon is not running. A
+    // previous supervisor may have died without updating the status.
+    moduleStatus(mod,false);
     if(module<0 || run<0) return 1;
     int direct=-1;
     sockaddr_un tmp=endpoint;
@@ -530,6 +604,7 @@ int supervise(int ready) {
                 if(child||control||update||wanted()) continue;
                 int ok=1;
                 send(peer,&ok,sizeof ok,MSG_NOSIGNAL);
+                moduleStatus(mod,false);
                 return 0;
             }
             if(req.op==Start && !child && req.port>=0 && req.port<=65535 && wanted() && access(disable,F_OK)) {
@@ -540,7 +615,10 @@ int supervise(int ready) {
                 child=spawn(daemonPath,port);
                 started=now();
                 check=started+interval;
-                if(child) scanDeliveries();
+                if(child) {
+                    scanDeliveries();
+                    moduleStatus(mod,true);
+                }
             }
             if(req.op==Stop) {
                 if(stopping<0 && child>0 && req.port==child && !kill(child,SIGTERM)) {
@@ -556,7 +634,10 @@ int supervise(int ready) {
         } else if(fd==signals) {
             signalfd_siginfo sig{};
             while(read(signals,&sig,sizeof sig)==sizeof sig) {
-                if(sig.ssi_signo!=SIGCHLD) return 0;
+                if(sig.ssi_signo!=SIGCHLD) {
+                    moduleStatus(mod,false);
+                    return 0;
+                }
                 int status;
                 for(pid_t pid;(pid=waitpid(-1,&status,WNOHANG))>0;) {
                     if(pid==child) {
@@ -569,6 +650,7 @@ int supervise(int ready) {
                         }
                         finishProbe(true);
                         child=0;
+                        moduleStatus(mod,false);
                         if(now()-started>60) delay=1;
                         recover=now()+delay;
                         if(delay<60) delay*=2;
