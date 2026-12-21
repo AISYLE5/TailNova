@@ -303,13 +303,13 @@ int wmain(int argc,wchar_t** argv) {
     const char* step="fixture";
     try {
         if (argc>1) {
-            auto env=_wgetenv(L"TB_NATIVE_FIXTURE");
+            auto env=_wgetenv(L"TN_NATIVE_FIXTURE");
             require(env); root=env; return mock(argc,argv);
         }
         wchar_t path[32768];
         require(GetCurrentDirectoryW(32768,path)>0);
         root=path;
-        require(SetEnvironmentVariableW(L"TB_NATIVE_FIXTURE",root.c_str()));
+        require(SetEnvironmentVariableW(L"TN_NATIVE_FIXTURE",root.c_str()));
         {
             auto child=launch(cli(),L"--sink",true);
             child.input.close();

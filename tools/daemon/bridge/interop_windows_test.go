@@ -11,11 +11,11 @@ import (
 )
 
 func TestWindowsPeer(t *testing.T) {
-	exe := os.Getenv("TB_NATIVE_TEST")
+	exe := os.Getenv("TN_NATIVE_TEST")
 	if exe == "" {
 		t.Skip("run tests/windows-native/test.ps1")
 	}
-	dir := os.Getenv("TB_NATIVE_DIR")
+	dir := os.Getenv("TN_NATIVE_DIR")
 	if dir == "" {
 		t.Fatal("missing fixture directory")
 	}

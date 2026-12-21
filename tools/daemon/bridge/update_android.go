@@ -23,7 +23,7 @@ import (
 
 const corePath = home + "/bin/tailscaled"
 const backup = corePath + ".prev"
-const guard = home + "/bin/tb-guard"
+const guard = home + "/bin/tn-guard"
 const stamp = home + "/run/last_update_check"
 
 func wanted() bool {

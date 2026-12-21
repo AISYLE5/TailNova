@@ -38,7 +38,7 @@ struct Fd {
 };
 constexpr sockaddr_un endpoint{AF_UNIX,"/data/adb/tailscale/run/guard.sock"};
 constexpr char daemonPath[]="/data/adb/tailscale/bin/tailscaled";
-constexpr char service[]="bin/tb-guard";
+constexpr char service[]="bin/tn-guard";
 enum Op { Ping, Start, Child, Delivery, Stop, Shutdown };
 struct Request { int version, op, port; };
 bool root(int fd) {
@@ -704,7 +704,7 @@ int main(int argc,char** argv) {
     const char* name=strrchr(argv[0],'/');
     name=name?name+1:argv[0];
     // Bionic uses Android's per-network DNS, unavailable to a CGO-free Go binary.
-    if(!strcmp(name,"tb-guard") && !strcmp(argv[1],"resolve") && argc==3){
+    if(!strcmp(name,"tn-guard") && !strcmp(argv[1],"resolve") && argc==3){
         addrinfo hints{},*list=nullptr;
         hints.ai_socktype=SOCK_STREAM;
         if(getaddrinfo(argv[2],nullptr,&hints,&list)) return 1;
@@ -715,7 +715,7 @@ int main(int argc,char** argv) {
         freeaddrinfo(list);
         return 0;
     }
-    if(!strcmp(name,"tb-guard") && strcmp(argv[1],"session")&&strcmp(argv[1],"serve")&&strcmp(argv[1],"boot")&&strcmp(argv[1],"api")&&strcmp(argv[1],"service"))
+    if(!strcmp(name,"tn-guard") && strcmp(argv[1],"session")&&strcmp(argv[1],"serve")&&strcmp(argv[1],"boot")&&strcmp(argv[1],"api")&&strcmp(argv[1],"service"))
         return client(argc,argv);
     mkdir("run",0700);mkdir("tmp",0700);
     setenv("HOME","/data/adb/tailscale/",1);

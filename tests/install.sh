@@ -39,11 +39,11 @@ grep -Fxq -- '-sf tailscaled ./private/bin/tailscale' links
 test ! -e private/bin/jq
 test -x "$MODPATH/uninstall.sh"
 for alias in tailscaled.service tailscaled.update; do
-    grep -Fxq -- "-sf ./private/bin/tb-guard $MODPATH/system/bin/$alias" links
+    grep -Fxq -- "-sf ./private/bin/tn-guard $MODPATH/system/bin/$alias" links
 done
 test ! -d private/scripts
 test -s private/clipboard/bridge.dex
-test -s private/bin/tb-guard
+test -s private/bin/tn-guard
 test ! -e "$MODPATH/app"
 test ! -e private/backups
 command unzip -p "$ZIPFILE" app/TailNova.apk | cmp - private/app/TailNova.apk

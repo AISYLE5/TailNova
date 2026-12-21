@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import time
 
-root = Path(tempfile.mkdtemp(prefix="tb-guard-"))
+root = Path(tempfile.mkdtemp(prefix="tn-guard-"))
 source = Path("android/guard/guard.cpp").read_text()
 # Use the invoking UID on both ends of the socket. All paths including the
 # daemon executable point into a fresh private directory.
@@ -45,7 +45,7 @@ def wait(condition):
 
 
 executable("bin/tailscaled", "exec sleep 120\n")
-Path("bin/tb-guard").symlink_to("../guard")
+Path("bin/tn-guard").symlink_to("../guard")
 props = Path("mod/module.prop")
 props.write_text("id=tailnova\nname=TailNova\nversion=test\nversionCode=1\nauthor=test\ndescription=prose\n")
 wanted = Path("run/daemon.wanted")

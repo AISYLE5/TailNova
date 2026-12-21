@@ -24,9 +24,9 @@
 
 在 `android/app/` 下，`src/main/java` 编入 APK，`src/module/java` 编入模块的 `bridge.dex`。两边分别编译 `src/shared/java` 的请求格式。修改协议后同步安装 APK、模块和配套核心。
 
-APK 默认使用 R8，设置 `TAILBRIDGE_R8=0` 可用 D8 做体积对照。升级沿用原签名，妥善备份 `android/app/keystore/tailbridge.jks`，禁止提交密钥。
+APK 默认使用 R8，设置 `TAILNOVA_R8=0` 可用 D8 做体积对照。升级沿用原签名，妥善备份 `android/app/keystore/tailnova.jks`，禁止提交密钥。
 
-Android 包名为 `com.aisyle.tailnova`，模块 ID 为 `tailnova`。核心只提供 `TailNova-ABI-4` 和 `--tailnova-*` 参数。构建时使用 `TAILBRIDGE_*` 环境变量指定签名和工具选项。
+Android 包名为 `com.aisyle.tailnova`，模块 ID 为 `tailnova`。核心只提供 `TailNova-ABI-4` 和 `--tailnova-*` 参数。构建时使用 `TAILNOVA_*` 环境变量指定签名和工具选项。
 
 ## 运行检查
 
@@ -34,11 +34,11 @@ Android 包名为 `com.aisyle.tailnova`，模块 ID 为 `tailnova`。核心只�
 
 ```sh
 cd /data/adb/tailscale || exit 1
-bin/tb-guard ping && echo "guard OK"
+bin/tn-guard ping && echo "guard OK"
 bin/tailscaled --tailnova-info
-bin/tb-guard health </dev/null
-bin/tb-guard api status
-bin/tb-guard api bypass
+bin/tn-guard health </dev/null
+bin/tn-guard api status
+bin/tn-guard api bypass
 ```
 
 | 观察结果 | 含义与下一步 |
@@ -86,7 +86,7 @@ Android 锁屏写入后，[解锁刷新](../android/app/src/module/java/com/aisy
 | Android 和模块 | `sh tests/android.sh`、`sh tests/module.sh` |
 | Go 桥接协议，工具链版本见 [go.mod](../tools/daemon/go.mod) | `go -C tools/daemon test -race ./bridge` |
 | 原生监督进程，Linux 普通用户，需支持 C++20 的 g++ | `python3 tests/guard.py` |
-| 绕行内核验证 | 在独立 Android 网络命名空间中运行 ARM64 Linux 测试程序，指定 `TB_NETNS=1` 和私有 `TB_TEST_DIR`。测试会校验与 PID 1 的网络命名空间不同 |
+| 绕行内核验证 | 在独立 Android 网络命名空间中运行 ARM64 Linux 测试程序，指定 `TN_NETNS=1` 和私有 `TN_TEST_DIR`。测试会校验与 PID 1 的网络命名空间不同 |
 | 全新安装模拟 | 在仓库根目录执行 `bash tests/install.sh dist/TailNova-1.0.0-full.zip`。使用隔离目录模拟 Android 命令，仅用于本地可信构建。 |
 | 成品检查 | `python tests/package.py dist/TailNova-1.0.0.zip dist/TailNova-1.0.0-full.zip`，按实际版本替换文件名 |
 | Windows 互操作 | `.\tests\clipboard\test.ps1` |

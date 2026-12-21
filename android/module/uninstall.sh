@@ -1,7 +1,7 @@
 #!/system/bin/sh
 root=/data/adb/tailscale
-if [ -x "$root/bin/tb-guard" ]; then
-    "$root/bin/tb-guard" service shutdown || exit 1
+if [ -x "$root/bin/tn-guard" ]; then
+    "$root/bin/tn-guard" service shutdown || exit 1
 fi
 
 rm -rf /data/adb/tailscale

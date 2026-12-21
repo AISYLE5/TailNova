@@ -34,7 +34,7 @@ index 0000000..104def8
 +	// Managed installations use the same verified feed, lock and rollback
 +	// as the module UI. Never let a second installer replace its executable.
 +	call := func(args ...string) (string, error) {
-+		raw, err := exec.Command("/data/adb/tailscale/bin/tb-guard", append([]string{"api"}, args...)...).Output()
++		raw, err := exec.Command("/data/adb/tailscale/bin/tn-guard", append([]string{"api"}, args...)...).Output()
 +		if err != nil {
 +			return "", err
 +		}

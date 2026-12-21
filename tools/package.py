@@ -90,16 +90,16 @@ def build_apk(work, version, code):
         jar = sdk / "platforms/android-34/android.jar"
     require(jar)
 
-    ks_pass = os.getenv("TAILBRIDGE_KS_PASS") or "tailbridge"
-    key_env = os.getenv("TAILBRIDGE_KEYSTORE")
-    key = Path(key_env).resolve() if key_env else APP / "keystore/tailbridge.jks"
+    ks_pass = os.getenv("TAILNOVA_KS_PASS") or "tailnova"
+    key_env = os.getenv("TAILNOVA_KEYSTORE")
+    key = Path(key_env).resolve() if key_env else APP / "keystore/tailnova.jks"
     if key_env:
         require(key)
     elif not key.is_file():
         print("生成 TailNova 签名密钥", flush=True)
         key.parent.mkdir(parents=True, exist_ok=True)
         run(tool("keytool"), "-genkeypair", "-keystore", key, "-storepass", ks_pass,
-            "-keypass", ks_pass, "-alias", "tailbridge", "-keyalg", "RSA",
+            "-keypass", ks_pass, "-alias", "tailnova", "-keyalg", "RSA",
             "-keysize", "2048", "-validity", "10950",
             "-dname", "CN=TailNova, OU=Community, O=aisyle5, C=IN")
 
@@ -124,7 +124,7 @@ def build_apk(work, version, code):
             "-d", output, argfile(work, folder + "-sources.txt", sources), cwd=work)
         classes = output.rglob("*.class")
         (work / folder).mkdir()
-        shrink = folder == "dex" and os.getenv("TAILBRIDGE_R8", "1") == "1"
+        shrink = folder == "dex" and os.getenv("TAILNOVA_R8", "1") == "1"
         compiler = "R8" if shrink else "D8"
         options = ["--pg-conf", APP / "r8.pro", "--pg-map-output", work / "mapping.txt"] if shrink else []
         run(java, "-cp", require(bt / "lib/d8.jar"), "com.android.tools.r8." + compiler, *options,
@@ -140,9 +140,9 @@ def build_apk(work, version, code):
     apk = work / f"TailNova-{version}.apk"
     sign = [java, "-jar", require(bt / "lib/apksigner.jar")]
     env = dict(os.environ)
-    env["TAILBRIDGE_KS_PASS"] = ks_pass
-    run(*sign, "sign", "--ks", key, "--ks-pass", "env:TAILBRIDGE_KS_PASS",
-        "--key-pass", "env:TAILBRIDGE_KS_PASS", "--ks-key-alias", "tailbridge",
+    env["TAILNOVA_KS_PASS"] = ks_pass
+    run(*sign, "sign", "--ks", key, "--ks-pass", "env:TAILNOVA_KS_PASS",
+        "--key-pass", "env:TAILNOVA_KS_PASS", "--ks-key-alias", "tailnova",
         "--min-sdk-version", "26", "--out", apk, "aligned.apk", cwd=work, env=env)
     run(*sign, "verify", "--print-certs", apk, cwd=work)
     run(align, "-c", "4", apk, cwd=work)
@@ -160,8 +160,8 @@ def arm64(path):
 
 
 def build_modules(work, version, apk):
-    print("编译 tb-guard 并打包 ARM64 模块", flush=True)
-    guard = work / "tb-guard-arm64"
+    print("编译 tn-guard 并打包 ARM64 模块", flush=True)
+    guard = work / "tn-guard-arm64"
     ndk = Path(os.environ.get("ANDROID_NDK_HOME") or BUILD / "android-ndk-r27d")
     if IS_WINDOWS:
         ndk_host = "windows-x86_64"
@@ -183,7 +183,7 @@ def build_modules(work, version, apk):
         contents[name] = data
     contents["app/TailNova.apk"] = apk.read_bytes()
     contents["tailscale/clipboard/bridge.dex"] = require(work / "module-dex/classes.dex").read_bytes()
-    contents["tailscale/bin/tb-guard-arm64"] = arm64(guard)
+    contents["tailscale/bin/tn-guard-arm64"] = arm64(guard)
     modules = []
     for full in (False, True):
         if full:

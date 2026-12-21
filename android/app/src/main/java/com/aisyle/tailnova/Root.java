@@ -83,7 +83,7 @@ final class Root {
 	enum Channel { session, file, watch, enqueue, status }
 
 	static Process channel(Channel op) throws IOException {
-		String command = "exec /data/adb/tailscale/bin/tb-guard " + op.name();
+		String command = "exec /data/adb/tailscale/bin/tn-guard " + op.name();
 		return new ProcessBuilder("/system/bin/su", "-c", command)
 				.redirectError(new java.io.File("/dev/null")).start();
 	}

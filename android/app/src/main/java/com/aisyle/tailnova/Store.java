@@ -20,7 +20,7 @@ import java.io.File;
  */
 final class Store {
 
-	private static final String PREFS = "tailbridge";
+	private static final String PREFS = "tailnova";
 	private static final String KEY_DIR = "receive_dir";
 	private static final String KEY_URI = "receive_uri";
 

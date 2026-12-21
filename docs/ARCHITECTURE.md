@@ -30,7 +30,7 @@ flowchart TB
     Core <-->|"隧道内 TCP 43821 文本"| Client
 ```
 
-Android 在线空闲时，模块保留 `tb-guard` 与 `tailscaled`。独立父进程能在核心崩溃后恢复服务，手动停机时尊重用户开关。Windows 的两个长期自建线程分别负责消息循环和 OLE 拖放。系统线程池、官方服务、传输任务、临时 Root 命令与系统缓存的 APK 进程另计。
+Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父进程能在核心崩溃后恢复服务，手动停机时尊重用户开关。Windows 的两个长期自建线程分别负责消息循环和 OLE 拖放。系统线程池、官方服务、传输任务、临时 Root 命令与系统缓存的 APK 进程另计。
 
 ## 关键路径
 

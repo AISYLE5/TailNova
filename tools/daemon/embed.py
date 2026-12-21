@@ -6,14 +6,14 @@ import sys
 
 here = Path(__file__).resolve().parent
 root = Path(sys.argv[1])
-dest = root / "feature/tailbridge"
+dest = root / "feature/tailnova"
 dest.mkdir(parents=True, exist_ok=True)
 for path in (here / "bridge").glob("*.go"):
     shutil.copyfile(path, dest / path.name)
 main = root / "cmd/tailscaled/tailscaled.go"
 source = main.read_text("utf-8")
 for marker, addition in [
-    ('"tailscale.com/ipn/ipnlocal"', 'bridge "tailscale.com/feature/tailbridge"\n\t'),
+    ('"tailscale.com/ipn/ipnlocal"', 'bridge "tailscale.com/feature/tailnova"\n\t'),
     ("return lb, nil", "bridge.Start(lb)\n\t"),
 ]:
     if source.count(marker) != 1:

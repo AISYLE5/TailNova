@@ -6,7 +6,7 @@ import sys
 root = Path(__file__).resolve().parents[1]
 manifest = set((root / "tools/module-files.txt").read_text().splitlines())
 common = manifest | {"customize.sh", "service.sh", "uninstall.sh", "LICENSE", "app/TailNova.apk",
-                     "tailscale/clipboard/bridge.dex", "tailscale/bin/tb-guard-arm64"}
+                     "tailscale/clipboard/bridge.dex", "tailscale/bin/tn-guard-arm64"}
 full = common | {"tailscale/bin/tailscaled-arm64"}
 
 
@@ -20,7 +20,7 @@ def check(path, expected):
                 raise ValueError(name)
         if [line for line in archive.read("module.prop").splitlines() if line.startswith(b"id=")] != [b"id=tailnova"]:
             raise ValueError("Unexpected module ID")
-        guard = archive.read("tailscale/bin/tb-guard-arm64")
+        guard = archive.read("tailscale/bin/tn-guard-arm64")
         if b"TN4 health" not in guard or b"TN4 admin" not in guard:
             raise ValueError("Incompatible guard protocol")
         if b"/data/adb/modules/tailnova" not in guard or b"/data/adb/modules_update/tailnova" not in guard:
@@ -38,7 +38,7 @@ def check(path, expected):
             if b"/data/adb/modules/tailnova/disable" not in core:
                 raise ValueError("Core targets a different module")
             # Short string comparisons can compile to inline integer comparisons.
-            bridge = b"tailscale.com/feature/tailbridge."
+            bridge = b"tailscale.com/feature/tailnova."
             handlers = (b"(*service).handle", b"(*service).admin", b"(*service).deliver", b"maintenance")
             if b"TailNova-ABI-4" not in core or any(bridge + h not in core for h in handlers):
                 raise ValueError("Incompatible core")

@@ -13,10 +13,10 @@ import (
 	"time"
 )
 
-// Run the cross-compiled test with TB_NETNS=1 under busybox unshare -n.
+// Run the cross-compiled test with TN_NETNS=1 under busybox unshare -n.
 // All device and rule mutations are confined to a fresh network namespace.
 func TestPolicy(t *testing.T) {
-	if os.Getenv("TB_NETNS") != "1" {
+	if os.Getenv("TN_NETNS") != "1" {
 		t.Skip("requires isolated Android network namespace")
 	}
 	initNS, err := os.Readlink("/proc/1/ns/net")
@@ -32,9 +32,9 @@ func TestPolicy(t *testing.T) {
 		}
 		return string(b)
 	}
-	dir := os.Getenv("TB_TEST_DIR")
+	dir := os.Getenv("TN_TEST_DIR")
 	if dir == "" {
-		t.Fatal("set TB_TEST_DIR to a private scratch directory")
+		t.Fatal("set TN_TEST_DIR to a private scratch directory")
 	}
 	names := filepath.Join(dir, "rt_tables")
 	if err = os.WriteFile(names, []byte("2024 wlan0\n2025 tun0\n"), 0600); err != nil {

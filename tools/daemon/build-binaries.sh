@@ -47,7 +47,7 @@ LDFLAGS="-X tailscale.com/version.longStamp=${VERSION_LONG} \
 mkdir -p "$REPO_ROOT/dist"
 
 export CGO_ENABLED=0 GOOS=android GOARCH=arm64
-go test -c -tags="$BUILD_TAGS" -o "$WORKDIR/bridge.test" ./feature/tailbridge
+go test -c -tags="$BUILD_TAGS" -o "$WORKDIR/bridge.test" ./feature/tailnova
 go build -trimpath \
 	-tags="$BUILD_TAGS" -ldflags="$LDFLAGS" -o "$WORKDIR/tailscaled" ./cmd/tailscaled
 grep -aFq TailNova-ABI-4 "$WORKDIR/tailscaled" || exit 1

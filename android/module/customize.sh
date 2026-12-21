@@ -24,7 +24,7 @@ install_fail() {
 # Verify all online dependencies before touching the installed module.
 prepare_binaries() {
 	local feed version asset base
-	[ -s "$stage/tb-guard" ] || return 1
+	[ -s "$stage/tn-guard" ] || return 1
 	if [ ! -s "$stage/tailscaled" ]; then
 		feed="$(ts_fetch "https://raw.githubusercontent.com/$TS_BIN_REPO/main/tailscale-latest.json")" || return 1
 		version="$(printf '%s' "$feed" | feed_version "$TS_BIN_REPO")" || return 1
@@ -67,8 +67,8 @@ prepare_binaries || install_fail "Could not verify binaries. Use the full ZIP." 
 
 if [ -d "$TS_DIR" ]; then
 	install_msg "- Stopping installed service" "- 正在停止已安装的服务"
-	if [ -x "$TS_BIN_DIR/tb-guard" ]; then
-		"$TS_BIN_DIR/tb-guard" service shutdown || install_fail "Service busy, retry later" "服务忙，请稍后重试"
+	if [ -x "$TS_BIN_DIR/tn-guard" ]; then
+		"$TS_BIN_DIR/tn-guard" service shutdown || install_fail "Service busy, retry later" "服务忙，请稍后重试"
 	fi
 	# Replace only package-owned files. Never move user data or private queues.
 	mkdir -p "$TS_DIR/backups" || install_fail "Backup failed" "备份失败"
@@ -81,7 +81,7 @@ if [ -d "$TS_DIR" ]; then
 fi
 
 mkdir -p "$TS_BIN_DIR" || install_fail "Cannot create bin" "创建程序目录失败"
-for name in tailscaled tb-guard; do
+for name in tailscaled tn-guard; do
 	mv "$stage/$name" "$TS_BIN_DIR/$name" || install_fail "Cannot install $name" "无法安装 $name"
 done
 
@@ -108,7 +108,7 @@ ln -sf tailscaled "$TS_BIN_DIR/tailscale" || install_fail "Cannot link CLI" "创
 ln -sf "$TS_BIN_DIR/"* "$MODPATH/system/bin/"
 
 for cmd in tailscaled.service tailscaled.update; do
-	ln -sf "$TS_BIN_DIR/tb-guard" "$MODPATH/system/bin/$cmd" || install_fail "Cannot link $cmd" "无法创建 $cmd"
+	ln -sf "$TS_BIN_DIR/tn-guard" "$MODPATH/system/bin/$cmd" || install_fail "Cannot link $cmd" "无法创建 $cmd"
 done
 
 install_msg "- Setting permissions" "- 正在设置权限"
