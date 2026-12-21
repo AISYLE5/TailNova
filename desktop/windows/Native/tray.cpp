@@ -246,10 +246,10 @@ void tray() {
     }};
     // Defer COM automation and Explorer queries until a drag approaches the tray.
     while (!stopped()) {
-        DWORD wait=target.pressed?16:(raw?INFINITE:60);
+        DWORD wait=target.pressed?16:INFINITE;
         if (MsgWaitForMultipleObjectsEx(1,&stopping,wait,QS_ALLINPUT,MWMO_INPUTAVAILABLE)==WAIT_OBJECT_0) break;
         MSG msg;
-        bool checkButton=target.pressed || !raw;
+        bool checkButton=target.pressed;
         while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
             if (msg.message==WM_QUIT) return;
             if (msg.message==WM_INPUT && !checkButton) {

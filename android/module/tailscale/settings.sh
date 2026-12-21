@@ -25,9 +25,6 @@ TS_SCRIPTS_DIR="${TS_SCRIPTS_DIR:-${TS_DIR}/scripts}"
 
 # Magisk and KernelSU move modules_update/<id> to modules/<id> at boot.
 TS_MOD_DIR=/data/adb/modules/paras-tailscaled
-if [ -r "$TS_DIR/module-dir" ] && IFS= read -r installed < "$TS_DIR/module-dir"; then
-	case "$installed" in /data/adb/modules/*) TS_MOD_DIR="$installed" ;; esac
-fi
 export TS_MOD_DIR
 export TS_MOD_PROP="${TS_MOD_DIR}/module.prop"
 
@@ -96,14 +93,7 @@ ensure_supervisor() {
 	return 1
 }
 
-ts_language() {
-	_ts_locale="$(getprop persist.sys.locale 2>/dev/null || true)"
-	[ -n "$_ts_locale" ] || _ts_locale="$(getprop ro.product.locale 2>/dev/null || true)"
-	TS_ZH=0
-	case "$(printf '%s' "${_ts_locale%%,*}" | tr '[:upper:]_' '[:lower:]-')" in
-		zh|zh-hans|zh-hans-*|zh-cn|zh-cn-*|zh-sg|zh-sg-*|zh-my|zh-my-*) TS_ZH=1 ;;
-	esac
-}
+. "$TS_SCRIPTS_DIR/release.sh"
 case "${0##*/}" in tailscaled.api|tailscaled.receive) TS_ZH=0 ;; *) ts_language ;; esac
 
 ts_text() {
@@ -163,91 +153,35 @@ ts_module_status() {
 	return 0
 }
 
-# ---------------------------------------------------------------------------
-# CLI symlink
-# ---------------------------------------------------------------------------
-# The module owns the relative link across atomic daemon replacements.
-ensure_cli_symlink() {
-	[ -f "${TS_BIN_DIR}/tailscaled" ] || return 0
-	[ "$(readlink "${TS_BIN_DIR}/tailscale" 2>/dev/null || true)" = "tailscaled" ] && return 0
-	ln -sf "tailscaled" "${TS_BIN_DIR}/tailscale" 2>/dev/null || true
-	return 0
-}
-
-. "$TS_SCRIPTS_DIR/release.sh"
-
 current_version() { "$TS_BIN_DIR/tailscaled" --version 2>/dev/null | head -1 | tr -d ' \r'; }
 
 ts_probe() {
 	"$GUARD" health </dev/null || echo localapi
 }
 
-# latest_version — newest published Android build, or empty if unreachable.
-latest_version() {
-	feed_field '.version // empty'
-}
-
-# When the current feed entry was published, as a unix timestamp.
-#
-# An epoch integer rather than ISO-8601 on purpose: Android's toybox date has no
-# `-d`, so parsing a formatted timestamp would fail on the one machine that
-# needs it. An absent or empty field means "settled", so an older feed file can
-# never block updates.
-# The feed, fetched once per operation.
-#
-# Everything below reads FEED_JSON rather than calling the network again. The
-# decision "is there an update" and the install "fetch this exact release" must
-# be made from the same bytes: two fetches can disagree, and the second can
-# simply fail, which on the device surfaced as an update that was decided on
-# and then not installed.
-FEED_JSON=""
-
+# Read and validate a single release document per operation.
 fetch_feed() {
-	[ -n "$FEED_JSON" ] && return 0
-	local _ts_feed _ts_repo
+	local raw fields
 	FEED_ERROR=feed-unreachable
-	_ts_feed="$(ts_fetch "$TS_LATEST_URL" 20 2>/dev/null)" || return 1
+	raw="$(ts_fetch "$TS_LATEST_URL" 20 2>/dev/null)" || return 1
 	FEED_ERROR=feed-invalid
-	_ts_repo="$(printf '%s' "$_ts_feed" | "$TS_BIN_DIR/jq" -er '.repo // empty' 2>/dev/null)" || return 1
-	[ "$(printf '%s' "$_ts_repo" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$TS_UPDATE_REPO" | tr '[:upper:]' '[:lower:]')" ] || return 1
-	if printf '%s' "$_ts_feed" | "$TS_BIN_DIR/jq" -e '.status=="unpublished"' >/dev/null; then
-		FEED_ERROR=unpublished
-		return 1
-	fi
-	printf '%s' "$_ts_feed" | "$TS_BIN_DIR/jq" -e '
-		(.version | test("^[0-9]+(\\.[0-9]+){2,3}$")) and
-		.tag == ("v"+.version+"-android") and .assets.arm64 == ("tailscale_"+.version+"_arm64.tgz")
-	' >/dev/null 2>&1 || return 1
+	fields="$(printf '%s' "$raw" | "$TS_BIN_DIR/jq" -ers --arg repo "$TS_UPDATE_REPO" '
+		if length != 1 then empty else .[0] end |
+		select((.repo | ascii_downcase) == ($repo | ascii_downcase)) |
+		if .status == "unpublished" then "unpublished"
+		else
+			select(.version | test("^[0-9]+(\\.[0-9]+){2,3}\\z")) |
+			select(.tag == ("v"+.version+"-android") and .assets.arm64 == ("tailscale_"+.version+"_arm64.tgz")) |
+			select(.publishedAtEpoch | type == "number" and . > 0 and . < 100000000000 and floor == .) |
+			"\(.version) \(.publishedAtEpoch)"
+		end' 2>/dev/null)" || return 1
+	if [ "$fields" = unpublished ]; then FEED_ERROR=unpublished; return 1; fi
+	FEED_VERSION="${fields% *}"
+	FEED_EPOCH="${fields#* }"
 	FEED_ERROR=""
-	FEED_JSON="$_ts_feed"
 	[ -n "${TS_RUN_DIR:-}" ] || return 0
-	local latest
-	latest="$(latest_version)" || return 1
-	printf '%s\n' "$latest" > "$TS_RUN_DIR/latest.version.$$" &&
+	printf '%s\n' "$FEED_VERSION" > "$TS_RUN_DIR/latest.version.$$" &&
 		mv -f "$TS_RUN_DIR/latest.version.$$" "$TS_RUN_DIR/latest.version" || true
-}
-
-feed_field() {
-	fetch_feed || return 1
-	printf '%s' "$FEED_JSON" | "${TS_BIN_DIR}/jq" -r "$1" 2>/dev/null
-}
-
-# The release the feed names, e.g. v1.104.1-android.
-#
-# The tag and the repository are both read from the feed rather than assumed.
-# A repo that publishes both module zips and daemon builds makes
-# /releases/latest ambiguous, which is exactly what broke the installer.
-latest_release_tag() {
-	feed_field '.tag // empty'
-}
-
-# Which repository that release lives in. fetch_feed checks the declared owner.
-latest_repo() {
-	feed_field '.repo // empty'
-}
-
-latest_published_epoch() {
-	feed_field '.publishedAtEpoch // empty'
 }
 
 # ---------------------------------------------------------------------------
@@ -265,7 +199,6 @@ ts_runtime() {
 		esac
 		case "$value" in ''|0*|*[!0-9]*|????*) continue ;; esac
 		case "$key" in
-			TS_RECEIVE_INTERVAL) if [ "$value" -le 60 ]; then TS_RECEIVE_INTERVAL="$value"; fi ;;
 			TS_HEALTH_CYCLES) if [ "$value" -le 4 ]; then TS_HEALTH_CYCLES="$value"; fi ;;
 			TS_UPDATE_INTERVAL_HOURS) if [ "$value" -le 168 ]; then TS_UPDATE_INTERVAL_HOURS="$value"; fi ;;
 		esac
@@ -273,7 +206,6 @@ ts_runtime() {
 	return 0
 }
 ts_runtime
-export TS_RECEIVE_INTERVAL="${TS_RECEIVE_INTERVAL:-45}"
 export TS_HEALTH_CYCLES="${TS_HEALTH_CYCLES:-3}"
 export TS_UPDATE_AUTO="${TS_UPDATE_AUTO:-true}"
 export TS_UPDATE_INTERVAL_HOURS="${TS_UPDATE_INTERVAL_HOURS:-24}"

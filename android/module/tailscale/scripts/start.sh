@@ -34,5 +34,4 @@ rotate_log() {
 rotate_log "${TS_RUN_DIR}/tailscaled.log" 2000 5242880
 rotate_log "${TS_RUN_LOG_FILE}" 2000 2097152
 
-ensure_cli_symlink
 ensure_supervisor || { log Error "Cannot start tb-guard"; exit 1; }

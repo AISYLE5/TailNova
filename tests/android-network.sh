@@ -11,8 +11,10 @@ fi
 JQ="$TS_BIN_DIR/jq"
 TS_UPDATE_REPO=AISYLE5/TailNova
 TS_PORT=41641
+TS_RUN_DIR=""
+TS_MOD_DIR=""
 . ./scripts/release.sh
-eval "$(sed -n '/^latest_version() {/,/^}/p; /^fetch_feed() {/,/^}/p; /^feed_field() {/,/^}/p' settings.sh)"
+eval "$(sed -n '/^fetch_feed() {/,/^}/p' settings.sh)"
 eval "$(sed -n '/^api_status() {/,/^}/p; /^api_update_check() {/,/^}/p' scripts/tailscaled.api)"
 module_version() { echo fixture; }
 ensure_supervisor() { :; }
@@ -32,7 +34,7 @@ test "$(api_update_check)" = unpublished
 fixture='{"repo":"AISYLE5/TailNova","version":"1.107.0"}'
 test "$(api_update_check)" = feed-invalid
 for ver in 1.106.6 1.107.0; do
-	fixture="{\"repo\":\"AISYLE5/TailNova\",\"version\":\"$ver\",\"tag\":\"v$ver-android\",\"assets\":{\"arm64\":\"tailscale_${ver}_arm64.tgz\"}}"
+	fixture="{\"repo\":\"AISYLE5/TailNova\",\"publishedAtEpoch\":1234,\"version\":\"$ver\",\"tag\":\"v$ver-android\",\"assets\":{\"arm64\":\"tailscale_${ver}_arm64.tgz\"}}"
 	api_update_check | "$JQ" -e '.available == (.latest != .current)' >/dev/null
 done
 echo "Feed states: PASS"

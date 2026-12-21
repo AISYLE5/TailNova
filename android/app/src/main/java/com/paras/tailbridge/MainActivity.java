@@ -6,7 +6,6 @@ package com.paras.tailbridge;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.res.Configuration;
-import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.Log;
@@ -299,7 +298,7 @@ public class MainActivity extends Activity {
 		resumed = true;
 		schedulePagePreparation();
 		refreshVisibleBypass();
-		monitor.start(getSystemService(ConnectivityManager.class));
+		monitor.start();
 	}
 
 	@Override
@@ -1998,7 +1997,7 @@ public class MainActivity extends Activity {
 				ui.post(() -> {
 					toast(getString(R.string.done));
 					latestVersion = "";
-					render(st);
+					monitor.serviceChanged(st);
 				});
 			} catch (Exception e) {
 				ui.post(() -> {

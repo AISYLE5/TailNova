@@ -4,13 +4,13 @@
 
 在已 Root 的 Android 设备上运行 Tailscale，无需 Google Play 服务。随附的 TailNova 支持文件传输、Windows 剪贴板互传和按端口绕行。
 
-## 安装与升级
+## 安装
 
 手机需使用 ARM64、Android 8.0 或更高版本，并已安装 Magisk 或 KernelSU。KernelSU 版本码须达到 10670。
 
 | 下载文件 | 用途 |
 | --- | --- |
-| `TailNova-<version>-full.zip` | **推荐安装或升级**。包含 APK、Root 模块、网络核心和 jq，安装时无需下载组件 |
+| `TailNova-<version>-full.zip` | **推荐全新安装**。包含 APK、Root 模块、网络核心和 jq，安装时无需下载组件 |
 | `TailNova-<version>.zip` | 精简模块，安装时联网下载并校验核心和 jq。[更新源](tailscale-latest.json)标记为 `unpublished` 时请使用完整包 |
 | `TailNova-<version>.apk` | 单独更新 Android 界面，需配套的 Root 模块 |
 | `TailNova.exe` | Windows x64 配套工具，需保留官方 Tailscale 客户端 |
@@ -18,7 +18,7 @@
 1. 在 Magisk 或 KernelSU 管理器中从本地安装完整包并重启手机。请勿使用 Recovery 刷入。
 2. 打开 TailNova，授予 Root 权限，在 **系统** 页开启 **运行 tailscaled** 并登录。
 
-请全新安装并使用同一构建的 APK、模块和定制核心。安装器要求核心返回 `TailBridge-ABI-2`（沿用旧版兼容标识）。**系统 → 软件 → 检查更新** 仅更新网络核心。
+请全新安装并使用同一构建的 APK、模块和定制核心。安装器要求核心返回 `TailNova-ABI-3`。**系统 → 软件 → 检查更新** 仅更新网络核心。
 
 如果安装后无法连接，先在 **系统** 页分别检查服务状态和本机是否在线。服务运行但本机离线时，先检查手机网络和 DNS，再使用[只读检查命令](docs/DEVELOPMENT.md#运行检查)定位问题。
 

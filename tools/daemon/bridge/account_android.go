@@ -21,16 +21,16 @@ func (s *service) account(ctx context.Context, w io.Writer, command string) {
 		return
 	}
 	defer s.accountLock.Unlock()
-	lc := local.Client{Socket: home + "/tailscaled.sock", UseSocketOnly: true}
+	lc := &s.client
 	reply := map[string]any{"ok": true}
 	var err error
 	switch command {
 	case "login":
-		err = login(ctx, &lc, reply)
+		err = login(ctx, lc, reply)
 	case "logout":
 		err = lc.Logout(ctx)
 	default:
-		err = setPreference(ctx, &lc, command)
+		err = setPreference(ctx, lc, command)
 	}
 	if err != nil {
 		reply = map[string]any{"ok": false, "error": "account operation failed"}

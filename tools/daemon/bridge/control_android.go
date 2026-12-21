@@ -31,7 +31,7 @@ const socket = home + "/run/core.sock"
 type service struct {
 	accountLock sync.Mutex
 	lb          *ipnlocal.LocalBackend
-	changed     chan struct{}
+	client      local.Client
 	jobs        queue
 	refresh     struct {
 		sync.Mutex
@@ -58,25 +58,24 @@ func Start(lb *ipnlocal.LocalBackend) {
 		return
 	}
 	changed := make(chan struct{}, 1)
-	s := &service{lb: lb, changed: changed}
+	s := &service{lb: lb, client: local.Client{Socket: home + "/tailscaled.sock", UseSocketOnly: true}}
 	go s.serve(listener)
+	changed <- struct{}{}
 	lb.NetMon().RegisterChangeCallback(func(*netmon.ChangeDelta) {
 		select {
 		case changed <- struct{}{}:
 		default:
 		}
 	})
-	select {
-	case changed <- struct{}{}:
-	default:
-	}
 	go func() {
 		var bound binding
 		var l net.Listener
+		var retry <-chan time.Time
 		ended := make(chan net.Listener, 1)
 		for {
 			select {
 			case <-changed:
+			case <-retry:
 			case previous := <-ended:
 				if previous != l {
 					continue
@@ -84,7 +83,13 @@ func Start(lb *ipnlocal.LocalBackend) {
 				l.Close()
 				l = nil
 			}
+			retry = nil
 			time.Sleep(200 * time.Millisecond)
+			// Any network events already queued are covered by current().
+			select {
+			case <-changed:
+			default:
+			}
 			next := current()
 			if next != bound || l == nil {
 				if l != nil {
@@ -94,7 +99,9 @@ func Start(lb *ipnlocal.LocalBackend) {
 				bound = next
 				if next.ip != "" {
 					l = listen(next)
-					if l != nil {
+					if l == nil {
+						retry = time.After(30 * time.Second)
+					} else {
 						go func(listener net.Listener, address binding) { s.receive(listener, address); ended <- listener }(l, next)
 					}
 				}
@@ -152,7 +159,7 @@ func (s *service) handle(c net.Conn) {
 	}
 	op := string(line)
 	switch op {
-	case "TB2 account\n":
+	case "TN3 account\n":
 		cmd, err := r.ReadSlice('\n')
 		if err != nil || len(cmd) > 64 {
 			return
@@ -161,32 +168,49 @@ func (s *service) handle(c net.Conn) {
 		defer cancel()
 		c.SetDeadline(time.Now().Add(22 * time.Second))
 		s.account(ctx, c, string(cmd[:len(cmd)-1]))
-	case "TB2 policy\n":
+	case "TN3 policy\n":
 		policy(r, c)
-	case "TB2 health\n":
+	case "TN3 health\n":
 		fmt.Fprintln(c, s.probe())
-	case "TB2 snapshot\n":
-		meta, err := r.ReadSlice('\n')
-		if err == nil {
-			s.dashboard(c, strings.Split(string(meta[:len(meta)-1]), "\t"))
+	case "TN3 snapshot\n", "TN3 watch\n":
+		line, err := r.ReadSlice('\n')
+		if err != nil {
+			return
 		}
-	case "TB2 watch\n":
+		meta := strings.Split(string(line[:len(line)-1]), "\t")
+		if len(meta) != 4 {
+			return
+		}
+		if op == "TN3 snapshot\n" {
+			s.dashboard(c, meta)
+			return
+		}
 		c.SetDeadline(time.Time{})
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		go func() { r.ReadByte(); cancel() }()
-		s.lb.WatchNotifications(ctx, ipn.NotifyInitialState|ipn.NotifyPeerChanges|ipn.NotifyNoPrivateKeys, nil, func(n *ipn.Notify) bool {
-			if n.ErrMessage != nil {
-				return false
-			}
-			if n.State != nil || n.SelfChange != nil || n.Prefs != nil || n.Health != nil || len(n.PeersChanged)+len(n.PeersRemoved) > 0 {
-				c.SetWriteDeadline(time.Now().Add(time.Second))
-				_, err := io.WriteString(c, "TB2\n")
-				return err == nil
-			}
-			return true
+		events := make(chan struct{}, 1)
+		go func() {
+			defer cancel()
+			s.lb.WatchNotifications(ctx, ipn.NotifyInitialState|ipn.NotifyPeerPatches|ipn.NotifyPeerWireGuardState|ipn.NotifyNoPrivateKeys, nil, func(n *ipn.Notify) bool {
+				if n.ErrMessage != nil {
+					return false
+				}
+				if n.State != nil || n.SelfChange != nil || n.Prefs != nil || n.Health != nil ||
+					len(n.PeersChanged)+len(n.PeersRemoved)+len(n.PeerChangedPatch)+len(n.PeerState) > 0 {
+					select {
+					case events <- struct{}{}:
+					default:
+					}
+				}
+				return true
+			})
+		}()
+		streamChanges(ctx, events, 300*time.Millisecond, func() bool {
+			c.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			return s.dashboard(c, meta)
 		})
-	case "TB2 status\n":
+	case "TN3 status\n":
 		var id [32]byte
 		if _, err := io.ReadFull(r, id[:]); err != nil {
 			return
@@ -196,7 +220,7 @@ func (s *service) handle(c net.Conn) {
 		}
 		c.SetDeadline(time.Now().Add(110 * time.Second))
 		fmt.Fprintln(c, s.jobs.status(string(id[:])))
-	case "TB2 enqueue\n":
+	case "TN3 enqueue\n":
 		data := readFrame(r)
 		ack := s.jobs.enqueue(data, s.send)
 		fmt.Fprintln(c, ack)
@@ -204,7 +228,7 @@ func (s *service) handle(c net.Conn) {
 			c.SetDeadline(time.Now().Add(110 * time.Second))
 			fmt.Fprintln(c, s.jobs.status(string(data[2:34])))
 		}
-	case "TB2 file\n":
+	case "TN3 file\n":
 		header, err := r.ReadSlice('\n')
 		if err != nil {
 			return
@@ -238,12 +262,11 @@ func (s *service) handle(c net.Conn) {
 			if _, err = io.WriteString(c, "ready\n"); err != nil {
 				return
 			}
-			lc := local.Client{Socket: home + "/tailscaled.sock", UseSocketOnly: true}
 			var body io.Reader = http.NoBody
 			if size > 0 {
 				body = io.LimitReader(r, size)
 			}
-			if lc.PushFile(ctx, tailcfg.StableNodeID(id), size, name, body) == nil {
+			if s.client.PushFile(ctx, tailcfg.StableNodeID(id), size, name, body) == nil {
 				io.WriteString(c, "ok\n")
 			}
 			return
@@ -257,13 +280,13 @@ func Command() {
 		return
 	}
 	switch os.Args[1] {
-	case "--tailbridge-abi":
-		fmt.Println("TailBridge-ABI-2")
-	case "--tailbridge-policy":
+	case "--tailnova-abi":
+		fmt.Println("TailNova-ABI-3")
+	case "--tailnova-policy":
 		if os.Getuid() != 0 || !policy(os.Stdin, os.Stdout) {
 			os.Exit(1)
 		}
-	case "--tailbridge-clear":
+	case "--tailnova-clear":
 		if os.Getuid() != 0 {
 			os.Exit(1)
 		}

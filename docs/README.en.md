@@ -4,13 +4,13 @@ Author: [aisyle5](https://github.com/AISYLE5) · English | [简体中文](../REA
 
 Run Tailscale on rooted Android without Google Play Services. TailNova supports file transfers, clipboard sharing with Windows and port-based bypass rules.
 
-## Install and upgrade
+## Installation
 
 Requires ARM64, Android 8.0 or later, and Magisk or KernelSU. KernelSU requires version code 10670 or later.
 
 | Download | Purpose |
 | --- | --- |
-| `TailNova-<version>-full.zip` | **Recommended for installs and upgrades.** Includes the APK, root module, daemon and jq for offline installation. |
+| `TailNova-<version>-full.zip` | **Recommended for a fresh installation.** Includes the APK, root module, daemon and jq for offline installation. |
 | `TailNova-<version>.zip` | Slim module. Downloads and verifies the daemon and jq during installation. Use the full package when the [update feed](../tailscale-latest.json) says `unpublished`. |
 | `TailNova-<version>.apk` | Updates the Android interface only. Requires a compatible root module. |
 | `TailNova.exe` | Windows x64 companion. Keep the official Tailscale client installed. |
@@ -18,7 +18,7 @@ Requires ARM64, Android 8.0 or later, and Magisk or KernelSU. KernelSU requires 
 1. Download the package ending in `-full.zip`. Install it from storage in Magisk or KernelSU and reboot. Recovery installation is unsupported.
 2. Open TailNova, grant root access, enable **Run tailscaled** under **System** and sign in.
 
-Use a fresh installation with a matching APK, module and custom core. The installer requires `TailBridge-ABI-2` (kept for compatibility). **System → Software → Check for updates** updates only the daemon.
+Use a fresh installation with a matching APK, module and custom core. The installer requires `TailNova-ABI-3`. **System → Software → Check for updates** updates only the daemon.
 
 If the service is running but the device is offline, check network access and DNS, then run the [read-only diagnostics](DEVELOPMENT.md#运行检查).
 

@@ -42,48 +42,17 @@ snapshot() {
 
 backup_version() { "$BACKUP" --version 2>/dev/null | head -1 | tr -d ' \r'; }
 
-# up_to_date — true when nothing newer is published.
-#
-# Uses the release-asset feed (settings.sh: TS_LATEST_URL) rather than
-# `tailscale update --dry-run`, because the latter hits api.github.com, which
-# is limited to 60 requests/hour per IP. Phones are usually behind CGNAT where
-# that limit is shared with many other users, so it is routinely exhausted.
 up_to_date() {
-	_lv="$(latest_version 2>/dev/null || true)"
-	if [ -n "$_lv" ]; then
-		version_is_newer "$_lv" "$(current_version)" || return 0
-
-		# Newer exists, but hold it back until it has had time to settle, so a
-		# bad release is not pushed to every phone the moment CI publishes it.
-		_pa="$(latest_published_epoch 2>/dev/null || true)"
-		case "$_pa" in
-		'' | *[!0-9]*) : ;;
-		*)
-			_age=$(( $(date +%s) - _pa ))
-			if [ "$_age" -lt "$((TS_UPDATE_SETTLE_HOURS * 3600))" ]; then
-				[ -f "$SETTLE_MARK" ] || {
-					printf '%s\n' "$_lv published ${_age}s ago; holding for ${TS_UPDATE_SETTLE_HOURS}h" \
-						> "$SETTLE_MARK"
-				}
-				return 0
-			fi
-			;;
-		esac
-		return 1
+	version_is_newer "$FEED_VERSION" "$_cur" || return 0
+	_age=$(( $(date +%s) - FEED_EPOCH ))
+	if [ "$_age" -lt "$((TS_UPDATE_SETTLE_HOURS * 3600))" ]; then
+		printf '%s\n' "$FEED_VERSION published ${_age}s ago; holding for ${TS_UPDATE_SETTLE_HOURS}h" > "$SETTLE_MARK"
+		return 0
 	fi
-	# Never fall back to a repository compiled into an older daemon binary.
 	return 1
 }
 
 touch_stamp() { date +%s >"$STAMP_FILE" 2>/dev/null || true; }
-
-# The feed is what says whether there is a newer build. If it cannot be
-# reached, that is not the same as "there is an update": it is "nobody
-# knows", and the answer to that is to try again later, not to stamp the
-# clock and wait a day.
-feed_reachable() {
-	[ -n "$(latest_version 2>/dev/null || true)" ]
-}
 
 # due — true when the interval has elapsed (or we have never checked).
 due() {
@@ -96,10 +65,10 @@ due() {
 
 healthy() {
 	local attempt=0
-	while [ "$attempt" -lt 4 ]; do
+	while [ "$attempt" -lt 8 ]; do
 		case "$(ts_probe)" in ok|offline) return 0 ;; esac
 		attempt=$((attempt+1))
-		sleep 2
+		[ "$attempt" -ge 8 ] || sleep 2
 	done
 	return 1
 }
@@ -135,8 +104,8 @@ cmd_status() {
 		ts_printf '  %sBackup      %snone%s\n' '  %s备份        %s无%s\n' "$blue" "$normal" "$normal"
 	fi
 
-	_lv="$(latest_version 2>/dev/null || true)"
-	if [ -n "$_lv" ]; then
+	if fetch_feed; then
+		_lv="$FEED_VERSION"
 		if version_is_newer "$_lv" "$_cur"; then
 			ts_printf '  %sLatest      %s%s available%s\n' '  %s最新版本    %s%s 可用%s\n' "$blue" "$yellow" "$_lv" "$normal"
 		else
@@ -149,17 +118,18 @@ cmd_status() {
 
 # ------------------------------------------------------------------- check --
 cmd_check() {
-	_lv="$(latest_version 2>/dev/null || true)"
-	if [ -n "$_lv" ]; then
+	if fetch_feed; then
+		_lv="$FEED_VERSION"
 		touch_stamp
-		case "$(version_is_newer "$_lv" "$(current_version)" && echo newer)" in
+		_cur="$(current_version)"
+		case "$(version_is_newer "$_lv" "$_cur" && echo newer)" in
 		newer)
 			write_state "update-available"
-			printf '%s\n' "${yellow}tailscaled ${_lv}$(ts_text ' is available (installed: ' ' 可用 (当前版本：')$(current_version))${normal}"
+			printf '%s\n' "${yellow}tailscaled ${_lv}$(ts_text ' is available (installed: ' ' 可用 (当前版本：')$_cur)${normal}"
 			;;
 		*)
-			write_state "ok-$(current_version)"
-			printf '%s\n' "${green}$(ts_text 'tailscaled is up to date' 'tailscaled 已是最新版本') ($(current_version))${normal}"
+			write_state "ok-$_cur"
+			printf '%s\n' "${green}$(ts_text 'tailscaled is up to date' 'tailscaled 已是最新版本') ($_cur)${normal}"
 			;;
 		esac
 		return 0
@@ -177,10 +147,6 @@ wanted() {
 }
 
 cmd_run() {
-	# Scheduled runs come from tb-guard. `TS_UPDATE_AUTO=false`
-	# in settings.sh is the user's opt-out, and it has to cover those two --
-	# otherwise the setting only silenced the status line. `run` from the app
-	# or a terminal has no flag and always goes ahead.
 	if [ "${1:-}" = "--scheduled" ] && [ "${TS_UPDATE_AUTO:-true}" != "true" ]; then
 		log Info "Automatic updates are disabled (TS_UPDATE_AUTO=false); not checking." "已关闭自动更新，跳过检查。"
 		return 0
@@ -189,46 +155,13 @@ cmd_run() {
 	[ "${1:-}" != --scheduled ] || { wanted && due; } || return 0
 	_cur="$(current_version)"
 
-	# Wait for the feed rather than giving up on it.
-	#
-	# This runs at boot, and at boot the phone has usually not finished
-	# coming up on the network. The feed fetch then fails, the run reports
-	# "Could not obtain the new binary", and -- because the clock was
-	# stamped before any of that -- the next attempt was a day away. The
-	# next boot failed the same way, and the daemon never updated at all.
-	#
-	# The run is in the background, so waiting costs nothing.
-	#
-	# Fifteen minutes, not three. A phone coming up on cellular can take a
-	# long time to have a route, and giving up on it means the phone runs
-	# whatever it was flashed with until the next attempt.
-	_attempt=0
-	while [ "$_attempt" -lt "${TS_UPDATE_ATTEMPTS:-30}" ]; do
-		[ "${1:-}" != --scheduled ] || wanted || return 0
-		fetch_feed && feed_reachable && break
-		case "${FEED_ERROR:-}" in
-			unpublished|feed-invalid) write_state "$FEED_ERROR"; return 1 ;;
-		esac
-		FEED_JSON=""
-		[ "${1:-}" = --scheduled ] || break
-		_attempt=$((_attempt + 1))
-		[ "$_attempt" -ge "${TS_UPDATE_ATTEMPTS:-30}" ] && break
-		log Info "The release feed is not reachable yet; the network is probably not up. Waiting." "暂时无法访问发布清单，正在等待网络连接。"
-		sleep "${TS_UPDATE_RETRY_WAIT:-30}"
-	done
-
-	if [ -z "$FEED_JSON" ]; then
-		# Nobody knows whether there is an update. Say so, and do not
-		# stamp: this is tried again rather than being skipped for a day.
-		# This is a race with the network coming up, not a failure of the
-		# feed, and saying it as a failure would send whoever is reading
-		# the log looking for a problem with the release.
-		log Error "Still no network after waiting; there is no way to tell whether there is an update. Will try again later." "仍无法连接网络，稍后将重试检查更新。"
-		write_state "feed-unreachable"
+	# The guard schedules the next attempt. Release update.lock promptly on network failure.
+	if ! fetch_feed; then
+		[ "${FEED_ERROR:-}" != unpublished ] || touch_stamp
+		write_state "${FEED_ERROR:-feed-unreachable}"
 		return 1
 	fi
-
-	[ "${1:-}" != --expected ] || [ "$(latest_version)" = "${2:-}" ] || return 1
+	[ "${1:-}" != --scheduled ] || wanted || return 0
 	# The clock starts now, with the feed in hand. A run that fails later
 	# does not consume the interval, so a broken download is retried
 	# instead of being waited out.
@@ -262,8 +195,6 @@ cmd_run() {
 		return 1
 	fi
 	chmod 0755 "${TS_BIN_DIR}/tailscaled" 2>/dev/null || true
-	# Upstream may have left `tailscale` pointing at the replaced inode.
-	ensure_cli_symlink
 
 	_new="$(current_version)"
 	if [ -z "$_new" ]; then
@@ -275,8 +206,6 @@ cmd_run() {
 
 	refreshed=true
 	"$TS_SCRIPTS_DIR/tailscaled.service" refresh 9>&- >/dev/null 2>&1 || refreshed=false
-	sleep 8
-
 	if wanted && { [ "$refreshed" != true ] || ! healthy; }; then
 		log Error "Daemon unhealthy after update to ${_new}; rolling back." "更新至 ${_new} 后守护进程异常，正在回滚。"
 		cmd_rollback
@@ -307,21 +236,9 @@ cmd_run() {
 dl_work="${TS_DIR}/update-dl"
 
 _fetch_new_binary() {
-	# settings.sh and this file run under `set -e`, and every non-zero exit in
-	# this function is ordinary: an unreachable feed, a missing checksum entry,
-	# a `grep` that matched nothing. Any one of them would abort the update
-	# silently, leaving the phone on whatever it had.
-	set +e
-
-	_tag="$(latest_release_tag)"
-	_repo="$(latest_repo)"
-	_ver="$(latest_version)"
-	if [ -z "$_tag" ] || [ -z "$_ver" ]; then
-		log Error "Feed does not name a release to install (tag='${_tag}' version='${_ver}')." "清单缺少有效的发布信息（标签 ${_tag}，版本 ${_ver}）。"
-		return 1
-	fi
-	[ -n "$_repo" ] || _repo="${TS_UPDATE_REPO}"
-
+	_ver="$FEED_VERSION"
+	_tag="v${_ver}-android"
+	_repo="$TS_UPDATE_REPO"
 	_asset="tailscale_${_ver}_arm64.tgz"
 	case "$_tag" in ''|.*|*[!a-zA-Z0-9_.-]*) return 1 ;; esac
 	mkdir -p "$dl_work" || return 1
@@ -338,7 +255,7 @@ _fetch_new_binary() {
 	# The daemon must at least be able to run here.
 	chmod 0755 "${dl_work}/tailscaled" 2>/dev/null || true
 	_candidate=$("$dl_work/tailscaled" --version | head -1 | tr -d ' \r')
-	if [ "$("$dl_work/tailscaled" --tailbridge-abi)" != TailBridge-ABI-2 ] ||
+	if [ "$("$dl_work/tailscaled" --tailnova-abi)" != TailNova-ABI-3 ] ||
 	   [ "${_candidate%%[-+]*}" != "$_ver" ]; then
 		log Error "Downloaded tailscaled will not execute on this device." "下载的 tailscaled 无法在本机运行。"
 		return 1
@@ -352,7 +269,7 @@ cmd_rollback() {
 		log Error "No backup binary to roll back to." "没有可供回滚的备份。"
 		return 1
 	fi
-	[ "$("$BACKUP" --tailbridge-abi)" = TailBridge-ABI-2 ] || return 1
+	[ "$("$BACKUP" --tailnova-abi)" = TailNova-ABI-3 ] || return 1
 	_old="$(backup_version)"
 	[ -n "$_old" ] || return 1
 	log Warning "Rolling back to ${_old}" "正在回滚至 ${_old}"
@@ -361,10 +278,8 @@ cmd_rollback() {
 	mv -f "$TS_BIN_DIR/tailscaled.new" "$TS_BIN_DIR/tailscaled" || return 1
 	chmod 0755 "${TS_BIN_DIR}/tailscaled"
 	chown 0:0 "${TS_BIN_DIR}/tailscaled" 2>/dev/null || true
-	ensure_cli_symlink
 	refreshed=true
 	"$TS_SCRIPTS_DIR/tailscaled.service" refresh 9>&- >/dev/null 2>&1 || refreshed=false
-	sleep 6
 	if ! wanted || { [ "$refreshed" = true ] && healthy; }; then
 		log Success "Rollback complete; running ${_old}" "回滚完成，当前运行 ${_old}"
 		return 0
@@ -383,7 +298,6 @@ run|rollback)
 esac
 
 case "$1" in
-candidate) fetch_feed && latest_version ;;
 status) cmd_status ;;
 check)
 	due || {

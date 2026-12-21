@@ -4,8 +4,8 @@ package bridge
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/binary"
-	"encoding/hex"
 	"io"
 	"strconv"
 	"strings"
@@ -75,16 +75,22 @@ func (q *queue) status(id string) string {
 	}
 	select {
 	case <-j.done:
-		if time.Since(j.finished) > 10*time.Minute {
+	default:
+		timer := time.NewTimer(105 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-j.done:
+		case <-timer.C:
 			return "unknown"
 		}
-		if j.ok {
-			return "done 1"
-		}
-		return "done 0"
-	case <-time.After(105 * time.Second):
+	}
+	if time.Since(j.finished) >= 10*time.Minute {
 		return "unknown"
 	}
+	if j.ok {
+		return "done 1"
+	}
+	return "done 0"
 }
 
 // Peek only the bounded metadata. Allocate the payload exactly once, and
@@ -120,16 +126,16 @@ func (q *queue) enqueue(data []byte, send func(*job) bool) string {
 	if len(data) < 42 || binary.BigEndian.Uint16(data) != 32 {
 		return "invalid"
 	}
-	id := string(data[2:34])
-	if _, e := hex.DecodeString(id); e != nil || strings.ToLower(id) != id {
-		return "invalid"
+	for _, c := range data[2:34] {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return "invalid"
+		}
 	}
 	n := int(binary.BigEndian.Uint16(data[34:]))
 	if n < 1 || n > 96 || len(data) < 40+n || int(binary.BigEndian.Uint32(data[36+n:])) != len(data)-40-n || !valid(data[40+n:]) {
 		return "invalid"
 	}
-	j := &job{id: id, target: string(data[36 : 36+n]), text: data[40+n:], done: make(chan struct{})}
-	if !nodeID(j.target) {
+	if !nodeID(string(data[36 : 36+n])) {
 		return "invalid"
 	}
 	q.Lock()
@@ -137,7 +143,7 @@ func (q *queue) enqueue(data []byte, send func(*job) bool) string {
 	if q.history == nil {
 		q.history = make(map[string]*job)
 	}
-	if existing := q.history[id]; existing != nil && (existing.finished.IsZero() || time.Since(existing.finished) < 10*time.Minute) {
+	if existing := q.history[string(data[2:34])]; existing != nil && (existing.finished.IsZero() || time.Since(existing.finished) < 10*time.Minute) {
 		return "queued"
 	}
 	if len(q.pending) >= 8 {
@@ -159,6 +165,8 @@ func (q *queue) enqueue(data []byte, send func(*job) bool) string {
 	if len(q.history) >= 64 && oldest != nil {
 		delete(q.history, oldest.id)
 	}
+	id := string(data[2:34])
+	j := &job{id: id, target: string(data[36 : 36+n]), text: data[40+n:], done: make(chan struct{})}
 	q.history[id] = j
 	q.pending = append(q.pending, j)
 	if len(q.pending) == 1 {
@@ -210,4 +218,28 @@ func sendText(c io.ReadWriter, id, ip string, text []byte, authorized func() boo
 	}
 	_, e := c.Write(text)
 	return e == nil && header(r) == written
+}
+
+// Use a fixed window so sustained traffic cannot postpone delivery indefinitely.
+// Events arriving during a write remain queued for the next window.
+func streamChanges(ctx context.Context, events <-chan struct{}, window time.Duration, send func() bool) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-events:
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(window):
+		}
+		select {
+		case <-events:
+		default:
+		}
+		if ctx.Err() != nil || !send() {
+			return
+		}
+	}
 }

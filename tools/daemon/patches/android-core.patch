@@ -265,19 +265,12 @@ diff --git a/logpolicy/logpolicy.go b/logpolicy/logpolicy.go
 index ac40ce5..8a13371 100644
 --- a/logpolicy/logpolicy.go
 +++ b/logpolicy/logpolicy.go
-@@ -259,6 +259,17 @@ func LogsDir(logf logger.Logf) string {
+@@ -259,6 +259,10 @@ func LogsDir(logf logger.Logf) string {
  		}
  	}
  
 +	if runtime.GOOS == "android" {
-+		if fi, err := os.Stat("/data/adb/tailscale"); err == nil && fi.IsDir() {
-+			return "/data/adb/tailscale/log"
-+		}
-+		prefix := os.Getenv("PREFIX")
-+		if prefix == "" {
-+			return filepath.Join(os.TempDir(), "tailscale", "log")
-+		}
-+		return filepath.Join(prefix, "var", "log", "tailscale")
++		return "/data/adb/tailscale/log"
 +	}
 +
  	cacheDir, err := os.UserCacheDir()
@@ -404,85 +397,15 @@ new file mode 100644
 index 0000000..5c5ffa0
 --- /dev/null
 +++ b/net/dns/resolvconfpath_android.go
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,8 @@
 +//go:build android
 +
 +package dns
 +
-+import (
-+	"os"
-+	"path/filepath"
-+)
-+
 +var (
-+	resolvConf string
-+	backupConf string
++	resolvConf = "/data/adb/tailscale/etc/resolv.conf"
++	backupConf = "/data/adb/tailscale/etc/resolv.pre-tailscale-backup.conf"
 +)
-+
-+func init() {
-+	prefix := os.Getenv("PREFIX")
-+	if fi, err := os.Stat("/data/adb/tailscale"); err == nil && fi.IsDir() {
-+		prefix = "/data/adb/tailscale"
-+	} else if prefix == "" {
-+		prefix = filepath.Join(os.TempDir(), "tailscale")
-+	}
-+	dnsDir := filepath.Join(prefix, "etc")
-+	resolvConf = filepath.Join(dnsDir, "resolv.conf")
-+	backupConf = filepath.Join(dnsDir, "resolv.pre-tailscale-backup.conf")
-+}
-diff --git a/net/netmon/state.go b/net/netmon/state.go
-index c5e356c..ca2a239 100644
---- a/net/netmon/state.go
-+++ b/net/netmon/state.go
-@@ -14,6 +14,7 @@
- 	"sort"
- 	"strings"
- 
-+	"github.com/wlynxg/anet"
- 	"tailscale.com/envknob"
- 	"tailscale.com/feature"
- 	"tailscale.com/feature/buildfeatures"
-@@ -175,6 +176,10 @@ func (i Interface) Addrs() ([]net.Addr, error) {
- 	if i.Interface == nil {
- 		return nil, nil
- 	}
-+	// use the netmon package to get the addresses
-+	if runtime.GOOS == "android" {
-+		return anet.InterfaceAddrsByInterface(i.Interface)
-+	}
- 
- 	return i.Interface.Addrs()
- }
-@@ -535,6 +540,9 @@ func (s *State) AnyInterfaceUp() bool {
- 	if runtime.GOOS == "js" || runtime.GOOS == "tamago" {
- 		return true
- 	}
-+	if envknob.Bool("TS_ASSUME_NETWORK_UP_FOR_TEST") {
-+		return true
-+	}
- 	return s != nil && (s.HaveV4 || s.HaveV6)
- }
- 
-@@ -851,6 +859,19 @@ func netInterfaces() ([]Interface, error) {
- 	if altNetInterfaces != nil {
- 		return altNetInterfaces()
- 	}
-+	// On Android use anet so interfaces/addresses are enumerated from
-+	// /proc rather than netlink, which is restricted for non-VPN apps.
-+	if runtime.GOOS == "android" {
-+		ifs, err := anet.Interfaces()
-+		if err != nil {
-+			return nil, err
-+		}
-+		ret := make([]Interface, len(ifs))
-+		for i := range ifs {
-+			ret[i].Interface = &ifs[i]
-+		}
-+		return ret, nil
-+	}
- 	ifs, err := net.Interfaces()
- 	if err != nil {
- 		if f, ok := HookInterfacesFallback.GetOk(); ok {
 diff --git a/net/netns/netns_linux.go b/net/netns/netns_linux.go
 index c9ea740..b7f45e7 100644
 --- a/net/netns/netns_linux.go
@@ -513,24 +436,17 @@ diff --git a/paths/paths.go b/paths/paths.go
 index 77605a1..9078742 100644
 --- a/paths/paths.go
 +++ b/paths/paths.go
-@@ -53,6 +53,16 @@ func WindowsDevTailscaledSocket() string {
+@@ -53,6 +53,9 @@ func WindowsDevTailscaledSocket() string {
  // DefaultTailscaledSocket returns the path to the tailscaled Unix socket
  // or the empty string if there's no reasonable default.
  func DefaultTailscaledSocket() string {
 +	if runtime.GOOS == "android" {
-+		if fi, err := os.Stat("/data/adb/tailscale"); err == nil && fi.IsDir() {
-+			return "/data/adb/tailscale/tailscaled.sock"
-+		}
-+		prefix := os.Getenv("PREFIX")
-+		if prefix == "" {
-+			return filepath.Join(os.TempDir(), "tailscale", "tailscaled.sock")
-+		}
-+		return filepath.Join(prefix, "var", "run", "tailscaled.sock")
++		return "/data/adb/tailscale/tailscaled.sock"
 +	}
  	if runtime.GOOS == "windows" {
  		return WindowsProtectedPipePrefix + `Tailscale\tailscaled`
  	}
-@@ -131,7 +141,7 @@ func DefaultTailscaledStateDir() string {
+@@ -131,7 +134,7 @@ func DefaultTailscaledStateDir() string {
  // when it's absent.
  func MakeAutomaticStateDir() bool {
  	switch runtime.GOOS {
@@ -543,19 +459,12 @@ diff --git a/paths/paths_unix.go b/paths/paths_unix.go
 index b1556b2..2291247 100644
 --- a/paths/paths_unix.go
 +++ b/paths/paths_unix.go
-@@ -33,6 +33,15 @@ func statePath() string {
+@@ -33,6 +33,8 @@ func statePath() string {
  		return "/Library/Tailscale/tailscaled.state"
  	case "aix":
  		return "/var/tailscale/tailscaled.state"
 +	case "android":
-+		if fi, err := os.Stat("/data/adb/tailscale"); err == nil && fi.IsDir() {
-+			return "/data/adb/tailscale/tailscaled.state"
-+		}
-+		prefix := os.Getenv("PREFIX")
-+		if prefix == "" {
-+			return filepath.Join(os.TempDir(), "tailscale", "tailscaled.state")
-+		}
-+		return filepath.Join(prefix, "var", "lib", "tailscale", "tailscaled.state")
++		return "/data/adb/tailscale/tailscaled.state"
  	default:
  		return ""
  	}
@@ -670,19 +579,12 @@ diff --git a/tsweb/tsweb.go b/tsweb/tsweb.go
 index b5bda2a..0d6ba83 100644
 --- a/tsweb/tsweb.go
 +++ b/tsweb/tsweb.go
-@@ -42,6 +42,16 @@
+@@ -42,6 +42,9 @@
  var DevMode bool
  
  func DefaultCertDir(leafDir string) string {
 +	if runtime.GOOS == "android" {
-+		if fi, err := os.Stat("/data/adb/tailscale"); err == nil && fi.IsDir() {
-+			return "/data/adb/tailscale/certs"
-+		}
-+		prefix := os.Getenv("PREFIX")
-+		if prefix == "" {
-+			return filepath.Join(os.TempDir(), "tailscale", "certs")
-+		}
-+		return filepath.Join(prefix, "var", "lib", "tailscale", "certs")
++		return "/data/adb/tailscale/certs"
 +	}
  	cacheDir, err := os.UserCacheDir()
  	if err == nil {

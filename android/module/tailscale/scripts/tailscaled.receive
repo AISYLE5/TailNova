@@ -4,8 +4,7 @@
 #
 # tailscaled.receive — receive Taildrop files and notify.
 #
-DIR=$(dirname "$(realpath "$0")")
-. "$DIR"/../settings.sh
+. /data/adb/tailscale/settings.sh
 set +e
 
 INBOX="${TS_DIR}/inbox"
@@ -31,21 +30,15 @@ notify() {
 }
 
 copy_out() {
-	# $1 = received file. Move it out of where it was delivered and into DEST.
-	#
-	# A move, not a copy, and that is the point. Leaving the delivered file in
-	# place is what let stale files pile up in the delivery folder for ever --
-	# and because the daemon refuses to overwrite a name that already exists
-	# there, a leftover did not merely go unannounced, it blocked every later
-	# delivery of that same filename from ever arriving. Both directories are
-	# on the same filesystem, so this is a rename.
+	local name stem ext n _c
+	# Leave the final path in target for duplicate checks in the same shell.
 	[ -f "$1" ] && [ ! -L "$1" ] || return 1
 	name="${1##*/}"
-	mkdir -p "$DEST" 2>/dev/null || return 1
+	[ -d "$DEST" ] || mkdir -p "$DEST" 2>/dev/null || return 1
 	target="${DEST}/${name}"
 	# The destination may hold a file the user has since moved or edited. That
 	# one must never be clobbered.
-	if [ -e "$target" ]; then
+	if [ -e "$target" ] || [ -L "$target" ]; then
 		# Split the extension off the end, keeping compound suffixes whole.
 		# Splitting on the last dot alone turned "photos.tar.gz" into
 		# "photos.tar-1.gz", which is not a name anybody has.
@@ -72,17 +65,17 @@ copy_out() {
 		# one name, and numbering it must not produce "-1.gitignore".
 		[ -z "$stem" ] && { stem="$name"; ext=""; }
 		n=1
-		while [ -e "${DEST}/${stem}-${n}${ext}" ]; do
+		while [ -e "$DEST/$stem-$n$ext" ] || [ -L "$DEST/$stem-$n$ext" ]; do
 			n=$((n + 1))
 		done
 		target="${DEST}/${stem}-${n}${ext}"
 	fi
-	mv -f "$1" "$target" 2>/dev/null || return 1
+	mv -n "$1" "$target" 2>/dev/null && [ ! -e "$1" ] || return 1
 	# The module runs under umask 077, and a delivery can arrive root-only.
 	# Allow file managers to open the exported file where storage permits.
 	chmod 0664 "$target" 2>/dev/null || true
 	log_line "exported ${target}"
-	echo "$target"
+	return 0
 }
 
 # A file we could not move out. Said once, not once per poll.
@@ -134,8 +127,7 @@ drain() {
 			case "$base" in
 				*.partial) continue ;;
 			esac
-			out="$(copy_out "$f")"
-			if [ -z "$out" ]; then
+			if ! copy_out "$f"; then
 				# Could not move it out. Leave it and say so once, rather
 				# than repeating the same complaint every few seconds.
 				note_stuck "$f"
@@ -144,7 +136,7 @@ drain() {
 			count=$((count + 1))
 			# Compare against the actual export, including any collision suffix.
 			if [ "$_dir" = "$DROP_DIR" ] && [ -f "$INBOX/$base" ] &&
-				[ ! -L "$INBOX/$base" ] && busybox cmp -s "$out" "$INBOX/$base"; then
+				[ ! -L "$INBOX/$base" ] && busybox cmp -s "$target" "$INBOX/$base"; then
 				rm -f "$INBOX/$base"
 			fi
 		done

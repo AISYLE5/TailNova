@@ -9,14 +9,9 @@
 	set
 } || true
 
-ts_language() {
-	_ts_locale="$(getprop persist.sys.locale 2>/dev/null || true)"
-	[ -n "$_ts_locale" ] || _ts_locale="$(getprop ro.product.locale 2>/dev/null || true)"
-	TS_ZH=0
-	case "$(printf '%s' "${_ts_locale%%,*}" | tr '[:upper:]_' '[:lower:]-')" in
-		zh|zh-hans|zh-hans-*|zh-cn|zh-cn-*|zh-sg|zh-sg-*|zh-my|zh-my-*) TS_ZH=1 ;;
-	esac
-}
+stage="$(mktemp -d "$TMPDIR/tailnova.XXXXXX")" || abort "Cannot stage module"
+unzip -p "$ZIPFILE" tailscale/scripts/release.sh > "$stage/release.sh" || abort "Missing module helpers"
+. "$stage/release.sh" || abort "Cannot load module helpers"
 ts_language
 
 install_msg() {
@@ -31,8 +26,6 @@ prepare_binaries() {
 	local feed tag repo asset base
 	[ -s "$stage/tb-guard" ] || return 1
 	if [ ! -s "$stage/tailscaled" ] || [ ! -s "$stage/jq" ]; then
-		unzip -p "$ZIPFILE" tailscale/scripts/release.sh > "$stage/release.sh" || return 1
-		. "$stage/release.sh" || return 1
 		feed="$(ts_fetch "https://raw.githubusercontent.com/$TS_BIN_REPO/main/tailscale-latest.json")" || return 1
 		repo="$(printf '%s' "$feed" | grep -oE '"repo"[[:space:]]*:[[:space:]]*"[^"]+"' | cut -d'"' -f4)"
 		[ "$(echo "$repo" | tr A-Z a-z)" = "$(echo "$TS_BIN_REPO" | tr A-Z a-z)" ] || return 1
@@ -49,7 +42,7 @@ prepare_binaries() {
 		fi
 	fi
 	chmod 0755 "$stage/tailscaled" "$stage/jq" || return 1
-	[ "$("$stage/tailscaled" --tailbridge-abi)" = TailBridge-ABI-2 ] &&
+	[ "$("$stage/tailscaled" --tailnova-abi)" = TailNova-ABI-3 ] &&
 		"$stage/tailscaled" --version >/dev/null && "$stage/jq" --version >/dev/null
 }
 
@@ -73,7 +66,6 @@ TS_BIN_DIR="$TS_DIR/bin"
 TS_SCRIPTS_DIR="$TS_DIR/scripts"
 
 [ "$ARCH" = arm64 ] || install_fail "Only arm64 is supported" "仅支持 arm64"
-stage="$(mktemp -d "$TMPDIR/tailnova.XXXXXX")" || install_fail "Cannot stage binaries" "创建临时目录失败"
 unzip -qqjo "$ZIPFILE" "tailscale/bin/*-$ARCH" -d "$stage" || install_fail "Missing binaries" "缺少组件"
 for f in "$stage"/*-"$ARCH"; do
 	mv "$f" "${f%-$ARCH}" || install_fail "Cannot stage binaries" "准备组件失败"
@@ -81,13 +73,7 @@ done
 prepare_binaries || install_fail "Could not verify binaries. Use the full ZIP." "无法验证组件，请使用完整包。"
 
 if [ -d "$TS_DIR" ]; then
-	install_msg "- Backup old files" "- 正在备份旧文件"
-	PROP_FILE="$(echo "$MODPATH" | sed 's/_update//')/module.prop"
-	[ ! -f "$PROP_FILE" ] && PROP_FILE="$MODPATH/module.prop"
-	versionCode=$(grep '^versionCode=' "$PROP_FILE" | cut -d= -f2)
-	# shellcheck disable=SC2154
-	mkdir -p "$TS_DIR/backups"
-	backup="$(mktemp -d "$TS_DIR/backups/${versionCode:-unknown}.XXXXXX")" || install_fail "Backup failed" "备份失败"
+	install_msg "- Stopping installed service" "- 正在停止已安装的服务"
 	# Stop the old generation before moving executables or locks. Never signal
 	# a PID unless it still owns the exact module script or native executable.
 	if [ -x "$TS_SCRIPTS_DIR/tailscaled.service" ] && [ -d "$TS_DIR/run" ]; then
@@ -107,30 +93,31 @@ if [ -d "$TS_DIR" ]; then
 			timeout 65 busybox flock -x 8 8>&8 || exit 1
 		) || install_fail "Service busy, retry later" "服务忙，请稍后重试"
 	fi
-	# Upgrade only files shipped in the ZIP. Profile data, private Taildrop
-	# queues and unknown user files must survive a module flash.
-	for part in app bin scripts settings.sh clipboard module-dir run; do
+	# Replace only package-owned files. Never move user data or private queues.
+	mkdir -p "$TS_DIR/backups" || install_fail "Backup failed" "备份失败"
+	backup="$(mktemp -d "$TS_DIR/backups/install.XXXXXX")" || install_fail "Backup failed" "备份失败"
+	for part in app bin scripts settings.sh clipboard run; do
 		p="$TS_DIR/$part"
 		[ -e "$p" ] || continue
 		mv -- "$p" "$backup/" || install_fail "Backup failed" "备份失败"
 	done
 fi
 
-mkdir -p "$TS_BIN_DIR"
+mkdir -p "$TS_BIN_DIR" || install_fail "Cannot create bin" "创建程序目录失败"
 for name in tailscaled jq tb-guard; do
-	cp "$stage/$name" "$TS_BIN_DIR/$name" || install_fail "Cannot install $name" "无法安装 $name"
+	mv "$stage/$name" "$TS_BIN_DIR/$name" || install_fail "Cannot install $name" "无法安装 $name"
 done
 
 install_msg "- Extracting files..." "- 正在解压文件…"
-unzip -qqo "$ZIPFILE" -x 'META-INF/*' 'tailscale/*' -d "$MODPATH"
+unzip -qqo "$ZIPFILE" module.prop service.sh uninstall.sh LICENSE THIRD-PARTY-NOTICES.md -d "$MODPATH" || install_fail "Cannot extract module" "解压模块失败"
 
 if [ "$TS_ZH" = 1 ]; then
 	sed -i 's/^description=.*/description=在已获取 Root 权限的手机上运行 Tailscale 守护进程，支持通过应用发送文件和桌面集成。/' "$MODPATH/module.prop"
 fi
 
 mkdir -p "$TS_DIR" "$TS_SCRIPTS_DIR" "$MODPATH/system/bin/"
-unzip -qqjo "$ZIPFILE" 'tailscale/scripts/*' -d "$TS_SCRIPTS_DIR"
-unzip -qqjo "$ZIPFILE" 'tailscale/settings.sh' -d "$TS_DIR"
+unzip -qqjo "$ZIPFILE" 'tailscale/scripts/*' -d "$TS_SCRIPTS_DIR" || install_fail "Missing scripts" "缺少服务脚本"
+unzip -qqjo "$ZIPFILE" 'tailscale/settings.sh' -d "$TS_DIR" || install_fail "Missing settings" "缺少配置脚本"
 mkdir -p "$TS_DIR/clipboard"
 # Extract under a temporary name in the same private directory; the running
 # module never sees a partial dex during an update.
@@ -142,7 +129,7 @@ set_perm "$TS_DIR/clipboard" 0 0 0700
 set_perm "$TS_DIR/clipboard/bridge.dex.new" 0 0 0400
 mv -f "$TS_DIR/clipboard/bridge.dex.new" "$TS_DIR/clipboard/bridge.dex"
 
-ln -sf tailscaled "$TS_BIN_DIR/tailscale"
+ln -sf tailscaled "$TS_BIN_DIR/tailscale" || install_fail "Cannot link CLI" "创建命令行入口失败"
 ln -sf "$TS_BIN_DIR/"* "$MODPATH/system/bin/"
 
 ln -sf "$TS_SCRIPTS_DIR/tailscaled.service" "$MODPATH/system/bin/"
@@ -170,37 +157,17 @@ if [ ! -x "$MODPATH/service.sh" ]; then
 	install_fail "error: the boot script is not executable." "错误：开机脚本不可执行。"
 fi
 
-# Managers stage updates under modules_update. Record the final boot path.
-_ts_id="$(sed -n 's/^id=//p' "$MODPATH/module.prop" 2>/dev/null | head -1)"
-[ -n "$_ts_id" ] || _ts_id="paras-tailscaled"
-echo "/data/adb/modules/${_ts_id}" > "$TS_DIR/module-dir" 2>/dev/null || true
-
 install_msg "- Installing the TailNova app..." "- 正在安装 TailNova…"
-# The companion app is the only interface this fork ships: it provides Taildrop
-# (there is no other way to send a file, because this module deliberately leaves
-# the Android VPN slot free so the Play Store app cannot take it) plus every
-# setting known to take effect. A failed install must not abort the module --
-# the daemon is the part people cannot do without.
+# Keep the APK available for manual installation if PackageManager is busy.
 APP_APK="$TS_DIR/app/TailNova.apk"
-mkdir -p "${TS_DIR}/app"
-unzip -qqjo "$ZIPFILE" 'app/TailNova.apk' -d "${TS_DIR}/app" 2>/dev/null || true
-if [ -f "$APP_APK" ]; then
-	set_perm "$APP_APK" 0 0 0644
-	if pm install -r -g "$APP_APK" >/dev/null 2>&1; then
-		install_msg "  TailNova installed." "  已安装 TailNova。"
-	elif pm install -r -g -d "$APP_APK" >/dev/null 2>&1; then
-		# Downgrading: the new build has a lower version code than the one
-		# installed, and Android refuses that without -d.
-		install_msg "  TailNova installed (downgraded)." "  已降级安装 TailNova。"
-	else
-		# A different signature cannot replace the app without losing its private data.
-		install_msg "! TailNova install failed. Any existing app was kept." "! TailNova 安装失败。若已安装旧版，旧版已保留。"
-		install_msg "  If signatures differ, back up settings, then manually uninstall only TailNova." "  若签名冲突，请先备份设置，再手动卸载旧版 TailNova。"
-		install_msg "  This clears app preferences. Then install with:" "  卸载应用会清除应用偏好。之后可执行以下命令安装："
-		ui_print "    pm install -r $APP_APK"
-	fi
+mkdir -p "$TS_DIR/app" || install_fail "Cannot create app directory" "创建应用目录失败"
+unzip -qqjo "$ZIPFILE" 'app/TailNova.apk' -d "$TS_DIR/app" || install_fail "Missing APK" "缺少 APK"
+set_perm "$APP_APK" 0 0 0644
+if pm install -r -g "$APP_APK" >/dev/null 2>&1; then
+	install_msg "  TailNova installed." "  已安装 TailNova。"
 else
-	install_msg "  APK missing from this package." "  安装包中缺少 APK。"
+	install_msg "! Install TailNova manually after reboot." "! 请重启后手动安装 TailNova。"
+	ui_print "    pm install -r $APP_APK"
 fi
 ui_print ""
 install_msg "  AFTER REBOOT: open TailNova and grant it root permission --" "  重启后请打开 TailNova 并授予 Root 权限。"

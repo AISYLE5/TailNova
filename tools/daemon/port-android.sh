@@ -50,7 +50,7 @@ if old not in s:
 if s.count(old) != 1:
     print(f"  ! {path}: pattern is not unique ({s.count(old)} matches)", file=sys.stderr)
     sys.exit(3)
-open(path, "w", encoding="utf-8").write(s.replace(old, new, 1))
+open(path, "w", encoding="utf-8", newline="\n").write(s.replace(old, new, 1))
 ' "$file" "$old" "$new" || rc=$?
 	case "$rc" in
 	0) APPLIED=$((APPLIED + 1)) ;;
@@ -125,6 +125,8 @@ replace version/version_checkformat.go \
 
 # --- net/netmon: use the Linux interface poller, disable the Android stub
 replace net/netmon/netmon_linux.go '//go:build !android' '//go:build linux'
+# The in-process clipboard listener follows tunnel address changes too.
+replace net/netmon/netmon_linux.go 'return tsaddr.IsTailscaleIP(m.Addr)' 'return false // include tunnel address changes'
 replace net/netmon/interfaces_linux.go '//go:build !android' '//go:build linux'
 replace net/netmon/netmon_polling.go \
 	'//go:build (!linux && !freebsd && !windows && !darwin) || android' \
@@ -192,31 +194,3 @@ fi
 echo "==> Embedding TailNova in tailscaled"
 python3 "$HERE/embed.py" .
 echo "==> Android port complete"
-
-# ---------------------------------------------------------------------------
-# Dependency note
-# ---------------------------------------------------------------------------
-# net/netmon/state.go (added by the core patch) enumerates interfaces through
-# github.com/wlynxg/anet on Android, because Android restricts netlink for
-# non-VPN apps. Upstream 1.104.1 no longer depends on that module at all, so we
-# reintroduce it — pointed at the BieHDC fork that carries the Android fix
-# (upstream wlynxg/anet v0.0.5 does not build on GOOS=android).
-#
-# Requires Go on PATH; tools/daemon/build-binaries.sh guarantees that.
-ANET_VERSION="v0.0.5"
-ANET_REPLACE="v0.0.6-0.20241226223613-d47f8b766b3c"
-if ! command -v go >/dev/null 2>&1; then
-	echo "!! go not on PATH — cannot restore the anet dependency." >&2
-	echo "!! Use tools/daemon/build-binaries.sh instead of calling this directly." >&2
-	exit 1
-fi
-echo "==> Restoring github.com/wlynxg/anet dependency"
-go mod edit \
-	-require="github.com/wlynxg/anet@${ANET_VERSION}" \
-	-replace="github.com/wlynxg/anet=github.com/BieHDC/anet@${ANET_REPLACE}"
-GOFLAGS=-mod=mod go mod download github.com/wlynxg/anet
-grep -q 'BieHDC/anet' go.mod || {
-	echo "!! failed to add anet replace directive" >&2
-	exit 1
-}
-echo "    ok"

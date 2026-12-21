@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 package com.paras.tailbridge;
 
-import android.net.ConnectivityManager;
-import android.net.Network;
 import android.os.Handler;
-import java.util.Objects;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import org.json.JSONObject;
 
-/** Foreground only. Network changes and manual refreshes share one outstanding read. */
+/** One foreground subscription. Only bootstrap, explicit refresh and recovery need a shell. */
 final class StatusMonitor {
 	interface Listener {
 		void updated(JSONObject status);
@@ -16,107 +16,133 @@ final class StatusMonitor {
 
 	private final Handler ui;
 	private final Listener listener;
-	private final Runnable poll = () -> request(false);
-	private ConnectivityManager manager;
-	private Network current;
+	private final Runnable retry = () -> request(false);
 	private boolean active, reading, again;
-	private String previous;
+	private volatile String previous;
 	private volatile int generation;
-	private volatile Process subscription;
-	private boolean watching;
-
-	private void subscribe() {
-		if (watching || !active) return;
-		watching = true;
-		int token = ++generation;
-		new Thread(() -> {
-			Process process = null;
-			try {
-				process = Root.channel(Root.Channel.watch);
-				if (generation != token) return;
-				subscription = process;
-				if (generation != token) return;
-				try (java.io.BufferedReader events = new java.io.BufferedReader(
-						new java.io.InputStreamReader(process.getInputStream(), java.nio.charset.StandardCharsets.US_ASCII))) {
-					while ("TB2".equals(events.readLine())) {
-						ui.post(() -> { if (generation == token && active) schedule(300); });
-					}
-				}
-			} catch (Exception ignored) {
-				// A core restart or older su implementation falls back to a read.
-			} finally {
-				if (process != null) process.destroy();
-				ui.post(() -> {
-					if (generation != token) return;
-					subscription = null;
-					watching = false;
-					previous = null;
-					if (active) schedule(2_000);
-				});
-			}
-		}, "tailnova-watch").start();
-	}
+	private Process subscription;
+	private String metadata;
+	private int backoff;
 
 	StatusMonitor(Handler ui, Listener listener) {
 		this.ui = ui;
 		this.listener = listener;
 	}
 
-	private final ConnectivityManager.NetworkCallback changes = new ConnectivityManager.NetworkCallback() {
-		@Override public void onAvailable(Network network) { changed(network); }
-		@Override public void onLost(Network network) {
-			if (network.equals(current)) changed(null);
-		}
-
-		private void changed(Network network) {
-			if (!active || Objects.equals(network, current)) return;
-			current = network;
-			schedule(300);
-		}
-	};
-
-	void start(ConnectivityManager cm) {
+	void start() {
 		active = true;
-		manager = cm;
-		if (cm != null) {
-			current = cm.getActiveNetwork();
-			cm.registerDefaultNetworkCallback(changes, ui);
-		}
 		refresh();
 	}
 
 	void stop() {
-		active = again = watching = false;
-		++generation;
-		Process process = subscription;
-		subscription = null;
-		if (process != null) process.destroy();
-		ui.removeCallbacks(poll);
-		if (manager != null) manager.unregisterNetworkCallback(changes);
-		manager = null;
+		active = again = false;
+		ui.removeCallbacks(retry);
+		disconnect();
+		previous = null;
 	}
 
-	void refresh() { request(true); }
+	private void disconnect() {
+		++generation;
+		metadata = null;
+		if (subscription != null) subscription.destroy();
+		subscription = null;
+	}
+
+	void refresh() {
+		backoff = 2_000;
+		request(true);
+	}
+
 	void invalidate() { previous = null; }
 
-	private void schedule(long delay) {
-		ui.removeCallbacks(poll);
-		ui.postDelayed(poll, delay);
+	void serviceChanged(JSONObject doc) {
+		if (!active) return;
+		ui.removeCallbacks(retry);
+		disconnect();
+		backoff = 2_000;
+		listener.updated(doc);
+		if (reading) again = true;
+		else follow(doc);
+	}
+
+	private void follow(JSONObject doc) {
+		if (doc.optBoolean("bridge")) {
+			subscribe(doc);
+		} else {
+			disconnect();
+			if (!"stopped".equals(doc.optString("health"))) reconnect();
+		}
+	}
+
+	private void reconnect() {
+		ui.removeCallbacks(retry);
+		ui.postDelayed(retry, backoff);
+		backoff = Math.min(60_000, backoff * 2);
+	}
+
+	private void subscribe(JSONObject doc) {
+		String meta = doc.optString("supervisor") + "\t" + doc.optString("udpPort") + "\t"
+				+ doc.optString("adbPort") + "\t" + doc.optString("module") + "\n";
+		if (meta.equals(metadata)) return;
+		disconnect();
+		metadata = meta;
+		int token = generation;
+		new Thread(() -> {
+			Process process = null;
+			try {
+				Process channel = Root.channel(Root.Channel.watch);
+				process = channel;
+				ui.post(() -> {
+					if (token == generation) subscription = channel;
+					else channel.destroy();
+				});
+				if (token != generation) return;
+				channel.getOutputStream().write(meta.getBytes(StandardCharsets.UTF_8));
+				channel.getOutputStream().flush();
+				try (BufferedReader events = new BufferedReader(
+						new InputStreamReader(channel.getInputStream(), StandardCharsets.UTF_8))) {
+					while (generation == token) {
+						String raw = events.readLine();
+						if (raw == null) break;
+						if (raw.equals(previous)) continue;
+						JSONObject snapshot = Api.parseObject(raw);
+						ui.post(() -> {
+							if (token != generation || raw.equals(previous)) return;
+							if (reading) {
+								again = true;
+								return;
+							}
+							backoff = 2_000;
+							listener.updated(snapshot);
+							previous = raw;
+						});
+					}
+				}
+			} catch (Exception ignored) {
+				// Recheck the module after EOF, a malformed snapshot or a core restart.
+			} finally {
+				if (process != null) process.destroy();
+				ui.post(() -> {
+					if (token != generation) return;
+					disconnect();
+					reconnect();
+				});
+			}
+		}, "tailnova-watch").start();
 	}
 
 	private void request(boolean explicit) {
 		if (!active) return;
-		ui.removeCallbacks(poll);
+		ui.removeCallbacks(retry);
 		if (reading) {
 			again = true;
 			return;
 		}
 		reading = true;
-		String last = explicit ? null : previous;
 		new Thread(() -> {
 			try {
 				String raw = Api.statusDocument();
-				JSONObject doc = raw.equals(last) ? null : Api.parseObject(raw);
+				JSONObject doc = Api.parseObject(raw);
 				ui.post(() -> finish(raw, doc, null, explicit));
 			} catch (Exception error) {
 				ui.post(() -> finish(null, null, error, explicit));
@@ -133,14 +159,16 @@ final class StatusMonitor {
 			return;
 		}
 		if (doc != null) {
-			listener.updated(doc);
-			if (doc.optBoolean("bridge")) subscribe();
+			if (explicit || !raw.equals(previous)) listener.updated(doc);
 			previous = raw;
-		} else if (explicit && error != null) {
+			follow(doc);
+			return;
+		}
+		if (explicit) {
 			previous = null;
 			listener.failed(error);
 		}
-		// A slow reconciliation covers lost events and changes outside the core.
-		schedule(watching ? 120_000 : 15_000);
+		disconnect();
+		if (!(error instanceof Root.Denied)) reconnect();
 	}
 }

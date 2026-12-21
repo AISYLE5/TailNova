@@ -27,7 +27,7 @@
 
 APK 默认使用 R8，设置 `TAILBRIDGE_R8=0` 可用 D8 做体积对照。升级沿用原签名，妥善备份 `android/app/keystore/tailbridge.jks`，禁止提交密钥。
 
-以下兼容标识不随 TailNova 改名：Android 包名与应用 ID `com.paras.tailbridge`、模块 ID `paras-tailscaled`、核心 ABI 标记 `TailBridge-ABI-2` 与 `--tailbridge-*` 参数、签名密钥及 `TAILBRIDGE_*` 环境变量。它们与已安装应用、Root 模块和定制核心一一对应。
+Android 包名为 `com.paras.tailbridge`，模块 ID 为 `paras-tailscaled`。核心只提供 `TailNova-ABI-3` 和 `--tailnova-*` 参数。构建时使用 `TAILBRIDGE_*` 环境变量指定签名和工具选项。
 
 ## 运行检查
 
@@ -36,7 +36,7 @@ APK 默认使用 R8，设置 `TAILBRIDGE_R8=0` 可用 D8 做体积对照。升�
 ```sh
 cd /data/adb/tailscale || exit 1
 bin/tb-guard ping && echo "guard OK"
-bin/tailscaled --tailbridge-abi
+bin/tailscaled --tailnova-abi
 bin/tb-guard health </dev/null
 scripts/tailscaled.api status | bin/jq '{daemon, supervisor, backend, online: .self.online, peers: (.peers | length)}'
 bin/tailscale status --json | bin/jq '{state: .BackendState, online: .Self.Online, warnings: (.Health | length)}'
@@ -46,7 +46,7 @@ scripts/tailscaled.api bypass | bin/jq '{ok, active, total}'
 | 观察结果 | 含义与下一步 |
 | --- | --- |
 | `guard OK` | 原生监督进程响应正常。若未响应，检查模块启用状态、Root 权限和安装版本 |
-| `TailBridge-ABI-2` | 本地核心支持桥接协议。未返回时先检查核心是否启动，再确认完整包实际包含的核心版本 |
+| `TailNova-ABI-3` | 本地核心支持桥接协议。未返回时先检查核心是否启动，再确认完整包实际包含的核心版本 |
 | `Running` 且 `online=true` | 核心报告本机在线。目标设备是否可达仍需单独验证 |
 | `NoState` 或 `online=false` | 启动初期可能尚未同步。持续出现时检查登录状态、网络、DNS 和控制服务器连接 |
 | `active` 小于 `total` | 当前生效的绕行规则少于配置总数，检查暂停状态、接口和地址条件 |
@@ -55,7 +55,7 @@ KernelSU 可能先将新模块放入 `modules_update`。安装后服务可以立
 
 ## 模块配置
 
-Root 配置目录为 `/data/adb/tailscale/`，覆盖升级保留。
+Root 配置目录为 `/data/adb/tailscale/`。
 
 - `udp.port`：单个十进制 UDP 端口，默认请求 41641，冲突时自动分配。设为 0 自动分配，重启守护进程生效。
 - `runtime.conf`：建议权限 0600，每行一个 `键=值`，无空格和引号。无效项忽略，重启设备后所有进程读取新值。
@@ -63,16 +63,17 @@ Root 配置目录为 `/data/adb/tailscale/`，覆盖升级保留。
 
 | runtime.conf | 默认值 | 范围 |
 | --- | --- | --- |
-| `TS_RECEIVE_INTERVAL` | 45 | 1–60 秒，目录补扫间隔，空队列跳过 CLI 拉取 |
 | `TS_HEALTH_CYCLES` | 3 | 1–4 个 30 秒周期 |
 | `TS_UPDATE_AUTO` | true | true / false |
 | `TS_UPDATE_INTERVAL_HOURS` | 24 | 1–168 小时 |
 
+健康检查同时补扫收件目录。更新清单须含正整数 `publishedAtEpoch`，并与仓库、版本、标签和 ARM64 资产名称匹配。网络错误时更新脚本释放锁，监督进程约一小时后重试。
+
 ## 剪贴板直传
 
-Windows 托盘进程与 Android Root 服务在各自 Tailscale IPv4 地址上监听 TCP 43821。Android 套接字绑定 `tailscale0`，Windows 使用 `Tailscale` 网卡的接口索引。未登录、接口不可用、Windows 锁屏或 Android 主用户首次解锁前均无法正常互传。Android 复用模块的网络检查，在接口地址或索引变化时重启监听。Windows 通过系统地址变更通知重新绑定。
+Windows 托盘进程与 Android Root 服务在各自 Tailscale IPv4 地址上监听 TCP 43821。Android 套接字绑定 `tailscale0`，Windows 使用 `Tailscale` 网卡的接口索引。未登录、接口不可用、Windows 锁屏或 Android 主用户首次解锁前均无法正常互传。Android 订阅网络核心的接口变更事件，在接口地址或索引变化时重启监听。Windows 通过系统地址变更通知重新绑定。
 
-每次发送选择一个在线目标，可以切换同账号的多台设备。收件端根据真实连接源地址和本机 Tailscale 状态核对账号、节点、平台、在线状态及地址，写入前再次确认。Windows 优先通过受保护命名管道查询 LocalAPI，读取失败时在剩余时限内回退到官方 CLI。Android 在核心内读取 LocalBackend 状态。只接受 Windows 与 Android 之间的同账号、无设备标签节点。默认发送目标不限制接收来源。
+每次发送选择一个在线目标，可以切换同账号的多台设备。收件端根据真实连接源地址和本机 Tailscale 状态核对账号、节点、平台、在线状态及地址，写入前再次确认。Windows 通过受保护命名管道查询 LocalAPI，读取失败时终止本次操作。Android 在核心内读取 LocalBackend 状态。只接受 Windows 与 Android 之间的同账号、无设备标签节点。默认发送目标不限制接收来源。
 
 **信任范围**　文本依赖 Tailscale 隧道保护，没有独立应用层加密或配对。能访问端口的同账号对端上的程序可以发起写入。请用 Tailscale 访问策略和防火墙限制双方设备与端口，避免将端口转发到其他网络。文件、文件夹和图片仍通过 Taildrop 发送。
 
@@ -88,6 +89,7 @@ Android 锁屏写入后，[解锁刷新](../android/app/src/module/java/com/para
 | Go 桥接协议，工具链版本见 [go.mod](../tools/daemon/go.mod) | `go -C tools/daemon test -race ./bridge` |
 | 原生监督进程，Linux 普通用户，需支持 C++20 的 g++ | `python3 tests/guard.py` |
 | 绕行内核验证 | 在独立 Android 网络命名空间中运行 ARM64 Linux 测试程序，指定 `TB_NETNS=1` 和私有 `TB_TEST_DIR`。测试会校验与 PID 1 的网络命名空间不同 |
+| 全新安装模拟 | 在仓库根目录执行 `bash tests/install.sh dist/TailNova-v1.0.0-full.zip`。使用隔离目录模拟 Android 命令，仅用于本地可信构建。 |
 | 成品检查 | `python tests/package.py dist/TailNova-v1.0.0.zip dist/TailNova-v1.0.0-full.zip`，按实际版本替换文件名 |
 | Windows 互操作 | `.\tests\clipboard\test.ps1` |
 | 停机状态与更新源模拟，需 jq | `sh tests/android-network.sh` |

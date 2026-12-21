@@ -131,7 +131,7 @@ if [ "$FULL" = 1 ]; then
 		[ -s "$seed/$bin" ] || fail "$bin missing from $seed"
 		cp "$seed/$bin" "$stage/tailscale/bin/$bin"
 	done
-	grep -aFq TailBridge-ABI-2 "$stage/tailscale/bin/tailscaled-arm64" || fail "Incompatible custom core"
+	grep -aFq TailNova-ABI-3 "$stage/tailscale/bin/tailscaled-arm64" || fail "Incompatible custom core"
 	pack -full
 fi
 say ""

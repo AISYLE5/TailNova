@@ -33,7 +33,7 @@ final class Root {
 	});
 	static {
 		deadlines.setRemoveOnCancelPolicy(true);
-		deadlines.setKeepAliveTime(1, TimeUnit.SECONDS);
+		deadlines.setKeepAliveTime(5, TimeUnit.SECONDS);
 		deadlines.allowCoreThreadTimeOut(true);
 	}
 
@@ -198,7 +198,7 @@ final class Root {
 			// Do not acquire a lane lock from the deadline thread. The next
 			// request sees the closed process before writing a new command.
 			parked.set(running);
-			idle = after(20_000, () -> {
+			idle = after(5_000, () -> {
 				if (parked.compareAndSet(running, null)) running.destroy();
 			});
 			String text = sb.toString().trim();

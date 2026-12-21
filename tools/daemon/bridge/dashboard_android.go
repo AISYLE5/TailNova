@@ -12,7 +12,6 @@ import (
 	"syscall"
 	"time"
 
-	"tailscale.com/client/local"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/util/cmpver"
 	"tailscale.com/version"
@@ -100,13 +99,12 @@ func health(st *ipnstate.Status) string {
 func (s *service) probe() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
-	lc := local.Client{Socket: home + "/tailscaled.sock", UseSocketOnly: true}
-	if _, err := lc.StatusWithoutPeers(ctx); err != nil {
+	st, err := s.client.StatusWithoutPeers(ctx)
+	if err != nil {
 		return "localapi"
 	}
-	select {
-	case s.changed <- struct{}{}:
-	default:
+	if st.BackendState != "Running" || st.Self == nil || !st.Self.Online {
+		return health(st)
 	}
 	return health(s.lb.Status())
 }
@@ -123,14 +121,11 @@ type dashboardPeer struct {
 	LastSeen string       `json:"lastSeen"`
 }
 
-func (s *service) dashboard(w io.Writer, meta []string) {
-	if len(meta) != 4 {
-		return
-	}
+func (s *service) dashboard(w io.Writer, meta []string) bool {
 	st := s.lb.Status()
 	prefs := s.lb.Prefs()
 	if !prefs.Valid() {
-		return
+		return false
 	}
 	state := health(st)
 	doc := map[string]any{"ok": true, "daemon": "running", "health": state, "bridge": true,
@@ -185,5 +180,5 @@ func (s *service) dashboard(w io.Writer, meta []string) {
 		peers = append(peers, p)
 	}
 	doc["peers"] = peers
-	json.NewEncoder(w).Encode(doc)
+	return json.NewEncoder(w).Encode(doc) == nil
 }

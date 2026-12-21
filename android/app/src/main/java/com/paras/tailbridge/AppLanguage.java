@@ -15,14 +15,14 @@ final class AppLanguage {
 
 	private AppLanguage() {}
 
-	private static String legacyTag(Context context) {
+	private static String storedTag(Context context) {
 		return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(TAG, "");
 	}
 
 	static Context localized(Context context) {
 		// Android 13+ applies the system-managed choice across the app.
 		if (Build.VERSION.SDK_INT >= 33) return context;
-		String tag = legacyTag(context);
+		String tag = storedTag(context);
 		if (tag.isEmpty()) return context;
 		Configuration override = new Configuration();
 		override.setLocales(LocaleList.forLanguageTags(tag));
@@ -32,7 +32,7 @@ final class AppLanguage {
 	static int selected(Context context) {
 		LocaleList locales = Build.VERSION.SDK_INT >= 33
 				? context.getSystemService(LocaleManager.class).getApplicationLocales()
-				: LocaleList.forLanguageTags(legacyTag(context));
+				: LocaleList.forLanguageTags(storedTag(context));
 		if (locales.isEmpty()) return 0;
 		switch (locales.get(0).getLanguage()) {
 			case "zh": return 1;

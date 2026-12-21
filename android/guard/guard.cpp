@@ -59,10 +59,11 @@ int relay(const char* op) {
     constexpr sockaddr_un core{AF_UNIX,"/data/adb/tailscale/run/core.sock"};
     Fd fd(socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0));
     if(connect(fd,reinterpret_cast<const sockaddr*>(&core),sizeof core) || !root(fd)) return 1;
-    if(!copyAll(fd,"TB2 ",4) || !copyAll(fd,op,strlen(op)) || !copyAll(fd,"\n",1)) return 1;
+    if(!copyAll(fd,"TN3 ",4) || !copyAll(fd,op,strlen(op)) || !copyAll(fd,"\n",1)) return 1;
     pollfd fds[]={{fd,POLLIN,0},{0,POLLIN,0}};
     char data[32768];
-    const int timeout=(!strcmp(op,"watch") || !strcmp(op,"file"))?-1:
+    const bool watch=!strcmp(op,"watch");
+    int timeout=!strcmp(op,"file")?-1:
         (!strcmp(op,"enqueue") || !strcmp(op,"status"))?115000:
         !strcmp(op,"account")?24000:10000;
     while(poll(fds,2,timeout)>0) {
@@ -70,12 +71,13 @@ int relay(const char* op) {
             ssize_t n=read(fd,data,sizeof data);
             if(!n) return 0;
             if(n<0 || !copyAll(1,data,n)) return 1;
+            if(watch) timeout=-1;
         }
         if(fds[1].revents) {
             ssize_t n=read(0,data,sizeof data);
             if(n<0) return 1;
             if(!n) {
-                if(!strcmp(op,"watch")) return 0;
+                if(watch) return 0;
                 shutdown(fd,SHUT_WR);
                 fds[1].fd=-1;
             } else if(!copyAll(fd,data,n)) return 1;
@@ -115,7 +117,7 @@ int probeCore() {
     constexpr sockaddr_un core{AF_UNIX,"/data/adb/tailscale/run/core.sock"};
     Fd fd(socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC|SOCK_NONBLOCK,0));
     if(connect(fd,reinterpret_cast<const sockaddr*>(&core),sizeof core) || !root(fd)) return -1;
-    constexpr char query[]="TB2 health\n";
+    constexpr char query[]="TN3 health\n";
     if(send(fd,query,sizeof query-1,MSG_NOSIGNAL)!=sizeof query-1) return -1;
     int result=fd;
     fd.fd=-1;
@@ -149,13 +151,17 @@ bool waiting(const char* dir,bool nested=false) {
     while(auto* entry=readdir(list)) {
         const char* name=entry->d_name;
         if(!strcmp(name,".") || !strcmp(name,"..")) continue;
-        struct stat st{};
-        if(fstatat(dirfd(list),name,&st,AT_SYMLINK_NOFOLLOW)) continue;
-        if(nested && S_ISDIR(st.st_mode)) {
+        auto type=entry->d_type;
+        if(type==DT_UNKNOWN) {
+            struct stat st{};
+            if(fstatat(dirfd(list),name,&st,AT_SYMLINK_NOFOLLOW)) continue;
+            type=S_ISDIR(st.st_mode)?DT_DIR:S_ISREG(st.st_mode)?DT_REG:DT_UNKNOWN;
+        }
+        if(nested && type==DT_DIR) {
             char path[512];
             snprintf(path,sizeof path,"%s/%s",dir,name);
             found=waiting(path);
-        } else if(S_ISREG(st.st_mode)) {
+        } else if(type==DT_REG) {
             const char* suffix=strrchr(name,'.');
             found=!suffix || (strcmp(suffix,".partial") && strcmp(suffix,".deleted"));
         }
@@ -186,8 +192,7 @@ int supervise() {
     int run=inotify_add_watch(files,"run",changes);
     if(module<0 || run<0) return 1;
     mkdir("inbox",0700);
-    int inbox=inotify_add_watch(files,"inbox",changes);
-    int direct=inotify_add_watch(files,drop,changes);
+    int inbox=-1,direct=-1;
     sockaddr_un tmp=endpoint;
     // Keep the endpoint private and replace a stale socket atomically.
     snprintf(tmp.sun_path,sizeof tmp.sun_path,"run/guard.%d.sock",getpid());
@@ -201,8 +206,14 @@ int supervise() {
     long force=0;
     pid_t child=0,control=0,delivery=0,update=0;
     bool disabled=access(disable,F_OK)==0,pending=false,pull=false;
+    auto scanDeliveries=[&](){
+        if(inbox<0) inbox=inotify_add_watch(files,"inbox",changes);
+        if(direct<0) direct=inotify_add_watch(files,drop,changes);
+        if(waiting("files",true)) pending=pull=true;
+        else if(waiting("inbox") || waiting(drop)) pending=true;
+    };
     const int interval=setting("TS_HEALTH_CYCLES",3)*30;
-    long check=now()+interval,recover=now(),started=0,sweep=now()+setting("TS_RECEIVE_INTERVAL",45);
+    long check=now()+interval,recover=now(),started=0;
     const long updateInterval=3600L*setting("TS_UPDATE_INTERVAL_HOURS",24);
     auto nextUpdate=[&](){
         Fd stamp(open("run/last_update_check",O_RDONLY|O_CLOEXEC));
@@ -257,20 +268,13 @@ int supervise() {
             if(child && t>=check) {
                 if(probe>=0) finishProbe(false);
                 else {
+                    scanDeliveries();
                     probe.fd=probeCore();
                     if(probe<0 || !ticket(ep,probe)) finishProbe(false);
                     else check=t+8;
                 }
             }
             if(child) schedule(check);
-            if(t>=sweep) {
-                if(inbox<0) inbox=inotify_add_watch(files,"inbox",changes);
-                if(direct<0) direct=inotify_add_watch(files,drop,changes);
-                if(waiting("files",true)) pending=pull=true;
-                else if(waiting("inbox") || waiting(drop)) pending=true;
-                sweep=t+setting("TS_RECEIVE_INTERVAL",45);
-            }
-            schedule(sweep);
             if(pending && !delivery && !control && child) {
                 delivery=spawn("scripts/tailscaled.receive",pull?"pull":"event");
                 if(delivery) pending=pull=false;
@@ -319,8 +323,7 @@ int supervise() {
                 child=spawn(daemonPath,port);
                 started=now();
                 check=started+interval;
-                if(waiting("files",true)) pending=pull=true;
-                else if(waiting("inbox") || waiting(drop)) pending=true;
+                if(child) scanDeliveries();
             }
             if(req.op==Stop) {
                 if(stopping<0 && child>0 && req.port==child && !kill(child,SIGTERM)) {
@@ -370,15 +373,19 @@ int supervise() {
             for(ssize_t i=0;i<n;) {
                 auto* ev=reinterpret_cast<inotify_event*>(buf+i);
                 i+=sizeof(*ev)+ev->len;
-                if(ev->mask&IN_Q_OVERFLOW) pending=pull=true;
+                if(ev->mask&IN_Q_OVERFLOW) {
+                    if(child) scanDeliveries();
+                    continue;
+                }
                 if(ev->wd==run && ev->len && !strcmp(ev->name,"daemon.wanted")) recover=now()+1;
                 if(ev->wd==direct || ev->wd==inbox) {
                     if(ev->mask&(IN_IGNORED|IN_MOVE_SELF|IN_DELETE_SELF)) {
+                        if(ev->mask&IN_MOVE_SELF) inotify_rm_watch(files,ev->wd);
                         if(ev->wd==direct) direct=-1;
                         else inbox=-1;
                     }
                     const char* ext=ev->len?strrchr(ev->name,'.'):nullptr;
-                    if(!ext || strcmp(ext,".partial")) pending=true;
+                    if(ev->len && !(ev->mask&IN_ISDIR) && (!ext || strcmp(ext,".partial"))) pending=true;
                 }
             }
         }

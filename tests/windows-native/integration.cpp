@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // A real loopback HTTP exchange with the Android Go transport and a mock CLI.
-#include "native.hpp"
+#include "process.hpp"
 #include <iphlpapi.h>
 #include "queue.hpp"
 #include <cstdio>
@@ -36,9 +36,10 @@ string read(const wstring& name) {
     throw Error{};
 }
 int mock(int argc,wchar_t** argv) {
-    if (argc==3 && wstring(argv[1])==L"status") {
-        string data=R"({"BackendState":"Running","Self":{"ID":"pc","Online":true,"UserID":123,"TailscaleIPs":["127.0.0.1"]},"Peer":{"p":{"UserID":123,"ID":"phone","HostName":"Test","OS":"android","Online":true,"TailscaleIPs":["127.0.0.2"]}}})";
-        writeAll(GetStdHandle(STD_OUTPUT_HANDLE),data.data(),data.size());
+    if (argc==2 && wstring(argv[1])==L"--sink") {
+        string block(16384,'x');
+        writeAll(GetStdHandle(STD_OUTPUT_HANDLE),block.data(),block.size());
+        writeAll(GetStdHandle(STD_ERROR_HANDLE),block.data(),block.size());
         return 0;
     }
     require(argc>=5 && wstring(argv[1])==L"file" && wstring(argv[2])==L"cp" && wstring(argv[argc-1])==wide(phone)+L":");
@@ -280,8 +281,10 @@ void clipboardExchange() {
 namespace tb {
 std::atomic_bool locked=false;
 HANDLE stopping=nullptr;
-// Exercise the CLI fallback with the fixture, never the user's live service.
-Network localStatus(ULONGLONG) { throw Error{}; }
+Network localStatus(ULONGLONG until) {
+    require(until>GetTickCount64());
+    return parseStatus(R"({"BackendState":"Running","Self":{"ID":"pc","Online":true,"UserID":123,"TailscaleIPs":["127.0.0.1"]},"Peer":{"p":{"UserID":123,"ID":"phone","HostName":"Test","OS":"android","Online":true,"TailscaleIPs":["127.0.0.2"]}}})");
+}
 bool unlocked() { return !stopped(); }
 wstring cli() {
     wchar_t path[MAX_PATH]{};
@@ -307,6 +310,14 @@ int wmain(int argc,wchar_t** argv) {
         require(GetCurrentDirectoryW(32768,path)>0);
         root=path;
         require(SetEnvironmentVariableW(L"TB_NATIVE_FIXTURE",root.c_str()));
+        {
+            auto child=launch(cli(),L"--sink",true);
+            child.input.close();
+            DWORD code=1;
+            require(!child.output && WaitForSingleObject(child.process,5000)==WAIT_OBJECT_0 &&
+                GetExitCodeProcess(child.process,&code) && !code);
+            puts("File collector without output pipe: PASS");
+        }
         WSADATA sockets{};
         require(!WSAStartup(MAKEWORD(2,2),&sockets));
         Finally cleanup{[]{WSACleanup();}};

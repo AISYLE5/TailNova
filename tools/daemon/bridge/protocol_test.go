@@ -4,6 +4,7 @@ package bridge
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"strings"
@@ -101,6 +102,38 @@ func TestReadFrame(t *testing.T) {
 	for _, bad := range [][]byte{frame[:35], frame[:len(frame)-1], append(frame, 0), request(2, "x", strings.Repeat("x", limit+1))} {
 		if readFrame(bufio.NewReader(bytes.NewReader(bad))) != nil {
 			t.Fatal("accepted malformed frame")
+		}
+	}
+}
+
+func TestStreamChanges(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events := make(chan struct{}, 1)
+	events <- struct{}{}
+	writes := 0
+	streamChanges(ctx, events, 0, func() bool {
+		writes++
+		if writes == 1 {
+			events <- struct{}{}
+			return true
+		}
+		return false
+	})
+	cancel()
+	streamChanges(ctx, events, 0, func() bool { t.Fatal("write after disconnect"); return false })
+	if writes != 2 {
+		t.Fatal(writes)
+	}
+}
+
+func TestInvalidJobID(t *testing.T) {
+	var q queue
+	for _, c := range []byte{'A', 'g', '/', 0} {
+		frame := request(1, "node", "x")
+		frame[2] = c
+		if q.enqueue(frame, nil) != "invalid" {
+			t.Fatal(c)
 		}
 	}
 }

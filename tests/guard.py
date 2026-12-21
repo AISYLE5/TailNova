@@ -19,7 +19,7 @@ subprocess.run(["g++", "-std=c++20", "-Wall", "-Werror", "guard.cpp", "-o", "gua
 for folder in ("run", "mod", "scripts", "bin", "drop"):
     Path(folder).mkdir()
 os.environ.update(TS_MOD_DIR=str(root / "mod"), TS_DROP_DIR=str(root / "drop"),
-                  TS_UPDATE_AUTO="false", TS_RECEIVE_INTERVAL="60")
+                  TS_UPDATE_AUTO="false")
 
 
 def executable(path, script):

@@ -19,23 +19,26 @@ struct Input {
     const string* data=nullptr;
     Folder* folder=nullptr;
 };
-string call(wstring args,DWORD timeout,Input input={},bool query=false,bool discard=false) {
-    auto [inputPipe,outputPipe,process]=launch(cli(),std::move(args),query);
-    string output;
-    bool overflow=false;
+void call(wstring args,DWORD timeout,Input input={},bool discard=false) {
+    auto [inputPipe,outputPipe,process]=launch(cli(),std::move(args),discard);
+    bool failed=false;
     Handle reader,writer;
     Finally join{[&] {
         if (WaitForSingleObject(process,0)==WAIT_TIMEOUT) TerminateProcess(process,1);
         if (writer) WaitForSingleObject(writer,INFINITE);
         if (reader) WaitForSingleObject(reader,INFINITE);
     }};
-    reader=worker([&] {
-        char buffer[8192];
-        DWORD n;
-        while (ReadFile(outputPipe,buffer,sizeof buffer,&n,nullptr) && n) {
-            if (discard) continue;
-            if (output.size()+n>32*1024*1024) overflow=true;
-            else output.append(buffer,n);
+    if (!discard) reader=worker([&] {
+        // Keep only the overlap needed for "failed" split across pipe reads.
+        char buffer[8192+6];
+        DWORD n,tail=0;
+        while (ReadFile(outputPipe,buffer+tail,8192,&n,nullptr) && n) {
+            if (failed) continue;
+            n+=tail;
+            buffer[n]=0;
+            failed=StrStrIA(buffer,"failed")!=nullptr;
+            tail=std::min<DWORD>(5,n);
+            memmove(buffer,buffer+n-tail,tail);
         }
     });
     if (input.data || input.folder) {
@@ -57,8 +60,7 @@ string call(wstring args,DWORD timeout,Input input={},bool query=false,bool disc
     require(GetExitCodeProcess(process,&code) && code==0);
     for (HANDLE h:{writer.h,reader.h})
         if (h) require(WaitForSingleObject(h,INFINITE)==WAIT_OBJECT_0 && GetExitCodeThread(h,&code) && !code);
-    require(!overflow && (query || !StrStrIA(output.c_str(),"failed")));
-    return output;
+    require(!failed);
 }
 }
 // Only opt-in file collection uses a blocking CLI wait. It shares the
@@ -71,7 +73,7 @@ void collectFiles(bool watch) {
             require(result==ERROR_SUCCESS || result==ERROR_ALREADY_EXISTS);
             wstring args=L"file get --conflict=rename ";
             if (watch) args+=L"--loop ";
-            call(args+L"\""+dir+L"\"",INFINITE,{},true,true);
+            call(args+L"\""+dir+L"\"",INFINITE,{},true);
         } catch (const Error&) {
             if (!watch) throw;
         }
@@ -80,15 +82,9 @@ void collectFiles(bool watch) {
 
 Network status(ULONGLONG until) {
     auto now=GetTickCount64();
-    if (!until) until=now+30000;
+    if (!until) until=now+5000;
     require(now<until && !stopped());
-    try { return localStatus(std::min<ULONGLONG>(now+2000,until)); }
-    catch (const Error&) {
-        // Only the read-only status query may fall back to the official CLI.
-        now=GetTickCount64();
-        require(now<until && !stopped());
-        return parseStatus(call(L"status --json",DWORD(until-now),{},true));
-    }
+    return localStatus(until);
 }
 bool sendFiles(const Payload& item,const string& key) {
     struct Batch { wstring args; std::unique_ptr<Folder> folder; };

@@ -38,10 +38,8 @@ bool unlocked() {
 }
 namespace {
 constexpr auto settings=L"Software\\TailNova\\Clipboard";
-constexpr auto legacySettings=L"Software\\TailBridge\\Clipboard";
 constexpr auto runPath=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr auto runName=L"TailNova Clipboard";
-constexpr auto legacyRunName=L"TailBridge Clipboard";
 constexpr auto hotName=L"sendHotKey";
 constexpr auto peerName=L"defaultPeer";
 wstring exe() {
@@ -60,25 +58,20 @@ wstring readString(LPCWSTR path,LPCWSTR name) {
 void writeString(LPCWSTR path,LPCWSTR name,const wstring& value) {
     require(RegSetKeyValueW(HKEY_CURRENT_USER,path,name,REG_SZ,value.c_str(),(value.size()+1)*2)==ERROR_SUCCESS);
 }
-void stopNamed(LPCWSTR guard,LPCWSTR stopEvent) {
-    Handle stop(OpenEventW(EVENT_MODIFY_STATE,FALSE,stopEvent));
+void stopReceiver() {
+    Handle stop(OpenEventW(EVENT_MODIFY_STATE,FALSE,stopName));
     if (!stop) return;
     require(SetEvent(stop));
     stop.close();
     for (int i=0;i<100;++i) {
-        Handle active(OpenMutexW(SYNCHRONIZE,FALSE,guard));
-        Handle other(OpenEventW(SYNCHRONIZE,FALSE,stopEvent));
+        Handle active(OpenMutexW(SYNCHRONIZE,FALSE,guardName));
+        Handle other(OpenEventW(SYNCHRONIZE,FALSE,stopName));
         if (!active && !other) return;
         active.close();
         other.close();
         Sleep(50);
     }
     throw Error{tr(L"旧接收器尚未退出，请稍后重试。",L"Previous receiver is still stopping. Try again shortly.")};
-}
-void stopReceiver() {
-    stopNamed(guardName,stopName);
-    // Stop a receiver left behind by an older TailBridge install as well.
-    stopNamed(L"Local\\TailBridge.Clipboard",L"Local\\TailBridge.Clipboard.Stop");
 }
 SendQueue& queue(bool text) { static SendQueue files, texts; return text?texts:files; }
 Handle reading;
@@ -220,13 +213,11 @@ bool requestClipboard(HWND owner) {
     return receiver && SendMessageTimeoutW(receiver,WM_APP+4,WPARAM(owner),0,SMTO_ABORTIFHUNG,1200,&accepted) && accepted;
 }
 bool installed() {
-    if (!_wcsicmp(readString(runPath,runName).c_str(),receiverCommand().c_str())) return true;
-    return readString(runPath,legacyRunName).find(L"--receive")!=wstring::npos;
+    return !_wcsicmp(readString(runPath,runName).c_str(),receiverCommand().c_str());
 }
 void install(bool enable) {
     if (enable) {
         stopReceiver();
-        RegDeleteKeyValueW(HKEY_CURRENT_USER,runPath,legacyRunName);
         auto cmd=receiverCommand();
         writeString(runPath,runName,cmd);
         STARTUPINFOW si{sizeof si};
@@ -243,9 +234,7 @@ void install(bool enable) {
     } else {
         stopReceiver();
         RegDeleteKeyValueW(HKEY_CURRENT_USER,runPath,runName);
-        RegDeleteKeyValueW(HKEY_CURRENT_USER,runPath,legacyRunName);
         RegDeleteTreeW(HKEY_CURRENT_USER,settings);
-        RegDeleteTreeW(HKEY_CURRENT_USER,legacySettings);
     }
 }
 void enqueue(Payload item) {
