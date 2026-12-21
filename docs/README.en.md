@@ -1,53 +1,49 @@
 # TailNova
 
-Author: [aisyle5](https://github.com/AISYLE5) · English | [简体中文](../README.md) · [Download](https://github.com/AISYLE5/TailNova/releases)
+[简体中文](../README.md) | English · [Download](https://github.com/AISYLE5/TailNova/releases)
 
-Run Tailscale on rooted Android without Google Play Services. TailNova supports file transfers, clipboard sharing with Windows and port-based bypass rules.
+Run Tailscale on rooted Android devices. TailNova supports file transfers, two-way clipboard sharing, and port-based bypass rules.
 
 ## Installation
 
-Requires ARM64, Android 8.0 or later, and Magisk or KernelSU. KernelSU requires version code 10670 or later.
+Your phone must have an ARM64 processor, run Android 8.0 or later, and have Magisk or KernelSU installed. KernelSU requires version code 10670 or higher.
 
 | Download | Purpose |
 | --- | --- |
-| `TailNova-<version>-full.zip` | **Recommended for a fresh installation.** Includes the APK, root module, daemon for offline installation. |
-| `TailNova-<version>.zip` | Slim module. Downloads and verifies the daemon during installation. Use the full package when the [update feed](../tailscale-latest.json) says `unpublished`. |
-| `TailNova-<version>.apk` | Updates the Android interface only. Requires a compatible root module. |
-| `TailNova.exe` | Windows x64 companion. Keep the official Tailscale client installed. |
+| `TailNova-<version>-full.zip` | Full package. Includes the APK, root module, and networking core for offline installation. |
+| `TailNova-<version>.zip` | Lightweight module. Downloads and verifies the networking core during installation. [Update feed](../tailscale-latest.json) |
+| `TailNova-<version>.exe` | Windows x64 plugin. Requires the [official Tailscale client](https://github.com/tailscale/tailscale). |
 
-1. Download the package ending in `-full.zip`. Install it from storage in Magisk or KernelSU and reboot. Recovery installation is unsupported.
-2. Open TailNova, grant root access, enable **Run tailscaled** under **System** and sign in.
+1. In the Magisk or KernelSU manager, install the full package from local storage, then restart your phone.
+2. Open TailNova, grant root access, and sign in to your Tailscale account.
 
-Use a fresh installation with a matching APK, module and custom core. The installer requires `TailNova-ABI-4`. **System → Software → Check for updates** updates only the daemon.
+## Using TailNova
 
-If the service is running but the device is offline, check network access and DNS, then run the [read-only diagnostics](DEVELOPMENT.md#运行检查).
+- **Send** — Choose a device to send files or text to. You can also share files with TailNova from other apps.
+- **Bypass** — Specify an outgoing network interface based on the destination IPv4 address, protocol, and port. Matching traffic bypasses Tailscale.
+- **Settings** — Configure routing, SSH, and wireless debugging, and choose where to save incoming files.
+- **System** — Check the status of local services and start or stop them.
 
-## Use TailNova
+## Sharing between your phone and PC
 
-- **Send** files or text to a device, or share files to TailNova from another app.
-- **Bypass** routes traffic through a chosen interface by destination IPv4 address, protocol and port. Matching traffic leaves the Tailscale tunnel. Use only on trusted networks.
-- **Settings → Taildrop** opens or changes the receive folder. Files arrive in `Download/Taildrop` by default and post a notification; tap it to open the current receive folder. Allow notifications on Android 13 and later.
-- **System** shows device addresses, network health and service status. Start, stop or restart the daemon here.
+Install the official Tailscale client, then download `TailNova-<version>.exe` to install the plugin.
 
-## Share with Windows
+Text is sent directly over the Tailscale network. Files, images, and folders are transferred via Taildrop.
 
-Keep the official Tailscale client installed. Open [TailNova for Windows](../desktop/windows/Native/README.md), select **Install plugin** and set your phone as the default send device.
+- **PC → Phone** — Press your custom keyboard shortcut to send text, images, files, or folders from the clipboard. You can also drag items onto the Tailscale system tray icon.
+- **Phone → PC** — On the Send page, select a device, then enter text or choose files to send.
 
-Text travels directly over Tailscale. Both devices must be online, untagged and signed in to the same account. Allow TCP 43821 between them. Any eligible device on that account with port access can write to the clipboard. Files, images and folders use Taildrop.
+Incoming text is automatically copied to the clipboard. Your phone can receive text even when locked.
 
-- **PC → Phone** — Press **Ctrl+Shift+C** to send clipboard text, images, files or folders immediately without confirmation. You can also drag items onto the Tailscale tray icon.
-- **Phone → PC** — Under **Send**, select one online PC, type or paste text and tap **Send text**.
+Linux support is planned for a future release.
 
-**Incoming text replaces your clipboard.** After the first unlock following a reboot, your phone can receive text while locked.
+## Acknowledgments
 
-## Development and maintenance
+- [tailscale/tailscale](https://github.com/tailscale/tailscale) provides core features including the `tailscaled` client API and Taildrop.
+- [anasfanani/Magisk-Tailscaled](https://github.com/anasfanani/Magisk-Tailscaled) provided the foundation for the module design.
+- [paras-moharle/Tailscaled Reborn](https://github.com/paras-moharle/tailscaled-reborn) provided the Android port, module implementation, and update mechanism.
+- [zlib](https://zlib.net) provides ZIP/DEFLATE compression on Windows.
 
-- [Architecture and measurements](ARCHITECTURE.md)
-- [Build, configuration and tests](DEVELOPMENT.md) · [Windows packaging](../tools/windows/README.md)
-- [Native Windows client](../desktop/windows/Native/README.md)
+## License
 
-## Credits and license
-
-Thanks to [paras-moharle/Tailscaled Reborn](https://github.com/paras-moharle/tailscaled-reborn), [anasfanani/Magisk-Tailscaled](https://github.com/anasfanani/Magisk-Tailscaled), [kxxt](https://github.com/kxxt) for the Android port, and [the Tailscale project](https://github.com/tailscale/tailscale). Also thanks to the maintainers of Magisk and KernelSU.
-
-This independent project is not affiliated with Tailscale Inc. Tailscale is a trademark of Tailscale Inc. The project uses the [BSD 3-Clause License](../LICENSE); see [third-party notices](THIRD-PARTY-NOTICES.md) for bundled components.
+TailNova is released under the [BSD 3-Clause License](https://github.com/AISYLE5/TailNova/blob/main/LICENSE).

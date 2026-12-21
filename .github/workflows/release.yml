@@ -139,12 +139,11 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           python3 tests/package.py "dist/TailNova-$VERSION.zip" "dist/TailNova-$VERSION-full.zip"
-          cp android/app/build/TailNova.apk "dist/TailNova-$VERSION.apk"
           mv dist/TailNova.exe "dist/TailNova-$VERSION.exe"
           (
             cd dist
-            sha256sum "TailNova-$VERSION.apk" "TailNova-$VERSION.exe" \
-              "TailNova-$VERSION.zip" "TailNova-$VERSION-full.zip" > SHA256SUMS
+            sha256sum "TailNova-$VERSION.exe" "TailNova-$VERSION.zip" \
+              "TailNova-$VERSION-full.zip" > SHA256SUMS
           )
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -164,7 +163,6 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             dist/*.zip
-            dist/*.apk
             dist/*.exe
             dist/SHA256SUMS
           generate_release_notes: true
@@ -180,8 +178,6 @@ jobs:
             ## Downloads
             - **TailNova-${{ steps.version.outputs.version }}.zip** - Lightweight (downloads binaries on install)
             - **TailNova-${{ steps.version.outputs.version }}-full.zip** - Complete package (includes all binaries)
-
-            - **TailNova-${{ steps.version.outputs.version }}.apk** - Android companion app
             - **TailNova-${{ steps.version.outputs.version }}.exe** - Windows x64 client
 
       - name: Attach release notes for module managers

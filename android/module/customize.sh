@@ -86,7 +86,7 @@ for name in tailscaled tb-guard; do
 done
 
 install_msg "- Extracting files..." "- 正在解压文件…"
-unzip -qqo "$ZIPFILE" module.prop service.sh uninstall.sh LICENSE THIRD-PARTY-NOTICES.md -d "$MODPATH" || install_fail "Cannot extract module" "解压模块失败"
+unzip -qqo "$ZIPFILE" module.prop service.sh uninstall.sh LICENSE -d "$MODPATH" || install_fail "Cannot extract module" "解压模块失败"
 
 if [ "$TS_ZH" = 1 ]; then
 	sed -i 's/^description=.*/description=tailscaled 已停止/' "$MODPATH/module.prop"

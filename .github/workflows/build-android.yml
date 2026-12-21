@@ -56,8 +56,8 @@ jobs:
       - name: Build binaries
         run: ./tools/daemon/build-binaries.sh "${{ steps.src.outputs.tag }}"
 
-      - name: Stage notices
-        run: cp docs/THIRD-PARTY-NOTICES.md LICENSE dist/
+      - name: Stage license
+        run: cp LICENSE dist/
 
       # NOTE: deliberately no module packaging here. Building the module zip
       # here meant downloading binaries from the very feed this run is about to
@@ -92,7 +92,6 @@ jobs:
             dist/tailscale_*.tgz
             dist/SHA256SUMS
             dist/latest.json
-            dist/THIRD-PARTY-NOTICES.md
             dist/LICENSE
           fail_on_unmatched_files: true
 

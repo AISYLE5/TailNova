@@ -1,6 +1,6 @@
 # 开发指南
 
-[安装与升级](../README.md#安装与升级) · [架构与性能验证](ARCHITECTURE.md) · [Windows 打包](../tools/windows/README.md) · [运行检查](#运行检查) · [运行测试](#运行测试)
+[安装](../README.md#安装) · [架构](ARCHITECTURE.md) · [Windows 打包](../tools/windows/README.md) · [运行检查](#运行检查) · [运行测试](#运行测试)
 
 ## 构建
 
@@ -31,7 +31,7 @@ Android 包名为 `com.aisyle.tailnova`，模块 ID 为 `tailnova`。核心只�
 
 ## 运行检查
 
-在手机 Root 终端执行以下只读命令。输出含设备名称、地址和绕行配置，请勿公开。
+在手机 Root 终端执行以下只读命令。
 
 ```sh
 cd /data/adb/tailscale || exit 1
@@ -93,4 +93,4 @@ Android 锁屏写入后，[解锁刷新](../android/app/src/module/java/com/aisy
 | Windows 互操作 | `.\tests\clipboard\test.ps1` |
 | Linux 文件接收 | `bash tests/linux-receiver.sh` |
 
-真机验收方法和已完成范围见[性能验证](ARCHITECTURE.md#本地验证)。发布前需覆盖设备重启、切换账号、隧道重建、锁屏与解锁、端口被阻止，以及大文本和文件同时传输。核对收到的实际文本和发件端结果。
+发布前需覆盖设备重启、切换账号、隧道重建、锁屏与解锁、端口被阻止，以及大文本和文件同时传输。核对收到的实际文本和发件端结果。

@@ -149,9 +149,7 @@ def build_modules(work, version, apk):
         ANDROID / "guard/guard.cpp", "-o", guard)
     files = (ROOT / "tools/module-files.txt").read_text("utf-8").splitlines()
     sh = git_shell()
-    notices = ROOT / "docs/THIRD-PARTY-NOTICES.md"
-    contents = {path.name: require(path).read_text("utf-8-sig").encode()
-                for path in (ROOT / "LICENSE", notices)}
+    contents = {"LICENSE": require(ROOT / "LICENSE").read_text("utf-8-sig").encode()}
     for name in files:
         data = require(MODULE / name).read_text("utf-8-sig").encode()
         if data.startswith(b"#!") or name.startswith("tailscale/scripts/"):

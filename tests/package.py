@@ -5,7 +5,7 @@ import sys
 
 root = Path(__file__).resolve().parents[1]
 manifest = set((root / "tools/module-files.txt").read_text().splitlines())
-common = manifest | {"customize.sh", "service.sh", "uninstall.sh", "LICENSE", "THIRD-PARTY-NOTICES.md", "app/TailNova.apk",
+common = manifest | {"customize.sh", "service.sh", "uninstall.sh", "LICENSE", "app/TailNova.apk",
                      "tailscale/clipboard/bridge.dex", "tailscale/bin/tb-guard-arm64"}
 full = common | {"tailscale/bin/tailscaled-arm64"}
 

@@ -61,7 +61,7 @@ while IFS= read -r file; do
 	mkdir -p "$stage/$(dirname "$file")"
 	cp "$module/$file" "$stage/$file"
 done < "$here/module-files.txt"
-cp "$root/LICENSE" "$root/docs/THIRD-PARTY-NOTICES.md" "$stage/"
+cp "$root/LICENSE" "$stage/"
 mkdir -p "$stage/app" "$stage/tailscale/clipboard"
 cp "$apk" "$stage/app/TailNova.apk"
 cp "$app/build/module-dex/classes.dex" "$stage/tailscale/clipboard/bridge.dex"
