@@ -128,66 +128,6 @@ void onVersionCheck(GtkButton* button,gpointer data) {
         g_weak_ref_clear(w);delete w;
     },w);g_object_unref(p);
 }
-void onSendPeerChosen(GtkListBox* list, GtkListBoxRow* row, gpointer data) {
-    auto* core = static_cast<Core*>(data);
-    GtkWidget* popover = gtk_widget_get_ancestor(GTK_WIDGET(row), GTK_TYPE_POPOVER);
-    const char* key = static_cast<const char*>(g_object_get_data(G_OBJECT(row), "tailnova-peer-key"));
-    auto* paths = static_cast<PathList*>(g_object_get_data(G_OBJECT(list), "tailnova-paths"));
-    if (key && paths) {
-        Payload payload;
-        payload.paths = std::move(*paths);
-        core->queuePayload(std::move(payload), key);
-    } else if (key) {
-        core->captureClipboard(key);
-    }
-    if (popover) gtk_popover_popdown(GTK_POPOVER(popover));
-}
-} // namespace
-
-void showSendPicker(Core& core, PathList paths) {
-    GtkWidget* popover = gtk_popover_new();
-    GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-    GtkWidget* title = gtk_label_new(tr("选择发送设备", "Choose a send device"));
-    gtk_label_set_xalign(GTK_LABEL(title), 0.0f);
-    gtk_widget_add_css_class(title, "dim-label");
-    gtk_widget_set_margin_start(title, 12);
-    gtk_widget_set_margin_end(title, 12);
-    gtk_widget_set_margin_top(title, 10);
-    gtk_box_append(GTK_BOX(box), title);
-    GtkWidget* list = gtk_list_box_new();
-    if (!paths.empty())
-        g_object_set_data_full(G_OBJECT(list), "tailnova-paths", new PathList(std::move(paths)),
-                               [](gpointer p) { delete static_cast<PathList*>(p); });
-    gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_NONE);
-    gtk_widget_add_css_class(list, "boxed-list");
-    for (const auto& peer : core.model.devices) {
-        GtkWidget* row = gtk_list_box_row_new();
-        GtkWidget* label = gtk_label_new(peer.label.c_str());
-        gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
-        gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_MIDDLE);
-        gtk_widget_set_margin_start(label, 12);
-        gtk_widget_set_margin_end(label, 12);
-        gtk_widget_set_margin_top(label, 10);
-        gtk_widget_set_margin_bottom(label, 10);
-        gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), label);
-        g_object_set_data_full(G_OBJECT(row), "tailnova-peer-key", g_strdup(peer.key.c_str()), g_free);
-        gtk_list_box_append(GTK_LIST_BOX(list), row);
-    }
-    g_signal_connect(list, "row-activated", G_CALLBACK(onSendPeerChosen), &core);
-    auto* scroll = gtk_scrolled_window_new();
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll), 260);
-    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll), TRUE);
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), list);
-    gtk_box_append(GTK_BOX(box), scroll);
-    gtk_popover_set_child(GTK_POPOVER(popover), box);
-    gtk_widget_set_size_request(popover, 300, -1);
-    gtk_widget_set_parent(popover, core.peerRow);
-    g_signal_connect_swapped(popover, "closed", G_CALLBACK(gtk_widget_unparent), popover);
-    gtk_popover_popup(GTK_POPOVER(popover));
-}
-
-namespace {
 void onDefaultDevice(GSimpleAction*,GVariant* value,gpointer data) {
     auto& c=*static_cast<Core*>(data);
     if(c.model.busy() || !value)return;

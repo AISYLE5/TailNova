@@ -2,6 +2,7 @@
 #pragma once
 #include "../common/ui.hpp"
 #include "queue.hpp"
+#include "send-picker.hpp"
 #include "receiver.hpp"
 #include "transport.hpp"
 #include <gtk/gtk.h>
@@ -22,8 +23,7 @@ public:
     void applyNetworkUi();
 
     void setDefaultPeer(const string& key);
-    void requestSend(PathList paths = {});
-    void requestShortcut(const string& activationToken);
+    void requestSend(PathList paths = {}, const string& activationToken = {});
     void queuePayload(Payload payload, const string& destination);
     void captureClipboard(const string& destination);
     void setReceiveDir(const string& directory);
@@ -36,6 +36,7 @@ public:
     bool commitClipboard(const string& text);
 
     GtkApplication* app = nullptr;
+    SendPicker picker{*this};
     Settings settings;
     ui::Devices model;
     bool refreshing = false;
@@ -64,9 +65,6 @@ private:
     void networkResult(ui::Devices result);
     void startCollector();
 
-    guint shortcutSource = 0;
-    int64_t shortcutDeadline = 0;
-    std::optional<PathList> pendingSelection;
     SendQueue queue;
     ClipboardListener listener;
     std::unique_ptr<NetlinkWatcher> watcher;
@@ -75,5 +73,4 @@ private:
 };
 
 void buildWindow(Core& core);
-void showSendPicker(Core& core, PathList paths);
 } // namespace tn

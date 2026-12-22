@@ -28,8 +28,10 @@ void lockChanged(GDBusConnection*, const gchar*, const gchar*, const gchar*, con
     if (!g_variant_is_of_type(parameters, G_VARIANT_TYPE("(b)"))) return;
     gboolean active = FALSE;
     g_variant_get(parameters, "(b)", &active);
-    if (locked.exchange(active) != bool(active) && instance && instance->core)
+    if (locked.exchange(active) != bool(active) && instance && instance->core) {
+        if (active) instance->core->picker.close();
         instance->core->rebindClipboardListener();
+    }
 }
 
 void initLockWatcher(App& app) {
@@ -120,7 +122,7 @@ void onStartup(GApplication* gtkApp, gpointer data) {
     app->core->start();
     auto* core = app->core.get();
     app->shortcuts = std::make_unique<Shortcuts>(
-        [core](const string& token) { core->requestShortcut(token); },
+        [core](const string& token) { core->requestSend({}, token); },
         [core](bool available, const string& description) { core->shortcutReady(available, description); });
     app->shortcuts->start(app->core->settings.hotkey);
     app->tray = std::make_unique<Tray>(appId);

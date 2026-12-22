@@ -31,7 +31,7 @@ void Core::start() {
 
 void Core::shutdown() {
     if (quitting.exchange(true)) return;
-    if (shortcutSource) { g_source_remove(shortcutSource); shortcutSource = 0; }
+    picker.close();
     if (window) g_object_set_data(G_OBJECT(window),"tn-account-core",nullptr);
     requestStop();
     collector.reset();
@@ -61,12 +61,7 @@ void Core::networkResult(ui::Devices result) {
     model = std::move(result);
     model.select(settings.defaultPeer);
     applyNetworkUi();
-    if (pendingSelection) {
-        auto paths = std::move(*pendingSelection);
-        pendingSelection.reset();
-        if (model.available()) showSendPicker(*this, std::move(paths));
-        else sendFailed(model.unavailableReason());
-    }
+    picker.devicesUpdated(model);
 }
 
 void Core::sendFailed(const string& why) {
@@ -98,54 +93,28 @@ void Core::queuePayload(Payload payload, const string& destination) {
     }
 }
 
-void Core::requestShortcut(const string& activationToken) {
-    // On Wayland the clipboard offer belongs to the focused client. Ask the
-    // compositor to focus this window using the token for this keypress. Never
-    // substitute a stale background offer if activation is denied.
-#ifdef GDK_WINDOWING_WAYLAND
-    if (GDK_IS_WAYLAND_DISPLAY(gtk_widget_get_display(GTK_WIDGET(window)))) {
-        if (shortcutSource || quitting || locked) return;
-        if (!activationToken.empty())
-            gtk_window_set_startup_id(window, activationToken.c_str());
-        gtk_window_present(window);
-        shortcutDeadline = nowMs() + 3000;
-        shortcutSource = g_timeout_add(25, [](gpointer data) -> gboolean {
-            auto* self = static_cast<Core*>(data);
-            if (!self->quitting && !locked && gtk_window_is_active(self->window)) {
-                self->shortcutSource = 0;
-                self->requestSend();
-                return G_SOURCE_REMOVE;
-            }
-            if (!self->quitting && !locked && nowMs() < self->shortcutDeadline)
-                return G_SOURCE_CONTINUE;
-            self->shortcutSource = 0;
-            if (!self->quitting && !locked)
-                self->sendFailed(tr("请先打开 TailNova，再按发送快捷键。",
-                                    "Focus TailNova and press the send shortcut again."));
-            return G_SOURCE_REMOVE;
-        }, this);
+void Core::requestSend(PathList paths, const string& token) {
+    if (quitting || locked) return;
+    if (settings.defaultPeer.empty()) {
+        if (picker.open(std::move(paths), token)) refresh(true);
         return;
     }
-#endif
-    requestSend();
-}
-
-void Core::requestSend(PathList paths) {
-    if (settings.defaultPeer.empty()) {
-        if (pendingSelection) {
-            notify(tr("正在获取设备列表，请稍后再试。", "Loading devices. Try again shortly."));
-            return;
-        }
-        pendingSelection = std::move(paths);
-        showWindow();
-        refresh();
-    } else if (paths.empty()) {
-        captureClipboard(settings.defaultPeer);
-    } else {
+    if (!paths.empty()) {
         Payload payload;
         payload.paths = std::move(paths);
         queuePayload(std::move(payload), settings.defaultPeer);
+        return;
     }
+#ifdef GDK_WINDOWING_WAYLAND
+    if (GDK_IS_WAYLAND_DISPLAY(gtk_widget_get_display(GTK_WIDGET(window))) &&
+        !gtk_window_is_active(window)) {
+        // Use a short-lived, visible surface for the compositor-authorized
+        // clipboard read; the preferences window stays exactly as it was.
+        picker.open({}, token, settings.defaultPeer);
+        return;
+    }
+#endif
+    captureClipboard(settings.defaultPeer);
 }
 
 void Core::captureClipboard(const string& destination) {

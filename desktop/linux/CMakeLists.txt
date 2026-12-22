@@ -10,7 +10,7 @@ pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4>=4.10)
 pkg_check_modules(ADW REQUIRED IMPORTED_TARGET libadwaita-1>=1.4)
 pkg_check_modules(ZLIB REQUIRED IMPORTED_TARGET zlib)
 
-add_library(bridge STATIC)
+add_library(bridge STATIC send-picker.cpp)
 target_include_directories(bridge PUBLIC .)
 target_compile_options(bridge PRIVATE -Wall -Wextra -Wpedantic -Wno-unused-parameter)
 target_link_libraries(bridge PUBLIC PkgConfig::GTK4 PkgConfig::ADW PkgConfig::ZLIB)

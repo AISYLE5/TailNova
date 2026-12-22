@@ -112,12 +112,20 @@ int main(){
         assert(menu&&gtk_widget_get_visible(GTK_WIDGET(menu)));
         checkPalette(core,dark,GTK_WIDGET(menu));gtk_menu_button_popdown(GTK_MENU_BUTTON(core.deviceButton));
     }
-    tn::showSendPicker(core,{});
-    GtkPopover* chooser=nullptr;
-    for(auto* child=gtk_widget_get_first_child(core.peerRow);child;child=gtk_widget_get_next_sibling(child))
-        if(GTK_IS_POPOVER(child))chooser=GTK_POPOVER(child);
-    assert(chooser && gtk_widget_get_visible(GTK_WIDGET(chooser)));
-    gtk_popover_popdown(chooser); // cancel: never send data from this test
+    // Asking for a recipient must not map Settings, create duplicate windows,
+    // or change the default. Cancelling cannot send the clipboard or files.
+    gtk_widget_set_visible(GTK_WIDGET(core.window),FALSE);
+    assert(core.picker.open({}, {}));
+    core.picker.devicesUpdated(core.model);
+    auto* chooser=core.picker.window();
+    assert(chooser && chooser!=core.window && gtk_widget_get_visible(GTK_WIDGET(chooser)));
+    assert(!gtk_widget_get_visible(GTK_WIDGET(core.window)));
+    assert(!gtk_window_get_transient_for(chooser));
+    assert(!core.picker.open({}, {}) && core.picker.window()==chooser);
+    gtk_window_close(chooser);
+    assert(!core.picker.window() && !gtk_widget_get_visible(GTK_WIDGET(core.window)));
+    assert(core.settings.defaultPeer.empty());
+    gtk_window_present(core.window);
     core.model.serviceReady=true;core.model.state=tn::ui::State::Offline;core.model.signedIn=false;
     core.applyNetworkUi();
     assert(gtk_widget_get_sensitive(core.accountButton));
