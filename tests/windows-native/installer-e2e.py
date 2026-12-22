@@ -15,9 +15,9 @@ import winreg
 
 ROOT=Path(__file__).resolve().parents[2]
 SRC=ROOT/'desktop/windows'
-sys.path.insert(0,str(ROOT/'tools'))
-from desktop_core import prepare, digest
-from desktop_updater import prepare as prepare_updater
+sys.path.insert(0,str(ROOT))
+from tools.desktop.core import prepare, digest
+from tools.desktop.updater import prepare as prepare_updater
 
 def state():
     cmd="Get-CimInstance Win32_Service -Filter \"Name='Tailscale'\" | Select-Object PathName,DisplayName,StartMode,State,ProcessId | ConvertTo-Json -Compress"

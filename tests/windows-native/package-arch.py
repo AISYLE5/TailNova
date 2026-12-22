@@ -10,9 +10,9 @@ from pathlib import Path
 import sys
 import zipfile
 ROOT=Path(__file__).resolve().parents[2]
-sys.path.insert(0,str(ROOT/'tools'))
-from desktop_core import prepare,verify_windows_pe,names
-from desktop_updater import prepare as updater
+sys.path.insert(0,str(ROOT))
+from tools.desktop.core import prepare,verify_windows_pe,names
+from tools.desktop.updater import prepare as updater
 
 def contents(exe):
     b=exe.read_bytes()

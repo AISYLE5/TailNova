@@ -13,13 +13,13 @@
 | 仅 APK | `python tools/package.py apk` | APK 和校验清单 |
 | 仅 Windows 桌面端 | `python tools/package.py windows` | EXE 和校验清单（仅 Windows） |
 | 仅 Linux 桌面端 | `python tools/package.py linux` | DEB 和校验清单（仅 Linux） |
-| ARM64 核心（Linux 或 WSL） | `./tools/daemon/build-binaries.sh v1.106.6` | `dist/tailscale_1.106.6_arm64.tgz`、`SHA256SUMS` 和 `latest.json` |
+| ARM64 核心（Linux 或 WSL） | `./tools/android/core/build-binaries.sh v1.106.6` | `dist/tailscale_1.106.6_arm64.tgz`、`SHA256SUMS` 和 `latest.json` |
 
 ### 环境与输入
 
 - 本机打包依赖 Python 3.9+、JDK 17+、Git，以及 Android SDK Platform 34、Build Tools 34.0.0、Android NDK r27d；用 `ANDROID_SDK_ROOT`（或 `ANDROID_HOME`）和 `ANDROID_NDK_HOME` 指定 SDK/NDK 位置。Windows 构建桌面端还需 PowerShell 7、CMake 3.25+、Ninja、NSIS 和适配目标架构的 MinGW-w64（ARM64 使用 LLVM-MinGW）。Linux 桌面端需 CMake 3.20+、Ninja、pkg-config、GTK4 4.10+、libadwaita 1.4+、GLib/GIO 和 zlib 的开发包，以及 `dpkg-dev`（含 `dpkg-shlibdeps`）。详见[打包说明](../tools/README.md#本机依赖)和 [Linux 客户端说明](../desktop/linux/README.md)。
-- [核心构建脚本](../tools/daemon/build-binaries.sh)以指定上游标签为输入。示例使用 1.106.6。脚本面向 Linux（或 WSL），需要 Git、Python 3、上游标签要求的 Go 工具链及常用 Linux 构建工具。修改 [Go 桥接](../tools/daemon/bridge/)、[移植补丁](../tools/daemon/patches/android-core.patch)或核心内的绕行逻辑后，应重新构建核心。
-- 打包工具从 [module-files.txt](../tools/module-files.txt) 收集模块文件。从自行构建的压缩包或已核验的 Android 发布包解出 `tailscaled`，放到 `build/seed-bin/tailscaled-arm64`；也可用 `TS_ANDROID_CORE` 指定单个 ARM64 核心文件。精简包在安装时下载核心，更新源未发布时使用完整包。
+- [核心构建脚本](../tools/android/core/build-binaries.sh)以指定上游标签为输入。示例使用 1.106.6。脚本面向 Linux（或 WSL），需要 Git、Python 3、上游标签要求的 Go 工具链及常用 Linux 构建工具。修改 [Go 桥接](../tools/android/core/bridge/)、[移植补丁](../tools/android/core/patches/android-core.patch)或核心内的绕行逻辑后，应重新构建核心。
+- 打包工具从 [module-files.txt](../tools/android/module-files.txt) 收集模块文件。从自行构建的压缩包或已核验的 Android 发布包解出 `tailscaled`，放到 `build/seed-bin/tailscaled-arm64`；也可用 `TS_ANDROID_CORE` 指定单个 ARM64 核心文件。精简包在安装时下载核心，更新源未发布时使用完整包。
 
 ### APK 与模块接口
 
@@ -76,7 +76,7 @@ Windows 托盘进程、Linux 客户端与 Android Root 服务在各自 Tailscale
 
 **信任范围**　文本依赖 Tailscale 隧道保护，没有独立应用层加密或配对。能访问端口的同账号对端上的程序可以发起写入。请用 Tailscale 访问策略和防火墙限制双方设备与端口，避免将端口转发到其他网络。文件、文件夹和图片仍通过 Taildrop 发送。
 
-[Android 核心](../tools/daemon/bridge/clipboard_android.go)、[Windows 和 Linux 共享的传输层](../desktop/common/protocol.cpp) 使用一次连接一次 HTTP PUT，路径为 `/clipboard/<目标UserID>:<目标NodeID>`。仅接受固定请求头、明确长度和 1–262144 字节的 UTF-8 纯文本，拒绝 NUL。发送端收到 `100 Continue` 才发送正文。Windows/Linux 设置桌面剪贴板成功后返回 `204 No Content`，Android 完成系统写入调用后返回 `202 Accepted`，无法确认每个输入法已经读取。超时或断开后不自动重发。
+[Android 核心](../tools/android/core/bridge/clipboard_android.go)、[Windows 和 Linux 共享的传输层](../desktop/common/protocol.cpp) 使用一次连接一次 HTTP PUT，路径为 `/clipboard/<目标UserID>:<目标NodeID>`。仅接受固定请求头、明确长度和 1–262144 字节的 UTF-8 纯文本，拒绝 NUL。发送端收到 `100 Continue` 才发送正文。Windows/Linux 设置桌面剪贴板成功后返回 `204 No Content`，Android 完成系统写入调用后返回 `202 Accepted`，无法确认每个输入法已经读取。超时或断开后不自动重发。
 
 Android 锁屏写入后，[解锁刷新](../android/app/src/module/java/com/aisyle/tailnova/ClipRefresh.java)最多保留最新一条 120 秒。复核网络权限和原剪贴板标记后最多重写一次。系统检查与写入并非原子操作，可能覆盖并发复制的内容。
 
@@ -88,7 +88,7 @@ Android 锁屏写入后，[解锁刷新](../android/app/src/module/java/com/aisy
 | --- | --- |
 | Android JVM 测试（仅需 JDK） | `sh tests/android.sh` |
 | 模块发布校验 | `sh tests/module.sh` |
-| Go 桥接（主机可运行部分，工具链版本见 [go.mod](../tools/daemon/go.mod)） | `go -C tools/daemon test -race ./bridge` |
+| Go 桥接（主机可运行部分，工具链版本见 [go.mod](../tools/android/core/go.mod)） | `go -C tools/android/core test -race ./bridge` |
 | 原生监督进程，Linux 普通用户，需支持 C++20 的 g++ | `python3 tests/guard.py` |
 | 绕行内核验证 | 在独立 Android 网络命名空间中运行 ARM64 Linux 测试程序，指定 `TN_NETNS=1` 和私有 `TN_TEST_DIR`。测试会校验与 PID 1 的网络命名空间不同 |
 | 全新安装模拟 | 在仓库根目录执行 `bash tests/install.sh dist/TailNova-1.0.0-full.zip`。使用隔离目录模拟 Android 命令，仅用于本地可信构建。 |

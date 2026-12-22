@@ -7,8 +7,8 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from desktop_core import names, verify, verify_windows_pe, writable_module_copy
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.desktop.core import names, verify, verify_windows_pe, writable_module_copy
 
 
 class SeedTest(unittest.TestCase):

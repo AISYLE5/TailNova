@@ -30,7 +30,7 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-go@v5
         with:
-          go-version-file: tools/daemon/go.mod
+          go-version-file: tools/android/core/go.mod
           cache: false
       - name: Test and build verified private core
         env:
@@ -42,10 +42,10 @@ jobs:
           set -euo pipefail
           (cd desktop/updater && go test ./...)
           python3 tests/desktop-core.py
-          if [ -n "$VERSION" ]; then python3 tools/update_desktop_core.py "$VERSION" --write; fi
-          python3 tools/desktop_release.py build "$SYSTEM" "$ARCH" "$REVISION" dist-core
+          if [ -n "$VERSION" ]; then python3 tools/desktop/update_core.py "$VERSION" --write; fi
+          python3 tools/desktop/release.py build "$SYSTEM" "$ARCH" "$REVISION" dist-core
           if [ "$SYSTEM-$ARCH" = linux-amd64 ]; then
-            seed=$(python3 tools/desktop_core.py linux amd64)
+            seed=$(python3 tools/desktop/core.py linux amd64)
             "$seed/tailscale" version
             "$seed/tailscaled" --version
           fi
@@ -61,7 +61,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - uses: actions/setup-go@v5
-        with: {go-version-file: tools/daemon/go.mod, cache: false}
+        with: {go-version-file: tools/android/core/go.mod, cache: false}
       - uses: actions/download-artifact@v4
         with: {name: seed-windows-arm64, path: dist-core}
       - name: Execute the actual Windows ARM64 release archive and update transaction
@@ -83,7 +83,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - uses: actions/setup-go@v5
-        with: {go-version-file: tools/daemon/go.mod, cache: false}
+        with: {go-version-file: tools/android/core/go.mod, cache: false}
       - uses: actions/download-artifact@v4
         with: {pattern: 'seed-*', path: dist-core, merge-multiple: true}
       - env:
@@ -92,7 +92,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$VERSION" ]; then VERSION=$(jq -r .version feeds/desktop-core.json); fi
-          python3 tools/desktop_release.py feed "$VERSION" "$REVISION" dist-core
+          python3 tools/desktop/release.py feed "$VERSION" "$REVISION" dist-core
           export TAILNOVA_TEST_ARCHIVE="$PWD/dist-core/tailnova-core-linux-amd64.zip"
           (cd desktop/updater && go test -v ./...)
       - uses: actions/upload-artifact@v4

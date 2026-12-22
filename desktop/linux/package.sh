@@ -16,7 +16,7 @@ test -x "$binary" || { echo "missing $binary; run desktop/linux/build.sh --arch 
 for tool in dpkg-deb dpkg-architecture dpkg-shlibdeps; do
     command -v "$tool" >/dev/null || { echo "$tool is required (install dpkg-dev)" >&2; exit 1; }
 done
-seed=$(python3 "$root/tools/desktop_core.py" linux "$arch")
+seed=$(python3 "$root/tools/desktop/core.py" linux "$arch")
 core_version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$root/feeds/desktop-core.json")
 # Build package metadata and executable modes on a native temporary filesystem.
 # A checkout/output directory on vboxsf or NTFS cannot represent those modes.
@@ -42,7 +42,7 @@ install -m 0644 "$root/desktop/linux/tailnova-core.service" "$stage/usr/lib/syst
 install -Dm 0644 "$root/desktop/linux/50-tailnova-exclusive.conf" "$stage/usr/lib/systemd/system/tailscaled.service.d/50-tailnova-exclusive.conf"
 for hook in preinst prerm; do install -m 0755 "$root/desktop/linux/package-prepare" "$stage/DEBIAN/$hook"; done
 for hook in postinst postrm; do install -m 0755 "$root/desktop/linux/$hook" "$stage/DEBIAN/$hook"; done
-updater=$(python3 "$root/tools/desktop_updater.py" linux "$arch")
+updater=$(python3 "$root/tools/desktop/updater.py" linux "$arch")
 install -m 0755 "$updater" "$stage/usr/lib/tailnova/tailnova-update"
 install -m 0755 "$binary" "$stage/usr/lib/tailnova/TailNova"
 install -m 0755 "$root/desktop/linux/tailnova" "$stage/usr/bin/tailnova"

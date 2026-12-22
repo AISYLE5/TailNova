@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 def prepare(system, arch):
     if (system,arch) not in {("linux","amd64"),("linux","arm64"),("windows","amd64"),("windows","arm64")}:
         raise ValueError("unsupported update target")

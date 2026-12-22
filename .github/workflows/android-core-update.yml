@@ -75,12 +75,12 @@ jobs:
         if: steps.src.outputs.needed == 'true'
         uses: actions/setup-go@v5
         with:
-          go-version-file: tools/daemon/go.mod
+          go-version-file: tools/android/core/go.mod
 
       - name: Build binaries
         if: steps.src.outputs.needed == 'true'
         run: |
-          ./tools/daemon/build-binaries.sh "${{ steps.src.outputs.tag }}"
+          ./tools/android/core/build-binaries.sh "${{ steps.src.outputs.tag }}"
           cp LICENSE dist/
 
       - name: Create release
@@ -95,7 +95,7 @@ jobs:
           generate_release_notes: true
           body: |
             Android build of Tailscale, built from upstream `${{ steps.src.outputs.tag }}`
-            with the Android port applied by `tools/daemon/port-android.sh`.
+            with the Android port applied by `tools/android/core/port-android.sh`.
 
             Installed by TailNova on first install, and by
             `tailscale update` / `tailscaled.update run` afterwards.
@@ -151,7 +151,7 @@ jobs:
           Every phone stays on its current \`tailscaled\` until this is fixed.
 
           **Usual cause:** upstream moved or refactored something the port
-          patches. \`tools/daemon/port-android.sh\` reports the exact file and the
+          patches. \`tools/android/core/port-android.sh\` reports the exact file and the
           text it expected.
 
           Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

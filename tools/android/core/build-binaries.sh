@@ -7,7 +7,7 @@ if (( $# > 1 )) || [[ -n "${1:-}" && ! "$1" =~ ^v[0-9]+(\.[0-9]+){2,3}$ ]]; then
 fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$HERE/../.." && pwd)"
+REPO_ROOT="$(cd "$HERE/../../.." && pwd)"
 UPSTREAM="https://github.com/tailscale/tailscale.git"
 
 TAG="${1:-}"

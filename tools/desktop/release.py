@@ -5,7 +5,10 @@ import json
 from pathlib import Path
 import re
 import zipfile
-from desktop_core import prepare, names, digest
+if __package__:
+    from .core import prepare, names, digest
+else:  # direct script invocation
+    from core import prepare, names, digest
 
 TARGETS = (("windows","amd64"),("windows","arm64"),("linux","amd64"),("linux","arm64"))
 REPO = "AISYLE5/TailNova"

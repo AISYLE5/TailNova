@@ -8,7 +8,10 @@ import shutil
 import subprocess
 import tempfile
 
-from desktop_core import LOCK, ROOT
+if __package__:
+    from .core import LOCK, ROOT
+else:  # direct script invocation
+    from core import LOCK, ROOT
 
 
 def resolve(version):

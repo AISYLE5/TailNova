@@ -4,7 +4,7 @@ import sys
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST = set((ROOT / "tools/module-files.txt").read_text("utf-8").splitlines())
+MANIFEST = set((ROOT / "tools/android/module-files.txt").read_text("utf-8").splitlines())
 COMMON = MANIFEST | {
     "customize.sh", "service.sh", "uninstall.sh", "LICENSE",
     "app/TailNova.apk", "tailscale/clipboard/bridge.dex",

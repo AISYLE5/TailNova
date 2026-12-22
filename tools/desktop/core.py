@@ -12,7 +12,7 @@ import tempfile
 import urllib.request
 import zipfile
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 LOCK = ROOT / "feeds/desktop-core.json"
 CACHE = ROOT / "build/seed-bin/desktop"
 

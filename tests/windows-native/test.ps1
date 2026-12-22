@@ -32,7 +32,7 @@ try {
     $go = if ($env:GO) { $env:GO } else { 'go' }
     $race=@()
     if ($arch -eq "amd64") {$race=@("-race")}
-    & $go -C "$root/tools/daemon" test @race -count=1 -timeout 45s ./bridge
+    & $go -C "$root/tools/android/core" test @race -count=1 -timeout 45s ./bridge
 
     # Check the archive with an independent decoder from the one that wrote it.
     [IO.Compression.ZipFile]::ExtractToDirectory("$fixture/sample.zip", "$fixture/extracted")

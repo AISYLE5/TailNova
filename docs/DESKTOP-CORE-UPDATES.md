@@ -31,11 +31,11 @@ Windows x64/ARM64、Linux amd64/arm64 使用 TailNova 自己的更新通道。�
 本地等效命令（示例种子 v1.106.6，打包修订 1）：
 
 ```sh
-python tools/desktop_release.py build windows amd64 1 dist/core-v1.106.6-r1
-python tools/desktop_release.py build windows arm64 1 dist/core-v1.106.6-r1
-python tools/desktop_release.py build linux amd64 1 dist/core-v1.106.6-r1
-python tools/desktop_release.py build linux arm64 1 dist/core-v1.106.6-r1
-python tools/desktop_release.py feed 1.106.6 1 dist/core-v1.106.6-r1
+python tools/desktop/release.py build windows amd64 1 dist/core-v1.106.6-r1
+python tools/desktop/release.py build windows arm64 1 dist/core-v1.106.6-r1
+python tools/desktop/release.py build linux amd64 1 dist/core-v1.106.6-r1
+python tools/desktop/release.py build linux arm64 1 dist/core-v1.106.6-r1
+python tools/desktop/release.py feed 1.106.6 1 dist/core-v1.106.6-r1
 ```
 
 维护者应核验候选包并决定是否发布。客户端的协议约定为标签 `desktop-core-v<版本>-r<修订>`，资产 `tailnova-core-<系统>-<架构>.zip`。指向新版本的公共清单应只在四个资产均可下载并校验后生效，不重复使用已发布的标签。应用安装包的种子锁（`feeds/desktop-core.json`）、Android 的发布 feed、桌面独立发布 feed 三者分开。首次公开发布前不要把占位清单误标为已发布。

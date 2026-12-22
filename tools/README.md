@@ -1,5 +1,14 @@
 # 本地打包
 
+## 目录
+
+- `package.py`：统一打包入口。
+- `android/package.py` 和 `android/module-files.txt`：构建 APK 和 Android 模块；`android/core/` 存放核心移植脚本、补丁和 Go 桥接代码。
+- `desktop/package.py`：构建 Windows 和 Linux 安装包；同目录的 `core.py`、`updater.py`、`release.py`、`update_core.py` 分别负责核心缓存、更新器、发布资产和版本锁定。
+- `build_support.py`：两端打包共用的路径和命令执行函数。
+
+## 打包入口
+
 在仓库根目录运行：
 
 ```powershell
@@ -52,9 +61,9 @@ TS_ANDROID_CORE=build/local-core/tailscaled python tools/package.py android
 
 ## 桌面核心与离线种子
 
-发布构建需要 Go（与锁定版本的上游 go.mod 一致），Windows 另需 NSIS 的 makensis。首次构建联网，安装及使用种子重新打包无需联网；登录仍需连接 Tailscale 控制服务器。用 `python tools/desktop_core.py windows amd64` 或 `python3 tools/desktop_core.py linux amd64` 预生成种子，Linux 另支持 arm64。缓存位于 `build/seed-bin/desktop/<lock-id>/<os>-<arch>`，出包前检查架构、锁和各文件 SHA-256。缓存是受信构建输出，请勿接收不可信来源的种子和清单。
+发布构建需要 Go（与锁定版本的上游 go.mod 一致），Windows 另需 NSIS 的 makensis。首次构建联网，安装及使用种子重新打包无需联网；登录仍需连接 Tailscale 控制服务器。用 `python tools/desktop/core.py windows amd64` 或 `python3 tools/desktop/core.py linux amd64` 预生成种子，Linux 另支持 arm64。缓存位于 `build/seed-bin/desktop/<lock-id>/<os>-<arch>`，出包前检查架构、锁和各文件 SHA-256。缓存是受信构建输出，请勿接收不可信来源的种子和清单。
 
-`feeds/desktop-core.json` 锁定源码模块的校验值及上游 Wintun 固定版本。升级时先用 `python tools/update_desktop_core.py <稳定版本>` 检查新锁，确认后加 `--write`，重新运行两个平台的 `tools/package.py` 并测试。完整安装包携带同版本 CLI 和守护进程，不在用户机器上执行后台在线自更新。系统服务保留节点状态；Debian 包版本同时含应用及核心版本。更新桌面锁不会更改 Android feed。
+`feeds/desktop-core.json` 锁定源码模块的校验值及上游 Wintun 固定版本。升级时先用 `python tools/desktop/update_core.py <稳定版本>` 检查新锁，确认后加 `--write`，重新运行两个平台的 `tools/package.py` 并测试。完整安装包携带同版本 CLI 和守护进程，不在用户机器上执行后台在线自更新。系统服务保留节点状态；Debian 包版本同时含应用及核心版本。更新桌面锁不会更改 Android feed。
 验证种子完整性：`python tests/desktop-core.py`。在可使用 Netlink 的 Linux 测试机上，运行 `python3 tests/desktop-core-smoke.py dist/TailNova-<version>-amd64.deb`，验证包内守护进程和 CLI 能从空状态启动，无需登录、安装服务或配置真实网卡。
 
 
@@ -62,4 +71,4 @@ TS_ANDROID_CORE=build/local-core/tailscaled python tools/package.py android
 
 见 [桌面核心升级与发布](../docs/DESKTOP-CORE-UPDATES.md)。完整安装包仍含离线种子，用户可在界面里检查更新，或使用 `tailnova update`，无需重新安装桌面程序。
 
-Windows ARM64：`python tools/package.py windows --arch arm64`（需 LLVM-MinGW AArch64 工具链）；独立更新包命令：`python tools/desktop_release.py build windows arm64 1 dist/core-v1.106.6-r1`。
+Windows ARM64：`python tools/package.py windows --arch arm64`（需 LLVM-MinGW AArch64 工具链）；独立更新包命令：`python tools/desktop/release.py build windows arm64 1 dist/core-v1.106.6-r1`。

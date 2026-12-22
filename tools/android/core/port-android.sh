@@ -178,8 +178,8 @@ replace envknob/featureknob/featureknob.go \
 if [ "$FAILED" -ne 0 ]; then
 	echo >&2
 	echo "!! Transform step failed — upstream Tailscale changed shape." >&2
-	echo "!! Fix the relevant entry in tools/daemon/port-android.sh and bump" >&2
-	echo "!! tools/daemon/patches/android-core.patch accordingly." >&2
+	echo "!! Fix the relevant entry in tools/android/core/port-android.sh and bump" >&2
+	echo "!! tools/android/core/patches/android-core.patch accordingly." >&2
 	exit 1
 fi
 echo "    $APPLIED transform(s) OK"
@@ -187,7 +187,7 @@ echo "    $APPLIED transform(s) OK"
 echo "==> Core patch"
 if ! git apply --verbose "$HERE/patches/android-core.patch" 2>&1 | sed 's/^/    /'; then
 	echo "!! Core patch failed to apply — resolve conflicts and regenerate:" >&2
-	echo "   tools/daemon/patches/android-core.patch" >&2
+	echo "   tools/android/core/patches/android-core.patch" >&2
 	exit 1
 fi
 
