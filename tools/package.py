@@ -79,8 +79,9 @@ def main(argv=None):
                         help="all：全部；android：APK 和两种模块；apk：仅 APK；本机桌面目标：两种架构的安装包")
     target = parser.parse_args(argv).target
     version, code = version_info()
-    BUILD.mkdir(exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix="package-", dir=BUILD))
+    staging = (BUILD / "work/packages").resolve()
+    staging.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix=f"{target}-", dir=staging))
     print(f"版本 {version} ({code})  目标 {target}\n构建目录 {work}", flush=True)
     products = []
     if target in ("all", "android", "apk"):
@@ -93,6 +94,13 @@ def main(argv=None):
         for arch in ("amd64", "arm64"):
             products.append(build_desktop(work, version, arch))
     publish(work, products, version, target, DIST)
+    # Only clean this invocation's private staging directory after publication.
+    # Failed runs stay available at the path printed above.
+    if work.resolve() == work and work.parent == staging:
+        try:
+            shutil.rmtree(work)
+        except OSError as exc:
+            print(f"产物已生成；未能清理临时目录 {work}: {exc}", file=sys.stderr)
 
 
 if __name__ == "__main__":

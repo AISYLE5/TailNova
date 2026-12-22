@@ -5,7 +5,7 @@ $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $arch=if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {'arm64'} else {'amd64'}
 & "$root/desktop/windows/build.ps1" -Tests -Arch $arch
 $native=Join-Path $root $(if ($arch -eq 'arm64') {'build/native-arm64'} else {'build/native'})
-$fixture = Join-Path $root ("build/native-tests-" + [guid]::NewGuid().ToString('N'))
+$fixture = Join-Path $root ("build/work/tests/native-tests-" + [guid]::NewGuid().ToString('N'))
 $keepFixture = $true
 
 try {

@@ -5,8 +5,8 @@ set -euo pipefail
 ZIPFILE="$(realpath "$1")"
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
-mkdir -p build
-TMPDIR=$(mktemp -d "$root/build/install.XXXXXX")
+# Installing changes POSIX modes; a Windows shared folder may not unlink read-only files.
+TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/tailnova-install.XXXXXX")
 MODPATH="$TMPDIR/module"
 trap 'cd "$root"; rm -rf "$TMPDIR"' EXIT HUP INT TERM
 

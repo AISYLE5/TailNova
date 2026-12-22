@@ -33,8 +33,8 @@ expect_invalid "$(printf '%s' "$feed" | sed 's/v1.2.3-android/v1.2.4-android/')"
 expect_invalid "$(printf '%s' "$feed" | sed 's/"version":"1.2.3"/"version":"1.2.3","version":"1.2.3"/')" owner/project "duplicate field"
 expect_invalid "$(printf '%s' "$feed" | sed 's/"version":"1.2.3"/"version":"1.2"/')" owner/project "version format"
 
-mkdir -p build
-work=$(mktemp -d build/module.XXXXXX)
+mkdir -p build/work/tests
+work=$(mktemp -d build/work/tests/module.XXXXXX)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 
 (

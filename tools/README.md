@@ -23,10 +23,25 @@ python tools/package.py all
 | `windows` | Windows x64 / ARM64 桌面端 EXE 和校验清单（仅 Windows 可构建） |
 | `linux` | Linux amd64 和 arm64 两份 DEB 安装包及校验清单（仅 Linux 可构建） |
 
-- 版本读取自 [`android/module/module.prop`](../android/module/module.prop)。成品和 SHA-256 校验清单写到 `dist/`，变化的同名旧产物先备份到 `dist/_history/`，临时文件放在 `build/package-*`。
+- 版本读取自 [`android/module/module.prop`](../android/module/module.prop)。成品和 SHA-256 校验清单写到 `dist/`，变化的同名旧产物先备份到 `dist/_history/`，每次打包使用独立暂存目录，全部产物写入成功后清理；失败时保留现场。
 - 仅传目标名；不传等同于 `all`。桌面目标固定构建两种架构，需备齐本机和交叉编译工具链。
 - 脚本不会安装应用、停止进程、提交或推送 Git，也不会发版。
 - 本入口只打包成品，不会重新编译网络核心。修改 Go 桥接或移植补丁后，先按[开发指南](../docs/DEVELOPMENT.md#环境与输入)重新构建核心。
+
+## 本地构建目录
+
+`build/` 是本机工作区，不随仓库发布：
+
+| 路径（相对于 `build/`） | 用途 |
+| --- | --- |
+| `work/packages/` | 每次打包独占的暂存目录；失败时按控制台打印的路径排查 |
+| `work/tests/` | 测试夹具和需要保留的失败现场；依赖 Unix 文件权限的安装测试使用系统临时目录 |
+| `diagnostics/screenshots/{windows,linux}/`、`diagnostics/logs/`、`diagnostics/tools/` | 截图、验证日志和本地诊断小工具 |
+| `native/`、`native-arm64/`、`linux/`、`linux-arm64/`、`linux-tests/` | CMake 构建目录，包含与绝对路径绑定的缓存；不要直接搬动 |
+| `android-14/`、`android-34/`、`android-ndk-r27d/`、`toolchain/` | Android 工具和平台文件、NDK、Go 与交叉工具链 |
+| `seed-bin/`、`core-updater/` | 构建所需的核心种子及更新器缓存 |
+
+打包完成的文件在仓库根目录的 `dist/`，不在 `build/`。
 
 ## 使用本地核心
 

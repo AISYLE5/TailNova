@@ -16,7 +16,7 @@ if (-not (Test-Path -LiteralPath $jar)) {
     throw 'Missing android-34/android.jar. Set ANDROID_SDK_ROOT or build the Android artifacts first.'
 }
 
-$out = Join-Path $root ("build/clipboard-peer-" + [guid]::NewGuid().ToString('N'))
+$out = Join-Path $root ("build/work/tests/clipboard-peer-" + [guid]::NewGuid().ToString('N'))
 try {
     New-Item -ItemType Directory -Force -Path $out | Out-Null
     & javac -encoding UTF-8 --release 11 -cp $jar -d $out `

@@ -129,7 +129,9 @@ try {
             assert finish in ('open','close','x')
             if len(sys.argv)>1:
                 # An optional UI driver exercises Welcome -> Install -> Finish.
-                sp.run([sys.executable,sys.argv[1],setup,ROOT/'build/windows-setup-fixture.png',mode,finish,result],check=True,timeout=130)
+                capture = ROOT/'build/diagnostics/screenshots/windows/windows-setup-fixture.png'
+                capture.parent.mkdir(parents=True,exist_ok=True)
+                sp.run([sys.executable,sys.argv[1],setup,capture,mode,finish,result],check=True,timeout=130)
             else: silent_install()
             assert digest(install/'TailNova.exe')==digest(gui)
             for p in seed.iterdir():

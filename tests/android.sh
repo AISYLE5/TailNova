@@ -8,8 +8,8 @@ cd "$root"
 src=android/app/src
 tests="$src/test/java/com/aisyle/tailnova"
 
-mkdir -p build
-work=$(mktemp -d build/android-tests.XXXXXX)
+mkdir -p build/work/tests
+work=$(mktemp -d build/work/tests/android-tests.XXXXXX)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 
 javac -encoding UTF-8 --release 11 \
