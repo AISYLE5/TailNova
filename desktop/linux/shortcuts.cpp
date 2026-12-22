@@ -182,7 +182,11 @@ void Shortcuts::activated(const string&, GVariant* parameters) {
     g_variant_get_child(parameters, 0, "&o", &handle);
     g_variant_get_child(parameters, 1, "&s", &id);
     if (sessionPath == handle && g_strcmp0(id, shortcutId) == 0 && callback) {
-        callback();
+        GVariant* options = g_variant_get_child_value(parameters, 3);
+        const char* token = nullptr;
+        g_variant_lookup(options, "activation_token", "&s", &token);
+        callback(token ? token : "");
+        g_variant_unref(options);
     }
 }
 

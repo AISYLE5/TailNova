@@ -6,7 +6,7 @@
 namespace tn {
 class Shortcuts {
 public:
-    using Callback = std::function<void()>;
+    using Callback = std::function<void(const string&)>;
     using Status = std::function<void(bool, const string&)>;
     Shortcuts(Callback activated, Status status);
     ~Shortcuts();

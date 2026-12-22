@@ -87,6 +87,46 @@ void testFiles(const string& first, const string& second) {
     require(result.payload.paths[0] == first && result.payload.paths[1] == second);
     require(result.payload.text.empty() && result.payload.png.empty());
 }
+void offerWithText(const char* mime, const string& raw, const string& plain) {
+    auto* bytes = g_bytes_new(raw.data(), raw.size());
+    auto* fileOffer = gdk_content_provider_new_for_bytes(mime, bytes);
+    g_bytes_unref(bytes);
+    auto* textOffer = gdk_content_provider_new_typed(G_TYPE_STRING, plain.c_str());
+    GdkContentProvider* offers[]{fileOffer, textOffer};
+    auto* combined = gdk_content_provider_new_union(offers, 2);
+    require(gdk_clipboard_set_content(clipboard(), combined));
+    g_object_unref(combined);
+    pump(30);
+}
+
+void testDesktopFileFormats(const string& first, const string& second) {
+    char* a = g_filename_to_uri(first.c_str(), nullptr, nullptr);
+    char* b = g_filename_to_uri(second.c_str(), nullptr, nullptr);
+    require(a && b);
+    string uri1(a), uri2(b);
+    g_free(a); g_free(b);
+    for (const auto* op : {"copy", "cut"}) {
+        // Real file managers offer path text as an alternative representation.
+        offerWithText("x-special/gnome-copied-files", string(op) + "\n" + uri1 + "\n" + uri2, first);
+        auto r = capture();
+        require(r.error.empty() && r.payload.paths == PathList{first, second} && r.payload.text.empty());
+    }
+    for (auto invalid : {string("copy\nfile://foreign.example/tmp/file"), string("copy\nhttps://example.org/"),
+                         string("copy\n") + first, string("copy\n") + uri1 + string("\0suffix", 7)}) {
+        offerWithText("x-special/gnome-copied-files", invalid, first);
+        auto r = capture(); require(!r.error.empty() && r.payload.paths.empty() && r.payload.text.empty());
+    }
+    offerWithText("text/uri-list", "# comment\r\n" + uri1 + "\r\n" + uri2 + "\r\n", first);
+    auto r = capture(); require(r.error.empty() && r.payload.paths == PathList{first, second});
+    offerWithText("text/uri-list", "https://example.org/\r\n", "https://example.org/");
+    r = capture(); require(r.error.empty() && r.payload.paths.empty() && r.payload.text == "https://example.org/");
+    // A copied path or URI typed as plain text must never read that file.
+    for (auto& plain : {first, uri1}) {
+        putClipboard(plain); pump(30); r = capture();
+        require(r.error.empty() && r.payload.paths.empty() && r.payload.text == plain);
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -101,6 +141,7 @@ int main(int argc, char** argv) {
         testImage(argv[1]);
         puts("ok: clipboard image");
         testFiles(argv[2], argv[3]);
+        testDesktopFileFormats(argv[2], argv[3]);
         puts("ok: clipboard files");
         puts("PASS linux-clipboard");
         return 0;

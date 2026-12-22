@@ -23,6 +23,7 @@ public:
 
     void setDefaultPeer(const string& key);
     void requestSend(PathList paths = {});
+    void requestShortcut(const string& activationToken);
     void queuePayload(Payload payload, const string& destination);
     void captureClipboard(const string& destination);
     void setReceiveDir(const string& directory);
@@ -63,6 +64,8 @@ private:
     void networkResult(ui::Devices result);
     void startCollector();
 
+    guint shortcutSource = 0;
+    int64_t shortcutDeadline = 0;
     std::optional<PathList> pendingSelection;
     SendQueue queue;
     ClipboardListener listener;

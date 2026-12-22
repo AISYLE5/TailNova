@@ -13,6 +13,8 @@ Linux 桌面客户端，使用 C++20、GTK4 和 libadwaita 编写。安装包内
 
 全局快捷键通过 XDG Desktop Portal 的 `GlobalShortcuts` 注册，由桌面环境保存和管理。GNOME 首次绑定时会弹出「Add Keyboard Shortcuts」确认框，确认后生效；之后可在系统设置中 TailNova 的快捷键页面调整。桌面不支持该门户时，托盘菜单和命令行仍可发送。
 
+在 Wayland 会话里，从文件管理器复制文件后按快捷键，TailNova 会请求切到前台读取当前选择；如设为「每次询问」，接着选择目标设备。复制文件与复制路径文本不同：前者传文件，后者只发文字。
+
 ## 安装与启动
 
 在仓库根目录构建 `.deb` 后安装：
