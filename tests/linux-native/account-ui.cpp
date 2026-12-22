@@ -66,7 +66,7 @@ static void checkTrayIcon(){
         },&reply);
     while(!reply)g_main_context_iteration(nullptr,TRUE);
     GVariant* icon=nullptr;g_variant_get(reply,"(v)",&icon);
-    assert(std::string(g_variant_get_string(icon,nullptr))=="tailnova-tray");
+    assert(std::string(g_variant_get_string(icon,nullptr))=="tailnova");
     g_variant_unref(icon);g_variant_unref(reply);tray.stop();g_object_unref(bus);
 }
 int main(){

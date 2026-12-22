@@ -67,7 +67,7 @@ def shell_pixels(path):
 
 
 def verify(paths, notify):
-    source = Path(__file__).resolve().parents[2] / "desktop/windows/tray.ico"
+    source = Path(__file__).resolve().parents[2] / "desktop/windows/app.ico"
     for p in paths:
         for size in (16, 32, 48):
             original, actual = pixels(source, size), pixels(p, size)

@@ -50,8 +50,6 @@ install -m 0644 "$root/desktop/linux/org.aisyle.TailNova.desktop" \
     "$stage/usr/share/applications/org.aisyle.TailNova.desktop"
 install -m 0644 "$root/desktop/linux/tailnova.png" \
     "$stage/usr/share/icons/hicolor/512x512/apps/tailnova.png"
-install -m 0644 "$root/desktop/linux/tailnova-tray.png" \
-    "$stage/usr/share/icons/hicolor/512x512/apps/tailnova-tray.png"
 install -m 0644 "$root/desktop/linux/nautilus-taildrop.py" \
     "$stage/usr/share/nautilus-python/extensions/tailnova-nautilus.py"
 install -m 0644 "$root/desktop/linux/README.md" "$stage/usr/share/doc/tailnova/README.md"

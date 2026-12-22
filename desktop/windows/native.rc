@@ -1,6 +1,5 @@
 #include <windows.h>
 101 ICON "app.ico"
-102 ICON "tray.ico"
 1 VERSIONINFO
 FILEVERSION 1,0,0,0
 PRODUCTVERSION 1,0,0,0

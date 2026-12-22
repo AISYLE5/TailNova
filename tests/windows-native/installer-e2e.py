@@ -72,7 +72,7 @@ def main():
         shutil.copy2(SRC/'start-shortcuts.ps1',t/'start-shortcuts.ps1')
         (t/'installer.nsi').write_text(nsi,'utf-8')
         shutil.copy2(SRC/'update-service.ps1',t/'update-service.ps1')
-        shutil.copy2(SRC/'tray.ico',t/'tray.ico')
+        shutil.copy2(SRC/'app.ico',t/'app.ico')
         for name in ('cli-path.ps1','install-clients.ps1','install-transaction.ps1','registry-cleanup.ps1'):
             shutil.copy2(SRC/name,t/name)
         shutil.copy2(SRC/'installer-strings.nsh',t/'installer-strings.nsh')

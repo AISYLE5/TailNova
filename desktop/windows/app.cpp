@@ -183,7 +183,7 @@ void trayAdd(HWND hwnd) {
     trayData.uID=1;
     trayData.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP;
     trayData.uCallbackMessage=trayMessage;
-    trayData.hIcon=LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(102)); // original full-color tray mark
+    trayData.hIcon=LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(101));
     wcscpy_s(trayData.szTip,title);
     Shell_NotifyIconW(NIM_ADD,&trayData);
 }
