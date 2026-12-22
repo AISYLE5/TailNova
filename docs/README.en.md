@@ -12,8 +12,10 @@ Your phone must have an ARM64 processor, run Android 8.0 or later, and have Magi
 | --- | --- |
 | `TailNova-<version>-full.zip` | Full package. Includes the APK, root module, and networking core for offline installation. |
 | `TailNova-<version>.zip` | Lightweight module. Downloads and verifies the networking core during installation. [Update feed](../feeds/tailscaled-update.json) |
-| `TailNova-<version>.exe` | Windows x64 desktop client. Requires the [official Tailscale client](https://tailscale.com/download/windows). |
-| `TailNova-<version>.deb` | Linux desktop client. Requires the [official Tailscale client](https://tailscale.com/download/linux). |
+| `TailNova-<version>-amd64.exe` | Windows x64 installer with the bundled core, CLI and Wintun driver. |
+| `TailNova-<version>-arm64.exe` | Windows ARM64 installer with native ARM64 core, CLI and Wintun driver. |
+| `TailNova-<version>-amd64.deb` | Linux amd64 (x86-64) Debian package with its own core, CLI and systemd service. |
+| `TailNova-<version>-arm64.deb` | Linux ARM64 (aarch64) Debian package with native ARM64 core, CLI and systemd service. |
 
 1. In the Magisk or KernelSU manager, install the full package from local storage, then restart your phone.
 2. Open TailNova, grant root access, and sign in to your Tailscale account.
@@ -27,7 +29,7 @@ Your phone must have an ARM64 processor, run Android 8.0 or later, and have Magi
 
 ## Sharing between devices
 
-Install the official Tailscale client. On Windows, run `TailNova-<version>.exe`. On Linux, install `TailNova-<version>.deb` with `sudo apt install ./TailNova-<version>.deb`.
+No official client installation is required. On Windows run the installer, then run `tailnova up` in a new terminal (or open TailNova and choose **Sign in** under **Account**). On Linux install the .deb, then run `sudo tailnova up` and follow the login URL.
 
 Transfer in either direction between two Windows PCs, two Linux PCs, or a Windows and a Linux PC. Both desktop clients can also exchange data with Android. Use online, untagged devices under the same Tailscale account. For text, run TailNova on both devices and allow TCP 43821 over Tailscale. Taildrop delivers files, PNG images and zipped folders.
 

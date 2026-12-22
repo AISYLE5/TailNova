@@ -1,4 +1,4 @@
-name: tailscaled update
+name: android-core-update
 
 # Build tailscaled for Android from an upstream Tailscale release and publish
 # it with the release feed. Runs on new upstream versions, pushed tags, or

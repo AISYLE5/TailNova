@@ -1,11 +1,18 @@
-param([switch]$Tests, [switch]$Publish)
+param([switch]$Tests, [switch]$Publish, [ValidateSet("amd64","arm64")][string]$Arch = $(if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") {"arm64"} else {"amd64"}))
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
-$build = "$root/build/native"
+if ($Publish) {
+    & python "$root/tools/package.py" windows --arch $Arch
+    exit $LASTEXITCODE
+}
+$build = if ($Arch -eq "arm64") {"$root/build/native-arm64"} else {"$root/build/native"}
 New-Item -ItemType Directory -Force -Path $build | Out-Null
 $archive = "$build/zlib-1.4.tar.gz"
 $hash = "02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584"
+if (!(Test-Path $archive) -and $Arch -eq "arm64" -and (Test-Path "$root/build/native/zlib-1.4.tar.gz")) {
+    Copy-Item -LiteralPath "$root/build/native/zlib-1.4.tar.gz" -Destination $archive
+}
 if (!(Test-Path $archive)) {
     $manager = 'D:\APP\Mister Download Manager\misterdownloadmanager-cli.exe'
     $url = 'https://zlib.net/zlib-1.4.tar.gz'
@@ -17,23 +24,23 @@ if (!(Test-Path $archive)) {
 }
 if ((Get-FileHash -LiteralPath $archive).Hash -ne $hash) { throw "Invalid zlib archive" }
 if (!(Test-Path "$build/zlib-1.4/deflate.c")) { tar -xf $archive -C $build }
-cmake -G Ninja -S $PSScriptRoot -B $build -DCMAKE_BUILD_TYPE=MinSizeRel "-DNATIVE_TESTS:BOOL=$($Tests.IsPresent)"
-cmake --build $build --parallel 5
-if ($Publish) {
-    $dist = Join-Path $root 'dist'
-    New-Item -ItemType Directory -Force $dist | Out-Null
-    $id = [guid]::NewGuid().ToString('N')
-    $dest = Join-Path $dist 'TailNova.exe'
-    $source = Join-Path $build 'TailNova.exe'
-    $hasOld = Test-Path -LiteralPath $dest
-    if ($hasOld -and (Get-FileHash -LiteralPath $dest).Hash -eq (Get-FileHash -LiteralPath $source).Hash) { return }
-    $staged = Join-Path $dist ".TailNova-$id.tmp"
-    Copy-Item -LiteralPath $source -Destination $staged
-    if ($hasOld) {
-        $history = Join-Path $dist '_history'
-        New-Item -ItemType Directory -Force $history | Out-Null
-        [IO.File]::Replace($staged, $dest, (Join-Path $history "TailNova-$id.exe"))
-    } else {
-        [IO.File]::Move($staged, $dest)
-    }
+$options = @()
+if ($Arch -eq "arm64") {
+    # Keep cross-builds out of the x64 CMake cache. Never fall back to an x64
+    # compiler: the package also independently inspects the resulting PE header.
+    $triplet="aarch64-w64-mingw32"
+    $candidates=@()
+    if ($env:TAILNOVA_LLVM_MINGW) { $candidates+= (Join-Path $env:TAILNOVA_LLVM_MINGW "bin") }
+    $candidates+=@(Get-ChildItem "$root/build/toolchain/llvm-mingw-*/bin" -Directory -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | ForEach-Object FullName)
+    $fromPath=Get-Command "$triplet-clang.exe" -ErrorAction SilentlyContinue
+    if ($fromPath) { $candidates+=(Split-Path $fromPath.Source) }
+    $bin=$candidates | Where-Object { Test-Path (Join-Path $_ "$triplet-clang++.exe") } | Select-Object -First 1
+    if (!$bin) { throw "Install LLVM-MinGW and set TAILNOVA_LLVM_MINGW to its root (or place it in build/toolchain)." }
+    $rc=Join-Path $bin "$triplet-windres.exe"
+    if (!(Test-Path $rc)) { throw "Missing LLVM-MinGW ARM64 resource compiler: $rc" }
+    $bin=$bin.Replace([char]92,[char]47);$rc=$rc.Replace([char]92,[char]47)
+    $options=@("-DCMAKE_SYSTEM_NAME=Windows","-DCMAKE_SYSTEM_PROCESSOR=ARM64","-DCMAKE_C_COMPILER=$bin/$triplet-clang.exe","-DCMAKE_CXX_COMPILER=$bin/$triplet-clang++.exe","-DCMAKE_RC_COMPILER=$rc")
 }
+if (!(Test-Path "$build/build.ninja")) { $options+=@("--fresh") }
+cmake -G Ninja -S $PSScriptRoot -B $build -DCMAKE_BUILD_TYPE=MinSizeRel "-DNATIVE_TESTS:BOOL=$($Tests.IsPresent)" @options
+cmake --build $build --parallel 5

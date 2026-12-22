@@ -12,8 +12,10 @@
 | --- | --- |
 | `TailNova-<version>-full.zip` | 完整安装。包含 APK、Root 模块、网络核心，安装时无需下载组件 |
 | `TailNova-<version>.zip` | 精简模块，安装时联网下载并校验核心。[更新源](feeds/tailscaled-update.json) |
-| `TailNova-<version>.exe` | Windows x64 桌面客户端，需与[官方 Tailscale 客户端](https://tailscale.com/download/windows)配套使用 |
-| `TailNova-<version>.deb` | Linux 桌面客户端，需与[官方 Tailscale 客户端](https://tailscale.com/download/linux)配套使用 |
+| `TailNova-<version>-amd64.exe` | Windows x64 安装包，内置网络核心、CLI 和 Wintun 驱动 |
+| `TailNova-<version>-arm64.exe` | Windows ARM64 安装包，内置同架构核心、CLI 和 Wintun 驱动 |
+| `TailNova-<version>-amd64.deb` | Linux amd64（x86-64）DEB 安装包，内置网络核心、CLI 和 systemd 服务 |
+| `TailNova-<version>-arm64.deb` | Linux ARM64（aarch64）DEB 安装包，内置同架构核心、CLI 和 systemd 服务 |
 
 1. 在 Magisk 或 KernelSU 管理器中从本地安装完整包并重启手机
 2. 打开 TailNova，授予 Root 权限，登录 Tailscale 账号
@@ -27,7 +29,7 @@
 
 ## 与电脑互传
 
-安装官方 Tailscale 客户端。Windows 下载 `TailNova-<version>.exe` 运行；Linux 下载 `TailNova-<version>.deb`，用 `sudo apt install ./TailNova-<version>.deb` 安装
+无需安装官方客户端。Windows 运行安装包，然后在新终端运行 `tailnova up`（或打开 TailNova，在「账号」一栏选择「登录账号」）；Linux 安装 .deb 后执行 `sudo tailnova up`，按显示的链接登录。
 
 Windows ↔ Windows、Windows ↔ Linux、Linux ↔ Linux 均可双向传输，也可与 Android 互传。两台电脑需登录同一 Tailscale 账号，使用无标签的在线节点。文本直传需要双方运行 TailNova 并允许隧道内 TCP 43821。图片、文件和文件夹通过 Taildrop 发送，文件夹会打包为 ZIP
 

@@ -1,0 +1,15 @@
+#!/bin/sh
+# Installed as both preinst and prerm: dpkg holds its own backend lock across
+# these hooks AND unpack/removal. A crashed updater may have left a transaction.
+set -eu
+case "$1" in
+    install|upgrade|remove|deconfigure)
+        core="${DPKG_ROOT:-}/usr/lib/tailnova"
+        if [ -e "$core/.core-was-running" ] || [ -e "$core/.core-previous" ]; then
+            echo "TailNova core update was interrupted. Run 'sudo tailnova update --recover' and retry." >&2
+            exit 1
+        fi ;;
+esac
+if [ "$1" = remove ] && [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+    deb-systemd-invoke stop tailnova-core.service
+fi

@@ -16,11 +16,12 @@ foreach(src IN ITEMS adler32 crc32 deflate trees zutil)
 endforeach()
 target_include_directories(deflate PUBLIC "${ZLIB_SOURCE}")
 add_library(bridge STATIC localapi.cpp archive.cpp transport.cpp clipboard.cpp
-    receiver.cpp tray.cpp ui.cpp app.cpp)
+    receiver.cpp tray.cpp ui.cpp app.cpp start-pin.cpp)
 target_compile_definitions(bridge PUBLIC UNICODE _UNICODE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
 target_include_directories(bridge PUBLIC .)
 target_link_libraries(bridge PUBLIC deflate ole32 oleaut32 uuid shell32 user32 advapi32
     gdi32 windowscodecs bcrypt iphlpapi ws2_32 shlwapi d2d1 dwrite dwmapi wtsapi32)
+set_property(SOURCE native.rc APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/app.ico;${CMAKE_CURRENT_SOURCE_DIR}/tray.ico")
 add_executable(TailNova WIN32 main.cpp native.rc)
 target_link_libraries(TailNova PRIVATE bridge)
 if(MINGW)

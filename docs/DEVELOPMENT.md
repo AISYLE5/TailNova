@@ -17,7 +17,7 @@
 
 ### 环境与输入
 
-- 本机打包依赖 Python 3.9+、JDK 17+、Git，以及 Android SDK Platform 34、Build Tools 34.0.0、Android NDK r27d；用 `ANDROID_SDK_ROOT`（或 `ANDROID_HOME`）和 `ANDROID_NDK_HOME` 指定 SDK/NDK 位置。Windows 构建桌面端还需 PowerShell 7、CMake 3.25+、Ninja 和 x64 MinGW-w64。Linux 桌面端需 CMake 3.20+、Ninja、pkg-config、GTK4 4.10+、libadwaita 1.4+、GLib/GIO 和 zlib 的开发包，以及 `dpkg-deb`。详见[打包说明](../tools/README.md#本机依赖)和 [Linux 客户端说明](../desktop/linux/README.md)。
+- 本机打包依赖 Python 3.9+、JDK 17+、Git，以及 Android SDK Platform 34、Build Tools 34.0.0、Android NDK r27d；用 `ANDROID_SDK_ROOT`（或 `ANDROID_HOME`）和 `ANDROID_NDK_HOME` 指定 SDK/NDK 位置。Windows 构建桌面端还需 PowerShell 7、CMake 3.25+、Ninja、NSIS 和适配目标架构的 MinGW-w64（ARM64 使用 LLVM-MinGW）。Linux 桌面端需 CMake 3.20+、Ninja、pkg-config、GTK4 4.10+、libadwaita 1.4+、GLib/GIO 和 zlib 的开发包，以及 `dpkg-dev`（含 `dpkg-shlibdeps`）。详见[打包说明](../tools/README.md#本机依赖)和 [Linux 客户端说明](../desktop/linux/README.md)。
 - [核心构建脚本](../tools/daemon/build-binaries.sh)以指定上游标签为输入。示例使用 1.106.6。脚本面向 Linux（或 WSL），需要 Git、Python 3、上游标签要求的 Go 工具链及常用 Linux 构建工具。修改 [Go 桥接](../tools/daemon/bridge/)、[移植补丁](../tools/daemon/patches/android-core.patch)或核心内的绕行逻辑后，应重新构建核心。
 - 打包工具从 [module-files.txt](../tools/module-files.txt) 收集模块文件。从自行构建的压缩包或已核验的 Android 发布包解出 `tailscaled`，放到 `build/seed-bin/tailscaled-arm64`；也可用 `TS_ANDROID_CORE` 指定单个 ARM64 核心文件。精简包在安装时下载核心，更新源未发布时使用完整包。
 
@@ -70,7 +70,7 @@ Root 配置目录为 `/data/adb/tailscale/`。
 
 ## 剪贴板直传
 
-Windows 托盘进程、Linux 客户端与 Android Root 服务在各自 Tailscale IPv4 地址上监听 TCP 43821。Android 套接字绑定 `tailscale0`，Windows 使用 `Tailscale` 网卡的接口索引，Linux 绑定 `tailscale0` 的 IPv4 地址并监听 netlink 地址事件。未登录、接口不可用、Windows/Linux 锁屏或 Android 主用户首次解锁前均无法正常互传。Android 订阅网络核心的接口变更事件，在接口地址或索引变化时重启监听。Windows 通过系统地址变更通知重新绑定，Linux 在 `tailscale0` 地址或索引变化时重绑监听。
+Windows 托盘进程、Linux 客户端与 Android Root 服务在各自 Tailscale IPv4 地址上监听 TCP 43821。Android 套接字绑定 `tailscale0`，Windows 使用 `TailNova` 网卡的接口索引，Linux 绑定 `tailnova0` 的 IPv4 地址并监听 netlink 地址事件。未登录、接口不可用、Windows/Linux 锁屏或 Android 主用户首次解锁前均无法正常互传。Android 订阅网络核心的接口变更事件，在接口地址或索引变化时重启监听。Windows 通过系统地址变更通知重新绑定，Linux 在 `tailnova0` 地址或索引变化时重绑监听。
 
 每次发送选择一个在线目标，可以切换同账号的多台设备。收件端根据真实连接源地址和本机 Tailscale 状态核对账号、节点、平台、在线状态及地址，写入前再次确认。Windows 通过受保护命名管道查询 LocalAPI，读取失败时终止本次操作；Linux 通过官方 LocalAPI Unix 套接字查询；Android 在核心内读取 LocalBackend 状态。桌面客户端接受同账号、无标签的在线 Windows、Linux 和 Android 节点，包括同系统的另一台电脑。Android 端接受 Windows 和 Linux 节点。默认发送目标不限制接收来源。
 

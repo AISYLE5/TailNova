@@ -2,12 +2,18 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 
-& "$root/desktop/windows/build.ps1" -Tests
-$native = Join-Path $root 'build/native'
+$arch=if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {'arm64'} else {'amd64'}
+& "$root/desktop/windows/build.ps1" -Tests -Arch $arch
+$native=Join-Path $root $(if ($arch -eq 'arm64') {'build/native-arm64'} else {'build/native'})
 $fixture = Join-Path $root ("build/native-tests-" + [guid]::NewGuid().ToString('N'))
 $keepFixture = $true
 
 try {
+    # Test the same Windows PowerShell host used by setup. The process, file and
+    # registry tests use disposable paths; no network services or accounts change.
+    foreach($test in 'installer-service','install-transaction','registry-cleanup','install-locks','cli-path','start-shortcuts') {
+        & "$env:WINDIR/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PSScriptRoot/$test.ps1"
+    }
     # Build a small Unicode fixture with an empty folder, a hidden file and data
     # that must survive the ZIP round trip byte for byte.
     New-Item -ItemType Directory -Force -Path "$fixture/测试目录/空文件夹" | Out-Null
@@ -24,7 +30,9 @@ try {
     $env:TN_NATIVE_DIR = $fixture
     $env:TN_NATIVE_TEST = Join-Path $native 'native-integration.exe'
     $go = if ($env:GO) { $env:GO } else { 'go' }
-    & $go -C "$root/tools/daemon" test -race -count=1 -timeout 45s ./bridge
+    $race=@()
+    if ($arch -eq "amd64") {$race=@("-race")}
+    & $go -C "$root/tools/daemon" test @race -count=1 -timeout 45s ./bridge
 
     # Check the archive with an independent decoder from the one that wrote it.
     [IO.Compression.ZipFile]::ExtractToDirectory("$fixture/sample.zip", "$fixture/extracted")

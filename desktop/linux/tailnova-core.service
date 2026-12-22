@@ -1,0 +1,18 @@
+[Unit]
+Description=TailNova embedded Tailscale daemon
+After=network-pre.target tailscaled.service
+Wants=network-pre.target
+
+[Service]
+Type=notify
+ExecStart=/usr/lib/tailnova/core/tailscaled --socket=/run/tailnova-core/tailscaled.sock --statedir=/var/lib/tailnova-core --state=/var/lib/tailnova-core/tailscaled.state --tun=tailnova0
+ExecStopPost=/usr/lib/tailnova/core/tailscaled --cleanup --tun=tailnova0
+Restart=on-failure
+RestartSec=5
+RuntimeDirectory=tailnova-core
+RuntimeDirectoryMode=0755
+StateDirectory=tailnova-core
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

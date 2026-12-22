@@ -58,11 +58,34 @@ void testPeerStatus() {
     auto stopped = parseStatus(
         R"({"BackendState":"Stopped","Self":{"ID":"pc","Online":true,"UserID":123,"TailscaleIPs":["100.64.0.1"]}})");
     require(!stopped.online);
+    auto fresh=parseStatus(R"({"BackendState":"NeedsLogin","HaveNodeKey":false,"Self":null})");
+    require(!fresh.online && !fresh.hasAccount && ui::Devices::from(fresh).serviceReady);
+    auto stoppedAccount=parseStatus(R"({"BackendState":"Stopped","HaveNodeKey":true,"Self":{"ID":"pc","UserID":123,"TailscaleIPs":["100.64.0.1"]}})");
+    require(!stoppedAccount.online && stoppedAccount.hasAccount);
     rejects([] { parseStatus(R"({"Self":{"UserID":123,"TailscaleIPs":["100.64.0.1"]}})"); });
     rejects([] { parseStatus(R"({"BackendState":"Running","Self":{"ID":"pc","UserID":"123","Online":true,"TailscaleIPs":["100.64.0.1"]}})"); });
 }
 
 void testDesktopUi() {
+    constexpr ui::Control order[]={ui::Control::Account,ui::Control::Device,ui::Control::Folder,
+        ui::Control::Autostart,ui::Control::AppUpdate,ui::Control::CoreUpdate,ui::Control::Shortcut};
+    static_assert(std::size(ui::settings)==std::size(order));
+    for(size_t k=0;k<std::size(order);++k)require(ui::settings[k].control==order[k]);
+    auto fresh=ui::Devices::from(parseStatus(R"({"BackendState":"NeedsLogin","Version":"1.106.6-test-build"})"));
+    require(fresh.coreVersion==TN_TEXT("1.106.6") && *ui::appVersion());
+
+    // Fixture-only addresses. Self.UserID is the only valid lookup key, even
+    // when a different profile appears first or before the Self object.
+    string self=R"("BackendState":"Running","Self":{"ID":"me","UserID":42,"Online":true,"TailscaleIPs":["100.64.0.10"]})";
+    string users=R"("User":{"99":{"LoginName":"someone@example.test"},"42":{"LoginName":"me@example.test"}})";
+    for(auto json : {"{"+users+","+self+"}","{"+self+","+users+"}"}) {
+        auto d=ui::Devices::from(parseStatus(json));
+        require(d.signedIn && d.accountEmail==TN_TEXT("me@example.test") && NativeView(d.accountLabel())==d.accountEmail);
+    }
+    require(ui::Devices::from(parseStatus("{"+self+R"(,"User":{"99":{"LoginName":"someone@example.test"}}})")).accountEmail.empty());
+    require(ui::Devices::from(parseStatus("{"+self+R"(,"User":{"42":{"LoginName":"non-email"}}})")).accountEmail.empty());
+    require(ui::Devices::from(parseStatus("{"+users+R"(,"BackendState":"NeedsLogin"})")).accountEmail.empty());
+
     require(defaultShortcut.label() == "Ctrl+Shift+Space");
     require(Shortcut{Shortcut::Alt | Shortcut::Shift, "k"}.label() == "Alt+Shift+K");
     require(validPeerKey("123:node-a") && !validPeerKey("0:id") && !validPeerKey("123:bad:key"));
@@ -82,14 +105,7 @@ void testDesktopUi() {
     require(!model.available() && !model.count());
     net.online = true;
     model = ui::Devices::from(std::move(net));
-    int prompts = 0, submissions = 0;
-    auto send = [&] {
-        model.sendClipboard([&](const string& key) { require(key == "123:b"); ++submissions; },
-                            [&] { ++prompts; });
-    };
     model.select("123:missing");
-    send();
-    require(prompts == 1 && !submissions);
     require(model.available() && !model.destination() && model.selected == 2);
     require(model.rows(false) == 3 && model.rows(true) == 1 && model.count() == 1);
     require(!model.choice(2, false) && !model.choice(1, true) && !model.choice(-1, true));
@@ -97,11 +113,7 @@ void testDesktopUi() {
     require(NativeView(model.label(0, true)) == TN_TEXT("Desktop · 100.64.0.2"));
     model.select(*model.choice(1, false));
     require(model.destination() && model.selected == 1 && model.rows(false) == 2);
-    send();
-    require(prompts == 1 && submissions == 1);
     model.select(*model.choice(0, false));
-    send();
-    require(prompts == 2 && submissions == 1);
     require(!model.selected && !model.destination());
 
     string actions;

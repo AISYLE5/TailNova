@@ -199,27 +199,70 @@ Network parseStatus(string_view s) {
     require(!s.empty() && validUtf8(s));
     Reader r{s};
     string owner;
+    string_view profiles;
+    bool selfTagged=false;
     Network net;
-    bool running = false;
+    bool running = false, haveNodeKey = false;
     vector<Node> peers;
     r.object([&](const string& field) {
-        if (field == "BackendState") {
-            running = r.str() == "Running";
-        } else if (field == "Self") {
+        if (field == "Version" && r.peek()=='"') {
+            auto version=r.str();
+            // LocalAPI may append its build fingerprint. Display only the numeric
+            // release; never show the bundled seed as if it were the running core.
+            auto n=version.find_first_not_of("0123456789.");
+            auto prefix=version.substr(0,n);
+            if(!prefix.empty() && prefix.size()<=32 && prefix.front()!='.' && prefix.back()!='.' &&
+               prefix.find("..")==string::npos && std::count(prefix.begin(),prefix.end(),'.')==2)
+                net.coreVersion=prefix;
+        } else if (field == "BackendState") {
+            net.backend = r.str();
+            running = net.backend == "Running";
+        } else if (field == "HaveNodeKey") {
+            haveNodeKey = r.primitive() == "true";
+        } else if (field == "Self" && r.peek() == '{') {
             Node me(r);
-            require(validNodeId(me.id) && !me.user.empty() && !me.ip.empty(), TN_TEXT("Tailscale 状态数据无效。"));
+            if (!validNodeId(me.id) || me.user.empty() || me.ip.empty()) return;
             net.online = me.online && !me.tagged;
             net.pc = me.ip;
             owner = me.user;
+            selfTagged = me.tagged;
             net.identity = owner + ":" + me.id;
+        } else if (field == "User" && r.peek()=='{') {
+            // The profile map can precede Self. Inspect only our own LoginName
+            // after the owning ID is known; do not retain other account profiles.
+            auto start=r.p; r.skip(); profiles=s.substr(start,r.p-start);
         } else if (field == "Peer" && r.peek() == '{') {
             r.object([&](const string&) { peers.emplace_back(r); });
         } else {
             r.skip();
         }
     });
-    require(s.find_first_not_of(" \t\r\n", r.p) == string::npos && !net.pc.empty() && !owner.empty(),
+    require(s.find_first_not_of(" \t\r\n", r.p) == string::npos, TN_TEXT("Tailscale 状态数据无效。"));
+    if(!selfTagged && !owner.empty() && !profiles.empty() && net.backend!="NeedsLogin"){
+        Reader users{profiles};
+        users.object([&](const string& id){
+            if(id!=owner || users.peek()!='{'){users.skip();return;}
+            users.object([&](const string& field){
+                if(field!="LoginName" || users.peek()!='"'){users.skip();return;}
+                auto value=users.str();
+                auto at=value.find('@');
+                if(value.size()<=320 && at!=string::npos && at>0 && at+1<value.size() &&
+                   value.find('@',at+1)==string::npos &&
+                   std::none_of(value.begin(),value.end(),[](unsigned char c){return c<=32 || c==127;}))
+                    net.accountEmail=std::move(value);
+            });
+        });
+    }
+    // A healthy, freshly installed core has no Self ID or address yet.
+    if (!running && (net.backend=="NeedsLogin" || net.backend=="NoState" ||
+        net.backend=="Starting" || net.backend=="NeedsMachineAuth" || net.backend=="Stopped")) {
+        net.hasAccount=net.backend=="NeedsMachineAuth" || (net.backend!="NeedsLogin" && haveNodeKey && !owner.empty());
+        net.online=false;
+        return net;
+    }
+    require(!net.pc.empty() && !owner.empty(),
             TN_TEXT("Tailscale 状态数据无效。"));
+    net.hasAccount=running;
     net.online = net.online && running;
     for (auto& p : peers) {
         bool android = equalAscii(p.os, "android");

@@ -30,7 +30,7 @@ DWORD transfer(HANDLE pipe,HANDLE event,char* data,DWORD size,bool write,ULONGLO
 }
 
 Network localStatus(ULONGLONG until) {
-    Handle pipe(CreateFileW(LR"(\\.\pipe\ProtectedPrefix\Administrators\Tailscale\tailscaled)",
+    Handle pipe(CreateFileW(LR"(\\.\pipe\ProtectedPrefix\Administrators\TailNova\tailscaled)",
         GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,
         FILE_FLAG_OVERLAPPED|SECURITY_SQOS_PRESENT|SECURITY_IDENTIFICATION,nullptr));
     require(pipe);

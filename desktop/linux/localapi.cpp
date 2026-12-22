@@ -5,8 +5,7 @@
 namespace tn {
 namespace {
 string socketPath() {
-    const char* configured = g_getenv("TAILNOVA_SOCKET");
-    return configured && *configured ? configured : "/run/tailscale/tailscaled.sock";
+    return "/run/tailnova-core/tailscaled.sock";
 }
 
 } // namespace
@@ -14,7 +13,7 @@ string socketPath() {
 Network localStatus(int64_t until) {
     require(!stopped() && nowMs() < until, "Tailscale 请求超时。");
     Fd fd(::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
-    require(bool(fd), "无法连接 Tailscale 服务，请确认官方客户端已启动并登录。");
+    require(bool(fd), "无法连接 Tailscale 服务，请确认TailNova 核心服务已启动并登录。");
     sockaddr_un address{};
     address.sun_family = AF_UNIX;
     auto path = socketPath();

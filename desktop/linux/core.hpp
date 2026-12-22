@@ -17,7 +17,7 @@ public:
 
     void start();
     void shutdown();
-    void refresh();
+    void refresh(bool quiet=false);
     void applySettingsUi();
     void applyNetworkUi();
 
@@ -46,12 +46,15 @@ public:
     GtkWidget* toastOverlay = nullptr;
     GtkWidget* heroSubtitle = nullptr;
     GtkWidget* heroDot = nullptr;
+    GtkWidget* accountRow=nullptr;
+    GtkWidget* accountButton=nullptr;
+    GtkWidget* coreVersionRow=nullptr;
+    bool accountPending=false;
     GtkWidget* peerRow = nullptr;
+    GtkWidget* deviceButton = nullptr;
     GtkWidget* shortcutRow = nullptr;
     GtkWidget* receiveDirRow = nullptr;
     GtkWidget* autostartRow = nullptr;
-    GtkWidget* sendClipboardButton = nullptr;
-    GtkWidget* refreshButton = nullptr;
     bool shortcutAvailable = false;
     string shortcutText;
 

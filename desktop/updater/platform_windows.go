@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: BSD-3-Clause
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+	"unsafe"
+)
+
+func installRoot() (string, error) {
+	exe, e := os.Executable()
+	if e != nil {
+		return "", e
+	}
+	return filepath.Dir(filepath.Dir(exe)), nil
+}
+func validateRoot(root string) error {
+	var p [260]uint16
+	r, _, _ := syscall.NewLazyDLL("shell32.dll").NewProc("SHGetFolderPathW").Call(0, 0x26, 0, 0, uintptr(unsafe.Pointer(&p[0])))
+	if r != 0 || !strings.EqualFold(root, filepath.Join(syscall.UTF16ToString(p[:]), "TailNova")) {
+		return errors.New("only the installed Program Files copy may update the TailNova service")
+	}
+	return nil
+}
+func lockRoot(root string, _ bool) (func(), error) {
+	p, e := syscall.UTF16PtrFromString(filepath.Join(root, ".core-update.lock"))
+	if e != nil {
+		return nil, e
+	}
+	h, e := syscall.CreateFile(p, syscall.GENERIC_READ|syscall.GENERIC_WRITE, 0, nil, syscall.OPEN_ALWAYS, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	if e != nil {
+		return nil, e
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".install-transaction", "state.json")); !os.IsNotExist(err) {
+		syscall.CloseHandle(h)
+		return nil, errors.New("incomplete TailNova setup; rerun the installer first")
+	}
+	return func() { syscall.CloseHandle(h) }, nil
+}
+
+type platformService struct{ root string }
+
+func (s platformService) ctl(action string) (string, error) {
+	var path [260]uint16
+	r, _, _ := syscall.NewLazyDLL("kernel32.dll").NewProc("GetSystemDirectoryW").Call(uintptr(unsafe.Pointer(&path[0])), uintptr(len(path)))
+	if r == 0 || r >= uintptr(len(path)) {
+		return "", errors.New("cannot resolve system tools")
+	}
+	ps := filepath.Join(syscall.UTF16ToString(path[:]), "WindowsPowerShell", "v1.0", "powershell.exe")
+	ctx, c := context.WithTimeout(context.Background(), 60*time.Second)
+	defer c()
+	cmd := exec.CommandContext(ctx, ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", filepath.Join(s.root, "update-service.ps1"), action)
+	out, e := cmd.CombinedOutput()
+	if e != nil {
+		return "", fmt.Errorf("TailNova service: %w: %s", e, strings.TrimSpace(string(out)))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+func (s platformService) active() (bool, error) {
+	v, e := s.ctl("Status")
+	if e != nil {
+		return false, e
+	}
+	switch v {
+	case "Running":
+		return true, nil
+	case "Stopped":
+		return false, nil
+	}
+	return false, errors.New("TailNova service busy")
+}
+func (s platformService) stop() error    { _, e := s.ctl("Stop"); return e }
+func (s platformService) start() error   { _, e := s.ctl("Start"); return e }
+func (s platformService) healthy() error { return health(s.root) }
+
+func msg(s string, flags uint32) uintptr {
+	p, e := syscall.UTF16PtrFromString(s)
+	if e != nil {
+		return 0
+	}
+	t, _ := syscall.UTF16PtrFromString("TailNova")
+	r, _, _ := syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(t)), uintptr(flags|0x10000))
+	return r
+}
+func notice(zh bool, s string)        { msg(s, 0x40) }
+func question(zh bool, s string) bool { return msg(s, 0x4|0x20|0x100) == 6 }
+
+// Invoke only our exact Program Files launcher with a strictly numeric release.
+// ShellExecuteEx provides the UAC prompt and an exit handle without a shell.
+func applyGUI(root, key string) error {
+	if e := validateRoot(root); e != nil {
+		return e
+	}
+	type shellInfo struct {
+		Size, Mask                    uint32
+		Wnd                           uintptr
+		Verb, File, Params, Directory *uint16
+		Show                          int32
+		Instance, IDList              uintptr
+		Class                         *uint16
+		ClassKey                      uintptr
+		Hotkey                        uint32
+		Icon, Process                 uintptr
+	}
+	v, _ := syscall.UTF16PtrFromString("runas")
+	ex, _ := syscall.UTF16PtrFromString(filepath.Join(root, "bin", "tailnova.exe"))
+	args, _ := syscall.UTF16PtrFromString("update --confirmed=" + key)
+	info := shellInfo{Mask: 0x40 | 0x100, Verb: v, File: ex, Params: args, Show: 0}
+	info.Size = uint32(unsafe.Sizeof(info))
+	ok, _, err := syscall.NewLazyDLL("shell32.dll").NewProc("ShellExecuteExW").Call(uintptr(unsafe.Pointer(&info)))
+	if ok == 0 {
+		return err
+	}
+	h := syscall.Handle(info.Process)
+	defer syscall.CloseHandle(h)
+	if _, e := syscall.WaitForSingleObject(h, syscall.INFINITE); e != nil {
+		return e
+	}
+	var code uint32
+	if e := syscall.GetExitCodeProcess(h, &code); e != nil {
+		return e
+	}
+	if code != 0 {
+		return fmt.Errorf("administrator update failed (%d); run tailnova update in an administrator terminal for details", code)
+	}
+	return nil
+}
+
+func openAppRelease(url string) error {
+	file, e := syscall.UTF16PtrFromString(url)
+	if e != nil {
+		return e
+	}
+	r, _, last := syscall.NewLazyDLL("shell32.dll").NewProc("ShellExecuteW").Call(0, 0, uintptr(unsafe.Pointer(file)), 0, 0, 1)
+	if r <= 32 {
+		return fmt.Errorf("ShellExecuteW: %v (%d)", last, r)
+	}
+	return nil
+}

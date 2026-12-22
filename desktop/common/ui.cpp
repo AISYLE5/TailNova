@@ -2,6 +2,8 @@
 #include "ui.hpp"
 
 namespace tn::ui {
+Text appVersion() { static const auto value=nativeString(TN_APP_VERSION); return value.c_str(); }
+
 Devices Devices::load() {
     try {
         return from(status());
@@ -15,15 +17,23 @@ Devices Devices::load() {
 
 Devices Devices::from(Network net) {
     Devices result;
+    result.coreVersion=nativeString(net.coreVersion);
+    result.signedIn=net.hasAccount;
+    if(result.signedIn)result.accountEmail=nativeString(net.accountEmail);
+    result.serviceReady=!net.backend.empty();
     if (!net.online) {
         result.state = State::Offline;
-        result.subtitle = tr(TN_TEXT("Tailscale 未运行或未登录"), TN_TEXT("Tailscale is stopped or signed out"));
+        result.subtitle = net.backend=="NeedsLogin" ? tr(TN_TEXT("等待登录"),TN_TEXT("Not signed in")) :
+            net.backend=="NeedsMachineAuth" ? tr(TN_TEXT("等待设备审批"),TN_TEXT("Device approval required")) :
+            tr(TN_TEXT("网络未连接"),TN_TEXT("Network disconnected"));
         return result;
     }
     result.state = State::Connected;
     result.subtitle = tr(TN_TEXT("已连接"), TN_TEXT("Connected"));
-    result.subtitle += nativeString(" · " + net.pc + " · " + std::to_string(net.peers.size()));
-    result.subtitle += tr(TN_TEXT(" 台设备"), net.peers.size() == 1 ? TN_TEXT(" device") : TN_TEXT(" devices"));
+    auto sep=tr(TN_TEXT("·"),TN_TEXT(" · "));
+    result.subtitle += sep; result.subtitle += nativeString(net.pc); result.subtitle += sep;
+    result.subtitle += nativeString(std::to_string(net.peers.size()));
+    result.subtitle += tr(TN_TEXT("台设备"), net.peers.size() == 1 ? TN_TEXT(" device") : TN_TEXT(" devices"));
     result.devices.reserve(net.peers.size());
     for (auto& peer : net.peers) {
         peer.name += nativeString(" · " + peer.ip);

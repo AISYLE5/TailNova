@@ -185,7 +185,7 @@ GVariant* Tray::itemProperty(GDBusConnection*, const gchar*, const gchar*, const
     if (g_strcmp0(property, "Title") == 0) return g_variant_new_string(title);
     if (g_strcmp0(property, "Status") == 0) return g_variant_new_string("Active");
     if (g_strcmp0(property, "WindowId") == 0) return g_variant_new_int32(0);
-    if (g_strcmp0(property, "IconName") == 0) return g_variant_new_string("tailnova");
+    if (g_strcmp0(property, "IconName") == 0) return g_variant_new_string("tailnova-tray");
     if (g_strcmp0(property, "IconThemePath") == 0) return g_variant_new_string("");
     if (g_strcmp0(property, "OverlayIconName") == 0) return g_variant_new_string("");
     if (g_strcmp0(property, "AttentionIconName") == 0) return g_variant_new_string("");
@@ -193,7 +193,7 @@ GVariant* Tray::itemProperty(GDBusConnection*, const gchar*, const gchar*, const
     if (g_strcmp0(property, "Menu") == 0) return g_variant_new_object_path("/MenuBar");
     if (g_strcmp0(property, "IconPixmap") == 0) return emptyPixmaps();
     if (g_strcmp0(property, "ToolTip") == 0)
-        return g_variant_new("(s@a(iiay)ss)", "tailnova", emptyPixmaps(), title,
+        return g_variant_new("(s@a(iiay)ss)", "tailnova-tray", emptyPixmaps(), title,
                              tr("Tailscale 剪贴板与 Taildrop 助手", "Tailscale clipboard and Taildrop companion"));
     return nullptr;
 }

@@ -28,6 +28,7 @@ void Core::start() {
 
 void Core::shutdown() {
     if (quitting.exchange(true)) return;
+    if (window) g_object_set_data(G_OBJECT(window),"tn-account-core",nullptr);
     requestStop();
     collector.reset();
     listener.stop();
@@ -36,12 +37,11 @@ void Core::shutdown() {
     queue.stop();
 }
 
-void Core::refresh() {
+void Core::refresh(bool quiet) {
     if (refreshing || quitting) return;
     if (refreshThread.joinable()) refreshThread.join();
     refreshing = true;
-    model = {};
-    applyNetworkUi();
+    if(!quiet){model={};applyNetworkUi();}
     refreshThread = std::thread([this] {
         struct Result { Core* self; ui::Devices model; };
         g_idle_add([](gpointer data) -> gboolean {

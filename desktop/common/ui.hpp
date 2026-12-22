@@ -9,9 +9,10 @@ struct Label {
     Text get() const { return tr(zh, en); }
 };
 
-inline constexpr Label refresh{TN_TEXT("刷新"), TN_TEXT("Refresh")};
+inline constexpr Label select{TN_TEXT("选择"), TN_TEXT("Select")};
+inline constexpr Label setKey{TN_TEXT("设置"), TN_TEXT("Set")};
 inline constexpr Label change{TN_TEXT("更改…"), TN_TEXT("Change…")};
-inline constexpr Label chooseFolder{TN_TEXT("选择收件文件夹"), TN_TEXT("Choose the receive folder")};
+inline constexpr Label chooseFolder{TN_TEXT("选择接收文件夹"), TN_TEXT("Choose the receive folder")};
 inline constexpr Label send{TN_TEXT("发送剪贴板"), TN_TEXT("Send clipboard")};
 inline constexpr Label ask{TN_TEXT("每次询问"), TN_TEXT("Ask every time")};
 inline constexpr Label offline{TN_TEXT("已保存设备 · 离线"), TN_TEXT("Saved device · offline")};
@@ -24,27 +25,27 @@ inline constexpr Label transferFailed{
 // Logical units. The window may grow beyond the centered content column.
 constexpr int defaultWidth = 560, minWidth = 440, minHeight = 320, maxPageWidth = 760;
 constexpr int inset = 24, gap = 12, headerHeight = 84;
-enum class Control { Device, Folder, Autostart, Shortcut, Send };
+enum class Control { Account, Device, Folder, Autostart, AppUpdate, CoreUpdate, Shortcut };
 struct Row {
     Control control;
     Label label;
     int height;
 };
 constexpr Row settings[] = {
-    {Control::Device, {TN_TEXT("默认发送设备"), TN_TEXT("Default device")}, 72},
-    {Control::Folder, {TN_TEXT("收件文件夹"), TN_TEXT("Receive folder")}, 60},
+    {Control::Account, {TN_TEXT("账号"), TN_TEXT("Account")}, 62},
+    {Control::Device, {TN_TEXT("默认发送设备"), TN_TEXT("Default sending device")}, 60},
+    {Control::Folder, {TN_TEXT("接收文件夹"), TN_TEXT("Receive folder")}, 60},
     {Control::Autostart, {TN_TEXT("开机自启动"), TN_TEXT("Start at boot")}, 52},
-};
-constexpr Row clipboard[] = {
-    {Control::Shortcut, {TN_TEXT("剪贴板快捷键"), TN_TEXT("Clipboard shortcut")}, 124},
-    {Control::Send, send, 66},
+    {Control::AppUpdate, {TN_TEXT("TailNova 版本"), TN_TEXT("TailNova version")}, 60},
+    {Control::CoreUpdate, {TN_TEXT("Tailscale 内核"), TN_TEXT("Tailscale core")}, 60},
+    {Control::Shortcut, {TN_TEXT("设置快捷键"), TN_TEXT("Set shortcut")}, 60},
 };
 constexpr int cardHeight(const auto& rows) {
     int height = 0;
     for (const auto& row : rows) height += row.height;
     return height;
 }
-constexpr int contentHeight = headerHeight + cardHeight(settings) + gap + cardHeight(clipboard) + 16;
+constexpr int contentHeight = headerHeight + cardHeight(settings) + 16;
 
 // GTK negotiates row heights with the theme. Direct2D uses logical pixels.
 template<class View> void layout(View& view) {
@@ -59,7 +60,6 @@ template<class View> void layout(View& view) {
         y += gap;
     };
     card(settings);
-    card(clipboard);
 }
 
 enum TrayAction { Open = 1, Send, Separator, Quit };
@@ -79,6 +79,8 @@ void activate(int id, Show show, Capture capture, Exit quit) {
     }
 }
 
+Text appVersion();
+
 enum class State { Loading, Connected, Offline, Failed };
 struct Device { string key; NativeString label; };
 
@@ -96,18 +98,19 @@ struct Devices {
     Text unavailableReason() const {
         return state == State::Connected ? noDevices.get() : subtitle.c_str();
     }
+    NativeString coreVersion, accountEmail;
+    Text accountLabel() const {
+        if(signedIn)return accountEmail.empty()?tr(TN_TEXT("已登录"),TN_TEXT("Signed in")):accountEmail.c_str();
+        return serviceReady?tr(TN_TEXT("未登录"),TN_TEXT("Not signed in")):tr(TN_TEXT("核心不可用"),TN_TEXT("Core unavailable"));
+    }
+    Text coreVersionLabel() const { return coreVersion.empty() ? tr(TN_TEXT("版本暂不可用"),TN_TEXT("Version unavailable")) : coreVersion.c_str(); }
+    bool signedIn=false;
+    bool serviceReady=false;
     bool busy() const { return state == State::Loading; }
     bool available() const { return state == State::Connected && !devices.empty(); }
     int count() const { return int(devices.size()); }
     const string* destination() const {
         return selected > 0 && selected <= count() ? &devices[selected - 1].key : nullptr;
-    }
-    // A missing or offline default requires an explicit one-time selection.
-    template<class Submit, class Pick>
-    void sendClipboard(Submit submit, Pick pick) const {
-        if (!available()) return;
-        if (auto key = destination()) submit(*key);
-        else pick();
     }
     int rows(bool sending) const { return sending ? count() : count() + 1 + (selected > count()); }
     Text label(int index, bool sending) const;

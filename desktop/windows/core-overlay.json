@@ -1,0 +1,87 @@
+{
+  "cmd/tailscaled/tailscaled_windows.go": [
+    [
+      "const serviceName = \"Tailscale\"",
+      "const serviceName = \"TailNovaCore\"",
+      1
+    ]
+  ],
+  "cmd/tailscaled/tailscaled.go": [
+    [
+      "case \"windows\":\n\t\treturn \"Tailscale\"",
+      "case \"windows\":\n\t\treturn \"TailNova\"",
+      1
+    ],
+    [
+      "strings.EqualFold(filepath.Base(dir), \"tailscale\")",
+      "strings.EqualFold(filepath.Base(dir), \"tailnova\")",
+      1
+    ]
+  ],
+  "paths/paths.go": [
+    [
+      "WindowsProtectedPipePrefix + `Tailscale\\tailscaled`",
+      "WindowsProtectedPipePrefix + `TailNova\\tailscaled`",
+      1
+    ],
+    [
+      "\"Tailscale\", \"server-state.conf\"",
+      "\"TailNova\", \"server-state.conf\"",
+      2
+    ]
+  ],
+  "paths/paths_windows.go": [
+    [
+      "strings.ToLower(filepath.Base(dirPath)) != \"tailscale\"",
+      "strings.ToLower(filepath.Base(dirPath)) != \"tailnova\"",
+      1
+    ]
+  ],
+  "logpolicy/logpolicy.go": [
+    [
+      "\"Tailscale\"",
+      "\"TailNova\"",
+      4
+    ]
+  ],
+  "util/winutil/winutil_windows.go": [
+    [
+      "regBase       = `SOFTWARE\\Tailscale IPN`",
+      "regBase       = `SOFTWARE\\TailNova IPN`",
+      1
+    ]
+  ],
+  "net/tstun/tun_windows.go": [
+    [
+      "tun.WintunTunnelType = \"Tailscale\"",
+      "tun.WintunTunnelType = \"TailNova\"",
+      1
+    ]
+  ],
+  "tsconst/tsconst.go": [
+    [
+      "const WintunInterfaceDesc = \"Tailscale Tunnel\"",
+      "const WintunInterfaceDesc = \"TailNova Tunnel\"",
+      1
+    ],
+    [
+      "{37217669-42da-4657-a55b-0d995d328250}",
+      "{68674c4f-7a83-499e-a5cc-83c103fba721}",
+      1
+    ]
+  ],
+  "client/local/local.go": [
+    [
+      "if runtime.GOOS == \"windows\" && err != nil && sock == paths.DefaultTailscaledSocket()",
+      "if runtime.GOOS == \"windows\" && !lc.UseSocketOnly && err != nil && sock == paths.DefaultTailscaledSocket()",
+      1
+    ]
+  ],
+  "cmd/tailscale/cli/cli.go": [
+    [
+      "var localClient = local.Client{\n\tSocket: paths.DefaultTailscaledSocket(),",
+      "var localClient = local.Client{\n\tUseSocketOnly: true,\n\tSocket: paths.DefaultTailscaledSocket(),",
+      1
+    ]
+  ]
+}

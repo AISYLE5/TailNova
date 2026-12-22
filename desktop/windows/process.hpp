@@ -5,11 +5,11 @@
 
 namespace tn {
 struct ChildProcess {
-    Handle input,output,process;
+    Handle input,output,process,job;
 };
 
 // Only pass the three standard streams to the specified executable.
-inline ChildProcess launch(const wstring& exe,wstring args,bool discard) {
+inline ChildProcess launch(const wstring& exe,wstring args,bool discard,bool ownTree=false) {
     auto command=L"\""+exe+L"\" "+args;
     require(command.size()<32767 && !stopped());
     struct Pipe {
@@ -37,19 +37,31 @@ inline ChildProcess launch(const wstring& exe,wstring args,bool discard) {
     si.StartupInfo.hStdOutput=output;
     si.StartupInfo.hStdError=output;
     // Never inherit another concurrent transfer's pipe or the receiver stop event.
+    // Atomically enroll a transfer in its private kill-on-close job at creation.
+    // If the receiver exits (including a crash), no collector or grandchild survives.
+    Handle job;
+    if (ownTree) {
+        job=Handle(CreateJobObjectW(nullptr,nullptr));require(job);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        require(SetInformationJobObject(job,JobObjectExtendedLimitInformation,&limits,sizeof limits));
+    }
+    DWORD attrs=ownTree?2:1;
     SIZE_T size=0;
-    InitializeProcThreadAttributeList(nullptr,1,0,&size);
+    InitializeProcThreadAttributeList(nullptr,attrs,0,&size);
     vector<BYTE> storage(size);
     si.lpAttributeList=(LPPROC_THREAD_ATTRIBUTE_LIST)storage.data();
-    require(InitializeProcThreadAttributeList(si.lpAttributeList,1,0,&size));
+    require(InitializeProcThreadAttributeList(si.lpAttributeList,attrs,0,&size));
     Finally release{[&]{DeleteProcThreadAttributeList(si.lpAttributeList);}};
     HANDLE handles[]={in.read,output};
     require(UpdateProcThreadAttribute(si.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
         handles,sizeof handles,nullptr,nullptr));
+    if (ownTree) require(UpdateProcThreadAttribute(si.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_JOB_LIST,
+        &job.h,sizeof(HANDLE),nullptr,nullptr));
     PROCESS_INFORMATION pi{};
     require(CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,TRUE,
         EXTENDED_STARTUPINFO_PRESENT|CREATE_NO_WINDOW,nullptr,nullptr,&si.StartupInfo,&pi));
     Handle thread(pi.hThread);
-    return {std::move(in.write),discard?Handle{}:std::move(out->read),Handle(pi.hProcess)};
+    return {std::move(in.write),discard?Handle{}:std::move(out->read),Handle(pi.hProcess),std::move(job)};
 }
 }

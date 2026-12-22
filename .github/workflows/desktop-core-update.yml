@@ -1,0 +1,115 @@
+name: desktop-core-update
+# Read-only CI. These are build artifacts, not public Releases or channel changes.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Stable Tailscale x.y.z; blank uses the reviewed desktop lock'
+        required: false
+      revision:
+        description: 'Packaging revision within this upstream version'
+        default: '1'
+        required: true
+permissions: {contents: read}
+jobs:
+  build:
+    if: github.event_name != 'release' || (!github.event.release.prerelease && !startsWith(github.event.release.tag_name, 'desktop-core-') && !endsWith(github.event.release.tag_name, '-android'))
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {system: windows, arch: amd64}
+          - {system: windows, arch: arm64}
+          - {system: linux, arch: amd64}
+          - {system: linux, arch: arm64}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/daemon/go.mod
+          cache: false
+      - name: Test and build verified private core
+        env:
+          VERSION: ${{ inputs.version }}
+          REVISION: ${{ inputs.revision || '1' }}
+          SYSTEM: ${{ matrix.system }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          (cd desktop/updater && go test ./...)
+          python3 tests/desktop-core.py
+          if [ -n "$VERSION" ]; then python3 tools/update_desktop_core.py "$VERSION" --write; fi
+          python3 tools/desktop_release.py build "$SYSTEM" "$ARCH" "$REVISION" dist-core
+          if [ "$SYSTEM-$ARCH" = linux-amd64 ]; then
+            seed=$(python3 tools/desktop_core.py linux amd64)
+            "$seed/tailscale" version
+            "$seed/tailscaled" --version
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seed-${{ matrix.system }}-${{ matrix.arch }}
+          path: dist-core/*.zip
+          if-no-files-found: error
+  windows-arm64-smoke:
+    needs: build
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@v5
+        with: {go-version-file: tools/daemon/go.mod, cache: false}
+      - uses: actions/download-artifact@v4
+        with: {name: seed-windows-arm64, path: dist-core}
+      - name: Execute the actual Windows ARM64 release archive and update transaction
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne 'Arm64') { throw 'An ARM64 Windows runner is required' }
+          if ((go env GOHOSTARCH).Trim() -ne 'arm64') { throw 'Use a native ARM64 Go toolchain' }
+          $env:TAILNOVA_TEST_ARCHIVE=(Resolve-Path 'dist-core/tailnova-core-windows-arm64.zip').Path
+          go -C desktop/updater test -count=1 -v ./...
+          Expand-Archive -LiteralPath $env:TAILNOVA_TEST_ARCHIVE -DestinationPath dist-core/unpacked
+          & ./dist-core/unpacked/tailscaled.exe --version
+          & ./dist-core/unpacked/tailscale.exe up --help
+  assemble:
+    needs: [build, windows-arm64-smoke]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@v5
+        with: {go-version-file: tools/daemon/go.mod, cache: false}
+      - uses: actions/download-artifact@v4
+        with: {pattern: 'seed-*', path: dist-core, merge-multiple: true}
+      - env:
+          VERSION: ${{ inputs.version }}
+          REVISION: ${{ inputs.revision || '1' }}
+        run: |
+          set -euo pipefail
+          if [ -z "$VERSION" ]; then VERSION=$(jq -r .version feeds/desktop-core.json); fi
+          python3 tools/desktop_release.py feed "$VERSION" "$REVISION" dist-core
+          export TAILNOVA_TEST_ARCHIVE="$PWD/dist-core/tailnova-core-linux-amd64.zip"
+          (cd desktop/updater && go test -v ./...)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-core-release-candidate
+          path: dist-core/*
+          if-no-files-found: error
+
+  # Reserved for a future, separately reviewed release process.
+  # The verified input would be the desktop-core-release-candidate artifact.
+  # This job never runs and has no repository permissions or publishing steps.
+  publish:
+    name: Formal release (reserved)
+    needs: assemble
+    if: ${{ false }}
+    permissions: {}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Placeholder only
+        run: echo 'Desktop release publication is not enabled.'

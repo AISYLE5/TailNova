@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: BSD-3-Clause
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+type fake struct {
+	live, fail    bool
+	starts, stops int
+}
+
+func (s *fake) active() (bool, error) { return s.live, nil }
+func (s *fake) stop() error           { s.stops++; s.live = false; return nil }
+func (s *fake) start() error          { s.starts++; s.live = true; return nil }
+func (s *fake) healthy() error {
+	if s.fail {
+		s.fail = false
+		return errors.New("private socket not ready")
+	}
+	return nil
+}
+func write(t *testing.T, p string, b []byte) {
+	t.Helper()
+	if e := os.WriteFile(p, b, 0644); e != nil {
+		t.Fatal(e)
+	}
+}
+func fixture(t *testing.T) (string, string) {
+	r := t.TempDir()
+	for _, n := range []string{"core", "next"} {
+		if e := os.Mkdir(filepath.Join(r, n), 0755); e != nil {
+			t.Fatal(e)
+		}
+		write(t, filepath.Join(r, n, "identity"), []byte(n))
+	}
+	return r, filepath.Join(r, "next")
+}
+func TestSwap(t *testing.T) {
+	for _, live := range []bool{true, false} {
+		r, n := fixture(t)
+		s := &fake{live: live}
+		if e := swap(r, n, s); e != nil {
+			t.Fatal(e)
+		}
+		b, _ := os.ReadFile(filepath.Join(r, "core", "identity"))
+		if string(b) != "next" || s.live != live || s.starts != s.stops || (!live && s.starts != 0) {
+			t.Fatal(s, string(b))
+		}
+	}
+}
+func TestRollback(t *testing.T) {
+	r, n := fixture(t)
+	s := &fake{live: true, fail: true}
+	if e := swap(r, n, s); e == nil {
+		t.Fatal("accepted broken core")
+	}
+	b, _ := os.ReadFile(filepath.Join(r, "core", "identity"))
+	if string(b) != "core" || !s.live || s.starts != 2 || s.stops != 2 {
+		t.Fatal(s, string(b))
+	}
+	if _, e := os.Stat(filepath.Join(r, ".core-was-running")); !os.IsNotExist(e) {
+		t.Fatal("rollback left transaction")
+	}
+}
+func TestInterrupted(t *testing.T) {
+	r, _ := fixture(t)
+	s := &fake{}
+	write(t, filepath.Join(r, ".core-was-running"), []byte("true"))
+	if e := os.Rename(filepath.Join(r, "core"), filepath.Join(r, ".core-previous")); e != nil {
+		t.Fatal(e)
+	}
+	if e := recoverCore(r, s); e != nil || !s.live {
+		t.Fatal(e, s)
+	}
+}
+func TestArchiveBoundary(t *testing.T) {
+	for _, n := range []string{"../escape", "extra", "tailscale/../state"} {
+		p := t.TempDir()
+		var b bytes.Buffer
+		z := zip.NewWriter(&b)
+		w, _ := z.Create(n)
+		w.Write([]byte("x"))
+		z.Close()
+		file := filepath.Join(p, "fixture.zip")
+		write(t, file, b.Bytes())
+		if e := unpack(file, p, Version{"1.1.1", 1}); e == nil {
+			t.Fatal(n)
+		}
+	}
+}
+func TestChannel(t *testing.T) {
+	k := runtime.GOOS + "-" + runtime.GOARCH
+	f := Feed{1, repo, "published", "1.106.6", 1, map[string]Asset{k: {1, strings.Repeat("a", 64)}}}
+	n, _, addr, e := f.release()
+	if e != nil || !strings.Contains(addr, "/desktop-core-v1.106.6-r1/") || !n.after(Version{"1.106.6", 0}) || n.after(Version{"1.110.0", 0}) {
+		t.Fatal(addr, e)
+	}
+	for _, v := range []string{"../bad", "1.0.1-alpha", "1.01.1", "99999999.0.0"} {
+		f.Version = v
+		if _, _, _, e := f.release(); e == nil {
+			t.Fatal(v)
+		}
+	}
+	for _, s := range []string{"http://github.com", "https://evil.org/", "https://github.com:8888/", "https://user@github.com/"} {
+		u, _ := url.Parse(s)
+		if trusted(u) {
+			t.Fatal(s)
+		}
+	}
+}
+
+type wire func(*http.Request) (*http.Response, error)
+
+func (w wire) RoundTrip(q *http.Request) (*http.Response, error) { return w(q) }
+func channel(t *testing.T, f Feed, data []byte) *int {
+	t.Helper()
+	calls := 0
+	old := httpClient
+	httpClient = &http.Client{Transport: wire(func(req *http.Request) (*http.Response, error) {
+		b := data
+		if req.URL.String() == feedURL {
+			b, _ = json.Marshal(f)
+		} else {
+			_, _, uri, e := f.release()
+			if e != nil || req.URL.String() != uri {
+				return nil, fmt.Errorf("unexpected URL %s", req.URL)
+			}
+			calls++
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(b)), ContentLength: int64(len(b)), Header: make(http.Header)}, nil
+	})}
+	t.Cleanup(func() { httpClient = old })
+	return &calls
+}
+func base(t *testing.T, v string) (string, Feed) {
+	r := t.TempDir()
+	os.Mkdir(filepath.Join(r, "core"), 0755)
+	s := Seed{Target: []string{runtime.GOOS, runtime.GOARCH}}
+	s.Lock.Version = v
+	b, _ := json.Marshal(s)
+	write(t, filepath.Join(r, "core", "seed.json"), b)
+	return r, Feed{1, repo, "published", v, 1, nil}
+}
+func TestBadChecksumNoServiceStop(t *testing.T) {
+	r, f := base(t, "1.106.6")
+	f.Assets = map[string]Asset{runtime.GOOS + "-" + runtime.GOARCH: {3, strings.Repeat("0", 64)}}
+	calls := channel(t, f, []byte("bad"))
+	s := &fake{live: true}
+	if e := runUpdate(r, "--check", s, fixtureLock); e != nil || *calls != 0 {
+		t.Fatal(e, *calls)
+	}
+	if e := runUpdate(r, "", s, fixtureLock); e == nil || s.stops != 0 || *calls != 1 {
+		t.Fatal(e, s, *calls)
+	}
+}
+func TestNoDowngrade(t *testing.T) {
+	r, f := base(t, "1.106.6")
+	f.Version = "1.100.0"
+	f.Assets = map[string]Asset{runtime.GOOS + "-" + runtime.GOARCH: {3, strings.Repeat("0", 64)}}
+	calls := channel(t, f, nil)
+	s := &fake{live: true}
+	if e := runUpdate(r, "", s, fixtureLock); e != nil || s.stops != 0 || *calls != 0 {
+		t.Fatal(e, s, *calls)
+	}
+}
+
+// Test-only in-memory HTTP responses: no CLI, environment, or configuration
+// option in the installed updater can override a release URL or skip checks.
+func TestReleaseArchive(t *testing.T) {
+	path := os.Getenv("TAILNOVA_TEST_ARCHIVE")
+	if path == "" {
+		t.Skip("supply a locally built release candidate ZIP")
+	}
+	data, e := os.ReadFile(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	z, e := zip.OpenReader(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer z.Close()
+	var actual Seed
+	for _, v := range z.File {
+		if v.Name == "seed.json" {
+			fp, _ := v.Open()
+			e = json.NewDecoder(fp).Decode(&actual)
+			fp.Close()
+			if e != nil {
+				t.Fatal(e)
+			}
+		}
+	}
+	r, f := base(t, actual.Lock.Version)
+	f.Revision = actual.Revision
+	f.Assets = map[string]Asset{runtime.GOOS + "-" + runtime.GOARCH: {int64(len(data)), fmt.Sprintf("%x", sha256.Sum256(data))}}
+	calls := channel(t, f, data)
+	s := &fake{live: true}
+	if e = runUpdate(r, "", s, fixtureLock); e != nil {
+		t.Fatal(e)
+	}
+	_, v, e := loadSeed(filepath.Join(r, "core"))
+	if e != nil || v.Revision != f.Revision || s.starts != 1 {
+		t.Fatal(v, e, s)
+	}
+	if e = runUpdate(r, "", s, fixtureLock); e != nil || *calls != 1 || s.starts != 1 {
+		t.Fatal(e, *calls, s)
+	}
+	ctx, c := context.WithTimeout(context.Background(), 15*time.Second)
+	defer c()
+	o, e := exec.CommandContext(ctx, filepath.Join(r, "core", files()[0]), "version").CombinedOutput()
+	if e != nil || !bytes.Contains(o, []byte(actual.Lock.Version)) {
+		t.Fatal(e, string(o))
+	}
+	t.Logf("installed CLI identifies as %s", actual.Lock.Version)
+}
+
+// No host package manager or service is touched by fixture transactions.
+func fixtureLock(_ string, _ bool) (func(), error) { return func() {}, nil }

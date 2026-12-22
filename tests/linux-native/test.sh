@@ -50,4 +50,19 @@ stdbuf -oL -eL "$build/native-integration" "$fixture"
 xvfb-run -a env GDK_BACKEND=x11 GTK_A11Y=none GSK_RENDERER=cairo "$build/clipboard-test" \
     "$fixture/image.png" "$fixture/test & 文本.txt" "$fixture/测试目录/中文.txt"
 
-echo "PASS linux-native"
+# Keep the GTK/DBus fixture out of the real desktop, config and account session.
+mkdir -p "$fixture/home" "$fixture/runtime"
+chmod 700 "$fixture/runtime"
+# Intentionally omit service directories: no portal/document filesystem should
+# be activated inside the fixture or race its cleanup when the bus exits.
+cat > "$fixture/session.conf" <<'BUS'
+<busconfig>
+  <type>session</type><listen>unix:tmpdir=/tmp</listen><auth>EXTERNAL</auth>
+  <policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy>
+</busconfig>
+BUS
+env HOME="$fixture/home" XDG_CONFIG_HOME="$fixture/home/.config" XDG_DATA_HOME="$fixture/home/.local/share" \
+    XDG_RUNTIME_DIR="$fixture/runtime" GSETTINGS_BACKEND=memory LC_ALL=C.UTF-8 \
+    GDK_BACKEND=x11 GTK_A11Y=none GSK_RENDERER=cairo \
+    xvfb-run -a dbus-run-session --config-file="$fixture/session.conf" -- "$build/account-ui-test"
+echo "PASS linux-native (including settings, tray identity and light/dark rendering)"

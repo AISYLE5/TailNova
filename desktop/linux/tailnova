@@ -1,0 +1,10 @@
+#!/bin/sh
+# No shell evaluation: preserve upstream argument boundaries, signals and status.
+# Desktop actions are kept separate from Tailscale network subcommands.
+case ${1-} in
+    update) exec /usr/lib/tailnova/tailnova-update "$@" ;;
+    gui) shift; exec /usr/lib/tailnova/TailNova "$@" ;;
+    --background|--send-clipboard|--send-files|--quit|--check)
+        exec /usr/lib/tailnova/TailNova "$@" ;;
+esac
+exec /usr/lib/tailnova/core/tailscale "$@"

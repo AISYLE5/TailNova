@@ -1,0 +1,105 @@
+"""Offline regression tests for seed integrity/architecture; no service installation."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from desktop_core import names, verify, verify_windows_pe, writable_module_copy
+
+
+class SeedTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.seed = Path(self.tmp.name)
+        self.lock = {"version":"test"}
+        names_ = names("linux")
+        for n in names_:
+            data = bytearray(64)
+            data[:6] = b"\x7fELF\x02\x01"
+            data[18:20] = (62).to_bytes(2, "little")
+            (self.seed / n).write_bytes(data)
+        self.meta = {"lock":self.lock, "target":["linux","amd64"],
+                     "sha256":{n:hashlib.sha256((self.seed/n).read_bytes()).hexdigest() for n in names_}}
+        self.save()
+
+    def save(self):
+        (self.seed / "seed.json").write_text(json.dumps(self.meta), encoding="utf-8")
+
+
+    @unittest.skipUnless(os.name == "posix", "Go module cache POSIX permissions")
+    def test_cold_module_copy(self):
+        cache = self.seed / "module"
+        cli = cache / "cmd" / "tailscale" / "cli"
+        cli.mkdir(parents=True)
+        original = cli / "cli.go"
+        original.write_text("original")
+        dirs = [cli, *[p for p in cli.parents if p == cache or cache in p.parents]]
+        try:
+            original.chmod(0o444)
+            for d in dirs: d.chmod(0o555)
+            private = self.seed / "private"
+            writable_module_copy(cache, private)
+            copied = private / cli.relative_to(cache)
+            self.assertTrue(copied.stat().st_mode & 0o200)
+            (copied / "tailnova_account.go").write_text("new")
+            (copied / "cli.go").write_text("changed")
+            self.assertEqual(original.read_text(), "original")
+            self.assertFalse(cli.stat().st_mode & 0o200)
+            self.assertFalse((cli / "tailnova_account.go").exists())
+        finally:
+            for d in reversed(dirs): d.chmod(0o755)
+
+    def test_intact(self):
+        verify(self.seed,"linux","amd64",self.lock)
+
+    def test_changed(self):
+        (self.seed / "tailscaled").write_bytes(b"wrong")
+        with self.assertRaises(ValueError):
+            verify(self.seed,"linux","amd64",self.lock)
+
+    def test_wrong_arch(self):
+        self.meta["target"][1] = "arm64"
+        self.save()
+        with self.assertRaises(ValueError):
+            verify(self.seed,"linux","arm64",self.lock)
+
+    def test_different_pin(self):
+        with self.assertRaises(ValueError):
+            verify(self.seed,"linux","amd64",{"version":"other"})
+
+    def test_missing_artifact(self):
+        del self.meta["sha256"]["tailscale"]
+        self.save()
+        with self.assertRaises(ValueError):
+            verify(self.seed,"linux","amd64",self.lock)
+
+class WindowsSeedTest(unittest.TestCase):
+    @staticmethod
+    def image(machine):
+        b=bytearray(256);b[:2]=b"MZ";b[60:64]=(128).to_bytes(4,"little")
+        b[128:132]=b"PE\0\0";b[132:134]=machine.to_bytes(2,"little");b[152:154]=b"\x0b\x02";return b
+    def test_windows_bitness_and_cpu(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t)/"file.exe"
+            for arch,machine,other in [("amd64",0x8664,"arm64"),("arm64",0xaa64,"amd64")]:
+                data=self.image(machine);p.write_bytes(data);verify_windows_pe(p,arch)
+                with self.assertRaises(ValueError):verify_windows_pe(p,other)
+                data[152:154]=b"\x0b\x01";p.write_bytes(data)
+                with self.assertRaises(ValueError):verify_windows_pe(p,arch)
+    def test_arm64_driver_is_not_interchangeable(self):
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);lock={"version":"fixture"};sums={}
+            for name in names("windows"):
+                p=root/name;p.write_bytes(self.image(0x8664 if name=="wintun.dll" else 0xaa64))
+                sums[name]=hashlib.sha256(p.read_bytes()).hexdigest()
+            (root/"seed.json").write_text(json.dumps({"target":["windows","arm64"],"sha256":sums,"lock":lock}))
+            with self.assertRaisesRegex(ValueError,"wintun.dll"):verify(root,"windows","arm64",lock)
+
+
+if __name__ == "__main__":
+    unittest.main()

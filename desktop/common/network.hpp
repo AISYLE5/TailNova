@@ -26,6 +26,9 @@ struct Network {
     string pc, identity;
     bool online = false;
     vector<Peer> peers;
+    string backend;
+    bool hasAccount=false;
+    string coreVersion, accountEmail;
 
     const Peer* unique(const string& value, string Peer::*field) const {
         const Peer* found = nullptr;

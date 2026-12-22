@@ -6,8 +6,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(TAILNOVA_VERSION "1.0.0" CACHE STRING "TailNova version")
 
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4)
-pkg_check_modules(ADW REQUIRED IMPORTED_TARGET libadwaita-1)
+pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4>=4.10)
+pkg_check_modules(ADW REQUIRED IMPORTED_TARGET libadwaita-1>=1.4)
 pkg_check_modules(ZLIB REQUIRED IMPORTED_TARGET zlib)
 
 add_library(bridge STATIC
@@ -35,6 +35,10 @@ target_compile_definitions(TailNova PRIVATE TN_VERSION="${TAILNOVA_VERSION}")
 
 include(../common/desktop.cmake)
 if(NATIVE_TESTS)
+    add_executable(account-ui-test ../../tests/linux-native/account-ui.cpp)
+    # This fixture uses assert() to drive and validate real widget interactions.
+    target_compile_options(account-ui-test PRIVATE -UNDEBUG)
+    target_link_libraries(account-ui-test PRIVATE bridge)
     add_executable(clipboard-test ../../tests/linux-native/clipboard-test.cpp)
     target_link_libraries(clipboard-test PRIVATE bridge)
 endif()

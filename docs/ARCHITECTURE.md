@@ -11,8 +11,8 @@
 | Android APK | Java 11 语言级别、平台 Views / XML、ART、AAPT2、发布版使用 R8 | 只在界面或系统文件访问需要时运行。前台订阅状态，按节点更新列表。保留分享入口和 DocumentsProvider |
 | Root 生命周期 | NDK C++20、Bionic、RAII、epoll、signalfd、inotify、timerfd | 单线程父进程直接托管 tailscaled，负责启动、停机、崩溃恢复、升级交接。Shell 限于安装、卸载、引导 |
 | Android 系统剪贴板 | 小型 Java DEX、app_process、Android Binder | 按需校验系统状态和写入剪贴板。Go 核心负责网络监听、队列和节点校验 |
-| Windows | C++20、Win32、COM / OLE、Direct2D、DirectWrite、WIC、Winsock | 保留官方 Tailscale。GUI 窗口按需创建，后台接收器托管全局快捷键、托盘菜单与拖放、剪贴板监听与自动收件；界面与 Linux 保持一致 |
-| Linux | C++20、GTK4/libadwaita、GIO/D-Bus、LocalAPI、官方 CLI、zlib | 保留官方 Tailscale。单实例客户端在后台监听 `tailscale0:43821`，按需执行传输；XDG 门户管理全局快捷键，StatusNotifierItem 提供托盘菜单 |
+| Windows | C++20、Win32、COM / OLE、Direct2D、DirectWrite、WIC、Winsock | 随包安装 Tailscale 核心及 CLI。GUI 窗口按需创建，后台接收器托管全局快捷键、托盘菜单与拖放、剪贴板监听与自动收件；界面与 Linux 保持一致 |
+| Linux | C++20、GTK4/libadwaita、GIO/D-Bus、LocalAPI、内置 CLI、zlib | 随包安装 Tailscale 核心及 CLI。单实例客户端在后台监听 `tailnova0:43821`，按需执行传输；XDG 门户管理全局快捷键，StatusNotifierItem 提供托盘菜单 |
 | 网络核心与绕行 | 上游 Go tailscaled、系统 TUN、Linux 策略路由、现有 netmon 与 Taildrop | 在核心内处理网络事件和绕行规则，普通数据包不经过独立代理 |
 
 ```mermaid
@@ -25,10 +25,10 @@ flowchart TB
         Core <-->|"路由与数据包"| Tun["系统 TUN"]
     end
     subgraph PC["Windows"]
-        Client["C++ TailNova · 每会话一实例"] <-->|"受保护管道或官方 CLI"| Service["官方 Tailscale 服务"]
+        Client["C++ TailNova · 每会话一实例"] <-->|"受保护管道或内置 CLI"| Service["内置 Tailscale 核心服务"]
     end
     subgraph Linux["Linux 桌面"]
-        LClient["C++ TailNova · 单实例"] <-->|"LocalAPI 或官方 CLI"| LService["官方 Tailscale 服务"]
+        LClient["C++ TailNova · 单实例"] <-->|"LocalAPI 或内置 CLI"| LService["内置 Tailscale 核心服务"]
         LPortal["XDG Portal / 托盘"] <-->|"快捷键、菜单"| LClient
     end
     Client <-->|"TCP 43821 文本"| LClient
@@ -68,7 +68,7 @@ Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父�
 
 ### Windows 客户端
 
-- [状态查询](../desktop/windows/localapi.cpp)只访问官方服务的受保护管道。官方 CLI 用于 Taildrop 文件传输。
+- [状态查询](../desktop/windows/localapi.cpp)仅访问 TailNova 独立的受保护管道。内置 CLI 用于 Taildrop 文件传输。
 - [后台接收器与托盘](../desktop/windows/app.cpp)由 GUI 启动并按需重建，承载全局快捷键、托盘菜单（打开、发送剪贴板、退出）、剪贴板监听和自动收件。窗口关闭后接收器继续运行，托盘可重新打开窗口。
 - [托盘拖放](../desktop/windows/tray.cpp)只针对 TailNova 自己的托盘图标：平时用 `Shell_NotifyIconGetRect` 定位图标，图标位于溢出区时通过 UI Automation 查找；仅在拖动期间显示置顶透明覆盖窗口并注册 `IDropTarget`，把文件或文本交给同一发送队列。
 - [界面与交互](../desktop/windows/ui.cpp)使用与 Linux 相同的卡片布局和文案：状态头部、默认设备、剪贴板发送、文件接收、后台设置；窗口只保留一个「发送剪贴板」按钮，没有文本输入框、发送文件选择器或应用内品牌图标。
@@ -76,7 +76,7 @@ Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父�
 
 ### Linux 客户端
 
-- [LocalAPI 和接口发现](../desktop/linux/localapi.cpp)通过官方 Unix 套接字读取状态，[平台模块](../desktop/linux/platform.cpp)检查 `tailscale0` 状态和 `100.64.0.0/10` 地址。文件路径、配置和自动启动项使用 XDG 目录。
-- [传输适配](../desktop/linux/transport.cpp)负责套接字等待和官方 CLI 的输入输出。[子进程管理](../desktop/linux/process.cpp)在等待退出时同时读取输出，普通文件无需额外读写线程。仅在发送图片或 ZIP 时启动写入线程。[监听器](../desktop/linux/receiver.cpp)在 netlink 地址变化时重绑，监听失败后延迟重试。
+- [LocalAPI 和接口发现](../desktop/linux/localapi.cpp)通过专有 Unix 套接字读取状态，[平台模块](../desktop/linux/platform.cpp)检查 `tailnova0` 状态和 `100.64.0.0/10` 地址。文件路径、配置和自动启动项使用 XDG 目录。
+- [传输适配](../desktop/linux/transport.cpp)负责套接字等待和内置 CLI 的输入输出。[子进程管理](../desktop/linux/process.cpp)在等待退出时同时读取输出，普通文件无需额外读写线程。仅在发送图片或 ZIP 时启动写入线程。[监听器](../desktop/linux/receiver.cpp)在 netlink 地址变化时重绑，监听失败后延迟重试。
 - [剪贴板](../desktop/linux/clipboard.cpp)通过 GDK4 读取文本、图片或文件列表；接收线程把写入请求交给 GLib 主循环。全局快捷键来自 XDG `GlobalShortcuts` 门户，托盘通过 StatusNotifierItem/DBusMenu 暴露操作。
 - [核心与界面](../desktop/linux/core.cpp)维护发送队列、自动收件和设置；[界面](../desktop/linux/ui.cpp)使用 GTK4/libadwaita。实现细节见 [Linux 客户端说明](../desktop/linux/README.md)。

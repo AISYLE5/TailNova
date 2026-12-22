@@ -1,0 +1,30 @@
+"""Build the stable core updater/launcher (standard library only)."""
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+def prepare(system, arch):
+    if (system,arch) not in {("linux","amd64"),("linux","arm64"),("windows","amd64"),("windows","arm64")}:
+        raise ValueError("unsupported update target")
+    src = ROOT/"desktop/updater"
+    h = hashlib.sha256()
+    for p in sorted([src/"go.mod",*src.glob("*.go")]):
+        if not p.name.endswith("_test.go"):
+            h.update(p.name.encode()); h.update(p.read_bytes().replace(b"\r\n",b"\n"))
+    dest = ROOT/"build/core-updater"/h.hexdigest()[:16]/(system+"-"+arch)/("tailnova.exe" if system=="windows" else "tailnova-update")
+    if dest.is_file(): return dest
+    env=dict(os.environ, GOOS=system, GOARCH=arch, CGO_ENABLED="0", GOWORK="off",GOFLAGS="",GOTOOLCHAIN="local")
+    go=shutil.which("go") or ROOT/("build/toolchain/go/bin/go.exe" if os.name=="nt" else "build/toolchain/go/bin/go")
+    dest.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as t:
+        p=Path(t)/dest.name
+        subprocess.run([go,"build","-mod=readonly","-trimpath","-buildvcs=false","-ldflags=-s -w","-o",p,"."],cwd=src,env=env,check=True)
+        os.replace(p,dest)
+    return dest
+
+if __name__=="__main__": print(prepare(*sys.argv[1:]))

@@ -1,0 +1,33 @@
+{
+  "paths/paths.go": [
+    [
+      "func DefaultTailscaledSocket() string {",
+      "func DefaultTailscaledSocket() string {\n\tif runtime.GOOS == \"linux\" { return \"/run/tailnova-core/tailscaled.sock\" }",
+      1
+    ]
+  ],
+  "paths/paths_unix.go": [
+    [
+      "/var/lib/tailscale/tailscaled.state",
+      "/var/lib/tailnova-core/tailscaled.state",
+      1
+    ],
+    [
+      "filepath.Base(dir) != \"tailscale\"",
+      "filepath.Base(dir) != \"tailnova-core\"",
+      1
+    ],
+    [
+      "xdgDataHome(), \"tailscale\",",
+      "xdgDataHome(), \"tailnova-core\",",
+      1
+    ]
+  ],
+  "cmd/tailscale/cli/cli.go": [
+    [
+      "var localClient = local.Client{\n\tSocket: paths.DefaultTailscaledSocket(),",
+      "var localClient = local.Client{\n\tUseSocketOnly: true,\n\tSocket: paths.DefaultTailscaledSocket(),",
+      1
+    ]
+  ]
+}

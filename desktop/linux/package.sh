@@ -5,18 +5,25 @@ set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 out_dir=${1:?usage: package.sh OUT_DIR [VERSION]}
 version=${2:-$(sed -n 's/^version=//p' "$root/android/module/module.prop" | head -n 1)}
-binary="$root/build/linux/TailNova"
-test -x "$binary" || { echo "missing $binary; run desktop/linux/build.sh first" >&2; exit 1; }
-command -v dpkg-deb >/dev/null || { echo "dpkg-deb is required to build the Linux package" >&2; exit 1; }
-
-machine=$(uname -m)
-case "$machine" in
-    x86_64|amd64) arch=amd64 ;;
-    aarch64|arm64) arch=arm64 ;;
-    *) echo "unsupported Debian architecture: $machine" >&2; exit 1 ;;
+arch=${3:-$(dpkg --print-architecture)}
+case $arch in
+    amd64) suffix= ;;
+    arm64) suffix=-arm64 ;;
+    *) echo "unsupported Debian architecture: $arch" >&2; exit 1 ;;
 esac
-
-stage="$out_dir/TailNova-${version}_${arch}"
+binary="$root/build/linux${suffix}/TailNova"
+test -x "$binary" || { echo "missing $binary; run desktop/linux/build.sh --arch $arch first" >&2; exit 1; }
+for tool in dpkg-deb dpkg-architecture dpkg-shlibdeps; do
+    command -v "$tool" >/dev/null || { echo "$tool is required (install dpkg-dev)" >&2; exit 1; }
+done
+seed=$(python3 "$root/tools/desktop_core.py" linux "$arch")
+core_version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$root/feeds/desktop-core.json")
+# Build package metadata and executable modes on a native temporary filesystem.
+# A checkout/output directory on vboxsf or NTFS cannot represent those modes.
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/tailnova-deb.XXXXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+stage="$scratch/debian/tailnova"
+mkdir -p -- "$out_dir"
 install -d "$stage/DEBIAN" \
     "$stage/usr/bin" \
     "$stage/usr/lib/tailnova" \
@@ -24,35 +31,75 @@ install -d "$stage/DEBIAN" \
     "$stage/usr/share/icons/hicolor/512x512/apps" \
     "$stage/usr/share/doc/tailnova" \
     "$stage/usr/share/nautilus-python/extensions"
+install -d "$stage/usr/lib/tailnova/core" "$stage/usr/lib/systemd/system"
+for file in tailscale tailscaled; do
+    install -m 0755 "$seed/$file" "$stage/usr/lib/tailnova/core/$file"
+done
+for file in LICENSE THIRD-PARTY.md seed.json; do
+    install -m 0644 "$seed/$file" "$stage/usr/lib/tailnova/core/$file"
+done
+install -m 0644 "$root/desktop/linux/tailnova-core.service" "$stage/usr/lib/systemd/system/"
+install -Dm 0644 "$root/desktop/linux/50-tailnova-exclusive.conf" "$stage/usr/lib/systemd/system/tailscaled.service.d/50-tailnova-exclusive.conf"
+for hook in preinst prerm; do install -m 0755 "$root/desktop/linux/package-prepare" "$stage/DEBIAN/$hook"; done
+for hook in postinst postrm; do install -m 0755 "$root/desktop/linux/$hook" "$stage/DEBIAN/$hook"; done
+updater=$(python3 "$root/tools/desktop_updater.py" linux "$arch")
+install -m 0755 "$updater" "$stage/usr/lib/tailnova/tailnova-update"
 install -m 0755 "$binary" "$stage/usr/lib/tailnova/TailNova"
-ln -s /usr/lib/tailnova/TailNova "$stage/usr/bin/tailnova"
+install -m 0755 "$root/desktop/linux/tailnova" "$stage/usr/bin/tailnova"
 install -m 0644 "$root/desktop/linux/org.aisyle.TailNova.desktop" \
     "$stage/usr/share/applications/org.aisyle.TailNova.desktop"
 install -m 0644 "$root/desktop/linux/tailnova.png" \
     "$stage/usr/share/icons/hicolor/512x512/apps/tailnova.png"
+install -m 0644 "$root/desktop/linux/tailnova-tray.png" \
+    "$stage/usr/share/icons/hicolor/512x512/apps/tailnova-tray.png"
 install -m 0644 "$root/desktop/linux/nautilus-taildrop.py" \
     "$stage/usr/share/nautilus-python/extensions/tailnova-nautilus.py"
 install -m 0644 "$root/desktop/linux/README.md" "$stage/usr/share/doc/tailnova/README.md"
 install -m 0644 "$root/LICENSE" "$stage/usr/share/doc/tailnova/copyright"
+# Compute the versioned runtime dependencies from the actual ELF, not from the
+# minimum source build target (GTK/GIO/libstdc++ ABIs differ by distribution).
+cat > "$scratch/debian/control" <<'BUILD_CONTROL'
+Source: tailnova
+Section: net
+Priority: optional
+Maintainer: AISYLE5 <aisyle5@users.noreply.github.com>
+
+Package: tailnova
+Architecture: any
+Description: TailNova desktop
+BUILD_CONTROL
+runtime_deps=$(cd "$scratch" && dpkg-architecture -a"$arch" -c dpkg-shlibdeps -O -edebian/tailnova/usr/lib/tailnova/TailNova)
+[[ $runtime_deps == shlibs:Depends=?* ]] || { echo "Missing runtime dependency metadata" >&2; exit 1; }
+runtime_deps=${runtime_deps#shlibs:Depends=}
 installed_kb=$(du -sk "$stage" | cut -f1)
 
 cat > "$stage/DEBIAN/control" <<CONTROL
 Package: tailnova
-Version: $version
+Version: ${version}+ts${core_version}
 Section: net
 Priority: optional
 Architecture: $arch
 Maintainer: AISYLE5 <aisyle5@users.noreply.github.com>
 Homepage: https://github.com/AISYLE5/TailNova
 Installed-Size: $installed_kb
-Depends: libc6, libstdc++6, libgcc-s1, libgtk-4-1, libadwaita-1-0, libglib2.0-0t64 | libglib2.0-0, zlib1g
-Recommends: tailscale, gnome-shell-extension-appindicator, nautilus, python3-nautilus
+Depends: zenity, pkexec | policykit-1, libglib2.0-bin, init-system-helpers, systemd, ca-certificates, iproute2, iptables, ${runtime_deps}
+Recommends: gnome-shell-extension-appindicator, nautilus, python3-nautilus
 Description: Tailscale clipboard and Taildrop companion for Linux desktops
  Shares clipboard text directly over Tailscale with rooted Android devices,
  receives and sends files and folders through Taildrop, and can run in the
- background from the desktop session. Requires the official Tailscale client.
+ background from the desktop session. Includes its own Tailscale daemon and CLI.
 CONTROL
 
-package="$out_dir/TailNova-${version}.deb"
+# Refuse mislabeled packages, including a GUI, updater or seed from another architecture.
+python3 - "$stage/usr/lib/tailnova" "$arch" <<'VERIFY_ELF'
+from pathlib import Path
+import sys
+base=Path(sys.argv[1]); machine={"amd64":62,"arm64":183}[sys.argv[2]]
+for path in ("TailNova","tailnova-update","core/tailscale","core/tailscaled"):
+    with (base/path).open("rb") as f: header=f.read(20)
+    if header[:6]!=b"\x7fELF\x02\x01" or int.from_bytes(header[18:20],"little")!=machine:
+        raise SystemExit("Wrong binary architecture for "+path)
+VERIFY_ELF
+package="$out_dir/TailNova-${version}-${arch}.deb"
 dpkg-deb --root-owner-group --build "$stage" "$package" >/dev/null
 echo "built $package"

@@ -57,6 +57,13 @@ string readFixture(const wstring& name)
 // as a minimal `tailscale file cp` CLI, recording what it receives in files.
 int mock(int argc, wchar_t** argv)
 {
+    if(argc==2 && wstring(argv[1])==L"--tree-wait"){Sleep(15000);return 0;}
+    if(argc==2 && wstring(argv[1])==L"--tree-parent"){
+        auto grandchild=launch(cli(),L"--tree-wait",true);
+        auto pid=GetProcessId(grandchild.process);
+        writeAll(GetStdHandle(STD_OUTPUT_HANDLE),reinterpret_cast<const char*>(&pid),sizeof pid);
+        Sleep(15000);return 0;
+    }
     if (argc == 2 && wstring(argv[1]) == L"--sink") {
         string block(16384, 'x');
         writeAll(GetStdHandle(STD_OUTPUT_HANDLE), block.data(), block.size());
@@ -371,6 +378,23 @@ int wmain(int argc, wchar_t** argv)
             require(!child.output && WaitForSingleObject(child.process, 5000) == WAIT_OBJECT_0
                     && GetExitCodeProcess(child.process, &code) && !code);
             puts("ok: file collector without output pipe");
+        }
+
+        // Model GUI -> launcher -> blocking private CLI; closing the GUI's own job
+        // must release the actual image, not just the wrapper.
+        {
+            auto child=launch(cli(),L"--tree-parent",false,true);
+            DWORD available=0;
+            const auto deadline=GetTickCount64()+8000;
+            while(GetTickCount64()<deadline && available<sizeof(DWORD)){
+                require(PeekNamedPipe(child.output,nullptr,0,nullptr,&available,nullptr));Sleep(10);
+            }
+            DWORD pid=0,count=0;require(available>=sizeof pid);
+            require(ReadFile(child.output,&pid,sizeof pid,&count,nullptr)&&count==sizeof pid);
+            Handle grandchild(OpenProcess(SYNCHRONIZE,FALSE,pid));require(grandchild);
+            child.job.close();
+            require(WaitForSingleObject(child.process,3000)==WAIT_OBJECT_0 && WaitForSingleObject(grandchild,3000)==WAIT_OBJECT_0);
+            puts("ok: closing the transfer job releases both launcher and private CLI");
         }
 
         WSADATA sockets{};

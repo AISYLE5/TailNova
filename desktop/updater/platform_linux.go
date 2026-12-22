@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: BSD-3-Clause
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+func installRoot() (string, error) { return "/usr/lib/tailnova", nil }
+func validateRoot(root string) error {
+	if root != "/usr/lib/tailnova" {
+		return errors.New("not an installed TailNova core")
+	}
+	return nil
+}
+
+func lockDpkg(path string) (func(), error) {
+	// dpkg uses whole-file POSIX record locks, not flock(2). Never create,
+	// unlink or replace its lock: a new inode would not exclude the owner.
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return nil, err
+	}
+	lock := syscall.Flock_t{Type: syscall.F_WRLCK, Whence: 0, Start: 0, Len: 0}
+	if err = syscall.FcntlFlock(f.Fd(), syscall.F_SETLK, &lock); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("package manager or another TailNova update is busy: %w", err)
+	}
+	return func() { f.Close() }, nil
+}
+func lockRoot(_ string, recovery bool) (func(), error) {
+	unlock, err := lockDpkg("/var/lib/dpkg/lock")
+	if err != nil {
+		return nil, err
+	}
+	// apt may run unpack and configure as separate dpkg processes. Do not
+	// start a new update in between. Explicit recovery is also needed if a
+	// preinst/prerm guard refused an interrupted TailNova transaction.
+	if !recovery {
+		out, e := exec.Command("/usr/bin/dpkg-query", "-W", "-f=${db:Status-Eflag} ${db:Status-Status}", "tailnova").Output()
+		if e != nil || string(out) != "ok installed" {
+			unlock()
+			return nil, errors.New("TailNova package is not fully configured; finish the dpkg operation first")
+		}
+	}
+	return unlock, nil
+}
+
+type platformService struct{ root string }
+
+func systemctl(args ...string) (string, error) {
+	ctx, c := context.WithTimeout(context.Background(), 60*time.Second)
+	defer c()
+	out, e := exec.CommandContext(ctx, "/usr/bin/systemctl", args...).CombinedOutput()
+	if e != nil {
+		return "", fmt.Errorf("TailNova service: %w: %s", e, strings.TrimSpace(string(out)))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+func (s platformService) active() (bool, error) {
+	if load, e := systemctl("show", "tailnova-core.service", "-p", "LoadState", "--value"); e != nil || load != "loaded" {
+		return false, fmt.Errorf("TailNova systemd unit not loaded: %s (%v)", load, e)
+	}
+	v, e := systemctl("show", "tailnova-core.service", "-p", "ActiveState", "--value")
+	if e != nil {
+		return false, e
+	}
+	switch v {
+	case "active":
+		return true, nil
+	case "inactive", "failed":
+		return false, nil
+	}
+	return false, fmt.Errorf("TailNova service is busy: %s", v)
+}
+func (s platformService) stop() error    { _, e := systemctl("stop", "tailnova-core.service"); return e }
+func (s platformService) start() error   { _, e := systemctl("start", "tailnova-core.service"); return e }
+func (s platformService) healthy() error { return health(s.root) }
+
+func notice(zh bool, s string) {
+	exec.Command("/usr/bin/zenity", "--info", "--no-markup", "--title=TailNova", "--width=420", "--text="+s).Run()
+}
+func question(zh bool, s string) bool {
+	return exec.Command("/usr/bin/zenity", "--question", "--no-markup", "--title=TailNova", "--width=420", "--default-cancel", "--text="+s).Run() == nil
+}
+func applyGUI(root, key string) error {
+	c := exec.Command("/usr/bin/pkexec", "--disable-internal-agent", filepath.Join(root, "tailnova-update"), "update", "--confirmed="+key)
+	o, e := c.CombinedOutput()
+	if e != nil {
+		return fmt.Errorf("%w: %s", e, strings.TrimSpace(string(o)))
+	}
+	return nil
+}
+
+func openAppRelease(url string) error { return exec.Command("/usr/bin/gio", "open", url).Run() }

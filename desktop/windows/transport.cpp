@@ -13,11 +13,11 @@ wstring commandLine(const PathList& args) {
     return command;
 }
 void call(wstring args,DWORD timeout,TransferInput input={},bool discard=false) {
-    auto [inputPipe,outputPipe,process]=launch(cli(),std::move(args),discard);
+    auto [inputPipe,outputPipe,process,job]=launch(cli(),std::move(args),discard,true);
     TransferOutput output;
     Handle reader,writer;
     Finally join{[&] {
-        if (WaitForSingleObject(process,0)==WAIT_TIMEOUT) TerminateProcess(process,1);
+        job.close(); // end the wrapper and private CLI before draining inherited pipes
         if (writer) WaitForSingleObject(writer,INFINITE);
         if (reader) WaitForSingleObject(reader,INFINITE);
     }};

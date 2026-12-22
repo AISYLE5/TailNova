@@ -7,7 +7,7 @@
 namespace tn {
 std::atomic_bool locked=false;
 HANDLE stopping=nullptr;
-wstring cli() { return known(FOLDERID_ProgramFiles)+L"\\Tailscale\\tailscale.exe"; }
+wstring cli() { return known(FOLDERID_ProgramFiles)+L"\\TailNova\\bin\\tailnova.exe"; }
 Adapter tailAdapter() {
     ULONG size=16384;
     vector<BYTE> storage(size);
@@ -19,7 +19,7 @@ Adapter tailAdapter() {
         if (result!=NO_ERROR) return {};
         for (auto a=list;a;a=a->Next) {
             if (!a->IfIndex || a->OperStatus!=IfOperStatusUp || !a->FriendlyName ||
-                _wcsicmp(a->FriendlyName,L"Tailscale")) continue;
+                _wcsicmp(a->FriendlyName,L"TailNova")) continue;
             for (auto p=a->FirstUnicastAddress;p;p=p->Next) {
                 auto addr=reinterpret_cast<sockaddr_in*>(p->Address.lpSockaddr);
                 if (addr->sin_family!=AF_INET || !tailnetAddress(ntohl(addr->sin_addr.s_addr))) continue;
@@ -157,7 +157,6 @@ bool sendClipboardInteractive(HWND owner) {
     return !key.empty() && queueClipboardSend(key);
 }
 constexpr UINT trayMessage=WM_APP+6;
-constexpr DWORD clipDestinationMagic=0x544E4353;
 NOTIFYICONDATAW trayData{};
 
 bool activateGui() {
@@ -184,7 +183,7 @@ void trayAdd(HWND hwnd) {
     trayData.uID=1;
     trayData.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP;
     trayData.uCallbackMessage=trayMessage;
-    trayData.hIcon=LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(101));
+    trayData.hIcon=LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(102)); // original full-color tray mark
     wcscpy_s(trayData.szTip,title);
     Shell_NotifyIconW(NIM_ADD,&trayData);
 }
@@ -230,17 +229,6 @@ LRESULT CALLBACK messages(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         SetEvent(reinterpret_cast<HANDLE>(GetWindowLongPtrW(hwnd,GWLP_USERDATA)));
         return 0;
     case WM_APP+1: return binding.apply(hwnd,hotkey());
-    case WM_COPYDATA: {
-        auto data=reinterpret_cast<const COPYDATASTRUCT*>(lp);
-        if (!data || data->dwData!=clipDestinationMagic || !data->cbData || data->cbData>256) return 0;
-        auto owner=reinterpret_cast<HWND>(wp);
-        wchar_t kind[64]{};
-        if (!owner || owner!=GetForegroundWindow() || !GetClassNameW(owner,kind,64) ||
-            wcscmp(kind,L"TailNova.UI")) return 0;
-        auto raw=static_cast<const char*>(data->lpData);
-        if (!raw || std::memchr(raw,0,data->cbData)) return 0;
-        return queueClipboardSend(string(raw,data->cbData));
-    }
     case trayMessage: {
         int event=int(lp);
         if (event==WM_LBUTTONUP || event==WM_LBUTTONDBLCLK) launchGui();
@@ -294,14 +282,6 @@ string receiveDir() {
 }
 bool autostartEnabled() {
     return !_wcsicmp(readString(runPath,runName).c_str(),receiverCommand().c_str());
-}
-bool requestClipboard(HWND owner,const string& destination) {
-    auto receiver=FindWindowExW(HWND_MESSAGE,nullptr,L"TailNova.Receiver",shortcutName);
-    if (!receiver) return false;
-    DWORD_PTR accepted=0;
-    if (destination.empty() || destination.size()>256) return false;
-    COPYDATASTRUCT data{clipDestinationMagic,DWORD(destination.size()),const_cast<char*>(destination.data())};
-    return SendMessageTimeoutW(receiver,WM_COPYDATA,WPARAM(owner),LPARAM(&data),SMTO_ABORTIFHUNG,1200,&accepted) && accepted;
 }
 bool receiverRunning() {
     return FindWindowExW(HWND_MESSAGE,nullptr,L"TailNova.Receiver",shortcutName)!=nullptr;
@@ -417,6 +397,17 @@ int run(int argc,wchar_t** argv) {
     if (FAILED(OleInitialize(nullptr))) return 1;
     Finally ole{[]{OleUninitialize();}};
     auto mode=command(argc,argv);
+    if(argc==2||argc==3){
+        NativeView flag(argv[1]);
+        bool broker=flag==L"--setup-open"||flag==L"--setup-pin";
+        if(broker||flag==L"--desktop-open"||flag==L"--desktop-pin"){
+            if(argc==3&&flag!=L"--desktop-pin")return 2;
+            auto action=flag.ends_with(L"-pin")?SetupAction::Pin:SetupAction::Open;
+            auto next=afterSetup(broker,action,argc==3?argv[2]:L"");
+            if(next!=SetupNext::OpenApp)return next==SetupNext::Done?0:1;
+            mode=Command::Window;
+        }
+    }
     try {
         if (argc>1 && NativeView(argv[1])==L"--receive") return receive();
         if (mode==Command::Background) ensureReceiver();

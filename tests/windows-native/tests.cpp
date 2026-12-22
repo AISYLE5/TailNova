@@ -129,6 +129,18 @@ void renderPreview(UINT dpi, bool dark, bool zh, int pageWidth=ui::defaultWidth,
     preview(dc, {0, 0, width, height}, dpi, dark);
     GdiFlush();
     const auto pixels = static_cast<const DWORD*>(data);
+    // The status dot may be green/red. Everything else in our actual bitmap,
+    // including button text, toggles and anti-aliased edges, must be gray.
+    const int dotLeft=std::max(0,pageWidth-ui::maxPageWidth)/2+ui::inset;
+    bool chromaticStatus=false;
+    for(int y=0;y<height;++y)for(int x=0;x<width;++x){
+        DWORD c=pixels[y*width+x];
+        if(GetRValue(c)==GetGValue(c) && GetGValue(c)==GetBValue(c))continue;
+        require(x>=MulDiv(dotLeft-1,dpi,96) && x<=MulDiv(dotLeft+7,dpi,96) &&
+                y>=MulDiv(52,dpi,96) && y<=MulDiv(60,dpi,96));
+        chromaticStatus=true;
+    }
+    require(chromaticStatus);
     // Sample both card edges and gutters, including a centered, capped layout.
     auto color = [&](int x) {
         return pixels[MulDiv(ui::headerHeight + 36, dpi, 96) * width + MulDiv(x, dpi, 96)] & 0xffffff;

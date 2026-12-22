@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "../common/ui.hpp"
+#include "process.hpp"
 #include <d2d1.h>
 #include <dwrite.h>
 #include <dwmapi.h>
@@ -18,16 +19,17 @@ SIZE windowSize(int width,int height,UINT dpi) {
 }
 
 enum {
-    refreshId=1,peerId=2,sendClipboardId=3,receiveDirId=4,autostartId=5,
-    recordId=6,offId=7,resetId=8,firstId=100
+    peerId=2,receiveDirId=4,autostartId=5,
+    recordId=6,accountId=9,coreUpdateId=10,appUpdateId=11,firstId=100
 };
 struct Color {
     unsigned bg,panel,ink,muted,line,accent,tint,button,hoverButton,onButton,good,bad;
 };
-constexpr Color day{0xf2f5fa,0xffffff,0x152033,0x667085,0xe1e6ee,0x246bfd,0xeaf2ff,
-                    0x246bfd,0x1b57d6,0xffffff,0x0e9f6e,0xd92d20};
-constexpr Color night{0x0d1117,0x161c26,0xf2f5f9,0x98a2b3,0x2a3340,0x6ea8ff,0x1a2b45,
-                      0x3b82f6,0x60a5fa,0xffffff,0x32d583,0xff8a8a};
+// The only chromatic roles are connection/error indicators. Controls stay neutral.
+constexpr Color day{0xf5f5f5,0xffffff,0x191919,0x606060,0xd6d6d6,0x343434,0xececec,
+                    0x303030,0x494949,0xffffff,0x187546,0xb3292d};
+constexpr Color night{0x161616,0x212121,0xf5f5f5,0xb8b8b8,0x494949,0xe2e2e2,0x383838,
+                      0xe2e2e2,0xffffff,0x191919,0x61d399,0xff8689};
 bool isDark() {
     DWORD light=1,n=sizeof light;
     RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
@@ -60,6 +62,7 @@ struct Canvas {
         }
         check(dc->BindDC(target,&bounds));
         dc->SetDpi(dpi,dpi);
+        dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         dc->BeginDraw();
     }
     ID2D1Brush* paint(unsigned color) { brush->SetColor(D2D1::ColorF(color)); return brush.Get(); }
@@ -95,7 +98,7 @@ struct Area { int id; Rect r; };
 struct Window:Canvas {
     HWND hwnd=nullptr;
     UINT dpi=96;
-    bool dark=isDark(),open=false,choosingForSend=false;
+    bool dark=isDark(),open=false;
     bool editing=false,invalid=false;
     DWORD code=defaultKey;
     wstring shortcutHint;
@@ -103,9 +106,10 @@ struct Window:Canvas {
     vector<Area> hits;
     ui::Devices model;
     std::shared_ptr<Result> query;
+    Handle accountProcess,updateProcess,appCheckProcess;
     int offset=0,hover=0,pressed=0,focus=0;
-    int rowCount() const { return model.rows(choosingForSend); }
-    Rect deviceBounds{};
+    int rowCount() const { return model.rows(false); }
+    Rect deviceBounds{},keyBounds{};
     float origin=0,right=0;
     int scroll=0,viewport=ui::contentHeight,wheel=0;
     void scrollTo(int position) {
@@ -123,8 +127,8 @@ struct Window:Canvas {
     }
     void closePicker() {
         if (!open) return;
-        focus=choosingForSend?sendClipboardId:peerId;
-        open=choosingForSend=false;
+        focus=peerId;
+        open=false;
         repaint();
     }
     void showPicker(int index) {
@@ -145,14 +149,18 @@ struct Window:Canvas {
         BOOL d=dark;
         DwmSetWindowAttribute(hwnd,20,&d,sizeof d);
         c=dark?night:day;
+        HIGHCONTRASTW hc{sizeof hc};
+        if(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof hc,&hc,0) && !(hc.dwFlags&HCF_HIGHCONTRASTON)){
+            // Windows 11 caption roles; older DWM versions simply ignore them.
+            COLORREF bg=RGB(c.bg&255,c.bg&255,c.bg&255), fg=RGB(c.ink&255,c.ink&255,c.ink&255);
+            DwmSetWindowAttribute(hwnd,35,&bg,sizeof bg); // DWMWA_CAPTION_COLOR
+            DwmSetWindowAttribute(hwnd,36,&fg,sizeof fg); // DWMWA_TEXT_COLOR
+        }
         repaint();
     }
-    void reload() {
-        if (query) return;
-        open=false;
-        choosingForSend=false;
-        readSettings();
-        model={};
+    void reload(bool quiet=false) {
+        if(query || (quiet && (editing || open || accountProcess)))return;
+        if(!quiet){open=false;readSettings();model={};}
         query=std::make_shared<Result>();
         worker([q=query,w=hwnd] {
             q->model=ui::Devices::load();
@@ -163,6 +171,7 @@ struct Window:Canvas {
     }
     void loaded() {
         if (!query || !query->ready) return;
+        if(open){query.reset();return;} // keep the open picker tied to its original device list
         model=std::move(query->model);
         model.select(defaultPeer());
         query.reset();
@@ -178,11 +187,11 @@ struct Window:Canvas {
         return 0;
     }
     void button(int id,Rect r,const wstring& s,bool primary=false,bool enabled=true,bool flat=false,
-                Style style=Medium,bool danger=false) {
+                Style style=Medium) {
         if (enabled) hits.push_back({id,r});
         bool hot=enabled && (hover==id || pressed==id);
         unsigned fill=primary?(enabled?(hot?c.hoverButton:c.button):c.tint):hot?c.tint:c.panel;
-        unsigned ink=!enabled?c.muted:primary?c.onButton:danger?c.bad:flat?c.accent:c.ink;
+        unsigned ink=!enabled?c.muted:primary?c.onButton:flat?c.accent:c.ink;
         if (primary && enabled && focus==id) box({r.left-3,r.top-3,r.right+3,r.bottom+3},12,c.bg,c.accent);
         box(r,10,fill,primary?0:flat?0:enabled && focus==id?c.accent:c.line);
         text(s,r,ink,style,true);
@@ -190,13 +199,12 @@ struct Window:Canvas {
     void toggle(Rect r,bool on) {
         box(r,11,on?c.accent:c.line);
         float cx=on?r.right-11:r.left+11;
-        box({cx-8,r.top+3,cx+8,r.bottom-3},8,0xffffff,c.line);
+        box({cx-8,r.top+3,cx+8,r.bottom-3},8,on?c.onButton:c.panel,on?0:c.muted);
     }
     void header() {
-        text(title,{ui::inset,16,right-96,46},c.ink,Title);
+        text(title,{ui::inset,16,right,46},c.ink,Title);
         box({ui::inset,53,ui::inset+6,59},3,model.busy()?c.muted:model.state==ui::State::Connected?c.good:c.bad);
-        text(model.subtitle,{ui::inset+14,48,right-96,70},c.muted,Small);
-        button(refreshId,{right-88,24,right,58},ui::refresh.get(),false,!model.busy(),false,Small);
+        text(model.subtitle,{ui::inset+14,48,right,70},c.muted,Small);
     }
     void card(float y,float height) {
         box({ui::inset,y,right,y+height},16,c.panel,c.line);
@@ -205,15 +213,29 @@ struct Window:Canvas {
     void row(const ui::Row& row,float y) {
         auto label=row.label.get();
         switch (row.control) {
+        case ui::Control::Account: {
+            text(label,{labelX,y+4,right-135,y+28},c.ink,Body);
+            auto sub=accountProcess?tr(L"正在处理账号请求…",L"Working…"):
+                model.accountLabel();
+            text(sub,{labelX,y+29,right-134,y+50},c.muted,Small);
+            button(accountId,{right-124,y+12,right-16,y+48},model.signedIn?tr(L"退出登录",L"Sign out"):tr(L"登录账号",L"Sign in"),
+                   !model.signedIn,model.serviceReady && !accountProcess,false,Small);
+            break;
+        }
+        case ui::Control::AppUpdate:
+        case ui::Control::CoreUpdate: {
+            bool app=row.control==ui::Control::AppUpdate;
+            text(label,{labelX,y+4,right-135,y+29},c.ink,Body);
+            text(app?ui::appVersion():model.coreVersionLabel(),{labelX,y+29,right-135,y+50},c.muted,Small);
+            button(app?appUpdateId:coreUpdateId,{right-124,y+10,right-16,y+46},tr(L"检查更新",L"Check updates"),false,app?!appCheckProcess:!updateProcess,false,Small);
+            break;
+        }
         case ui::Control::Device: {
-            deviceBounds={ui::inset,y+6,right,y+row.height-6};
-            if (hover==peerId && !model.busy()) box({ui::inset+6,y+6,right-6,deviceBounds.bottom},12,c.tint);
-            if (!model.busy()) hits.push_back({peerId,deviceBounds});
-            auto split=labelX+std::min(170.f,(right-labelX)*0.36f);
-            text(label,{labelX,y+6,split-8,deviceBounds.bottom},c.ink,Body);
+            deviceBounds={ui::inset,y,right,y+row.height};
+            text(label,{labelX,y+4,right-135,y+29},c.ink,Body);
             text(model.busy()?tr(L"正在读取设备…",L"Loading devices…"):model.label(model.selected,false),
-                 {split,y+6,right-32,deviceBounds.bottom},c.ink,Body,false,true);
-            text(open?L"\uE70E":L"\uE70D",{right-26,y+6,right-4,deviceBounds.bottom},c.muted,Symbol,true);
+                 {labelX,y+29,right-135,y+50},c.muted,Small);
+            button(peerId,{right-124,y+10,right-16,y+46},ui::select.get(),false,!model.busy(),false,Small);
             break;
         }
         case ui::Control::Folder:
@@ -229,25 +251,29 @@ struct Window:Canvas {
             toggle({right-54,y+10,right-10,y+32},startOn);
             break;
         case ui::Control::Shortcut: shortcut(label,y); break;
-        case ui::Control::Send:
-            button(sendClipboardId,{controlX,y+12,right-16,y+52},label,true,model.available());
-            break;
         }
     }
     void shortcut(ui::Text label,float y) {
-        text(label,{labelX,y+8,right-194,y+32},c.ink,Heading);
-        button(offId,{right-188,y+8,right-128,y+38},tr(L"停用",L"Off"),false,true,true,Small);
-        button(resetId,{right-122,y+8,right-16,y+38},tr(L"恢复默认",L"Reset"),false,true,true,Small);
-        Rect key{controlX,y+44,right-16,y+88};
-        hits.push_back({recordId,key});
-        box(key,10,editing?c.tint:c.bg,(editing || focus==recordId)?c.accent:c.line,editing?1.5f:1);
-        text(editing && shortcutHint.empty()?tr(L"按下组合键",L"Press a shortcut"):keyLabel(code),
-            key,c.ink,Medium,true);
-        wstring help;
-        if (!shortcutHint.empty()) help=shortcutHint;
-        else if (editing) help=tr(L"按 Ctrl/Alt + 字母、数字、空格或 F1–F11，Shift 可选。",L"Use Ctrl or Alt + key; Shift optional.");
-        else help=tr(L"点击输入框录入，Enter 保存，Esc 取消。",L"Click to record. Enter saves, Esc cancels.");
-        text(help,{labelX,y+94,right-16,y+112},invalid?c.bad:c.muted,Small);
+        text(label,{labelX,y+4,right-135,y+29},c.ink,Body);
+        wstring sub=shortcutHint.empty()?keyLabel(code):shortcutHint;
+        if(editing && shortcutHint.empty())sub=tr(L"按组合键，Enter 保存；Esc 取消。",L"Press keys; Enter saves, Esc cancels.");
+        text(sub,{labelX,y+29,right-135,y+51},invalid?c.bad:c.muted,Small);
+        keyBounds={right-124,y+10,right-16,y+46};
+        button(recordId,keyBounds,editing?tr(L"保存",L"Save"):ui::setKey.get(),false,!editing||!invalid,false,Small);
+    }
+    void changeKey(){
+        if(editing){if(!invalid)commit(code);return;}
+        auto menu=CreatePopupMenu();if(!menu)return;
+        Finally done{[&]{DestroyMenu(menu);}};
+        AppendMenuW(menu,MF_STRING,1,tr(L"录入快捷键…",L"Record shortcut…"));
+        AppendMenuW(menu,MF_STRING,2,tr(L"恢复默认",L"Restore default"));
+        AppendMenuW(menu,MF_STRING,3,tr(L"停用快捷键",L"Disable shortcut"));
+        POINT pt{MulDiv(int(origin+keyBounds.left),dpi,96),MulDiv(int(keyBounds.bottom)-scroll,dpi,96)};
+        ClientToScreen(hwnd,&pt);
+        auto choice=TrackPopupMenuEx(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_LEFTALIGN,pt.x,pt.y,hwnd,nullptr);
+        if(choice==1){edit(true);code=hotkey();shortcutHint.clear();invalid=false;}
+        else if(choice==2)commit(defaultKey);
+        else if(choice==3)commit(0);
     }
     void picker() {
         hits.clear();
@@ -260,9 +286,9 @@ struct Window:Canvas {
             float y=top+i*itemHeight;
             Rect r{ui::inset+6,y,right-6,y+itemHeight};
             hits.push_back({firstId+j,r});
-            if ((!choosingForSend && j==model.selected) || hover==firstId+j || focus==firstId+j)
+            if ((j==model.selected) || hover==firstId+j || focus==firstId+j)
                 box(r,8,c.tint);
-            text(model.label(j,choosingForSend),{labelX,y,right-16,y+itemHeight},c.ink,Body);
+            text(model.label(j,false),{labelX,y,right-16,y+itemHeight},c.ink,Body);
         }
     }
     void draw(HDC h,RECT r) {
@@ -331,25 +357,17 @@ struct Window:Canvas {
             tr(L"按 Enter 保存，Esc 取消。",L"Enter saves, Esc cancels.");
         repaint();
     }
-    void sendTo(const string& key) {
-        require(requestClipboard(hwnd,key),tr(L"后台接收器未就绪，请稍后重试。",
-            L"Background receiver not ready. Try again shortly."));
-    }
     void action(int id) {
-        if (editing && id!=recordId && id!=offId && id!=resetId) cancelEdit();
+        if (editing && id!=recordId) cancelEdit();
         if (open && id<firstId && id!=peerId) { closePicker(); return; }
         try {
             if (id>=firstId) {
                 if (!open) return;
-                auto key=model.choice(id-firstId,choosingForSend);
+                auto key=model.choice(id-firstId,false);
                 if (!key) return;
                 open=false;
                 focus=peerId;
-                if (std::exchange(choosingForSend,false)) sendTo(*key);
-                else {
-                    setPeer(*key);
-                    model.select(*key);
-                }
+                setPeer(*key);model.select(*key);
                 repaint();
                 return;
             }
@@ -358,29 +376,33 @@ struct Window:Canvas {
             case peerId:
                 if (!model.busy()) {
                     open=!open;
-                    choosingForSend=false;
                     if (open) showPicker(model.selected);
                 }
                 break;
-            case refreshId: reload(); break;
-            case recordId:
-                if (!editing) {
-                    edit(true);
-                    code=hotkey();
-                    shortcutHint.clear();
-                    invalid=false;
-                }
-                break;
-            case offId: commit(0); break;
-            case resetId: commit(defaultKey); break;
-            case sendClipboardId: {
-                model.sendClipboard([&](const string& key){sendTo(key);},[&] {
-                    choosingForSend=open=true;
-                    offset=0;
-                    showPicker(0);
-                });
+            case appUpdateId: {
+                if(appCheckProcess)break;
+                auto exe=known(FOLDERID_ProgramFiles)+L"\\TailNova\\bin\\tailnova.exe";
+                auto args=wstring(L"--tailnova-gui-app-check ")+ui::appVersion()+(chinese?L" --ui-zh":L" --ui-en");
+                auto p=launch(exe,args,true);appCheckProcess=std::move(p.process);
+                SetTimer(hwnd,44,300,nullptr);repaint();break;
+            }
+            case coreUpdateId: {
+                if(updateProcess)break;
+                auto exe=known(FOLDERID_ProgramFiles)+L"\\TailNova\\bin\\tailnova.exe";
+                auto p=launch(exe,chinese?L"update --ui-zh":L"update --ui-en",true);
+                updateProcess=std::move(p.process);SetTimer(hwnd,43,300,nullptr);repaint();break;
+            }
+            case accountId: {
+                if (accountProcess || !model.serviceReady) break;
+                if (model.signedIn && MessageBoxW(hwnd,tr(L"退出后这台设备会断开连接，下次使用需要重新登录。",L"This device will disconnect and must sign in again."),
+                    tr(L"退出账号？",L"Sign out of this device?"),MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES) break;
+                auto exe=known(FOLDERID_ProgramFiles)+L"\\TailNova\\bin\\tailnova.exe";
+                auto p=launch(exe,model.signedIn?L"--tailnova-gui-account logout":L"--tailnova-gui-account login",true);
+                accountProcess=std::move(p.process);
+                SetTimer(hwnd,42,300,nullptr);
                 break;
             }
+            case recordId: changeKey();break;
             case receiveDirId: {
                 auto folder=chooseFolder();
                 if (!folder.empty() && folder!=recvPath) { setReceiveDir(utf8(folder)); recvPath=folder; }
@@ -413,6 +435,7 @@ struct Window:Canvas {
             repaint();
             return true;
         }
+        if(k==VK_F5){reload();return true;}
         if (k==VK_TAB && !hits.empty()) {
             if (editing) cancelEdit();
             int i=0,count=int(hits.size());
@@ -490,6 +513,21 @@ struct Window:Canvas {
             repaint();
             return 0;
         }
+        case WM_TIMER:
+            if(wp==45 && IsWindowVisible(hwnd) && !IsIconic(hwnd))reload(true);
+            if (wp==44 && appCheckProcess && WaitForSingleObject(appCheckProcess,0)==WAIT_OBJECT_0) {
+                appCheckProcess.close();KillTimer(hwnd,44);repaint();
+            }
+            if (wp==43 && updateProcess && WaitForSingleObject(updateProcess,0)==WAIT_OBJECT_0) {
+                updateProcess.close();KillTimer(hwnd,43);reload();repaint();
+            }
+            if (wp==42 && accountProcess && WaitForSingleObject(accountProcess,0)==WAIT_OBJECT_0) {
+                DWORD code=1; GetExitCodeProcess(accountProcess,&code); accountProcess.close(); KillTimer(hwnd,42);
+                if (code) MessageBoxW(hwnd,tr(L"账号操作未完成。请检查内置服务、网络、默认浏览器和当前用户权限后重试。",
+                    L"Account action did not finish. Check the core, connection, default browser and permissions, then try again."),title,MB_OK|MB_ICONWARNING);
+                reload(); repaint();
+            }
+            return 0;
         case WM_APP+5: loaded(); return 0;
         case WM_MOUSEMOVE: {
             TRACKMOUSEEVENT t{sizeof t,TME_LEAVE,hwnd,0}; TrackMouseEvent(&t);
@@ -559,7 +597,7 @@ void dialog() {
     auto size=windowSize(ui::defaultWidth,ui::contentHeight,state.dpi);
     int w=std::min(size.cx,r.right-r.left),h=std::min(size.cy,r.bottom-r.top);
     SetWindowPos(hwnd,HWND_TOP,(r.left+r.right-w)/2,(r.top+r.bottom-h)/2,w,h,SWP_NOACTIVATE);
-    state.theme(); state.reload();
+    state.theme(); state.reload(); SetTimer(hwnd,45,15000,nullptr);
     ShowWindow(hwnd,SW_SHOWNORMAL);
     DWORD foreground=GetWindowThreadProcessId(GetForegroundWindow(),nullptr);
     DWORD self=GetCurrentThreadId();

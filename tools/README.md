@@ -13,7 +13,7 @@ Windows 也可以双击 `tools/package.cmd`，无参数时执行 `all`，结束�
 | `all`（默认） | 当前平台全部产物：APK、精简模块、完整模块和校验清单；Windows 另含桌面端 EXE，Linux 另含 DEB |
 | `android` | APK、精简模块、完整模块和校验清单 |
 | `apk` | 仅签名 APK 和校验清单 |
-| `windows` | Windows x64 桌面端 EXE 和校验清单（仅 Windows 可构建） |
+| `windows` | Windows x64 / ARM64 桌面端 EXE 和校验清单（仅 Windows 可构建） |
 | `linux` | Linux 桌面端和 .deb 安装包、校验清单（仅 Linux 可构建） |
 
 - 版本读取自 [`android/module/module.prop`](../android/module/module.prop)。成品和 SHA-256 校验清单写到 `dist/`，变化的同名旧产物先备份到 `dist/_history/`，临时文件放在 `build/package-*`。
@@ -44,7 +44,22 @@ TS_ANDROID_CORE=build/local-core/tailscaled python tools/package.py android
 - APK 默认用 R8 压缩。设置 `TAILNOVA_R8=0` 可对照 D8 构建。
 - 原生监督进程使用 Android NDK r27d，设置 `ANDROID_NDK_HOME` 或放在 `build/android-ndk-r27d`。脚本按宿主系统选择 `windows-x86_64` 或 `linux-x86_64` 工具链。
 - 模块：要求定制核心返回 `TailNova-ABI-4`。完整版使用 `build/seed-bin/tailscaled-arm64` 或 `TS_ANDROID_CORE`，不会重新编译守护进程。
-- Windows 桌面端需要 PowerShell 7、CMake 3.25+、Ninja 和 x64 MinGW-w64。详见 [TailNova 原生构建说明](../desktop/windows/README.md#构建与验证)。
-- Linux 桌面端需要 CMake 3.20+、Ninja、pkg-config、GTK4 4.10+、libadwaita 1.4+、GLib/GIO 和 zlib 的开发包，以及 `dpkg-deb`。详见 [Linux 客户端说明](../desktop/linux/README.md)。
+- Windows 桌面端需要 PowerShell 7、CMake 3.25+、Ninja、NSIS 和适配目标架构的 MinGW-w64（ARM64 使用 LLVM-MinGW）。详见 [TailNova 原生构建说明](../desktop/windows/README.md#构建与验证)。
+- Linux 桌面端需要 CMake 3.20+、Ninja、pkg-config、GTK4 4.10+、libadwaita 1.4+、GLib/GIO 和 zlib 的开发包，以及 `dpkg-dev`（含 `dpkg-shlibdeps`）。详见 [Linux 客户端说明](../desktop/linux/README.md)。
 
 脚本会随 Git 仓库提供，但上述本机工具、预编译文件、签名密钥和产物不会随克隆带来。测试命令见[开发指南](../docs/DEVELOPMENT.md#运行测试)。
+
+
+## 桌面核心与离线种子
+
+发布构建需要 Go（与锁定版本的上游 go.mod 一致），Windows 另需 NSIS 的 makensis。首次构建联网，安装及使用种子重新打包无需联网；登录仍需连接 Tailscale 控制服务器。用 `python tools/desktop_core.py windows amd64` 或 `python3 tools/desktop_core.py linux amd64` 预生成种子，Linux 另支持 arm64。缓存位于 `build/seed-bin/desktop/<lock-id>/<os>-<arch>`，出包前检查架构、锁和各文件 SHA-256。缓存是受信构建输出，请勿接收不可信来源的种子和清单。
+
+`feeds/desktop-core.json` 锁定源码模块的校验值及上游 Wintun 固定版本。升级时先用 `python tools/update_desktop_core.py <稳定版本>` 检查新锁，确认后加 `--write`，重新运行两个平台的 `tools/package.py` 并测试。完整安装包携带同版本 CLI 和守护进程，不在用户机器上执行后台在线自更新。系统服务保留节点状态；Debian 包版本同时含应用及核心版本。更新桌面锁不会更改 Android feed。
+验证种子完整性：`python tests/desktop-core.py`。在可使用 Netlink 的 Linux 测试机上，运行 `python3 tests/desktop-core-smoke.py dist/TailNova-<version>-amd64.deb`，验证包内守护进程和 CLI 能从空状态启动，无需登录、安装服务或配置真实网卡。
+
+
+## 桌面核心独立发布
+
+见 [桌面核心升级与发布](../docs/DESKTOP-CORE-UPDATES.md)。完整安装包仍含离线种子，用户可在界面里检查更新，或使用 `tailnova update`，无需重新安装桌面程序。
+
+Windows ARM64：`python tools/package.py windows --arch arm64`（需 LLVM-MinGW AArch64 工具链）；独立更新包命令：`python tools/desktop_release.py build windows arm64 1 dist/core-v1.106.6-r1`。

@@ -1,3 +1,12 @@
+# Both native front ends display the same app version as the release packages.
+set(tn_version_file "${CMAKE_CURRENT_LIST_DIR}/../../android/module/module.prop")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${tn_version_file}")
+file(STRINGS "${tn_version_file}" tn_version_line REGEX "^version=[0-9]+[.][0-9]+[.][0-9]+$")
+if(NOT tn_version_line MATCHES "^version=([0-9]+[.][0-9]+[.][0-9]+)$")
+    message(FATAL_ERROR "Invalid TailNova application version")
+endif()
+target_compile_definitions(bridge PRIVATE TN_APP_VERSION="${CMAKE_MATCH_1}")
+
 target_sources(bridge PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/ui.cpp
     ${CMAKE_CURRENT_LIST_DIR}/status.cpp

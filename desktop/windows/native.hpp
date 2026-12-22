@@ -116,7 +116,6 @@ DWORD dispatchDrop(IDataObject*,const RECT&,const RECT&,POINT,DWORD);
 void enqueue(Payload,HWND owner=nullptr);
 void notify(const wchar_t*);
 using ClipboardObject=HRESULT (WINAPI*)(IDataObject**);
-bool requestClipboard(HWND owner,const string& destination);
 void encodeImage(Payload&);
 Payload extract(IDataObject*);
 void putClipboard(HWND,const wstring&);
@@ -130,5 +129,8 @@ void ensureReceiver();
 void collectFiles();
 void dialog();
 int receive();
+enum class SetupNext { Done, OpenApp, Failed };
+enum class SetupAction { Open, Pin };
+SetupNext afterSetup(bool broker,SetupAction action,const wstring& token);
 int run(int,wchar_t**);
 }

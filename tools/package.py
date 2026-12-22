@@ -206,29 +206,33 @@ def build_modules(work, version, apk):
     return modules
 
 
-def build_windows(work, version):
+def build_windows(work, version, arch="amd64"):
     if not IS_WINDOWS:
         raise ValueError("Windows 桌面端只能在 Windows 上构建")
-    print("构建 Windows x64 桌面端", flush=True)
+    print(f"构建 Windows {arch} 桌面端", flush=True)
     script = require(ROOT / "desktop/windows/build.ps1")
-    run(tool("pwsh"), "-NoProfile", "-File", script)
-    exe = require(BUILD / "native/TailNova.exe")
-    with exe.open("rb") as f:
-        if f.read(2) != b"MZ":
-            raise ValueError("Windows 可执行文件格式错误")
-    # dist/TailNova.exe may be the user's running tray receiver.
-    product = work / f"TailNova-{version}.exe"
-    shutil.copy2(exe, product)
+    run(tool("pwsh"), "-NoProfile", "-File", script,"-Arch",arch)
+    exe = require(BUILD / ("native-arm64" if arch=="arm64" else "native") / "TailNova.exe")
+    from desktop_core import prepare, verify_windows_pe
+    verify_windows_pe(exe,arch)
+    seed = prepare("windows", arch)
+    from desktop_updater import prepare as build_updater
+    updater = build_updater("windows", arch)
+    verify_windows_pe(updater,arch)
+    product = work / f"TailNova-{version}-{arch}.exe"
+    run(tool("makensis"), "/V2", f"/DTARGET_ARCH={arch}", f"/DGUI={exe}", f"/DSEED={seed}", f"/DUPDATER={updater}",
+        f"/DOUTPUT={product}", f"/DVERSION={version}", ROOT / "desktop/windows/installer.nsi")
+    require(product)
     return product
 
 
-def build_linux(work, version):
+def build_linux(work, version, arch):
     if not sys.platform.startswith("linux"):
         raise ValueError("Linux 桌面端只能在 Linux 上构建")
     print("构建 Linux 桌面端与 deb 安装包", flush=True)
-    run(tool("bash"), require(ROOT / "desktop/linux/build.sh"))
-    run(tool("bash"), require(ROOT / "desktop/linux/package.sh"), work, version)
-    product = require(work / f"TailNova-{version}.deb")
+    run(tool("bash"), require(ROOT / "desktop/linux/build.sh"), "--arch", arch)
+    run(tool("bash"), require(ROOT / "desktop/linux/package.sh"), work, version, arch)
+    product = require(work / f"TailNova-{version}-{arch}.deb")
     with product.open("rb") as handle:
         if handle.read(8) != b"!<arch>\n":
             raise ValueError("Linux 安装包格式错误")
@@ -275,7 +279,14 @@ def main():
     parser.add_argument("target", choices=["all", "android", "apk", "windows", "linux"], nargs="?", default="all",
                         help="all 当前平台全部 / android APK 和两种模块 / apk 仅应用 / windows Windows 桌面端 / linux Linux 桌面端（仅 Linux）")
     parser.add_argument("--subdir", help="在 dist 下使用独立输出目录")
+    parser.add_argument("--arch",choices=["amd64","arm64","all"],help="桌面端目标架构：默认本机；all 同时生成 amd64 和 arm64")
     args = parser.parse_args()
+    desktop_host = "windows" if IS_WINDOWS else "linux" if sys.platform.startswith("linux") else None
+    if args.arch and (not desktop_host or args.target not in ("all", desktop_host)):
+        parser.error("--arch requires a desktop packaging target on the appropriate host")
+    native = (os.environ.get("PROCESSOR_ARCHITEW6432") or os.environ.get("PROCESSOR_ARCHITECTURE","AMD64")
+              if IS_WINDOWS else os.uname().machine)
+    arch = args.arch or ("arm64" if native.lower() in ("arm64","aarch64") else "amd64")
     if args.target == "windows" and not IS_WINDOWS:
         parser.error("windows 目标仅支持 Windows")
     if args.target == "linux" and not sys.platform.startswith("linux"):
@@ -293,10 +304,12 @@ def main():
         if args.target != "apk":
             products.extend(build_modules(work, version, apk))
     if args.target == "windows" or (args.target == "all" and IS_WINDOWS):
-        products.append(build_windows(work, version))
+        for target_arch in (("amd64","arm64") if arch=="all" else (arch,)):
+            products.append(build_windows(work, version,target_arch))
     if args.target == "linux" or (args.target == "all" and sys.platform.startswith("linux")):
-        products.append(build_linux(work, version))
-    publish(work, products, version, args.target, DIST / (args.subdir or ""))
+        for target_arch in (("amd64","arm64") if arch=="all" else (arch,)):
+            products.append(build_linux(work, version, target_arch))
+    publish(work, products, version, args.target+("-"+arch if args.target in ("windows","linux") and arch!="amd64" else ""), DIST / (args.subdir or ""))
 
 
 if __name__ == "__main__":

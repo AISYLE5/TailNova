@@ -8,7 +8,7 @@
 
 namespace tn {
 namespace {
-constexpr auto interfaceName = "tailscale0";
+constexpr auto interfaceName = "tailnova0";
 string configFile() {
     char* path = g_build_filename(g_get_user_config_dir(), "tailnova", "config.ini", nullptr);
     string result = path ? path : "";
@@ -66,14 +66,7 @@ string desktopExecQuote(string value) {
 } // namespace
 
 string cli() {
-    const char* configured = g_getenv("TAILNOVA_CLI");
-    if (configured && *configured) return configured;
-    char* found = g_find_program_in_path("tailscale");
-    if (!found) throw Error{tr("未找到 Tailscale CLI，请先安装官方 Tailscale 客户端。",
-                               "Tailscale CLI was not found. Install the official Tailscale client first.")};
-    string result = found;
-    g_free(found);
-    return result;
+    return "/usr/bin/tailnova";
 }
 
 Adapter tailAdapter() {
