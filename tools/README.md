@@ -82,6 +82,6 @@ TS_ANDROID_CORE=build/local-core/tailscaled python tools/package.py android
 
 ## 桌面核心独立发布
 
-见 [桌面核心升级与发布](../docs/DESKTOP-CORE-UPDATES.md)。完整安装包仍含离线种子，用户可在界面里检查更新，或使用 `tailnova update`，无需重新安装桌面程序。
+见 [核心更新与发布](../docs/CORE-UPDATES.md)。完整安装包仍含离线种子，用户可在界面里检查更新，或使用 `tailnova update`，无需重新安装桌面程序。
 
 Windows ARM64：`python tools/package.py windows`（需 LLVM-MinGW AArch64 工具链）；独立更新包命令：`python tools/desktop/release.py build windows arm64 1 dist/core-v1.106.6-r1`。

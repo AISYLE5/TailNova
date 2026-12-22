@@ -1,6 +1,6 @@
 # 开发指南
 
-[安装](../README.md#安装) · [架构](ARCHITECTURE.md) · [本地打包](../tools/README.md) · [运行检查](#运行检查) · [运行测试](#运行测试)
+[安装](../README.md#安装) · [架构](ARCHITECTURE.md) · [本地打包](../tools/README.md) · [核心更新与发布](CORE-UPDATES.md) · [运行检查](#运行检查) · [运行测试](#运行测试)
 
 ## 构建
 
