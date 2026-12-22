@@ -79,10 +79,10 @@ tailnova --check         # 检查 Tailscale 状态和 tailnova0 地址
 
 ## 构建与测试
 
-默认构建本机架构。使用 `python3 tools/package.py linux --arch all` 可分别生成
+运行 `python3 tools/package.py linux` 同时生成
 `TailNova-<版本>-amd64.deb`（amd64）和 `TailNova-<版本>-arm64.deb`。跨架构构建需要目标
 GNU C++ 编译器、目标架构的 GTK4 / libadwaita / zlib 开发包和对应 pkg-config 元数据；
-也可以在相应架构的 Linux 上只构建本机版本。两个 DEB 都内置本架构的 GUI、更新器、CLI 和守护进程。
+若仅开发本机可执行文件，可直接运行 `desktop/linux/build.sh` 而不打包。两个 DEB 都内置本架构的 GUI、更新器、CLI 和守护进程。
 
 依赖（Ubuntu）：
 

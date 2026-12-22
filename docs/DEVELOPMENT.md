@@ -8,11 +8,11 @@
 
 | 目标 | 命令 | 产物 |
 | --- | --- | --- |
-| 当前平台全部产物 | `python tools/package.py all` | APK、精简模块、完整模块和校验清单；Windows 另含 EXE，Linux 另含 DEB |
+| 当前平台全部产物 | `python tools/package.py all` | APK、精简模块、完整模块和校验清单；Windows 另含 amd64/arm64 两份 EXE，Linux 另含 amd64/arm64 两份 DEB |
 | 仅 Android | `python tools/package.py android` | APK、精简模块、完整模块和校验清单 |
 | 仅 APK | `python tools/package.py apk` | APK 和校验清单 |
-| 仅 Windows 桌面端 | `python tools/package.py windows` | EXE 和校验清单（仅 Windows） |
-| 仅 Linux 桌面端 | `python tools/package.py linux` | DEB 和校验清单（仅 Linux） |
+| 仅 Windows 桌面端 | `python tools/package.py windows` | amd64 和 arm64 两份 EXE 及校验清单（仅 Windows） |
+| 仅 Linux 桌面端 | `python tools/package.py linux` | amd64 和 arm64 两份 DEB 及校验清单（仅 Linux） |
 | ARM64 核心（Linux 或 WSL） | `./tools/android/core/build-binaries.sh v1.106.6` | `dist/tailscale_1.106.6_arm64.tgz`、`SHA256SUMS` 和 `latest.json` |
 
 ### 环境与输入
@@ -92,6 +92,7 @@ Android 锁屏写入后，[解锁刷新](../android/app/src/module/java/com/aisy
 | 原生监督进程，Linux 普通用户，需支持 C++20 的 g++ | `python3 tests/guard.py` |
 | 绕行内核验证 | 在独立 Android 网络命名空间中运行 ARM64 Linux 测试程序，指定 `TN_NETNS=1` 和私有 `TN_TEST_DIR`。测试会校验与 PID 1 的网络命名空间不同 |
 | 全新安装模拟 | 在仓库根目录执行 `bash tests/install.sh dist/TailNova-1.0.0-full.zip`。使用隔离目录模拟 Android 命令，仅用于本地可信构建。 |
+| 打包目标与架构 | `python tests/package-cli.py`（临时产物验证两端的目标选择及双架构清单，无需交叉工具链） |
 | 成品检查 | `python tests/check_package.py dist/TailNova-1.0.0.zip dist/TailNova-1.0.0-full.zip`，按实际版本替换文件名 |
 | Windows 原生与 Go 互操作 | `.\tests\windows-native\test.ps1`（需 Go 在 PATH 中，或设置 `GO` 指向 go 可执行文件） |
 | Android 对端选择（需要 Android 34 的 `android.jar`） | `.\tests\clipboard\test.ps1` |

@@ -15,18 +15,16 @@
 python tools/package.py all
 ```
 
-Windows 也可以双击 `tools/package.cmd`，无参数时执行 `all`，结束后暂停。
-
 | 目标 | 产物 |
 | --- | --- |
-| `all`（默认） | 当前平台全部产物：APK、精简模块、完整模块和校验清单；Windows 另含桌面端 EXE，Linux 另含 DEB |
+| `all`（默认） | APK、两种 Android 模块、本机桌面端的 amd64 和 arm64 安装包，以及校验清单 |
 | `android` | APK、精简模块、完整模块和校验清单 |
 | `apk` | 仅签名 APK 和校验清单 |
 | `windows` | Windows x64 / ARM64 桌面端 EXE 和校验清单（仅 Windows 可构建） |
-| `linux` | Linux 桌面端和 .deb 安装包、校验清单（仅 Linux 可构建） |
+| `linux` | Linux amd64 和 arm64 两份 DEB 安装包及校验清单（仅 Linux 可构建） |
 
 - 版本读取自 [`android/module/module.prop`](../android/module/module.prop)。成品和 SHA-256 校验清单写到 `dist/`，变化的同名旧产物先备份到 `dist/_history/`，临时文件放在 `build/package-*`。
-- 可在 `dist/` 下使用独立输出目录：`python tools/package.py all --subdir abi2`。若同名版本的 EXE 正在运行，也可用这种方式避开占用。
+- 仅传目标名；不传等同于 `all`。桌面目标固定构建两种架构，需备齐本机和交叉编译工具链。
 - 脚本不会安装应用、停止进程、提交或推送 Git，也不会发版。
 - 本入口只打包成品，不会重新编译网络核心。修改 Go 桥接或移植补丁后，先按[开发指南](../docs/DEVELOPMENT.md#环境与输入)重新构建核心。
 
@@ -71,4 +69,4 @@ TS_ANDROID_CORE=build/local-core/tailscaled python tools/package.py android
 
 见 [桌面核心升级与发布](../docs/DESKTOP-CORE-UPDATES.md)。完整安装包仍含离线种子，用户可在界面里检查更新，或使用 `tailnova update`，无需重新安装桌面程序。
 
-Windows ARM64：`python tools/package.py windows --arch arm64`（需 LLVM-MinGW AArch64 工具链）；独立更新包命令：`python tools/desktop/release.py build windows arm64 1 dist/core-v1.106.6-r1`。
+Windows ARM64：`python tools/package.py windows`（需 LLVM-MinGW AArch64 工具链）；独立更新包命令：`python tools/desktop/release.py build windows arm64 1 dist/core-v1.106.6-r1`。

@@ -73,7 +73,7 @@ python tests/windows-native/installer-e2e.py  # 已有运行中的官方服务�
 
 GUI、CLI、守护进程、独立更新器及 Wintun DLL 均为原生 ARM64；NSIS 安装引导程序按 Windows 实际架构选择是否继续，不按其自身进程位数判断。两个架构的安装包不能混装。之后使用相同的 `tailnova update` 自动选取 `windows-arm64` 核心，不需要 x64 驱动或官方客户端。
 
-Windows 主机上安装支持 AArch64 的 [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases)，设置 `TAILNOVA_LLVM_MINGW` 为解压目录（或放在 `build/toolchain/llvm-mingw-*/`）。执行 `python tools/package.py windows --arch arm64`；两个架构同时打包用 `--arch all`。可用 `python tests/windows-native/package-arch.py arm64 dist/TailNova-1.0.0-arm64.exe --release dist/core-v1.106.6-r1` 验证安装器内实际五个 PE 文件以及独立升级包。
+Windows 主机上安装支持 AArch64 的 [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases)，设置 `TAILNOVA_LLVM_MINGW` 为解压目录（或放在 `build/toolchain/llvm-mingw-*/`）。执行 `python tools/package.py windows` 会生成 amd64 和 arm64 两份安装包。可用 `python tests/windows-native/package-arch.py arm64 dist/TailNova-1.0.0-arm64.exe --release dist/core-v1.106.6-r1` 验证安装器内实际五个 PE 文件以及独立升级包。
 
 「TailNova 版本」列出当前应用版本，旁边的「检查更新」只检查正式应用安装包，和下面的 Tailscale 内核通道独立。
 

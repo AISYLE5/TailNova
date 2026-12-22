@@ -3,7 +3,8 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 if ($Publish) {
-    & python "$root/tools/package.py" windows --arch $Arch
+    if ($PSBoundParameters.ContainsKey("Arch")) { throw "Packaging builds both architectures; use -Publish without -Arch." }
+    & python "$root/tools/package.py" windows
     exit $LASTEXITCODE
 }
 $build = if ($Arch -eq "arm64") {"$root/build/native-arm64"} else {"$root/build/native"}
