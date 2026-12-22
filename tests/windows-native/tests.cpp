@@ -107,11 +107,11 @@ void testImage()
     rejects([&] { encodeImage(item); });
 }
 
-void renderPreview(UINT dpi, bool dark, bool zh)
+void renderPreview(UINT dpi, bool dark, bool zh, int pageWidth=ui::defaultWidth, int pageHeight=ui::contentHeight)
 {
     chinese = zh;
-    const int width = MulDiv(ui::width, dpi, 96);
-    const int height = MulDiv(ui::height, dpi, 96);
+    const int width = MulDiv(pageWidth, dpi, 96);
+    const int height = MulDiv(pageHeight, dpi, 96);
     HDC dc = CreateCompatibleDC(nullptr);
     BITMAPINFO info{};
     auto& header = info.bmiHeader;
@@ -129,7 +129,13 @@ void renderPreview(UINT dpi, bool dark, bool zh)
     preview(dc, {0, 0, width, height}, dpi, dark);
     GdiFlush();
     const auto pixels = static_cast<const DWORD*>(data);
-    require(std::any_of(pixels, pixels + width * height, [](DWORD pixel) { return pixel != 0; }));
+    // Sample both card edges and gutters, including a centered, capped layout.
+    auto color = [&](int x) {
+        return pixels[MulDiv(ui::headerHeight + 36, dpi, 96) * width + MulDiv(x, dpi, 96)] & 0xffffff;
+    };
+    int edge = std::max(0, pageWidth - ui::maxPageWidth) / 2 + ui::inset;
+    require(color(edge - 6) == color(0) && color(pageWidth - edge + 6) == color(0));
+    require(color(edge + 6) != color(0) && color(pageWidth - edge - 6) != color(0));
 
     SelectObject(dc, previous);
     DeleteObject(bitmap);
@@ -170,6 +176,8 @@ int wmain(int argc, wchar_t** argv)
             for (bool dark : {true, false})
                 for (UINT dpi : {96, 144, 192})
                     renderPreview(dpi, dark, zh);
+        renderPreview(144, false, false, ui::minWidth, ui::minHeight);
+        renderPreview(96, true, true, ui::maxPageWidth+320, 720);
         chinese = originalChinese;
         puts("ok: previews");
 

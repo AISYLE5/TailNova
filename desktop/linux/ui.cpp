@@ -6,7 +6,6 @@
 namespace tn {
 namespace {
 constexpr auto styleSheet = R"CSS(
-.tn-page { padding: 4px 22px 24px 22px; }
 .tn-hero { padding: 4px 2px; }
 .tn-hero-title { font-size: 24px; font-weight: bold; }
 .tn-hero-subtitle { font-size: 13px; color: alpha(@window_fg_color, 0.64); }
@@ -344,7 +343,7 @@ void buildWindow(Core& core) {
     GtkWidget* window = adw_application_window_new(core.app);
     core.window = GTK_WINDOW(window);
     gtk_window_set_title(core.window, title);
-    gtk_window_set_default_size(core.window, ui::width, -1);
+    gtk_window_set_default_size(core.window, ui::defaultWidth, -1);
     g_signal_connect(window, "close-request", G_CALLBACK(onCloseRequest), &core);
 
     GtkWidget* overlay = adw_toast_overlay_new();
@@ -356,7 +355,10 @@ void buildWindow(Core& core) {
 
     GtkWidget* page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_add_css_class(page, "tn-page");
-    gtk_widget_set_hexpand(page, TRUE);
+    gtk_widget_set_margin_start(page, ui::inset);
+    gtk_widget_set_margin_end(page, ui::inset);
+    gtk_widget_set_margin_top(page, 4);
+    gtk_widget_set_margin_bottom(page, ui::inset);
     GtkView view{core, page};
     ui::layout(view);
 
@@ -365,7 +367,13 @@ void buildWindow(Core& core) {
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_widget_set_hexpand(scroll, TRUE);
     gtk_widget_set_vexpand(scroll, TRUE);
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), page);
+    gtk_widget_set_size_request(scroll, ui::minWidth, ui::minHeight);
+    auto* column = ADW_CLAMP(adw_clamp_new());
+    adw_clamp_set_unit(column, ADW_LENGTH_UNIT_PX);
+    adw_clamp_set_maximum_size(column, ui::maxPageWidth);
+    adw_clamp_set_tightening_threshold(column, ui::maxPageWidth);
+    adw_clamp_set_child(column, page);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), GTK_WIDGET(column));
     adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(toolbar), scroll);
     adw_toast_overlay_set_child(ADW_TOAST_OVERLAY(overlay), toolbar);
     adw_application_window_set_content(ADW_APPLICATION_WINDOW(window), overlay);

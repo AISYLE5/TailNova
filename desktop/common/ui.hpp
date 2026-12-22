@@ -21,7 +21,9 @@ inline constexpr Label transferFailed{
     TN_TEXT("发送失败。请检查设备、文件和 Taildrop，重试前请核对已收到的文件。"),
     TN_TEXT("Send failed. Check the device, files and Taildrop. Check what arrived before retrying.")};
 
-constexpr int width = 560, inset = 24, gap = 12, headerHeight = 84;
+// Logical units. The window may grow beyond the centered content column.
+constexpr int defaultWidth = 560, minWidth = 440, minHeight = 320, maxPageWidth = 760;
+constexpr int inset = 24, gap = 12, headerHeight = 84;
 enum class Control { Device, Folder, Autostart, Shortcut, Send };
 struct Row {
     Control control;
@@ -42,7 +44,7 @@ constexpr int cardHeight(const auto& rows) {
     for (const auto& row : rows) height += row.height;
     return height;
 }
-constexpr int height = headerHeight + cardHeight(settings) + gap + cardHeight(clipboard) + 16;
+constexpr int contentHeight = headerHeight + cardHeight(settings) + gap + cardHeight(clipboard) + 16;
 
 // GTK negotiates row heights with the theme. Direct2D uses logical pixels.
 template<class View> void layout(View& view) {

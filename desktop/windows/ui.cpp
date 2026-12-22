@@ -9,6 +9,13 @@
 namespace tn {
 namespace {
 using Rect=D2D1_RECT_F;
+constexpr DWORD windowStyle=WS_OVERLAPPEDWINDOW;
+constexpr int pickerRows=5, itemHeight=44;
+SIZE windowSize(int width,int height,UINT dpi) {
+    RECT r{0,0,MulDiv(width,dpi,96),MulDiv(height,dpi,96)};
+    AdjustWindowRectExForDpi(&r,windowStyle,FALSE,0,dpi);
+    return {r.right-r.left,r.bottom-r.top};
+}
 
 enum {
     refreshId=1,peerId=2,sendClipboardId=3,receiveDirId=4,autostartId=5,
@@ -99,6 +106,32 @@ struct Window:Canvas {
     int offset=0,hover=0,pressed=0,focus=0;
     int rowCount() const { return model.rows(choosingForSend); }
     Rect deviceBounds{};
+    float origin=0,right=0;
+    int scroll=0,viewport=ui::contentHeight,wheel=0;
+    void scrollTo(int position) {
+        int next=std::clamp(position,0,std::max(0,ui::contentHeight-viewport));
+        if (scroll==next) return;
+        scroll=next;
+        hover=0;
+        hits.clear();
+        SetScrollPos(hwnd,SB_VERT,scroll,TRUE);
+        repaint();
+    }
+    void ensureVisible(float top,float bottom) {
+        if (top<scroll) scrollTo(int(top));
+        else if (bottom>scroll+viewport) scrollTo(int(std::ceil(bottom))-viewport);
+    }
+    void closePicker() {
+        if (!open) return;
+        focus=choosingForSend?sendClipboardId:peerId;
+        open=choosingForSend=false;
+        repaint();
+    }
+    void showPicker(int index) {
+        focus=firstId+index;
+        reveal(index);
+        ensureVisible(deviceBounds.top-4,deviceBounds.bottom+16+std::min(rowCount(),pickerRows)*itemHeight);
+    }
     bool startOn=false;
     wstring recvPath;
     void readSettings() {
@@ -137,7 +170,7 @@ struct Window:Canvas {
         repaint();
     }
     int hit(int x,int y) {
-        float a=x*96.f/dpi,b=y*96.f/dpi;
+        float a=x*96.f/dpi-origin,b=y*96.f/dpi+scroll;
         for (auto it=hits.rbegin();it!=hits.rend();++it) {
             auto r=it->r;
             if (a>=r.left && a<r.right && b>=r.top && b<r.bottom) return it->id;
@@ -160,49 +193,52 @@ struct Window:Canvas {
         box({cx-8,r.top+3,cx+8,r.bottom-3},8,0xffffff,c.line);
     }
     void header() {
-        text(title,{24,16,320,46},c.ink,Title);
-        box({24,53,30,59},3,model.busy()?c.muted:model.state==ui::State::Connected?c.good:c.bad);
-        text(model.subtitle,{38,48,440,70},c.muted,Small);
-        button(refreshId,{448,24,536,58},ui::refresh.get(),false,!model.busy(),false,Small);
+        text(title,{ui::inset,16,right-96,46},c.ink,Title);
+        box({ui::inset,53,ui::inset+6,59},3,model.busy()?c.muted:model.state==ui::State::Connected?c.good:c.bad);
+        text(model.subtitle,{ui::inset+14,48,right-96,70},c.muted,Small);
+        button(refreshId,{right-88,24,right,58},ui::refresh.get(),false,!model.busy(),false,Small);
     }
     void card(float y,float height) {
-        box({ui::inset,y,ui::width-ui::inset,y+height},16,c.panel,c.line);
+        box({ui::inset,y,right,y+height},16,c.panel,c.line);
     }
+    static constexpr float labelX=ui::inset+18,controlX=ui::inset+16;
     void row(const ui::Row& row,float y) {
         auto label=row.label.get();
         switch (row.control) {
-        case ui::Control::Device:
-            deviceBounds={24,y+6,536,y+row.height-6};
-            if (hover==peerId && !model.busy()) box({30,y+6,530,y+66},12,c.tint);
+        case ui::Control::Device: {
+            deviceBounds={ui::inset,y+6,right,y+row.height-6};
+            if (hover==peerId && !model.busy()) box({ui::inset+6,y+6,right-6,deviceBounds.bottom},12,c.tint);
             if (!model.busy()) hits.push_back({peerId,deviceBounds});
-            text(label,{42,y+6,212,y+66},c.ink,Body);
+            auto split=labelX+std::min(170.f,(right-labelX)*0.36f);
+            text(label,{labelX,y+6,split-8,deviceBounds.bottom},c.ink,Body);
             text(model.busy()?tr(L"正在读取设备…",L"Loading devices…"):model.label(model.selected,false),
-                 {212,y+6,504,y+66},c.ink,Body,false,true);
-            text(open?L"\uE70E":L"\uE70D",{510,y+6,532,y+66},c.muted,Symbol,true);
+                 {split,y+6,right-32,deviceBounds.bottom},c.ink,Body,false,true);
+            text(open?L"\uE70E":L"\uE70D",{right-26,y+6,right-4,deviceBounds.bottom},c.muted,Symbol,true);
             break;
+        }
         case ui::Control::Folder:
-            if (hover==receiveDirId) box({30,y,530,y+52},12,c.tint);
-            text(label,{42,y+4,404,y+26},c.ink,Body);
-            text(recvPath,{42,y+26,404,y+44},c.muted,Small);
-            button(receiveDirId,{414,y+6,520,y+37},ui::change.get(),false,true,false,Small);
+            if (hover==receiveDirId) box({ui::inset+6,y,right-6,y+52},12,c.tint);
+            text(label,{labelX,y+4,right-132,y+26},c.ink,Body);
+            text(recvPath,{labelX,y+26,right-132,y+44},c.muted,Small);
+            button(receiveDirId,{right-122,y+6,right-16,y+37},ui::change.get(),false,true,false,Small);
             break;
         case ui::Control::Autostart:
-            if (hover==autostartId) box({30,y,530,y+46},12,c.tint);
-            hits.push_back({autostartId,{24,y,536,y+46}});
-            text(label,{42,y,470,y+46},c.ink,Body);
-            toggle({482,y+10,526,y+32},startOn);
+            if (hover==autostartId) box({ui::inset+6,y,right-6,y+46},12,c.tint);
+            hits.push_back({autostartId,{ui::inset,y,right,y+46}});
+            text(label,{labelX,y,right-66,y+46},c.ink,Body);
+            toggle({right-54,y+10,right-10,y+32},startOn);
             break;
         case ui::Control::Shortcut: shortcut(label,y); break;
         case ui::Control::Send:
-            button(sendClipboardId,{40,y+12,520,y+52},label,true,model.available());
+            button(sendClipboardId,{controlX,y+12,right-16,y+52},label,true,model.available());
             break;
         }
     }
     void shortcut(ui::Text label,float y) {
-        text(label,{42,y+8,320,y+32},c.ink,Heading);
-        button(offId,{348,y+8,408,y+38},tr(L"停用",L"Off"),false,true,true,Small);
-        button(resetId,{414,y+8,520,y+38},tr(L"恢复默认",L"Reset"),false,true,true,Small);
-        Rect key{40,y+44,520,y+88};
+        text(label,{labelX,y+8,right-194,y+32},c.ink,Heading);
+        button(offId,{right-188,y+8,right-128,y+38},tr(L"停用",L"Off"),false,true,true,Small);
+        button(resetId,{right-122,y+8,right-16,y+38},tr(L"恢复默认",L"Reset"),false,true,true,Small);
+        Rect key{controlX,y+44,right-16,y+88};
         hits.push_back({recordId,key});
         box(key,10,editing?c.tint:c.bg,(editing || focus==recordId)?c.accent:c.line,editing?1.5f:1);
         text(editing && shortcutHint.empty()?tr(L"按下组合键",L"Press a shortcut"):keyLabel(code),
@@ -211,22 +247,22 @@ struct Window:Canvas {
         if (!shortcutHint.empty()) help=shortcutHint;
         else if (editing) help=tr(L"按 Ctrl/Alt + 字母、数字、空格或 F1–F11，Shift 可选。",L"Use Ctrl or Alt + key; Shift optional.");
         else help=tr(L"点击输入框录入，Enter 保存，Esc 取消。",L"Click to record. Enter saves, Esc cancels.");
-        text(help,{42,y+94,520,y+112},invalid?c.bad:c.muted,Small);
+        text(help,{labelX,y+94,right-16,y+112},invalid?c.bad:c.muted,Small);
     }
     void picker() {
         hits.clear();
         hits.push_back({peerId,deviceBounds});
-        int count=std::min(5,rowCount());
+        int count=std::min(pickerRows,rowCount());
         float top=deviceBounds.bottom+10;
-        box({24,top-6,536,top+count*44},12,c.panel,c.line);
+        box({ui::inset,top-6,right,top+count*itemHeight},12,c.panel,c.line);
         for (int i=0;i<count;++i) {
             int j=offset+i;
-            float y=top+i*44;
-            Rect r{30,y,530,y+44};
+            float y=top+i*itemHeight;
+            Rect r{ui::inset+6,y,right-6,y+itemHeight};
             hits.push_back({firstId+j,r});
             if ((!choosingForSend && j==model.selected) || hover==firstId+j || focus==firstId+j)
                 box(r,8,c.tint);
-            text(model.label(j,choosingForSend),{42,y,520,y+44},c.ink,Body);
+            text(model.label(j,choosingForSend),{labelX,y,right-16,y+itemHeight},c.ink,Body);
         }
     }
     void draw(HDC h,RECT r) {
@@ -234,6 +270,11 @@ struct Window:Canvas {
         hits.clear();
         begin(h,r,float(dpi));
         dc->Clear(D2D1::ColorF(c.bg));
+        float width=(r.right-r.left)*96.f/dpi;
+        float page=std::min(width,float(ui::maxPageWidth));
+        origin=std::floor((width-page)/2);
+        right=page-ui::inset;
+        dc->SetTransform(D2D1::Matrix3x2F::Translation(origin,float(-scroll)));
         ui::layout(*this);
         if (open && !model.busy()) picker();
         if (FAILED(dc->EndDraw())) dc.Reset();
@@ -257,7 +298,7 @@ struct Window:Canvas {
         return path;
     }
     void reveal(int i) {
-        int count=5;
+        int count=pickerRows;
         if (i<offset) offset=i;
         if (i>=offset+count) offset=i-count+1;
         offset=std::clamp(offset,0,std::max(0,rowCount()-count));
@@ -296,7 +337,7 @@ struct Window:Canvas {
     }
     void action(int id) {
         if (editing && id!=recordId && id!=offId && id!=resetId) cancelEdit();
-        if (open && id<firstId && id!=peerId) { open=false; choosingForSend=false; repaint(); return; }
+        if (open && id<firstId && id!=peerId) { closePicker(); return; }
         try {
             if (id>=firstId) {
                 if (!open) return;
@@ -318,7 +359,7 @@ struct Window:Canvas {
                 if (!model.busy()) {
                     open=!open;
                     choosingForSend=false;
-                    if (open) { focus=firstId+model.selected; reveal(model.selected); }
+                    if (open) showPicker(model.selected);
                 }
                 break;
             case refreshId: reload(); break;
@@ -335,8 +376,8 @@ struct Window:Canvas {
             case sendClipboardId: {
                 model.sendClipboard([&](const string& key){sendTo(key);},[&] {
                     choosingForSend=open=true;
-                    focus=firstId;
                     offset=0;
+                    showPicker(0);
                 });
                 break;
             }
@@ -357,7 +398,7 @@ struct Window:Canvas {
     }
     bool key(int k) {
         if (k==VK_ESCAPE) {
-            if (open) { open=false; choosingForSend=false; repaint(); return true; }
+            if (open) { closePicker(); return true; }
             if (editing) { cancelEdit(); repaint(); return true; }
             return false;
         }
@@ -376,7 +417,9 @@ struct Window:Canvas {
             if (editing) cancelEdit();
             int i=0,count=int(hits.size());
             while (i<count && hits[i].id!=focus) ++i;
-            focus=hits[i==count?0:(i+(GetKeyState(VK_SHIFT)<0?count-1:1))%count].id;
+            auto next=hits[i==count?0:(i+(GetKeyState(VK_SHIFT)<0?count-1:1))%count];
+            focus=next.id;
+            ensureVisible(next.r.top-6,next.r.bottom+6);
             repaint();
             return true;
         }
@@ -389,10 +432,6 @@ struct Window:Canvas {
             return true;
         }
         if (k==VK_RETURN || k==VK_SPACE) {
-            if (focus>=firstId && focus-firstId<rowCount()) {
-                action(focus);
-                return true;
-            }
             if (focus) {
                 action(focus);
                 return true;
@@ -403,6 +442,36 @@ struct Window:Canvas {
     LRESULT handle(UINT msg,WPARAM wp,LPARAM lp) {
         int x=short(LOWORD(lp)),y=short(HIWORD(lp));
         switch (msg) {
+        case WM_GETMINMAXINFO: {
+            auto size=windowSize(ui::minWidth,ui::minHeight,dpi);
+            size.cx+=GetSystemMetricsForDpi(SM_CXVSCROLL,dpi);
+            reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize={size.cx,size.cy};
+            return 0;
+        }
+        case WM_SIZE: {
+            if (wp==SIZE_MINIMIZED) return 0;
+            closePicker();
+            hits.clear();
+            hover=pressed=0;
+            viewport=std::max(1,MulDiv(HIWORD(lp),96,dpi));
+            SCROLLINFO info{sizeof info,SIF_RANGE|SIF_PAGE|SIF_POS,0,ui::contentHeight-1,UINT(viewport),scroll};
+            scroll=SetScrollInfo(hwnd,SB_VERT,&info,TRUE);
+            repaint();
+            return 0;
+        }
+        case WM_VSCROLL: {
+            closePicker();
+            switch (LOWORD(wp)) {
+            case SB_LINEUP: scrollTo(scroll-24); break;
+            case SB_LINEDOWN: scrollTo(scroll+24); break;
+            case SB_PAGEUP: scrollTo(scroll-viewport); break;
+            case SB_PAGEDOWN: scrollTo(scroll+viewport); break;
+            case SB_THUMBTRACK: case SB_THUMBPOSITION: scrollTo(HIWORD(wp)); break;
+            case SB_TOP: scrollTo(0); break;
+            case SB_BOTTOM: scrollTo(ui::contentHeight); break;
+            }
+            return 0;
+        }
         case WM_PAINT: {
             PAINTSTRUCT ps;
             auto h=BeginPaint(hwnd,&ps);
@@ -437,17 +506,21 @@ struct Window:Canvas {
             if (id==hit(x,y)) action(id);
             return 0;
         }
-        case WM_MOUSEWHEEL:
+        case WM_MOUSEWHEEL: {
+            wheel+=GET_WHEEL_DELTA_WPARAM(wp);
+            int steps=wheel/WHEEL_DELTA;
+            wheel%=WHEEL_DELTA;
             if (open && !query) {
-                offset=std::clamp(offset+(short(HIWORD(wp))>0?-1:1),0,std::max(0,rowCount()-5));
+                offset=std::clamp(offset-steps,0,std::max(0,rowCount()-pickerRows));
                 repaint();
-            }
+            } else scrollTo(scroll-steps*48);
             return 0;
+        }
         case WM_KEYDOWN: case WM_SYSKEYDOWN:
             if (key(int(wp))) return 0;
             break;
         case WM_APP+2: recorded(DWORD(wp)); return 0;
-        case WM_KILLFOCUS: open=false; choosingForSend=false; repaint(); return 0;
+        case WM_KILLFOCUS: closePicker(); return 0;
         }
         return DefWindowProcW(hwnd,msg,wp,lp);
     }
@@ -480,13 +553,11 @@ void dialog() {
     MONITORINFO mon{sizeof mon};
     GetMonitorInfoW(MonitorFromPoint(pt,MONITOR_DEFAULTTOPRIMARY),&mon);
     auto r=mon.rcWork;
-    DWORD style=WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX;
-    auto hwnd=CreateWindowExW(0,cls.lpszClassName,title,style,r.left,r.top,1,1,nullptr,nullptr,cls.hInstance,&state);
+    auto hwnd=CreateWindowExW(0,cls.lpszClassName,title,windowStyle,r.left,r.top,1,1,nullptr,nullptr,cls.hInstance,&state);
     require(hwnd);
     state.dpi=GetDpiForWindow(hwnd);
-    RECT box{0,0,MulDiv(ui::width,state.dpi,96),MulDiv(ui::height,state.dpi,96)};
-    AdjustWindowRectExForDpi(&box,style,FALSE,0,state.dpi);
-    int w=box.right-box.left,h=box.bottom-box.top;
+    auto size=windowSize(ui::defaultWidth,ui::contentHeight,state.dpi);
+    int w=std::min(size.cx,r.right-r.left),h=std::min(size.cy,r.bottom-r.top);
     SetWindowPos(hwnd,HWND_TOP,(r.left+r.right-w)/2,(r.top+r.bottom-h)/2,w,h,SWP_NOACTIVATE);
     state.theme(); state.reload();
     ShowWindow(hwnd,SW_SHOWNORMAL);
