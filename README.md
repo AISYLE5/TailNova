@@ -12,7 +12,8 @@
 | --- | --- |
 | `TailNova-<version>-full.zip` | 完整安装。包含 APK、Root 模块、网络核心，安装时无需下载组件 |
 | `TailNova-<version>.zip` | 精简模块，安装时联网下载并校验核心。[更新源](feeds/tailscaled-update.json) |
-| `TailNova-<version>.exe` | Windows x64 插件，需与[官方 Tailscale 客户端](https://github.com/tailscale/tailscale)配套使用 |
+| `TailNova-<version>.exe` | Windows x64 桌面客户端，需与[官方 Tailscale 客户端](https://tailscale.com/download/windows)配套使用 |
+| `TailNova-<version>.deb` | Linux 桌面客户端，需与[官方 Tailscale 客户端](https://tailscale.com/download/linux)配套使用 |
 
 1. 在 Magisk 或 KernelSU 管理器中从本地安装完整包并重启手机
 2. 打开 TailNova，授予 Root 权限，登录 Tailscale 账号
@@ -26,23 +27,22 @@
 
 ## 与电脑互传
 
-安装官方 Tailscale 客户端，下载 `TailNova-<version>.exe` 安装插件
+安装官方 Tailscale 客户端。Windows 下载 `TailNova-<version>.exe` 运行；Linux 下载 `TailNova-<version>.deb`，用 `sudo apt install ./TailNova-<version>.deb` 安装
 
-文本通过 Tailscale 网络直传。文件、图片和文件夹使用 Taildrop 传输
+Windows ↔ Windows、Windows ↔ Linux、Linux ↔ Linux 均可双向传输，也可与 Android 互传。两台电脑需登录同一 Tailscale 账号，使用无标签的在线节点。文本直传需要双方运行 TailNova 并允许隧道内 TCP 43821。图片、文件和文件夹通过 Taildrop 发送，文件夹会打包为 ZIP
 
-- **电脑 → 手机**：按下自定义快捷键即可发送剪贴板中的文本、图片、文件或文件夹。也可拖放到 Tailscale 托盘图标发送
-- **手机 → 电脑**：在发送页选择一台设备，输入文本或选择文件即可发送
+- Windows 与 Linux 客户端使用同一套界面和核心功能：选择默认发送设备，发送剪贴板中的文字、图片、文件或文件夹；关闭窗口后保留后台服务，可在托盘菜单重新打开、发送剪贴板或退出。Windows 额外支持把文件或文本拖到自己的 TailNova 托盘图标发送
+- **从电脑发送**：默认快捷键 `Ctrl+Shift+Space` 或窗口里的「发送剪贴板」按钮；默认设备可选「每次询问」，每次发送前选择本次使用的设备。Windows 还可用托盘拖放，Linux 还可用 Nautilus 右键菜单
+- **在电脑接收**：收到的文本自动写入剪贴板，文件通过「文件接收」自动接收
 
-收到文本会自动写入剪贴板。手机锁屏时也可接收
-
-将在后续版本中添加 Linux 支持
+手机锁屏时也可接收文本；Windows 与 Linux 客户端在桌面解锁时写入。文件接收始终自动进行，可在「文件接收」中更改收件文件夹。详见 [Windows 客户端说明](desktop/windows/README.md) 与 [Linux 客户端说明](desktop/linux/README.md)
 
 ## 致谢
 
 - [tailscale/tailscale](https://github.com/tailscale/tailscale)：提供 tailscaled 客户端接口和 Taildrop 等核心能力
 - [anasfanani/Magisk-Tailscaled](https://github.com/anasfanani/Magisk-Tailscaled)：提供模块设计基础
 - [paras-moharle/Tailscaled Reborn](https://github.com/paras-moharle/tailscaled-reborn)：提供 Android 移植、模块实现和更新方案
-- [zlib](https://zlib.net)：提供 Windows 的 ZIP/DEFLATE 压缩
+- [zlib](https://zlib.net)：提供 Windows 与 Linux 的 ZIP/DEFLATE 压缩
 
 ## License
 

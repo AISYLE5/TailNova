@@ -1,36 +1,52 @@
 # TailNova for Windows
 
-Windows x64 原生客户端，支持 Windows 10 1703 及以上版本和 Windows 11，无需 .NET 或额外的 C++ 运行库。请保留官方 Tailscale 客户端，先确认电脑和手机能通过 Taildrop 互传文件。
+Windows x64 原生客户端，使用 C++20、Win32 和 Direct2D 编写，界面与功能与 Linux 客户端保持一致。无需 .NET 或额外的 C++ 运行库。请保留官方 Tailscale 客户端，并确认两台设备能通过 Tailscale 互通。
 
-## 安装与使用
+## 安装与启动
 
-把 `TailNova.exe` 放在固定目录，打开后点「安装插件」。首次使用请选择默认设备和快捷键。替换同一路径的程序前，先等传输结束，再运行 `TailNova.exe --stop`。点「卸载」会停止后台并清除默认设备和快捷键设置。
+将 `TailNova.exe` 放在固定目录并直接运行即可，无需安装插件。首次打开窗口时会自动启动后台接收器。关闭窗口后，后台接收器继续运行，可由托盘菜单重新打开窗口、发送剪贴板或退出。
 
-- **快捷键：** 在设置中选定默认设备后，按 **Ctrl+Shift+C** 直接发送当前剪贴板里的文字、图片、文件或文件夹。不读选区、不改写剪贴板，也不预览或确认。默认设备未设置或离线时不发送。
-- **手动发送：** 设置中的「发送剪贴板」会预览内容和目标，按 Enter 发送、Esc 取消。也可把文件、文件夹或选中文字拖到官方 Tailscale 托盘图标。
-- **手机端：** 首次刷入完整模块并重启，打开 TailNova 授予 Root 权限。手机发文字用 TailNova 的「发送文本」；接收 Windows 发来的文字由 Root 模块处理，无需让 APK 保持运行，主用户开机后首次解锁即可，之后锁屏和熄屏也会直接覆盖剪贴板。
+- **托盘菜单：** 使用新应用图标，提供「打开 TailNova」「发送剪贴板」「退出 TailNova」。
+- **拖到托盘：** 把文件或文本拖到自己的 TailNova 托盘图标上即可发送到默认设备；拖动时托盘图标上方会显示发送提示。
+- **开机自启动：** 开启后，将后台接收器加入当前用户的登录启动项。
+- **退出：** 使用托盘菜单或 `TailNova.exe --quit`，会停止后台接收器。
 
-## 文件收件
+## 功能
 
-运行 `TailNova.exe --get-files` 可收取一次文件，保存到 `%LOCALAPPDATA%\TailNova\Received`，重名时自动改名。运行 `TailNova.exe --auto-files on` 后，已安装的接收器会重启并通过官方 CLI 阻塞等待新文件。未安装时该选项在安装插件后生效。使用 `--auto-files off` 关闭。更改前请等待传输完成。默认关闭，避免与官方客户端同时收件。
+Windows 与 Linux 从[共享界面定义](../common/ui.hpp)生成状态栏和两张卡片。第一张包含默认设备、收件文件夹和自启动开关，第二张包含快捷键与发送按钮。
 
-## 传输说明
+- **默认发送设备：** 从同账号、无标签、在线的 Windows、Linux 或 Android 节点中选择。也可以选择「每次询问」：点击「发送剪贴板」、按快捷键、使用托盘菜单或拖到 TailNova 托盘图标时，都会先弹出在线设备选择菜单；本次选择不会改写已保存的默认设备。
+- **发送剪贴板：** 窗口里只保留一个「发送剪贴板」按钮；点击它或按默认快捷键 **Ctrl+Shift+Space**，将当前剪贴板中的文字、图片、文件或文件夹发送到默认设备。写入成功后才返回确认，超时或断开不会自动重发。
+- **快捷键：** 点击输入框录入组合键，支持 Ctrl 或 Alt 加字母、数字、空格或 F1–F11（Shift 可选）；Enter 保存，Esc 取消，也可停用或恢复默认。组合键被占用或保存失败时保留原设置。
+- **文件接收：** 文件接收始终自动进行，后台运行官方 `tailscale file get --conflict=rename --loop`。可在「收件文件夹」选择保存目录（默认系统下载目录下的 `TailNova` 子目录）；重名文件自动改名。
+- **开机自启动：** 写入当前用户的登录启动项；关闭窗口不影响后台接收。
 
-图片以 PNG、文件夹以 ZIP 通过 Taildrop 发送，不会写入手机剪贴板或移动源文件。文本与文件分别排队，队内按顺序发送，排队时请勿移动或修改源文件；退出后队列不会保留。
+文本通过 Tailscale 隧道内 TCP 43821 直传，单条 1–262144 字节 UTF-8；接收端核对来源节点、账号、地址和桌面锁屏状态后写入系统剪贴板。文件、文件夹和图片使用 Taildrop 传输。文本和文件各自按先进先出排队，每个队列最多 32 项、128 MiB，包含正在发送的任务。
 
-文本限 256 KiB（UTF-8），通过 Tailscale TCP 43821 直传。无需额外程序或配对。接收端仅在 Tailscale 网卡上监听。Windows 锁屏或会话断开时会释放端口，回到已解锁的桌面后自动恢复监听。若防火墙阻止连接，请仅允许对应应用、Tailscale 接口及受信任的对端地址，不要向公网开放端口。
+剪贴板文本依赖 Tailscale 隧道保护，没有独立应用层加密或配对。请用 Tailscale 访问策略和 Windows 防火墙限制允许访问 43821 端口的设备，不要把端口转发到其他网络。
 
-同账号且可以访问端口的在线 Android 设备都能写入本机剪贴板。默认设备只影响发送。超时后不会自动重发，请先核对对方剪贴板。[连接与权限](../../docs/DEVELOPMENT.md#剪贴板直传)
+## 命令行
 
-## 连接排查
+```powershell
+TailNova.exe                 # 显示窗口
+TailNova.exe --background    # 仅启动后台接收器
+TailNova.exe --send-clipboard
+TailNova.exe --send-files PATH...
+TailNova.exe --quit
+TailNova.exe --check         # 检查 Tailscale 状态和 Tailscale 网卡地址
+```
 
-1. 在官方 Tailscale 客户端确认两端已登录并在线。运行 `TailNova.exe --check` 检查本机网卡和节点地址。退出码 0 表示本机检查通过，命令不会访问剪贴板、注册快捷键或发送内容。
-2. 文件能发、文本失败时，检查两端是否属于同一账号且无设备标签，确认 Windows 已解锁、Android 主用户已在开机后解锁过，再检查 TCP 43821。手机端可执行[运行检查](../../docs/DEVELOPMENT.md#运行检查)。
-3. 手动发送正常、快捷键无效时，检查默认设备是否在线，重新选择快捷键并保存。
+`--check` 只做本机检查，不访问剪贴板、不显示窗口；检查通过时退出码为 0。
+
+## 配置位置
+
+- 设置：`HKCU\Software\TailNova\Clipboard`（默认设备、快捷键、收件文件夹）
+- 登录启动项：`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `TailNova Clipboard`
+- 默认收件文件夹：系统下载目录下的 `TailNova` 子目录
 
 ## 构建与验证
 
-在仓库根目录用 PowerShell 7 运行。互操作测试还需要 Go 1.27.4+。构建需要 CMake 3.25+、Ninja、带 Windows UI Automation 头文件的 x64 MinGW-w64。
+在仓库根目录用 PowerShell 7 运行。互操作测试需要 Go 1.27.4+。构建需要 CMake 3.25+、Ninja 和 x64 MinGW-w64。
 
 ```powershell
 ./desktop/windows/build.ps1 -Publish

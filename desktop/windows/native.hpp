@@ -10,33 +10,27 @@
 #include <wrl/client.h>
 #include <process.h>
 #include <algorithm>
-#include <atomic>
-#include <memory>
-#include <optional>
-#include <string>
-#include <vector>
 #include <utility>
 
+#include "../common/network.hpp"
+
 namespace tn {
-using std::string;
 using std::wstring;
-using std::vector;
 using Microsoft::WRL::ComPtr;
-using PathList = vector<wstring>;
-constexpr size_t textLimit = 256*1024, imageLimit = 64*1024*1024;
-constexpr auto title = L"TailNova";
 constexpr auto guardName = L"Local\\TailNova.Clipboard";
 constexpr auto stopName = L"Local\\TailNova.Clipboard.Stop";
 constexpr auto shortcutName = L"TailNova.Clipboard.Shortcut";
 constexpr auto fieldName = L"TailNova.Clipboard.ShortcutField";
-constexpr DWORD defaultKey = ('C' << 16) | MOD_CONTROL | MOD_SHIFT;
+static_assert(MOD_ALT == Shortcut::Alt && MOD_CONTROL == Shortcut::Ctrl && MOD_SHIFT == Shortcut::Shift);
+static_assert(defaultShortcut.key == "space");
+constexpr DWORD defaultKey = (VK_SPACE << 16) | defaultShortcut.modifiers;
 inline bool chinese = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE;
-inline const wchar_t* tr(const wchar_t* zh, const wchar_t* en) { return chinese ? zh : en; }
-struct Error { const wchar_t* why; };
+struct Error {
+    const wchar_t* why = nullptr;
+    bool hasMessage() const { return why && *why; }
+};
 inline void require(bool ok, const wchar_t* why = nullptr) { if (!ok) throw Error{why}; }
 inline void check(HRESULT hr) { require(SUCCEEDED(hr)); }
-template<class F> struct Finally { F fn; ~Finally() { fn(); } };
-template<class F> Finally(F) -> Finally<F>;
 struct Handle {
     HANDLE h=nullptr;
     Handle()=default;
@@ -77,10 +71,6 @@ inline wstring wide(const string& s) {
     require(n && MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),int(s.size()),out.data(),n)==n);
     return out;
 }
-inline bool validIp(const string& s) {
-    IN_ADDR ip{};
-    return s.size()<=15 && s.find('\0')==string::npos && InetPtonA(AF_INET,s.c_str(),&ip)==1;
-}
 inline wstring known(REFKNOWNFOLDERID id) {
     PWSTR p=nullptr;
     check(SHGetKnownFolderPath(id,0,nullptr,&p));
@@ -97,53 +87,15 @@ inline void writeAll(HANDLE h, const void* data, size_t size) {
 }
 inline bool validKey(DWORD code) {
     auto k=HIWORD(code), m=LOWORD(code);
-    return !code || (m<=7 && (m&3) && ((k>='0'&&k<='9') || (k>='A'&&k<='Z') || (k>=VK_F1&&k<=VK_F11)));
+    return !code || (m<=7 && (m&3) && ((k>='0'&&k<='9') || (k>='A'&&k<='Z') || k==VK_SPACE || (k>=VK_F1&&k<=VK_F11)));
 }
-struct Peer { string key, ip; wstring name; };
-struct Network {
-    string pc,identity;
-    bool online=false;
-    const Peer* byAddress(const string& ip) const {
-        const Peer* found=nullptr;
-        for (const auto& peer:phones) if (peer.ip==ip) {
-            if (found) return nullptr;
-            found=&peer;
-        }
-        return found;
-    }
-    vector<Peer> phones;
-    const Peer* find(const string& key) const {
-        for (auto& p:phones) if (p.key==key) return &p;
-        return nullptr;
-    }
-};
-struct Payload {
-    PathList paths;
-    string text, png;
-    std::shared_ptr<void> bitmap;
-    size_t pixels=0;
-    bool previewClipboard=false;
-    bool defaultUnavailable=false;
-    size_t bytes() const {
-        size_t n=text.size()+png.size()+pixels*4;
-        for (auto& p:paths) n+=sizeof(wstring)+2*p.size();
-        return n;
-    }
-};
-extern std::atomic_bool locked;
 extern HANDLE stopping;
 inline bool stopped() { return stopping && WaitForSingleObject(stopping,0)==WAIT_OBJECT_0; }
-bool unlocked();
-Network parseStatus(const string&);
-Network decodeLocalStatus(string);
-Network localStatus(ULONGLONG until);
-Network status(ULONGLONG until=0);
-bool sendText(const string& key,const string& text);
-bool sendFiles(const Payload&,const string&);
-wstring cli();
-struct Adapter { string ip; ULONG index=0; };
-Adapter tailAdapter();
-constexpr unsigned short clipPort=43821;
+inline Deadline nowMs() { return GetTickCount64(); }
+inline wstring nativeString(const string& s) { return wide(s); }
+inline bool validUtf8(string_view s) {
+    return MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),int(s.size()),nullptr,0)>0;
+}
 using ClipboardSink=void(*)(HWND,const wstring&);
 struct Listener {
     Handle changes{CreateEventW(nullptr,FALSE,TRUE,nullptr)};
@@ -159,15 +111,12 @@ struct Listener {
     HANDLE ready() const { return client?client.h:incoming.h; }
     void dispatch(bool rebind,HWND owner,ClipboardSink sink);
 };
-void tray();
-bool locate(RECT&);
-bool matchesIcon(wstring);
+void tray(HWND iconWindow);
 DWORD dispatchDrop(IDataObject*,const RECT&,const RECT&,POINT,DWORD);
-void enqueue(Payload);
+void enqueue(Payload,HWND owner=nullptr);
 void notify(const wchar_t*);
-wstring clipboardLabel(const Payload&);
 using ClipboardObject=HRESULT (WINAPI*)(IDataObject**);
-bool requestClipboard(HWND owner);
+bool requestClipboard(HWND owner,const string& destination);
 void encodeImage(Payload&);
 Payload extract(IDataObject*);
 void putClipboard(HWND,const wstring&);
@@ -175,10 +124,11 @@ string defaultPeer();
 void setPeer(const string&);
 DWORD hotkey();
 bool saveKey(DWORD);
-bool installed();
-void install(bool);
-void collectFiles(bool watch);
-string dialog(const Payload* item=nullptr);
+string receiveDir();
+void setReceiveDir(const string& dir);
+void ensureReceiver();
+void collectFiles();
+void dialog();
 int receive();
 int run(int,wchar_t**);
 }

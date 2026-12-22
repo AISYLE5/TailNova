@@ -72,6 +72,7 @@ func eligible(p *ipnstate.PeerStatus) string {
 	}
 	return ""
 }
+
 func (s *service) resolve(target, source string) route {
 	b := current()
 	if b.ip == "" {
@@ -90,7 +91,7 @@ func (s *service) resolve(target, source string) route {
 		if source != "" && ip != source {
 			continue
 		}
-		if r.self != "" || ip == "" || ip == b.ip || p.UserID != st.Self.UserID || p.ID == st.Self.ID || !strings.EqualFold(p.OS, "windows") {
+		if r.self != "" || ip == "" || ip == b.ip || p.UserID != st.Self.UserID || p.ID == st.Self.ID || !desktopClipboardPeer(p.OS) {
 			return route{}
 		}
 		r = route{b, fmt.Sprintf("%d:%s", p.UserID, st.Self.ID), fmt.Sprintf("%d:%s", p.UserID, p.ID), ip}

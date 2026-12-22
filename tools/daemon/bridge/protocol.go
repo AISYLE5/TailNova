@@ -26,6 +26,16 @@ func nodeID(id string) bool {
 	return true
 }
 
+// Desktop clipboard peers are the official Windows and Linux clients.
+func desktopClipboardPeer(osName string) bool {
+	switch strings.ToLower(osName) {
+	case "windows", "linux":
+		return true
+	default:
+		return false
+	}
+}
+
 const port = "43821"
 const limit = 256 * 1024
 const ready = "HTTP/1.1 100 Continue\r\n\r\n"

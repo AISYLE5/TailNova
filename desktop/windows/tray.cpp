@@ -2,10 +2,12 @@
 #include "native.hpp"
 #include <uiautomation.h>
 namespace tn {
+DWORD dispatchDrop(IDataObject*,const RECT&,const RECT&,POINT,DWORD);
+HWND trayDropWindow=nullptr;
 bool matchesIcon(wstring s) {
     auto start=s.find_first_not_of(L" \t\r\n");
-    if (start==wstring::npos || _wcsnicmp(s.c_str()+start,L"Tailscale",9)) return false;
-    s.erase(0,start+9);
+    if (start==wstring::npos || _wcsnicmp(s.c_str()+start,L"TailNova",8)) return false;
+    s.erase(0,start+8);
     if (s.empty() || wcschr(L":：,，\r\n",s[0])) return true;
     if (!iswspace(s[0])) return false;
     auto i=s.find_first_not_of(L" \r\n\t");
@@ -116,6 +118,7 @@ LRESULT CALLBACK overlay(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
 }
 struct Target final:IDropTarget {
     HWND window=nullptr;
+    HWND iconWindow=nullptr;
     RECT slot{};
     POINT start{};
     bool pressed=false,dragging=false,over=false,valid=false,busy=false;
@@ -131,6 +134,16 @@ struct Target final:IDropTarget {
     ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
     ULONG STDMETHODCALLTYPE Release() override { return --refs; }
     bool lookup(RECT& r) {
+        r={};
+        if (iconWindow) {
+            NOTIFYICONIDENTIFIER id{};
+            id.cbSize=sizeof id; id.hWnd=iconWindow; id.uID=1;
+            RECT rect{};
+            if (SUCCEEDED(Shell_NotifyIconGetRect(&id,&rect)) && !IsRectEmpty(&rect)) {
+                r=rect;
+                return true;
+            }
+        }
         try {
             if (!automation) automation=std::make_unique<Automation>();
             return automation->find(r);
@@ -212,21 +225,23 @@ bool locate(RECT& r) { return Automation().find(r); }
 DWORD dispatchDrop(IDataObject* data,const RECT& original,const RECT& current,POINT pt,DWORD allowed) {
     if (!(allowed&DROPEFFECT_COPY) || !PtInRect(&original,pt) || !EqualRect(&original,&current)) return DROPEFFECT_NONE;
     try {
-        enqueue(extract(data));
+        enqueue(extract(data),trayDropWindow);
         return DROPEFFECT_COPY;
     } catch (Error& e) { notify(e.why); } catch (...) { notify(nullptr); }
     return DROPEFFECT_NONE;
 }
-void tray() {
+void tray(HWND iconWindow) {
     check(OleInitialize(nullptr));
     Finally ole{[]{OleUninitialize();}};
     WNDCLASSW cls{};
     cls.lpfnWndProc=overlay; cls.hInstance=GetModuleHandleW(nullptr); cls.lpszClassName=L"TailNova.Drop";
     RegisterClassW(&cls);
     Target target;
+    target.iconWindow=iconWindow;
     target.window=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_TOPMOST,
         cls.lpszClassName,L"",WS_POPUP,0,0,1,1,nullptr,nullptr,cls.hInstance,nullptr);
     require(target.window);
+    trayDropWindow=target.window;
     Finally destroy{[&]{DestroyWindow(target.window);}};
     target.hide();
     check(RegisterDragDrop(target.window,&target));

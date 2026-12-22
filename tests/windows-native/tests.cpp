@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
-#include "archive.hpp"
+#include "../../desktop/common/files.hpp"
+#include "../../desktop/common/ui.hpp"
+#include "../../desktop/common/clipboard.hpp"
 #include "queue.hpp"
 #include <cstdio>
 
 namespace tn {
-void preview(HDC, RECT, UINT, bool, bool);
+void preview(HDC, RECT, UINT, bool);
 }
 
 namespace {
@@ -37,54 +39,9 @@ void rejects(F&& action)
     throw Error{};
 }
 
-void testLocalStatus()
-{
-    const string body =
-        R"({"BackendState":"Running","Self":{"ID":"pc","UserID":123,"Online":true,"TailscaleIPs":["100.64.0.1"]}})";
-    const string header = "HTTP/1.0 200 OK\r\n";
+#include "../desktop-status.hpp"
 
-    require(decodeLocalStatus(header + "\r\n" + body).identity == "123:pc");
-    require(decodeLocalStatus(header + "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body).online);
-
-    rejects([&] { decodeLocalStatus("HTTP/1.0 403 Forbidden\r\n\r\n" + body); });
-    rejects([&] { decodeLocalStatus(header + "content-length: 4\r\n\r\n" + body); });
-    rejects([&] { decodeLocalStatus(header + "Transfer-Encoding: chunked\r\n\r\n" + body); });
-    rejects([&] { decodeLocalStatus(header + "\r\n" + body.substr(0, body.size() - 1)); });
-    rejects([&] { decodeLocalStatus(header + string(8192, 'a') + "\r\n\r\n" + body); });
-    rejects([] { status(GetTickCount64() - 1); });
-}
-
-void testPeerStatus()
-{
-    const string json = R"({
-        "BackendState":"Running",
-        "Self":{"ID":"pc","Online":true,"UserID":9007199254740993,"TailscaleIPs":["100.64.0.1"]},
-        "Peer":{
-            "a":{"ID":"a","HostName":"test\u673a","UserID":9007199254740993,"OS":"android","Online":true,"TailscaleIPs":["::1","100.64.0.2"]},
-            "b":{"ID":"b","UserID":9007199254740992,"OS":"android","Online":true,"TailscaleIPs":["100.64.0.3"]},
-            "c":{"ID":"c","UserID":9007199254740993,"OS":"android","Online":false,"TailscaleIPs":["100.64.0.4"]},
-            "d":{"ID":"d","UserID":9007199254740993,"OS":"linux","Online":true,"TailscaleIPs":["100.64.0.5"]},
-            "e":{"ID":"bad|id","UserID":9007199254740993,"OS":"android","Online":true,"TailscaleIPs":["100.64.0.6"]},
-            "f":{"ID":"pc","UserID":9007199254740993,"OS":"android","Online":true,"TailscaleIPs":["100.64.0.7"]},
-            "g":{"ID":"g","UserID":9007199254740993,"Tags":["tag:server"],"OS":"android","Online":true,"TailscaleIPs":["100.64.0.8"]}
-        }
-    })";
-    auto net = parseStatus(json);
-    require(net.online);
-    require(net.byAddress("100.64.0.2"));
-    require(!net.byAddress("100.64.0.3"));  // another user
-    require(!net.byAddress("100.64.0.8"));  // tagged node
-    require(net.phones.size() == 1);
-    require(net.find("9007199254740993:a"));
-    require(net.phones[0].name == L"test机");
-
-    auto stopped = parseStatus(
-        R"({"BackendState":"Stopped","Self":{"ID":"pc","UserID":123,"Online":true,"TailscaleIPs":["100.64.0.1"]}})");
-    require(!stopped.online);
-    rejects([] { parseStatus(R"({"Self":{"UserID":123,"TailscaleIPs":["100.64.0.1"]}})"); });
-}
-
-void testKeysAndTrayIcon()
+void testKeys()
 {
     require(validKey(defaultKey));
     require(validKey(0));
@@ -92,11 +49,6 @@ void testKeysAndTrayIcon()
     require(!validKey(MAKELONG(4, 'A')));
     require(!validKey(MAKELONG(1, VK_F12)));
 
-    require(matchesIcon(L"Tailscale"));
-    require(matchesIcon(L" tailscale: running"));
-    require(matchesIcon(L"Tailscale – test"));
-    require(!matchesIcon(L"Tailscale Backup"));
-    require(!matchesIcon(L"My Tailscale"));
 }
 
 void testQueue()
@@ -137,7 +89,7 @@ void testArchive()
     tn::Folder folder(outputDir + L"\\测试目录");
     require(folder.name == L"测试目录.zip");
     auto handle = createOutput(L"sample.zip");
-    folder.write(handle);
+    folder.writeTo(handle);
 }
 
 void testImage()
@@ -155,11 +107,11 @@ void testImage()
     rejects([&] { encodeImage(item); });
 }
 
-void renderPreview(UINT dpi, bool picker, bool dark, bool zh)
+void renderPreview(UINT dpi, bool dark, bool zh)
 {
     chinese = zh;
-    const int width = MulDiv(504, dpi, 96);
-    const int height = MulDiv(464, dpi, 96);
+    const int width = MulDiv(ui::width, dpi, 96);
+    const int height = MulDiv(ui::height, dpi, 96);
     HDC dc = CreateCompatibleDC(nullptr);
     BITMAPINFO info{};
     auto& header = info.bmiHeader;
@@ -174,7 +126,7 @@ void renderPreview(UINT dpi, bool picker, bool dark, bool zh)
     require(bitmap && data);
 
     auto previous = SelectObject(dc, bitmap);
-    preview(dc, {0, 0, width, height}, dpi, dark, picker);
+    preview(dc, {0, 0, width, height}, dpi, dark);
     GdiFlush();
     const auto pixels = static_cast<const DWORD*>(data);
     require(std::any_of(pixels, pixels + width * height, [](DWORD pixel) { return pixel != 0; }));
@@ -200,9 +152,10 @@ int wmain(int argc, wchar_t** argv)
     try {
         testLocalStatus();
         testPeerStatus();
-        testKeysAndTrayIcon();
+        testDesktopUi();
+        testKeys();
         testQueue();
-        puts("ok: network, hotkeys, tray labels, queue");
+        puts("ok: network, hotkeys, queue");
 
         step = "archive";
         testArchive();
@@ -213,11 +166,10 @@ int wmain(int argc, wchar_t** argv)
 
         step = "render";
         const bool originalChinese = chinese;
-        for (bool picker : {true, false})
-            for (bool zh : {true, false})
-                for (bool dark : {true, false})
-                    for (UINT dpi : {96, 144, 192})
-                        renderPreview(dpi, picker, dark, zh);
+        for (bool zh : {true, false})
+            for (bool dark : {true, false})
+                for (UINT dpi : {96, 144, 192})
+                    renderPreview(dpi, dark, zh);
         chinese = originalChinese;
         puts("ok: previews");
 

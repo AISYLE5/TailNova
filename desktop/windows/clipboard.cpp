@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "queue.hpp"
+#include "../common/clipboard.hpp"
 #include <wincodec.h>
 #include <shlwapi.h>
 #include <optional>
@@ -29,12 +30,12 @@ Payload fromHandle(UINT format,HANDLE data) {
     if (format==CF_HDROP) {
         auto drop=(HDROP)data;
         UINT count=DragQueryFileW(drop,0xffffffff,nullptr,0);
-        require(count && count<=100000);
+        require(count && count<=pathCountLimit);
         size_t bytes=0;
         for (UINT i=0;i<count;++i) {
             auto n=DragQueryFileW(drop,i,nullptr,0);
             bytes+=2*n;
-            require(n && n<32768 && bytes<=8*1024*1024);
+            require(n && n<32768 && bytes<=pathBytesLimit);
             wstring path(n+1,0);
             require(DragQueryFileW(drop,i,path.data(),n+1)==n);
             path.resize(n);
@@ -44,7 +45,7 @@ Payload fromHandle(UINT format,HANDLE data) {
         BITMAP b{};
         require(GetObjectW(data,sizeof b,&b) && b.bmWidth>0 && b.bmHeight>0);
         result.pixels=size_t(b.bmWidth)*b.bmHeight;
-        require(result.pixels<=32*1024*1024);
+        require(result.pixels<=pixelLimit);
         HANDLE copy=CopyImage(data,IMAGE_BITMAP,0,0,LR_CREATEDIBSECTION);
         require(copy && copy!=data);
         result.bitmap={copy,[](void* h){DeleteObject(h);}};
@@ -65,12 +66,11 @@ Payload fromHandle(UINT format,HANDLE data) {
             require(m>0);
             w.resize(m); result.text=utf8(w);
         } else {
-            require(mem.n>=45 && mem.n<=imageLimit && !memcmp(mem.ptr,"\x89PNG\r\n\x1a\n",8));
+            require(validPng({mem.ptr,mem.n}));
             result.png.assign(mem.ptr,mem.n);
             return result;
         }
-        require(!result.text.empty() && result.text.size()<=textLimit,
-            tr(L"文本不能为空，最多 256 KiB。",L"Copy nonempty text up to 256 KiB."));
+        require(validText(result.text),invalidText());
     }
     return result;
 }
@@ -88,17 +88,21 @@ std::optional<Payload> fromObject(IDataObject* object,UINT f) {
     return fromHandle(f,f==CF_BITMAP?static_cast<HANDLE>(data.hBitmap):static_cast<HANDLE>(data.hGlobal));
 }
 template<class Read> std::optional<Payload> chooseClipboardPayload(Read read) {
-    bool hasUnreadableImage=false;
-    for (UINT f:{UINT(CF_HDROP),RegisterClipboardFormatW(L"PNG"),RegisterClipboardFormatW(L"image/png"),
-                 UINT(CF_BITMAP),UINT(CF_UNICODETEXT),UINT(CF_TEXT)}) {
-        if (!f) continue;
-        const bool image=f!=CF_HDROP && f!=CF_UNICODETEXT && f!=CF_TEXT;
-        if (!image && hasUnreadableImage) throw Error{tr(L"无法读取已复制的图片，请重新复制。",L"Cannot read the copied image. Copy it again.")};
-        try {
-            if (auto payload=read(f)) return payload;
-        } catch (Error&) {
-            if (!image) throw;
-            hasUnreadableImage=true;
+    for (auto kind:clipboardOrder) {
+        if (kind==Format::Files) {
+            if (auto payload=read(CF_HDROP)) return payload;
+        } else if (kind==Format::Image) {
+            bool failed=false;
+            for (UINT f:{RegisterClipboardFormatW(L"PNG"),RegisterClipboardFormatW(L"image/png"),UINT(CF_BITMAP)}) {
+                if (!f) continue;
+                try {
+                    if (auto payload=read(f)) return payload;
+                } catch (Error&) { failed=true; }
+            }
+            if (failed) throw Error{unreadableImage()};
+        } else {
+            if (auto payload=read(CF_UNICODETEXT)) return payload;
+            if (auto payload=read(CF_TEXT)) return payload;
         }
     }
     return {};
@@ -124,7 +128,7 @@ void putClipboard(HWND hwnd,const wstring& text) {
 Payload extract(IDataObject* object) {
     for (UINT f:{CF_HDROP,CF_UNICODETEXT,CF_TEXT})
         if (auto payload=fromObject(object,f)) return std::move(*payload);
-    throw Error{};
+    throw Error{tr(L"没有可发送的文件或文字。",L"Drag files or text to send.")};
 }
 namespace {
 Payload captureClipboard(ClipboardObject getClipboard) {
@@ -155,15 +159,13 @@ Payload captureClipboard(ClipboardObject getClipboard) {
         });
         if (payload) return std::move(*payload);
     }
-    throw Error{tr(L"剪贴板里没有可发送的文件、图片或文字。",L"The clipboard has no sendable files, images or text.")};
+    throw Error{emptyClipboard()};
 }
 }
-Job captureClipboardJob(SendMode mode,string destination,ClipboardObject getClipboard) {
-    require(mode==SendMode::ClipboardButton || mode==SendMode::ClipboardHotkey);
-    if (mode==SendMode::ClipboardHotkey) requireDefaultDevice(destination);
+Job captureClipboardJob(string destination,ClipboardObject getClipboard) {
+    require(!destination.empty(),tr(L"请先选择默认发送设备。",L"Choose a default send device first."));
     auto item=captureClipboard(getClipboard);
-    item.previewClipboard=mode==SendMode::ClipboardButton;
-    return {std::move(item),std::move(destination),mode};
+    return {std::move(item),std::move(destination)};
 }
 // WIC runs on the sending worker after the system clipboard has been closed.
 void encodeImage(Payload& item) {
@@ -177,7 +179,7 @@ void encodeImage(Payload& item) {
         check(factory->CreateBitmapFromHBITMAP((HBITMAP)item.bitmap.get(),nullptr,WICBitmapIgnoreAlpha,&bitmap));
         check(bitmap.As(&source));
     } else {
-        require(!item.png.empty() && item.png.size()<=imageLimit);
+        require(validPng(item.png));
         check(factory->CreateStream(&stream));
         check(stream->InitializeFromMemory((BYTE*)item.png.data(),item.png.size()));
         check(factory->CreateDecoder(GUID_ContainerFormatPng,nullptr,&decoder));
@@ -188,7 +190,7 @@ void encodeImage(Payload& item) {
     }
     UINT w,h;
     check(source->GetSize(&w,&h));
-    require(w && h && size_t(w)*h<=32*1024*1024);
+    require(w && h && size_t(w)*h<=pixelLimit);
     ComPtr<IStream> out;
     check(CreateStreamOnHGlobal(nullptr,TRUE,&out));
     ComPtr<IWICBitmapEncoder> encoder;

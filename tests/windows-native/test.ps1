@@ -17,6 +17,7 @@ try {
     [IO.File]::SetAttributes("$fixture/测试目录/hidden", [IO.FileAttributes]::Hidden)
 
     & "$native/native-tests.exe" $fixture
+    & "$native/desktop-transfer.exe"
 
     # The integration program is also the mock peer process used by the Go bridge
     # interop tests; point both at the same fixture directory.

@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#include "receiver.hpp"
+#include "../common/protocol.hpp"
+#include <cstring>
+#include <linux/netlink.h>
+#include <linux/rtnetlink.h>
+#include <sys/socket.h>
+
+namespace tn {
+ClipboardListener::ClipboardListener(std::function<bool(const string&)> commit,
+                                     std::function<void(const string&)> onError)
+    : commit(std::move(commit)), onError(std::move(onError)) {}
+
+ClipboardListener::~ClipboardListener() { stop(); }
+
+void ClipboardListener::cancelRetry() {
+    if (retryId) {
+        g_source_remove(retryId);
+        retryId = 0;
+    }
+}
+
+void ClipboardListener::closeServer() {
+    if (watch) {
+        g_source_remove(watch);
+        watch = 0;
+    }
+    server.close();
+    binding = {};
+}
+
+void ClipboardListener::start() { rebind(); }
+
+void ClipboardListener::rebind() {
+    cancelRetry();
+    closeServer();
+    if (stopped_flag || stopped() || locked.load()) return;
+    auto current = tailAdapter();
+    if (!current.index) return;
+    Fd socket(::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, IPPROTO_TCP));
+    try {
+        require(bool(socket));
+        bindSocket(socket.get(), current, clipPort);
+        require(!::listen(socket.get(), listenerBacklog));
+    } catch (const Error&) {
+        retryLater();
+        return;
+    }
+    server = std::move(socket);
+    binding = current;
+    watchServer();
+}
+
+void ClipboardListener::watchServer() {
+    if (stopped_flag || !server || watch || serving) return;
+    watch = g_unix_fd_add(server.get(), static_cast<GIOCondition>(G_IO_IN | G_IO_ERR | G_IO_HUP),
+                          [](gint fd, GIOCondition condition, gpointer data) -> gboolean {
+                              return static_cast<ClipboardListener*>(data)->onAccept(fd, condition);
+                          }, this);
+}
+
+void ClipboardListener::retryLater() {
+    closeServer();
+    if (retryId || stopped_flag || stopped()) return;
+    retryId = g_timeout_add_seconds(listenerRetryMs / 1000, [](gpointer data) -> gboolean {
+        auto self = static_cast<ClipboardListener*>(data);
+        self->retryId = 0;
+        self->rebind();
+        return G_SOURCE_REMOVE;
+    }, this);
+    if (onError)
+        onError(tr("无法监听剪贴板端口 43821，将自动重试。", "Cannot listen on clipboard port 43821; retrying."));
+}
+
+gboolean ClipboardListener::onAccept(gint, GIOCondition condition) {
+    if (stopped_flag || !server) {
+        watch = 0;
+        return G_SOURCE_REMOVE;
+    }
+    if (!(condition & G_IO_IN)) {
+        watch = 0;
+        retryLater();
+        return G_SOURCE_REMOVE;
+    }
+    sockaddr_in remoteAddress{};
+    socklen_t length = sizeof remoteAddress;
+    int fd = ::accept4(server.get(), reinterpret_cast<sockaddr*>(&remoteAddress), &length, SOCK_CLOEXEC | SOCK_NONBLOCK);
+    if (fd < 0) {
+        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) return G_SOURCE_CONTINUE;
+        watch = 0;
+        retryLater();
+        return G_SOURCE_REMOVE;
+    }
+    Fd connection(fd);
+    char ip[INET_ADDRSTRLEN]{};
+    if (!inet_ntop(AF_INET, &remoteAddress.sin_addr, ip, sizeof ip)) return G_SOURCE_CONTINUE;
+    watch = 0;
+    try {
+        worker = std::thread([this, connection = std::move(connection), adapter = binding, remote = string(ip)]() mutable {
+            serve(std::move(connection), std::move(adapter), std::move(remote));
+        });
+        serving = true;
+    } catch (...) {
+        retryLater();
+    }
+    return G_SOURCE_REMOVE;
+}
+
+void ClipboardListener::serve(Fd connection, Adapter adapter, string remote) {
+    try {
+        receiveText(connection.get(), adapter, remote, commit);
+    } catch (const Error& exc) {
+        if (!exc.why.empty()) g_debug("TailNova: rejected clipboard from %s: %s", remote.c_str(), exc.why.c_str());
+    } catch (...) {
+        g_debug("TailNova: clipboard receive from %s failed", remote.c_str());
+    }
+    connection.close();
+    {
+        std::lock_guard guard(stateLock);
+        if (!stopped_flag)
+            afterId = g_idle_add([](gpointer data) -> gboolean {
+                return static_cast<ClipboardListener*>(data)->afterClient();
+            }, this);
+    }
+}
+
+gboolean ClipboardListener::afterClient() {
+    afterId = 0;
+    serving = false;
+    if (worker.joinable()) worker.join();
+    watchServer();
+    return G_SOURCE_REMOVE;
+}
+
+void ClipboardListener::stop() {
+    {
+        std::lock_guard guard(stateLock);
+        stopped_flag = true;
+        if (afterId) {
+            g_source_remove(afterId);
+            afterId = 0;
+        }
+    }
+    cancelRetry();
+    closeServer();
+    if (worker.joinable()) {
+        if (worker.get_id() == std::this_thread::get_id()) worker.detach();
+        else worker.join();
+    }
+}
+
+NetlinkWatcher::NetlinkWatcher(std::function<void()> onChanged) : onChanged(std::move(onChanged)) {
+    int fd = ::socket(AF_NETLINK, SOCK_RAW | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_ROUTE);
+    if (fd < 0) {
+        g_warning("TailNova: netlink watcher unavailable: %s", strerror(errno));
+        return;
+    }
+    sockaddr_nl address{};
+    address.nl_family = AF_NETLINK;
+    address.nl_groups = RTMGRP_LINK | RTMGRP_IPV4_IFADDR;
+    if (::bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof address) != 0) {
+        g_warning("TailNova: netlink bind failed: %s", strerror(errno));
+        ::close(fd);
+        return;
+    }
+    sock = Fd(fd);
+    source = g_unix_fd_add(sock.get(), static_cast<GIOCondition>(G_IO_IN | G_IO_ERR | G_IO_HUP),
+                           [](gint fd, GIOCondition condition, gpointer data) -> gboolean {
+                               return static_cast<NetlinkWatcher*>(data)->readable(fd, condition);
+                           }, this);
+}
+
+NetlinkWatcher::~NetlinkWatcher() { stop(); }
+
+gboolean NetlinkWatcher::readable(gint, GIOCondition) {
+    if (sock.get() < 0) return G_SOURCE_REMOVE;
+    char buffer[16384];
+    for (;;) {
+        ssize_t n = ::recv(sock.get(), buffer, sizeof buffer, 0);
+        if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) break;
+        if (n < 0) {
+            source = 0;
+            return G_SOURCE_REMOVE;
+        }
+        if (n == 0) break;
+    }
+    if (!timer) timer = g_timeout_add(120, fired, this);
+    return G_SOURCE_CONTINUE;
+}
+
+gboolean NetlinkWatcher::fired(gpointer data) {
+    auto* self = static_cast<NetlinkWatcher*>(data);
+    self->timer = 0;
+    if (self->sock.get() >= 0 && self->onChanged) self->onChanged();
+    return G_SOURCE_REMOVE;
+}
+
+void NetlinkWatcher::stop() {
+    if (timer) {
+        g_source_remove(timer);
+        timer = 0;
+    }
+    if (source) {
+        g_source_remove(source);
+        source = 0;
+    }
+    sock.close();
+}
+} // namespace tn

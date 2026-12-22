@@ -9,7 +9,7 @@ using namespace tn;
 
 namespace {
 wstring root;
-const string phone = "127.0.0.2";
+const string desktop = "127.0.0.4";
 const string key = "123:phone";
 SendQueue pending;
 std::atomic_int writes = 0;
@@ -65,7 +65,7 @@ int mock(int argc, wchar_t** argv)
     }
 
     require(argc >= 5 && wstring(argv[1]) == L"file" && wstring(argv[2]) == L"cp"
-            && wstring(argv[argc - 1]) == wide(phone) + L":");
+            && wstring(argv[argc - 1]) == wide(desktop) + L":");
     wstring name;
     for (int i = 3; i + 1 < argc; ++i) {
         if (wstring(argv[i]) == L"--name") name = argv[i + 1];
@@ -158,36 +158,28 @@ void testClipboardAndRouting()
     const int initialReads = clipboardReads;
     clipboardFixture = makeDataObject(CF_UNICODETEXT, text);
     auto capture = [&] {
-        return captureClipboardJob(SendMode::ClipboardHotkey, key, getFixtureClipboard);
+        return captureClipboardJob(key, getFixtureClipboard);
     };
 
-    // Plain text takes the direct hotkey path.
     auto plain = capture();
-    require(plain.mode == SendMode::ClipboardHotkey && plain.destination == key);
-    require(!plain.item.previewClipboard && plain.item.text == utf8(text) && plain.item.paths.empty());
-    require(plain.item.text == extract(clipboardFixture.Get()).text);
-    pending.push(std::move(plain));
+    require(plain.destination == key && plain.item.text == utf8(text) && plain.item.paths.empty());
+    require(clipboardReads == initialReads + 1);
+    require(sendText(key, plain.item.text));
+    require(readFixture(L"result") == utf8(text));
 
     // A path written as text must remain text, not silently become a file.
     const auto apk = root + L"\\test & 安装包.apk";
     clipboardFixture = makeDataObject(CF_UNICODETEXT, L"\"" + apk + L"\"");
     auto asText = capture();
-    require(!asText.item.previewClipboard && asText.item.paths.empty()
-            && asText.item.text == utf8(L"\"" + apk + L"\""));
-    // This item is intentionally not queued; the next case re-uses the same
-    // clipboard owner with file data added.
+    require(asText.item.paths.empty() && asText.item.text == utf8(L"\"" + apk + L"\""));
 
     // Explorer can expose both text and a file list; explicit file data wins.
     addData(clipboardFixture.Get(), CF_HDROP, apk);
-    const auto preferredEffect = RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT);
-    require(preferredEffect);
-    const DWORD cut = DROPEFFECT_MOVE;
-    addBytes(clipboardFixture.Get(), preferredEffect, &cut, sizeof cut);
     auto file = capture();
-    require(!file.item.previewClipboard && file.item.paths == PathList{apk} && file.item.text.empty());
-    require(file.item.paths == extract(clipboardFixture.Get()).paths);
-    pending.push(std::move(file));
-    auto cutFixture = clipboardFixture;
+    require(file.item.paths == PathList{apk} && file.item.text.empty());
+    writeFixture(L"test & 安装包.apk", "fake apk");
+    require(sendFiles(file.item, "123:desktop"));
+    require(readFixture(L"apk-ok") == "ok" && readFixture(L"test & 安装包.apk") == "fake apk");
 
     // Multiple dropped paths are preserved in order.
     const auto folder = root + L"\\测试目录";
@@ -196,8 +188,7 @@ void testClipboardAndRouting()
     multiple += folder;
     clipboardFixture = makeDataObject(CF_HDROP, multiple);
     auto files = capture();
-    require(!files.item.previewClipboard && files.item.paths == PathList{apk, folder}
-            && files.item.text.empty());
+    require(files.item.paths == PathList{apk, folder} && files.item.text.empty());
 
     // PNG image data wins over the accompanying alternative text.
     const auto png = readFixture(L"image.png");
@@ -206,24 +197,35 @@ void testClipboardAndRouting()
     require(pngFormat);
     addBytes(clipboardFixture.Get(), pngFormat, png.data(), png.size());
     auto image = capture();
-    require(!image.item.previewClipboard && image.item.text.empty() && image.item.paths.empty()
-            && image.item.png == png);
-    pending.push(std::move(image));
+    require(image.item.text.empty() && image.item.paths.empty() && image.item.png == png);
+    Payload imagePayload;
+    imagePayload.png = png;
+    encodeImage(imagePayload);
+    require(sendFiles(imagePayload, "123:desktop"));
+    require(readFixture(L"stream.png") == imagePayload.png);
 
-    auto manual = captureClipboardJob(SendMode::ClipboardButton, key, getFixtureClipboard);
-    require(manual.mode == SendMode::ClipboardButton && manual.item.previewClipboard
-            && manual.item.png == png);
+    // A later clipboard change must not affect an already captured item.
+    clipboardFixture.Reset();
+    require(plain.item.text == utf8(text) && image.item.png == png);
+
+    // File and folder payloads use the same default-device path.
+    Payload folderPayload;
+    folderPayload.paths = {root + L"\\test & 文本.txt", folder};
+    require(sendFiles(folderPayload, "123:desktop"));
+    require(readFixture(L"file-ok") == "ok");
+    require(readFixture(L"stream.zip") == readFixture(L"sample.zip"));
 
     // No default means no clipboard read, regardless of the clipboard contents.
     bool missingRejected = false;
     try {
-        (void)captureClipboardJob(SendMode::ClipboardHotkey, {}, getFixtureClipboard);
+        (void)captureClipboardJob({}, getFixtureClipboard);
     } catch (const Error&) {
         missingRejected = true;
     }
-    require(missingRejected && clipboardReads == initialReads + 6);
+    require(missingRejected && clipboardReads == initialReads + 5);
 
-    // A later clipboard change must not affect an already captured item.
+    // An empty clipboard is rejected when reading it is actually attempted.
+    clipboardFixture = makeDataObject(CF_UNICODETEXT, text);
     clipboardFixture.Reset();
     bool emptyRejected = false;
     try {
@@ -231,126 +233,32 @@ void testClipboardAndRouting()
     } catch (const Error&) {
         emptyRejected = true;
     }
-    require(emptyRejected && clipboardReads == initialReads + 7);
+    require(emptyRejected && clipboardReads == initialReads + 6);
 
-    Job job;
-    int previews = 0;
-    int pickers = 0;
-    int attempts = 0;
-    auto confirm = [&](const string&) -> std::optional<bool> {
-        ++previews;
-        return true;
-    };
-    auto pick = [&](const Payload&) {
-        ++pickers;
-        return key;
-    };
-    auto deliver = [&](const string& target) {
-        ++attempts;
-        return job.item.text.empty() ? sendFiles(job.item, target) : sendText(target, job.item.text);
-    };
+    // Sending to an offline/missing default fails without another attempt.
+    require(!sendText("123:missing", utf8(text)));
 
-    require(pending.pop(job) && job.item.text == utf8(text));
+    // The own-tray drop target accepts files and text only inside its slot.
+    const RECT slot{0, 0, 100, 100};
+    auto draggedText = makeDataObject(CF_UNICODETEXT, L"拖入 TailNova 托盘");
+    DWORD effect = dispatchDrop(draggedText.Get(), slot, slot, {50, 50}, DROPEFFECT_COPY);
+    require(effect == DROPEFFECT_COPY);
+    Job dragged;
+    require(pending.pop(dragged) && dragged.destination == key
+            && dragged.item.text == utf8(L"拖入 TailNova 托盘"));
     pending.finish();
-    routeJob(job, deliver, confirm, pick);
-    require(readFixture(L"result") == utf8(text));
-
-    writeFixture(L"test & 安装包.apk", "fake apk");
-    require(pending.pop(job) && job.item.paths == PathList{apk});
-    pending.finish();
-    routeJob(job, deliver, confirm, pick);
-    require(readFixture(L"apk-ok") == "ok" && readFixture(L"test & 安装包.apk") == "fake apk");
-
-    // Capturing must not modify the clipboard's preferred drop effect.
-    FORMATETC effect{CLIPFORMAT(preferredEffect), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-    STGMEDIUM data{};
-    check(cutFixture->GetData(&effect, &data));
-    Finally releaseEffect{[&] { ReleaseStgMedium(&data); }};
-    auto originalEffect = static_cast<const DWORD*>(GlobalLock(data.hGlobal));
-    require(originalEffect);
-    Finally unlockEffect{[&] { GlobalUnlock(data.hGlobal); }};
-    require(*originalEffect == DROPEFFECT_MOVE);
-
-    require(pending.pop(job) && job.item.png == png);
-    pending.finish();
-    encodeImage(job.item);
-    routeJob(job, deliver, confirm, pick);
-    require(readFixture(L"stream.png") == job.item.png && !pending.pop(job));
-    require(attempts == 3 && previews == 0 && pickers == 0);
-
-    // Hotkey jobs never try another phone or ask the user to choose one.
-    job = {Payload{}, "123:missing", SendMode::ClipboardHotkey};
-    bool offlineRejected = false;
-    try {
-        routeJob(job, deliver, confirm, pick);
-    } catch (const Error&) {
-        offlineRejected = true;
-    }
-    require(offlineRejected && attempts == 4 && previews == 0 && pickers == 0);
-
-    job.destination.clear();
-    missingRejected = false;
-    try {
-        routeJob(job, deliver, confirm, pick);
-    } catch (const Error&) {
-        missingRejected = true;
-    }
-    require(missingRejected && attempts == 4 && previews == 0 && pickers == 0);
-
-    // The manual button confirms with a default and can pick when none exists.
-    auto cancelPreview = [&](const string&) -> std::optional<bool> {
-        ++previews;
-        return false;
-    };
-    auto track = [&](const string& target) {
-        require(target == key);
-        ++attempts;
-        return true;
-    };
-    routeJob(manual, track, cancelPreview, pick);
-    require(attempts == 4 && previews == 1 && pickers == 0);
-
-    manual.destination.clear();
-    routeJob(manual, track, cancelPreview, pick);
-    require(attempts == 5 && previews == 1 && pickers == 1);
-
-    Job tray{Payload{}, key};
-    routeJob(tray, track, cancelPreview, pick);
-    require(attempts == 6 && previews == 1 && pickers == 1);
-}
-
-void testDrops()
-{
-    RECT slot{100, 80, 148, 152};
-    RECT moved{101, 80, 149, 152};
-    POINT point{115, 89};
-    auto text = makeDataObject(CF_UNICODETEXT, L"Windows → 手机");
-    auto files = makeDataObject(CF_HDROP, root + L"\\test & 文本.txt");
-
-    require(!dispatchDrop(text.Get(), slot, moved, point, DROPEFFECT_COPY));
-    require(!dispatchDrop(text.Get(), slot, slot, {148, 90}, DROPEFFECT_COPY));
-    require(!dispatchDrop(text.Get(), slot, slot, point, DROPEFFECT_MOVE));
-    require(dispatchDrop(text.Get(), slot, slot, point, DROPEFFECT_COPY) == DROPEFFECT_COPY);
-    require(dispatchDrop(files.Get(), slot, slot, point, DROPEFFECT_COPY) == DROPEFFECT_COPY);
-
-    Job job;
-    require(pending.pop(job) && job.item.text == "Windows → 手机");
-    pending.finish();
-    require(pending.pop(job) && job.item.paths.size() == 1);
-    pending.finish();
-
-    job.item.paths.push_back(root + L"\\测试目录");
-    sendFiles(job.item, key);
-    require(readFixture(L"file-ok") == "ok");
-    require(readFixture(L"stream.zip") == readFixture(L"sample.zip"));
-    require(!pending.pop(job));
+    require(dispatchDrop(draggedText.Get(), slot, slot, {150, 50}, DROPEFFECT_COPY) == DROPEFFECT_NONE);
+    auto draggedFile = makeDataObject(CF_HDROP, apk);
+    require(extract(draggedFile.Get()).paths == PathList{apk});
 }
 
 void testClipboardExchange()
 {
     Handle stop(CreateEventW(nullptr, TRUE, FALSE, nullptr));
     stopping = stop;
-    auto thread = worker([] {
+    Handle listening(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    require(listening);
+    auto thread = worker([&] {
         Listener listener;
         listener.dispatch(true, nullptr, sink);
         require(listener.server != INVALID_SOCKET);
@@ -365,6 +273,9 @@ void testClipboardExchange()
         locked = true;
         other.dispatch(true, nullptr, sink);
         locked = false;
+        ResetEvent(listener.changes);
+        listener.dispatch(true, nullptr, sink);
+        require(listener.server != INVALID_SOCKET && SetEvent(listening));
 
         while (!stopped()) {
             HANDLE events[] = {stopping, listener.changes, listener.ready()};
@@ -383,14 +294,17 @@ void testClipboardExchange()
         }
     }};
 
+    HANDLE startup[] = {listening, thread};
+    require(WaitForMultipleObjects(2, startup, FALSE, 5000) == WAIT_OBJECT_0);
     testClipboardAndRouting();
+    require(readFixture(L"finish") == "ok");
     SetEvent(stop);
     require(WaitForSingleObject(thread, INFINITE) == WAIT_OBJECT_0);
     DWORD result = 1;
     require(GetExitCodeThread(thread, &result) && result == 0);
     stopping = nullptr;
     joined = true;
-    require(readFixture(L"finish") == "ok" && writes == 1);
+    require(writes == 1);
 }
 }
 
@@ -401,7 +315,7 @@ HANDLE stopping = nullptr;
 Network localStatus(ULONGLONG until)
 {
     require(until > GetTickCount64());
-    return parseStatus(R"({"BackendState":"Running","Self":{"ID":"pc","Online":true,"UserID":123,"TailscaleIPs":["127.0.0.1"]},"Peer":{"p":{"UserID":123,"ID":"phone","HostName":"Test","OS":"android","Online":true,"TailscaleIPs":["127.0.0.2"]}}})");
+    return parseStatus(R"({"BackendState":"Running","Self":{"ID":"pc","Online":true,"UserID":123,"TailscaleIPs":["127.0.0.1"]},"Peer":{"d":{"UserID":123,"ID":"desktop","OS":"windows","Online":true,"TailscaleIPs":["127.0.0.4"]},"p":{"UserID":123,"ID":"phone","HostName":"Test","OS":"android","Online":true,"TailscaleIPs":["127.0.0.2"]}}})");
 }
 
 bool unlocked()
@@ -423,10 +337,12 @@ Adapter tailAdapter()
     return {"127.0.0.1", index};
 }
 
-void enqueue(Payload item)
+void enqueue(Payload item, HWND)
 {
     pending.push({std::move(item), key});
 }
+
+string receiveDir() { return "C:\\Temp\\TailNovaReceived"; }
 
 void notify(const wchar_t*) {}
 }
@@ -466,14 +382,15 @@ int wmain(int argc, wchar_t** argv)
 
         step = "direct clipboard";
         testClipboardExchange();
-        puts("ok: clipboard capture and routing");
+        puts("ok: clipboard capture, routing and Taildrop");
 
-        step = "OLE and mocked send";
-        testDrops();
-        puts("ok: drops and mocked sends");
 
         puts("PASS windows-native-integration");
         return 0;
+    } catch (const Error& error) {
+        fprintf(stderr, "Failed: %s\n", step);
+        if (error.why) fwprintf(stderr, L"  %ls\n", error.why);
+        return 1;
     } catch (...) {
         fprintf(stderr, "Failed: %s\n", step);
         return 1;

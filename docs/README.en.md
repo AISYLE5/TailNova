@@ -12,7 +12,8 @@ Your phone must have an ARM64 processor, run Android 8.0 or later, and have Magi
 | --- | --- |
 | `TailNova-<version>-full.zip` | Full package. Includes the APK, root module, and networking core for offline installation. |
 | `TailNova-<version>.zip` | Lightweight module. Downloads and verifies the networking core during installation. [Update feed](../feeds/tailscaled-update.json) |
-| `TailNova-<version>.exe` | Windows x64 plugin. Requires the [official Tailscale client](https://github.com/tailscale/tailscale). |
+| `TailNova-<version>.exe` | Windows x64 desktop client. Requires the [official Tailscale client](https://tailscale.com/download/windows). |
+| `TailNova-<version>.deb` | Linux desktop client. Requires the [official Tailscale client](https://tailscale.com/download/linux). |
 
 1. In the Magisk or KernelSU manager, install the full package from local storage, then restart your phone.
 2. Open TailNova, grant root access, and sign in to your Tailscale account.
@@ -24,25 +25,24 @@ Your phone must have an ARM64 processor, run Android 8.0 or later, and have Magi
 - **Settings** — Configure routing, SSH, and wireless debugging, and choose where to save incoming files.
 - **System** — Check the status of local services and start or stop them.
 
-## Sharing between your phone and PC
+## Sharing between devices
 
-Install the official Tailscale client, then download `TailNova-<version>.exe` to install the plugin.
+Install the official Tailscale client. On Windows, run `TailNova-<version>.exe`. On Linux, install `TailNova-<version>.deb` with `sudo apt install ./TailNova-<version>.deb`.
 
-Text is sent directly over the Tailscale network. Files, images, and folders are transferred via Taildrop.
+Transfer in either direction between two Windows PCs, two Linux PCs, or a Windows and a Linux PC. Both desktop clients can also exchange data with Android. Use online, untagged devices under the same Tailscale account. For text, run TailNova on both devices and allow TCP 43821 over Tailscale. Taildrop delivers files, PNG images and zipped folders.
 
-- **PC → Phone** — Press your custom keyboard shortcut to send text, images, files, or folders from the clipboard. You can also drag items onto the Tailscale system tray icon.
-- **Phone → PC** — On the Send page, select a device, then enter text or choose files to send.
+- The Windows and Linux clients share the same layout and core features: pick a default device, send clipboard text, images, files, or folders, and keep the background service after closing the window. Use the tray menu to reopen the window, send the clipboard, or quit. Windows additionally accepts files and text dropped onto its own TailNova tray icon.
+- **Send from a PC** — Press `Ctrl+Shift+Space` or click **Send clipboard** in the window. Choose **Ask every time** as the default device to pick a device for each send. Windows also supports tray drag and drop; Linux also offers a Nautilus context menu.
+- **Receive on a PC** — Incoming text is copied to the clipboard automatically; files arrive through **File receiving** automatically.
 
-Incoming text is automatically copied to the clipboard. Your phone can receive text even when locked.
-
-Linux support is planned for a future release.
+Incoming text is automatically copied to the clipboard. Your phone can receive text even when locked; the Windows and Linux clients write to the desktop clipboard while the session is unlocked. File receiving is always on in the background; use the File receiving card to change the receive folder. See the [Windows client notes](../desktop/windows/README.md) and the [Linux client notes](../desktop/linux/README.md).
 
 ## Acknowledgments
 
 - [tailscale/tailscale](https://github.com/tailscale/tailscale) provides core features including the `tailscaled` client API and Taildrop.
 - [anasfanani/Magisk-Tailscaled](https://github.com/anasfanani/Magisk-Tailscaled) provided the foundation for the module design.
 - [paras-moharle/Tailscaled Reborn](https://github.com/paras-moharle/tailscaled-reborn) provided the Android port, module implementation, and update mechanism.
-- [zlib](https://zlib.net) provides ZIP/DEFLATE compression on Windows.
+- [zlib](https://zlib.net) provides ZIP/DEFLATE compression on Windows and Linux.
 
 ## License
 

@@ -8,15 +8,16 @@
 
 | 目标 | 命令 | 产物 |
 | --- | --- | --- |
-| 当前平台全部产物 | `python tools/package.py all` | APK、精简模块、完整模块和校验清单；Windows 另含 EXE |
+| 当前平台全部产物 | `python tools/package.py all` | APK、精简模块、完整模块和校验清单；Windows 另含 EXE，Linux 另含 DEB |
 | 仅 Android | `python tools/package.py android` | APK、精简模块、完整模块和校验清单 |
 | 仅 APK | `python tools/package.py apk` | APK 和校验清单 |
 | 仅 Windows 桌面端 | `python tools/package.py windows` | EXE 和校验清单（仅 Windows） |
+| 仅 Linux 桌面端 | `python tools/package.py linux` | DEB 和校验清单（仅 Linux） |
 | ARM64 核心（Linux 或 WSL） | `./tools/daemon/build-binaries.sh v1.106.6` | `dist/tailscale_1.106.6_arm64.tgz`、`SHA256SUMS` 和 `latest.json` |
 
 ### 环境与输入
 
-- 本机打包依赖 Python 3.9+、JDK 17+、Git，以及 Android SDK Platform 34、Build Tools 34.0.0、Android NDK r27d；用 `ANDROID_SDK_ROOT`（或 `ANDROID_HOME`）和 `ANDROID_NDK_HOME` 指定 SDK/NDK 位置。Windows 构建桌面端还需 PowerShell 7、CMake 3.25+、Ninja 和 x64 MinGW-w64。详见[打包说明](../tools/README.md#本机依赖)。
+- 本机打包依赖 Python 3.9+、JDK 17+、Git，以及 Android SDK Platform 34、Build Tools 34.0.0、Android NDK r27d；用 `ANDROID_SDK_ROOT`（或 `ANDROID_HOME`）和 `ANDROID_NDK_HOME` 指定 SDK/NDK 位置。Windows 构建桌面端还需 PowerShell 7、CMake 3.25+、Ninja 和 x64 MinGW-w64。Linux 桌面端需 CMake 3.20+、Ninja、pkg-config、GTK4 4.10+、libadwaita 1.4+、GLib/GIO 和 zlib 的开发包，以及 `dpkg-deb`。详见[打包说明](../tools/README.md#本机依赖)和 [Linux 客户端说明](../desktop/linux/README.md)。
 - [核心构建脚本](../tools/daemon/build-binaries.sh)以指定上游标签为输入。示例使用 1.106.6。脚本面向 Linux（或 WSL），需要 Git、Python 3、上游标签要求的 Go 工具链及常用 Linux 构建工具。修改 [Go 桥接](../tools/daemon/bridge/)、[移植补丁](../tools/daemon/patches/android-core.patch)或核心内的绕行逻辑后，应重新构建核心。
 - 打包工具从 [module-files.txt](../tools/module-files.txt) 收集模块文件。从自行构建的压缩包或已核验的 Android 发布包解出 `tailscaled`，放到 `build/seed-bin/tailscaled-arm64`；也可用 `TS_ANDROID_CORE` 指定单个 ARM64 核心文件。精简包在安装时下载核心，更新源未发布时使用完整包。
 
@@ -69,17 +70,19 @@ Root 配置目录为 `/data/adb/tailscale/`。
 
 ## 剪贴板直传
 
-Windows 托盘进程与 Android Root 服务在各自 Tailscale IPv4 地址上监听 TCP 43821。Android 套接字绑定 `tailscale0`，Windows 使用 `Tailscale` 网卡的接口索引。未登录、接口不可用、Windows 锁屏或 Android 主用户首次解锁前均无法正常互传。Android 订阅网络核心的接口变更事件，在接口地址或索引变化时重启监听。Windows 通过系统地址变更通知重新绑定。
+Windows 托盘进程、Linux 客户端与 Android Root 服务在各自 Tailscale IPv4 地址上监听 TCP 43821。Android 套接字绑定 `tailscale0`，Windows 使用 `Tailscale` 网卡的接口索引，Linux 绑定 `tailscale0` 的 IPv4 地址并监听 netlink 地址事件。未登录、接口不可用、Windows/Linux 锁屏或 Android 主用户首次解锁前均无法正常互传。Android 订阅网络核心的接口变更事件，在接口地址或索引变化时重启监听。Windows 通过系统地址变更通知重新绑定，Linux 在 `tailscale0` 地址或索引变化时重绑监听。
 
-每次发送选择一个在线目标，可以切换同账号的多台设备。收件端根据真实连接源地址和本机 Tailscale 状态核对账号、节点、平台、在线状态及地址，写入前再次确认。Windows 通过受保护命名管道查询 LocalAPI，读取失败时终止本次操作。Android 在核心内读取 LocalBackend 状态。只接受 Windows 与 Android 之间的同账号、无设备标签节点。默认发送目标不限制接收来源。
+每次发送选择一个在线目标，可以切换同账号的多台设备。收件端根据真实连接源地址和本机 Tailscale 状态核对账号、节点、平台、在线状态及地址，写入前再次确认。Windows 通过受保护命名管道查询 LocalAPI，读取失败时终止本次操作；Linux 通过官方 LocalAPI Unix 套接字查询；Android 在核心内读取 LocalBackend 状态。桌面客户端接受同账号、无标签的在线 Windows、Linux 和 Android 节点，包括同系统的另一台电脑。Android 端接受 Windows 和 Linux 节点。默认发送目标不限制接收来源。
 
 **信任范围**　文本依赖 Tailscale 隧道保护，没有独立应用层加密或配对。能访问端口的同账号对端上的程序可以发起写入。请用 Tailscale 访问策略和防火墙限制双方设备与端口，避免将端口转发到其他网络。文件、文件夹和图片仍通过 Taildrop 发送。
 
-[Android 核心](../tools/daemon/bridge/clipboard_android.go) 与 [Windows](../desktop/windows/receiver.cpp) 使用一次连接一次 HTTP PUT，路径为 `/clipboard/<目标UserID>:<目标NodeID>`。仅接受固定请求头、明确长度和 1–262144 字节的 UTF-8 纯文本，拒绝 NUL。发送端收到 `100 Continue` 才发送正文。Windows 设置系统剪贴板成功后返回 `204 No Content`，Android 完成系统写入调用后返回 `202 Accepted`，无法确认每个输入法已经读取。超时或断开后不自动重发。
+[Android 核心](../tools/daemon/bridge/clipboard_android.go)、[Windows 和 Linux 共享的传输层](../desktop/common/protocol.cpp) 使用一次连接一次 HTTP PUT，路径为 `/clipboard/<目标UserID>:<目标NodeID>`。仅接受固定请求头、明确长度和 1–262144 字节的 UTF-8 纯文本，拒绝 NUL。发送端收到 `100 Continue` 才发送正文。Windows/Linux 设置桌面剪贴板成功后返回 `204 No Content`，Android 完成系统写入调用后返回 `202 Accepted`，无法确认每个输入法已经读取。超时或断开后不自动重发。
 
 Android 锁屏写入后，[解锁刷新](../android/app/src/module/java/com/aisyle/tailnova/ClipRefresh.java)最多保留最新一条 120 秒。复核网络权限和原剪贴板标记后最多重写一次。系统检查与写入并非原子操作，可能覆盖并发复制的内容。
 
 ## 运行测试
+
+两端原生测试脚本都会运行 [desktop-transfer](../tests/desktop-transfer.cpp)。它使用两个回环地址、模拟的 LocalAPI 状态和内存剪贴板，验证 256 KiB UTF-8 正文与桌面写入回执。单独运行时可分别使用 `--receive` 和 `--send`，在两台测试机之间转发回环地址 `127.0.0.2:43821`。文件测试使用模拟 CLI，真实 Taildrop 收发需在已登录的设备上验证。
 
 | 范围 | 命令 |
 | --- | --- |
@@ -92,6 +95,6 @@ Android 锁屏写入后，[解锁刷新](../android/app/src/module/java/com/aisy
 | 成品检查 | `python tests/check_package.py dist/TailNova-1.0.0.zip dist/TailNova-1.0.0-full.zip`，按实际版本替换文件名 |
 | Windows 原生与 Go 互操作 | `.\tests\windows-native\test.ps1`（需 Go 在 PATH 中，或设置 `GO` 指向 go 可执行文件） |
 | Android 对端选择（需要 Android 34 的 `android.jar`） | `.\tests\clipboard\test.ps1` |
-| Linux 文件接收 | `bash tests/linux-receiver.sh` |
+| Linux 原生单元、协议与 GTK 剪贴板 | `bash tests/linux-native/test.sh` |
 
 发布前需覆盖设备重启、切换账号、隧道重建、锁屏与解锁、端口被阻止，以及大文本和文件同时传输。核对收到的实际文本和发件端结果。

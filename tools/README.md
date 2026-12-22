@@ -10,10 +10,11 @@ Windows 也可以双击 `tools/package.cmd`，无参数时执行 `all`，结束�
 
 | 目标 | 产物 |
 | --- | --- |
-| `all`（默认） | 当前平台全部产物：APK、精简模块、完整模块和校验清单；Windows 另含桌面端 EXE |
+| `all`（默认） | 当前平台全部产物：APK、精简模块、完整模块和校验清单；Windows 另含桌面端 EXE，Linux 另含 DEB |
 | `android` | APK、精简模块、完整模块和校验清单 |
 | `apk` | 仅签名 APK 和校验清单 |
 | `windows` | Windows x64 桌面端 EXE 和校验清单（仅 Windows 可构建） |
+| `linux` | Linux 桌面端和 .deb 安装包、校验清单（仅 Linux 可构建） |
 
 - 版本读取自 [`android/module/module.prop`](../android/module/module.prop)。成品和 SHA-256 校验清单写到 `dist/`，变化的同名旧产物先备份到 `dist/_history/`，临时文件放在 `build/package-*`。
 - 可在 `dist/` 下使用独立输出目录：`python tools/package.py all --subdir abi2`。若同名版本的 EXE 正在运行，也可用这种方式避开占用。
@@ -44,5 +45,6 @@ TS_ANDROID_CORE=build/local-core/tailscaled python tools/package.py android
 - 原生监督进程使用 Android NDK r27d，设置 `ANDROID_NDK_HOME` 或放在 `build/android-ndk-r27d`。脚本按宿主系统选择 `windows-x86_64` 或 `linux-x86_64` 工具链。
 - 模块：要求定制核心返回 `TailNova-ABI-4`。完整版使用 `build/seed-bin/tailscaled-arm64` 或 `TS_ANDROID_CORE`，不会重新编译守护进程。
 - Windows 桌面端需要 PowerShell 7、CMake 3.25+、Ninja 和 x64 MinGW-w64。详见 [TailNova 原生构建说明](../desktop/windows/README.md#构建与验证)。
+- Linux 桌面端需要 CMake 3.20+、Ninja、pkg-config、GTK4 4.10+、libadwaita 1.4+、GLib/GIO 和 zlib 的开发包，以及 `dpkg-deb`。详见 [Linux 客户端说明](../desktop/linux/README.md)。
 
 脚本会随 Git 仓库提供，但上述本机工具、预编译文件、签名密钥和产物不会随克隆带来。测试命令见[开发指南](../docs/DEVELOPMENT.md#运行测试)。

@@ -1,4 +1,4 @@
-"""Build TailNova APK, Android modules and the Windows desktop app.
+"""Build TailNova APK, Android modules and the Windows/Linux desktop apps.
 
 Run `python tools/package.py --help`.
 """
@@ -222,6 +222,19 @@ def build_windows(work, version):
     return product
 
 
+def build_linux(work, version):
+    if not sys.platform.startswith("linux"):
+        raise ValueError("Linux 桌面端只能在 Linux 上构建")
+    print("构建 Linux 桌面端与 deb 安装包", flush=True)
+    run(tool("bash"), require(ROOT / "desktop/linux/build.sh"))
+    run(tool("bash"), require(ROOT / "desktop/linux/package.sh"), work, version)
+    product = require(work / f"TailNova-{version}.deb")
+    with product.open("rb") as handle:
+        if handle.read(8) != b"!<arch>\n":
+            raise ValueError("Linux 安装包格式错误")
+    return product
+
+
 def publish(work, products, version, target, dest_dir=DIST):
     dest_dir.mkdir(parents=True, exist_ok=True)
     suffix = "" if target == "all" else "-" + target
@@ -258,13 +271,15 @@ def publish(work, products, version, target, dest_dir=DIST):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="构建 TailNova APK、Android 模块和 Windows 桌面端。")
-    parser.add_argument("target", choices=["all", "android", "apk", "windows"], nargs="?", default="all",
-                        help="all 当前平台全部 / android APK 和两种模块 / apk 仅应用 / windows 仅桌面端（仅 Windows）")
+    parser = argparse.ArgumentParser(description="构建 TailNova APK、Android 模块和 Windows/Linux 桌面端。")
+    parser.add_argument("target", choices=["all", "android", "apk", "windows", "linux"], nargs="?", default="all",
+                        help="all 当前平台全部 / android APK 和两种模块 / apk 仅应用 / windows Windows 桌面端 / linux Linux 桌面端（仅 Linux）")
     parser.add_argument("--subdir", help="在 dist 下使用独立输出目录")
     args = parser.parse_args()
     if args.target == "windows" and not IS_WINDOWS:
         parser.error("windows 目标仅支持 Windows")
+    if args.target == "linux" and not sys.platform.startswith("linux"):
+        parser.error("linux 目标仅支持 Linux")
     if args.subdir is not None and not re.fullmatch(r"[a-zA-Z0-9_-]+", args.subdir):
         parser.error("输出子目录仅允许字母、数字、下划线和连字符")
     version, code = version_info()
@@ -272,13 +287,15 @@ def main():
     work = Path(tempfile.mkdtemp(prefix="package-", dir=BUILD))
     print(f"版本 {version} ({code})  目标 {args.target}\n工作目录 {work}", flush=True)
     products = []
-    if args.target != "windows":
+    if args.target not in ("windows", "linux"):
         apk = build_apk(work, version, code)
         products.append(apk)
         if args.target != "apk":
             products.extend(build_modules(work, version, apk))
     if args.target == "windows" or (args.target == "all" and IS_WINDOWS):
         products.append(build_windows(work, version))
+    if args.target == "linux" or (args.target == "all" and sys.platform.startswith("linux")):
+        products.append(build_linux(work, version))
     publish(work, products, version, args.target, DIST / (args.subdir or ""))
 
 

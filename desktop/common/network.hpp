@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#pragma once
+#include "base.hpp"
+#ifdef _WIN32
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#endif
+
+namespace tn {
+constexpr size_t textLimit = 256 * 1024;
+constexpr size_t imageLimit = 64 * 1024 * 1024;
+constexpr size_t headerLimit = 8192;
+constexpr size_t bodyLimit = 32 * 1024 * 1024;
+constexpr unsigned short clipPort = 43821;
+inline constexpr char statusRequest[] =
+    "GET /localapi/v0/status HTTP/1.0\r\nHost: local-tailscaled.sock\r\nConnection: close\r\n\r\n";
+
+struct Peer {
+    string key, ip;
+    NativeString name;
+    bool android = false;
+};
+
+struct Network {
+    string pc, identity;
+    bool online = false;
+    vector<Peer> peers;
+
+    const Peer* unique(const string& value, string Peer::*field) const {
+        const Peer* found = nullptr;
+        for (const auto& peer : peers) {
+            if (peer.*field != value) continue;
+            if (found) return nullptr;
+            found = &peer;
+        }
+        return found;
+    }
+    const Peer* byAddress(const string& ip) const { return unique(ip, &Peer::ip); }
+    const Peer* find(const string& key) const { return unique(key, &Peer::key); }
+};
+
+struct Adapter {
+    string ip;
+    uint32_t index = 0;
+    bool operator==(const Adapter&) const = default;
+};
+
+constexpr bool tailnetAddress(uint32_t host) { return (host >> 22) == 0x191; } // 100.64.0.0/10
+inline bool connected(const Network& net, const Adapter& local) {
+    return net.online && local.index && local.ip == net.pc;
+}
+inline bool parseIp(const string& ip, in_addr& result) {
+    return ip.size() <= 15 && ip.find('\0') == string::npos && inet_pton(AF_INET, ip.c_str(), &result) == 1;
+}
+inline bool validIp(const string& ip) {
+    in_addr result{};
+    return parseIp(ip, result);
+}
+bool validPeerKey(string_view key);
+Network parseStatus(string_view json);
+Network decodeLocalStatus(string response);
+Network localStatus(Deadline until);
+Network status(Deadline until = 0);
+Adapter tailAdapter();
+bool sendText(const string& key, const string& text);
+struct Payload {
+    PathList paths;
+    string text, png;
+#ifdef _WIN32
+    std::shared_ptr<void> bitmap;
+    size_t pixels = 0;
+#endif
+    size_t bytes() const {
+        size_t total = text.size() + png.size();
+#ifdef _WIN32
+        total += pixels * 4;
+#endif
+        for (const auto& path : paths)
+            total += sizeof(NativeString) + sizeof(NativeString::value_type) * path.size();
+        return total;
+    }
+};
+bool sendFiles(const Payload&, const string& key);
+} // namespace tn

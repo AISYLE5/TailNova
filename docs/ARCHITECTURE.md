@@ -11,7 +11,8 @@
 | Android APK | Java 11 语言级别、平台 Views / XML、ART、AAPT2、发布版使用 R8 | 只在界面或系统文件访问需要时运行。前台订阅状态，按节点更新列表。保留分享入口和 DocumentsProvider |
 | Root 生命周期 | NDK C++20、Bionic、RAII、epoll、signalfd、inotify、timerfd | 单线程父进程直接托管 tailscaled，负责启动、停机、崩溃恢复、升级交接。Shell 限于安装、卸载、引导 |
 | Android 系统剪贴板 | 小型 Java DEX、app_process、Android Binder | 按需校验系统状态和写入剪贴板。Go 核心负责网络监听、队列和节点校验 |
-| Windows | C++20、Win32、COM / OLE、Direct2D、DirectWrite、WIC、Winsock | 保留官方 Tailscale。TailNova 每会话一个接收实例，消息驱动，按需执行传输与绘制 |
+| Windows | C++20、Win32、COM / OLE、Direct2D、DirectWrite、WIC、Winsock | 保留官方 Tailscale。GUI 窗口按需创建，后台接收器托管全局快捷键、托盘菜单与拖放、剪贴板监听与自动收件；界面与 Linux 保持一致 |
+| Linux | C++20、GTK4/libadwaita、GIO/D-Bus、LocalAPI、官方 CLI、zlib | 保留官方 Tailscale。单实例客户端在后台监听 `tailscale0:43821`，按需执行传输；XDG 门户管理全局快捷键，StatusNotifierItem 提供托盘菜单 |
 | 网络核心与绕行 | 上游 Go tailscaled、系统 TUN、Linux 策略路由、现有 netmon 与 Taildrop | 在核心内处理网络事件和绕行规则，普通数据包不经过独立代理 |
 
 ```mermaid
@@ -26,11 +27,19 @@ flowchart TB
     subgraph PC["Windows"]
         Client["C++ TailNova · 每会话一实例"] <-->|"受保护管道或官方 CLI"| Service["官方 Tailscale 服务"]
     end
+    subgraph Linux["Linux 桌面"]
+        LClient["C++ TailNova · 单实例"] <-->|"LocalAPI 或官方 CLI"| LService["官方 Tailscale 服务"]
+        LPortal["XDG Portal / 托盘"] <-->|"快捷键、菜单"| LClient
+    end
+    Client <-->|"TCP 43821 文本"| LClient
+    Service <-->|"Taildrop 文件"| LService
     Core <-->|"Taildrop 文件"| Service
     Core <-->|"隧道内 TCP 43821 文本"| Client
+    Core <-->|"Taildrop 文件"| LService
+    Core <-->|"隧道内 TCP 43821 文本"| LClient
 ```
 
-Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父进程能在核心崩溃后恢复服务，手动停机时尊重用户开关。Windows 的两个长期自建线程分别负责消息循环和 OLE 拖放。系统线程池、官方服务、传输任务、临时 Root 命令与系统缓存的 APK 进程另计。
+Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父进程能在核心崩溃后恢复服务，手动停机时尊重用户开关。Windows GUI 窗口按需存在，后台接收器在其生命周期内保持托盘图标、快捷键、剪贴板监听、拖放覆盖层和收件线程；关闭窗口只销毁 GUI，退出或 `--quit` 才停止接收器。Linux 客户端使用 GLib 主循环，发送线程按需启动，队列清空后退出；自动收件保持一个收件线程，剪贴板连接按需处理，netlink 事件驱动接口变化。系统线程池、官方服务、传输任务、临时 Root 命令与系统缓存的 APK 进程另计。
 
 ## 关键路径
 
@@ -47,8 +56,27 @@ Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父�
 - [核心桥接](../tools/daemon/bridge/)通过本地 Unix 套接字提供状态、文件和文本接口。TCP 43821 绑定隧道 IPv4 和 `tailscale0`。登录通过 LocalAPI 订阅授权事件，登录链接只保留在内存中。偏好更新仅提交指定字段。需要访问 Android 系统剪贴板时才启动 Java 桥。每次发送通过一个二进制通道返回入队和完成结果，回执丢失时只按任务 ID 查询。
 - [模块安装器](../android/module/customize.sh)在替换程序前停止旧服务、检查旧进程归属并备份模块文件。APK 通过可复用的原生会话传输带长度的参数帧。运行中的核心直接响应控制请求，停机时按需执行同一套处理逻辑。核心更新由[按需运行的 Go 更新进程](../tools/daemon/bridge/update_android.go)单独管理。双栈 DNS、SSH 身份检查与更新回滚仍需专项真机验收。
 
+### 桌面共享层
+
+[desktop/common](../desktop/common/) 由两端的 CMake 工程直接编译。[状态解析](../desktop/common/status.cpp)统一筛选同账号、无标签、在线的 Windows、Linux 和 Android 对端，排除本机。[剪贴板协议](../desktop/common/protocol.cpp)负责绑定本机 Tailscale 地址、套接字读写、握手、长度与 UTF-8 校验、写入前身份复核，并按接收端系统核对回执。两台 Windows、两台 Linux 或跨系统桌面均可互传。
+
+[任务队列](../desktop/common/jobs.hpp)统一计算容量并分派文本和文件。[文件发送](../desktop/common/files.cpp)按命令行长度分批，图片和[流式 ZIP](../desktop/common/zip.cpp)各自使用独立的标准输入流。平台层负责文件枚举与句柄、进程启动、网络接口、套接字等待、系统剪贴板和界面。
+
+[共享界面定义](../desktop/common/ui.hpp)控制状态栏、两个设置卡片、控件顺序、主要尺寸、中英文文案和托盘命令。[设备列表](../desktop/common/ui.cpp)统一生成连接状态、在线数量和设备标签。默认设备列表允许「每次询问」和已保存的离线项，临时发送列表只显示在线设备。临时选择仅用于当前任务。Windows 用 Direct2D 绘制并处理命中测试，Linux 用 GTK4 原生控件按主题调整高度。
+
+[桌面基础定义](../desktop/common/base.hpp)提供命令行选项、默认快捷键和按键显示格式。[剪贴板规则](../desktop/common/clipboard.hpp)规定文件、图片、文本的读取优先级和内容限制。系统剪贴板对象、快捷键注册、配置持久化和桌面会话通知由平台负责。
+
 ### Windows 客户端
 
 - [状态查询](../desktop/windows/localapi.cpp)只访问官方服务的受保护管道。官方 CLI 用于 Taildrop 文件传输。
-- [主循环](../desktop/windows/app.cpp)等待窗口消息和网络事件。[托盘拖放](../desktop/windows/tray.cpp)由输入或系统拖放事件触发，仅在按下鼠标期间定时跟踪。远程桌面会话依赖系统拖放事件。
+- [后台接收器与托盘](../desktop/windows/app.cpp)由 GUI 启动并按需重建，承载全局快捷键、托盘菜单（打开、发送剪贴板、退出）、剪贴板监听和自动收件。窗口关闭后接收器继续运行，托盘可重新打开窗口。
+- [托盘拖放](../desktop/windows/tray.cpp)只针对 TailNova 自己的托盘图标：平时用 `Shell_NotifyIconGetRect` 定位图标，图标位于溢出区时通过 UI Automation 查找；仅在拖动期间显示置顶透明覆盖窗口并注册 `IDropTarget`，把文件或文本交给同一发送队列。
+- [界面与交互](../desktop/windows/ui.cpp)使用与 Linux 相同的卡片布局和文案：状态头部、默认设备、剪贴板发送、文件接收、后台设置；窗口只保留一个「发送剪贴板」按钮，没有文本输入框、发送文件选择器或应用内品牌图标。
 - [发送队列](../desktop/windows/queue.hpp)分别管理文件和文本，计入正在发送的任务。[文件夹](../desktop/windows/archive.cpp)以 ZIP 流发送。文本授权、锁屏和超时行为见[剪贴板直传](DEVELOPMENT.md#剪贴板直传)。
+
+### Linux 客户端
+
+- [LocalAPI 和接口发现](../desktop/linux/localapi.cpp)通过官方 Unix 套接字读取状态，[平台模块](../desktop/linux/platform.cpp)检查 `tailscale0` 状态和 `100.64.0.0/10` 地址。文件路径、配置和自动启动项使用 XDG 目录。
+- [传输适配](../desktop/linux/transport.cpp)负责套接字等待和官方 CLI 的输入输出。[子进程管理](../desktop/linux/process.cpp)在等待退出时同时读取输出，普通文件无需额外读写线程。仅在发送图片或 ZIP 时启动写入线程。[监听器](../desktop/linux/receiver.cpp)在 netlink 地址变化时重绑，监听失败后延迟重试。
+- [剪贴板](../desktop/linux/clipboard.cpp)通过 GDK4 读取文本、图片或文件列表；接收线程把写入请求交给 GLib 主循环。全局快捷键来自 XDG `GlobalShortcuts` 门户，托盘通过 StatusNotifierItem/DBusMenu 暴露操作。
+- [核心与界面](../desktop/linux/core.cpp)维护发送队列、自动收件和设置；[界面](../desktop/linux/ui.cpp)使用 GTK4/libadwaita。实现细节见 [Linux 客户端说明](../desktop/linux/README.md)。

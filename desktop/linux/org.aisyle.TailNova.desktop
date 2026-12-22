@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Name=TailNova
+GenericName=Tailscale Clipboard and Taildrop Companion
+GenericName[zh_CN]=Tailscale 剪贴板与 Taildrop 助手
+Comment=Share clipboard text and files with Android devices over Tailscale
+Comment[zh_CN]=通过 Tailscale 与 Android 设备互传剪贴板文本和文件
+Exec=tailnova
+Icon=tailnova
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=tailscale;clipboard;taildrop;file transfer;
+Keywords[zh_CN]=剪贴板;文件传输;互传;远程;
+StartupNotify=true
+StartupWMClass=TailNova
+X-GNOME-UsesNotifications=true
+Actions=SendClipboard;
+
+[Desktop Action SendClipboard]
+Name=Send Clipboard
+Name[zh_CN]=发送剪贴板
+Exec=tailnova --send-clipboard
