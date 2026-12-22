@@ -7,6 +7,25 @@ if(NOT tn_version_line MATCHES "^version=([0-9]+[.][0-9]+[.][0-9]+)$")
 endif()
 target_compile_definitions(bridge PRIVATE TN_APP_VERSION="${CMAKE_MATCH_1}")
 
+# Same-role platform implementations have the same filenames in both directories.
+# Keep this list shared; list OS-only additions in the platform CMakeLists.txt.
+target_sources(bridge PRIVATE
+    runtime.cpp
+    localapi.cpp
+    archive.cpp
+    process.cpp
+    platform.cpp
+    transport.cpp
+    socket.cpp
+    receiver.cpp
+    queue.cpp
+    clipboard.cpp
+    core.cpp
+    ui.cpp
+    shortcuts.cpp
+    tray.cpp
+    app.cpp)
+
 target_sources(bridge PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/ui.cpp
     ${CMAKE_CURRENT_LIST_DIR}/status.cpp

@@ -25,6 +25,7 @@ using PathList = vector<NativeString>;
 
 using NativeChar = NativeString::value_type;
 using NativeView = std::basic_string_view<NativeChar>;
+int runApplication(int argc, NativeChar** argv);
 constexpr auto title = TN_TEXT("TailNova");
 extern std::atomic_bool locked;
 bool unlocked();

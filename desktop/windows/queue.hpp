@@ -10,25 +10,8 @@ class SendQueue {
     Jobs jobs;
 public:
     Handle ready{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
-    void push(Job job) {
-        AcquireSRWLockExclusive(&lock);
-        Finally unlock{[&]{ReleaseSRWLockExclusive(&lock);}};
-        require(ready);
-        bool wake=jobs.empty();
-        jobs.push(std::move(job));
-        if (wake) SetEvent(ready);
-    }
-    void finish() {
-        AcquireSRWLockExclusive(&lock);
-        jobs.finish();
-        ReleaseSRWLockExclusive(&lock);
-    }
-    bool pop(Job& job) {
-        AcquireSRWLockExclusive(&lock);
-        Finally unlock{[&]{ReleaseSRWLockExclusive(&lock);}};
-        if (!jobs.pop(job)) return false;
-        if (jobs.empty()) ResetEvent(ready);
-        return true;
-    }
+    void push(Job job);
+    void finish();
+    bool pop(Job& job);
 };
-}
+} // namespace tn

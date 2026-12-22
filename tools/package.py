@@ -221,7 +221,7 @@ def build_windows(work, version, arch="amd64"):
     verify_windows_pe(updater,arch)
     product = work / f"TailNova-{version}-{arch}.exe"
     run(tool("makensis"), "/V2", f"/DTARGET_ARCH={arch}", f"/DGUI={exe}", f"/DSEED={seed}", f"/DUPDATER={updater}",
-        f"/DOUTPUT={product}", f"/DVERSION={version}", ROOT / "desktop/windows/installer.nsi")
+        f"/DOUTPUT={product}", f"/DVERSION={version}", ROOT / "desktop/windows/package.nsi")
     require(product)
     return product
 

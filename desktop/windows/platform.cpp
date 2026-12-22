@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#include "../common/ui.hpp"
+#include <iphlpapi.h>
+
+namespace tn {
+wstring cli() { return known(FOLDERID_ProgramFiles)+L"\\TailNova\\bin\\tailnova.exe"; }
+Adapter tailAdapter() {
+    ULONG size=16384;
+    vector<BYTE> storage(size);
+    auto flags=GAA_FLAG_SKIP_ANYCAST|GAA_FLAG_SKIP_MULTICAST|GAA_FLAG_SKIP_DNS_SERVER;
+    for (;;) {
+        auto list=reinterpret_cast<IP_ADAPTER_ADDRESSES*>(storage.data());
+        auto result=GetAdaptersAddresses(AF_INET,flags,nullptr,list,&size);
+        if (result==ERROR_BUFFER_OVERFLOW) { storage.resize(size); continue; }
+        if (result!=NO_ERROR) return {};
+        for (auto a=list;a;a=a->Next) {
+            if (!a->IfIndex || a->OperStatus!=IfOperStatusUp || !a->FriendlyName ||
+                _wcsicmp(a->FriendlyName,L"TailNova")) continue;
+            for (auto p=a->FirstUnicastAddress;p;p=p->Next) {
+                auto addr=reinterpret_cast<sockaddr_in*>(p->Address.lpSockaddr);
+                if (addr->sin_family!=AF_INET || !tailnetAddress(ntohl(addr->sin_addr.s_addr))) continue;
+                char ip[INET_ADDRSTRLEN];
+                if (InetNtopA(AF_INET,&addr->sin_addr,ip,sizeof ip)) return {ip,a->IfIndex};
+            }
+        }
+        return {};
+    }
+}
+
+wstring executablePath() {
+    wstring path(32768,0);
+    auto n=GetModuleFileNameW(nullptr,path.data(),path.size());
+    require(n && n<path.size()); path.resize(n); return path;
+}
+
+namespace {
+constexpr auto settings=L"Software\\TailNova\\Clipboard";
+constexpr auto runPath=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr auto runName=L"TailNova Clipboard";
+constexpr auto hotName=L"sendHotKey";
+constexpr auto peerName=L"defaultPeer";
+wstring receiverCommand() { return L"\""+executablePath()+L"\" --receive"; }
+wstring readString(LPCWSTR path,LPCWSTR name) {
+    wstring buf(32768,0);
+    DWORD size=buf.size()*2;
+    if (RegGetValueW(HKEY_CURRENT_USER,path,name,RRF_RT_REG_SZ,nullptr,buf.data(),&size)) return {};
+    buf.resize(wcslen(buf.data()));
+    return buf;
+}
+void writeString(LPCWSTR path,LPCWSTR name,const wstring& value) {
+    require(RegSetKeyValueW(HKEY_CURRENT_USER,path,name,REG_SZ,value.c_str(),(value.size()+1)*2)==ERROR_SUCCESS);
+}
+} // namespace
+
+void stopReceiver() {
+    Handle stop(OpenEventW(EVENT_MODIFY_STATE,FALSE,stopName));
+    if (!stop) return;
+    require(SetEvent(stop));
+    stop.close();
+    for (int i=0;i<100;++i) {
+        Handle active(OpenMutexW(SYNCHRONIZE,FALSE,guardName));
+        Handle other(OpenEventW(SYNCHRONIZE,FALSE,stopName));
+        if (!active && !other) return;
+        active.close();
+        other.close();
+        Sleep(50);
+    }
+    throw Error{tr(L"旧接收器尚未退出，请稍后重试。",L"Previous receiver is still stopping. Try again shortly.")};
+}
+
+string defaultPeer() {
+    auto value=utf8(readString(settings,peerName));
+    return validPeerKey(value)?value:string();
+}
+void setPeer(const string& key) { writeString(settings,peerName,wide(key)); }
+DWORD hotkey() {
+    DWORD key=0,size=sizeof key;
+    auto result=RegGetValueW(HKEY_CURRENT_USER,settings,hotName,RRF_RT_REG_DWORD,nullptr,&key,&size);
+    if (result==ERROR_FILE_NOT_FOUND || result==ERROR_PATH_NOT_FOUND) return defaultKey;
+    return !result && validKey(key)?key:0;
+}
+bool saveKey(DWORD code) {
+    if (!validKey(code)) return false;
+    DWORD old=hotkey();
+    auto window=FindWindowExW(HWND_MESSAGE,nullptr,L"TailNova.Receiver",shortcutName);
+    if (!window && code) {
+        if (!RegisterHotKey(nullptr,93,LOWORD(code)|MOD_NOREPEAT,HIWORD(code))) return false;
+        UnregisterHotKey(nullptr,93);
+    }
+    if (RegSetKeyValueW(HKEY_CURRENT_USER,settings,hotName,REG_DWORD,&code,sizeof code)) return false;
+    DWORD_PTR result=0;
+    if (!window || (SendMessageTimeoutW(window,WM_APP+1,0,0,SMTO_ABORTIFHUNG,1000,&result) && result)) return true;
+    RegSetKeyValueW(HKEY_CURRENT_USER,settings,hotName,REG_DWORD,&old,sizeof old);
+    PostMessageW(window,WM_APP+1,0,0);
+    return false;
+}
+string receiveDir() {
+    auto value=readString(settings,L"receiveDir");
+    return value.empty()?utf8(known(FOLDERID_Downloads)+L"\\TailNova"):utf8(value);
+}
+bool autostartEnabled() {
+    return !_wcsicmp(readString(runPath,runName).c_str(),receiverCommand().c_str());
+}
+static bool receiverRunning() {
+    return FindWindowExW(HWND_MESSAGE,nullptr,L"TailNova.Receiver",shortcutName)!=nullptr;
+}
+static void startReceiver() {
+    stopReceiver();
+    auto cmd=receiverCommand();
+    STARTUPINFOW si{sizeof si};
+    PROCESS_INFORMATION pi{};
+    require(CreateProcessW(executablePath().c_str(),cmd.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi));
+    Handle process(pi.hProcess),thread(pi.hThread);
+    for (int i=0;i<60;++i) {
+        auto window=FindWindowExW(HWND_MESSAGE,nullptr,L"TailNova.Receiver",shortcutName);
+        DWORD pid=0;
+        if (window && GetWindowThreadProcessId(window,&pid) && pid==pi.dwProcessId) return;
+        if (WaitForSingleObject(process,25)!=WAIT_TIMEOUT) break;
+    }
+    throw Error{tr(L"后台接收器未能启动。",L"Background receiver did not start.")};
+}
+static void restartIfRunning() {
+    if (receiverRunning()) startReceiver();
+}
+void ensureReceiver() {
+    if (!receiverRunning()) startReceiver();
+}
+void setReceiveDir(const string& dir) {
+    require(!dir.empty() && dir.size()<30000,tr(L"收件文件夹无效。",L"Invalid receive folder."));
+    writeString(settings,L"receiveDir",wide(dir));
+    restartIfRunning();
+}
+void setAutostart(bool enabled) {
+    if (enabled) {
+        writeString(runPath,runName,receiverCommand());
+    } else {
+        auto result=RegDeleteKeyValueW(HKEY_CURRENT_USER,runPath,runName);
+        require(result==ERROR_SUCCESS || result==ERROR_FILE_NOT_FOUND,
+            ui::autostartFailed.get());
+    }
+}
+
+bool activateGui() {
+    auto window=FindWindowW(L"TailNova.UI",nullptr);
+    if (!window) return false;
+    ShowWindow(window,SW_RESTORE);
+    SetForegroundWindow(window);
+    return true;
+}
+} // namespace tn

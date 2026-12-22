@@ -7,7 +7,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
     int argc=0;
     auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
     if (!argv) return 1;
-    int result=tn::run(argc,argv);
+    int result=tn::runApplication(argc,argv);
     LocalFree(argv);
     return result;
 }

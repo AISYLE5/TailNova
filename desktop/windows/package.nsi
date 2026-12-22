@@ -35,8 +35,8 @@ Var OpenChoice
 Var FinishNote
 Var Failure
 !define UninstallKey "Software\Microsoft\Windows\CurrentVersion\Uninstall\TailNova"
-!define MUI_ICON "app.ico"
-!define MUI_UNICON "app.ico"
+!define MUI_ICON "tailnova.ico"
+!define MUI_UNICON "tailnova.ico"
 !define MUI_BGCOLOR "FFFFFF"
 !define MUI_TEXTCOLOR "252525"
 !define MUI_CUSTOMFUNCTION_ABORT FinishAbort

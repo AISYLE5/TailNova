@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "../common/files.hpp"
 #include "process.hpp"
+#include "transport.hpp"
 #include <bcrypt.h>
 namespace tn {
 namespace {

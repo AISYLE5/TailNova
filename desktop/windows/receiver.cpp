@@ -1,50 +1,27 @@
 // SPDX-License-Identifier: BSD-3-Clause
-#include "native.hpp"
+#include "receiver.hpp"
 #include <iphlpapi.h>
-#include "../common/protocol.hpp"
+#include "transport.hpp"
 
 namespace tn {
 namespace {
-struct Socket {
-    SOCKET fd;
-    explicit Socket(SOCKET s):fd(s) { require(fd!=INVALID_SOCKET); }
-    Socket(const Socket&)=delete;
-    ~Socket() { if (fd!=INVALID_SOCKET) closesocket(fd); }
-};
-
 void CALLBACK changed(void* event,PMIB_UNICASTIPADDRESS_ROW,MIB_NOTIFICATION_TYPE) {
     SetEvent(event);
 }
 }
 
-Stream::Stream(SocketId socket, Deadline deadline) : fd(socket), until(deadline) {
-    u_long nonblock=1;
-    require(!ioctlsocket(fd,FIONBIO,&nonblock));
-}
-void Stream::wait(short events) {
-    auto now=GetTickCount64();
-    require(!stopped() && now<until);
-    WSAPOLLFD poll{fd,events,0};
-    require(WSAPoll(&poll,1,int(until-now))==1 && (poll.revents&events) && !stopped());
-}
-void sendConnected(const Adapter& local, const Peer& peer, const string& text, Deadline until) {
-    Socket client(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));
-    bindSocket(client.fd,local,0);
-    Stream(client.fd, until).sendClipboard(peer, text);
-}
-
-Listener::Listener() {
+ClipboardListener::ClipboardListener() {
     require(changes && incoming && !NotifyUnicastIpAddressChange(AF_INET,changed,changes,FALSE,&subscription));
 }
-Listener::~Listener() {
+ClipboardListener::~ClipboardListener() {
     CancelMibChangeNotify2(subscription);
     if (server!=INVALID_SOCKET) closesocket(server);
 }
-DWORD Listener::timeout() const {
+DWORD ClipboardListener::timeout() const {
     auto now=GetTickCount64();
     return !retry?INFINITE:retry<=now?0:DWORD(retry-now);
 }
-void Listener::dispatch(bool rebind,HWND owner,ClipboardSink sink) {
+void ClipboardListener::dispatch(bool rebind,HWND owner,ClipboardSink sink) {
     if (!rebind && client) {
         client.close();
         return;

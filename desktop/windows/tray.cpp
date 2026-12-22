@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
-#include "native.hpp"
+#include "tray.hpp"
 #include <uiautomation.h>
 namespace tn {
-DWORD dispatchDrop(IDataObject*,const RECT&,const RECT&,POINT,DWORD);
 HWND trayDropWindow=nullptr;
 bool matchesIcon(wstring s) {
     auto start=s.find_first_not_of(L" \t\r\n");

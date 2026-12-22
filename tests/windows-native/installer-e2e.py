@@ -39,7 +39,7 @@ def main():
         t=Path(temp)
         install=t/'installed'
         (t/'programs').mkdir(); (t/'desktop').mkdir()
-        nsi=(SRC/'installer.nsi').read_text('utf-8')
+        nsi=(SRC/'package.nsi').read_text('utf-8')
         for old,new,expected in [
                 ('RequestExecutionLevel admin','RequestExecutionLevel user',1),
                 ('SetCompressor /SOLID lzma','SetCompressor zlib',1),
@@ -70,9 +70,9 @@ def main():
             nsi=nsi.replace(line,replacement)
         assert flags=={'open','pin'}
         shutil.copy2(SRC/'start-shortcuts.ps1',t/'start-shortcuts.ps1')
-        (t/'installer.nsi').write_text(nsi,'utf-8')
+        (t/'package.nsi').write_text(nsi,'utf-8')
         shutil.copy2(SRC/'update-service.ps1',t/'update-service.ps1')
-        shutil.copy2(SRC/'app.ico',t/'app.ico')
+        shutil.copy2(SRC/'tailnova.ico',t/'tailnova.ico')
         for name in ('cli-path.ps1','install-clients.ps1','install-transaction.ps1','registry-cleanup.ps1'):
             shutil.copy2(SRC/name,t/name)
         shutil.copy2(SRC/'installer-strings.nsh',t/'installer-strings.nsh')
@@ -114,7 +114,7 @@ try {
             # Dedicated test destinations and no SCM calls, including if the
             # wrong-architecture check regresses. Use the same native guard
             # as production; the rejected fixture never executes its payload.
-            sp.run(['makensis','/V2',f'/DTARGET_ARCH={target}',f'/DGUI={gui}',f'/DSEED={seed}',f'/DUPDATER={prepare_updater("windows",arch)}',f'/DOUTPUT={file}','/DVERSION=1.0.0',t/'installer.nsi'],check=True)
+            sp.run(['makensis','/V2',f'/DTARGET_ARCH={target}',f'/DGUI={gui}',f'/DSEED={seed}',f'/DUPDATER={prepare_updater("windows",arch)}',f'/DOUTPUT={file}','/DVERSION=1.0.0',t/'package.nsi'],check=True)
         wrong=t/'wrong-machine.exe'
         compile_fixture('amd64' if arch=='arm64' else 'arm64',wrong)
         rejected=sp.run([wrong,'/S'],timeout=40)

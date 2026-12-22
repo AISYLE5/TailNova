@@ -2,10 +2,6 @@
 #include "native.hpp"
 #include <cstdio>
 
-namespace tn {
-int runApplication(int argc, char** argv);
-}
-
 int main(int argc, char** argv) {
     if (argc > 1) {
         std::string_view first = argv[1];

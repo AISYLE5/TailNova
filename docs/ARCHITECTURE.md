@@ -58,6 +58,8 @@ Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父�
 
 ### 桌面共享层
 
+两端同一职责的模块使用相同文件名，由[桌面构建清单](../desktop/common/desktop.cmake)统一列出。例如，`app.cpp` 负责命令分发，`core.cpp` 协调后台任务，`socket.cpp` 适配系统套接字。平台专属功能单独列在各自的构建文件里。
+
 [desktop/common](../desktop/common/) 由两端的 CMake 工程直接编译。[状态解析](../desktop/common/status.cpp)统一筛选同账号、无标签、在线的 Windows、Linux 和 Android 对端，排除本机。[剪贴板协议](../desktop/common/protocol.cpp)负责绑定本机 Tailscale 地址、套接字读写、握手、长度与 UTF-8 校验、写入前身份复核，并按接收端系统核对回执。两台 Windows、两台 Linux 或跨系统桌面均可互传。
 
 [任务队列](../desktop/common/jobs.hpp)统一计算容量并分派文本和文件。[文件发送](../desktop/common/files.cpp)按命令行长度分批，图片和[流式 ZIP](../desktop/common/zip.cpp)各自使用独立的标准输入流。平台层负责文件枚举与句柄、进程启动、网络接口、套接字等待、系统剪贴板和界面。
@@ -69,10 +71,10 @@ Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父�
 ### Windows 客户端
 
 - [状态查询](../desktop/windows/localapi.cpp)仅访问 TailNova 独立的受保护管道。内置 CLI 用于 Taildrop 文件传输。
-- [后台接收器与托盘](../desktop/windows/app.cpp)由 GUI 启动并按需重建，承载全局快捷键、托盘菜单（打开、发送剪贴板、退出）、剪贴板监听和自动收件。窗口关闭后接收器继续运行，托盘可重新打开窗口。
+- [后台接收器与托盘](../desktop/windows/core.cpp)由 GUI 启动并按需重建，承载全局快捷键、托盘菜单（打开、发送剪贴板、退出）、剪贴板监听和自动收件。窗口关闭后接收器继续运行，托盘可重新打开窗口。
 - [托盘拖放](../desktop/windows/tray.cpp)只针对 TailNova 自己的托盘图标：平时用 `Shell_NotifyIconGetRect` 定位图标，图标位于溢出区时通过 UI Automation 查找；仅在拖动期间显示置顶透明覆盖窗口并注册 `IDropTarget`，把文件或文本交给同一发送队列。
 - [界面与交互](../desktop/windows/ui.cpp)使用与 Linux 相同的卡片布局和文案：状态头部、默认设备、剪贴板发送、文件接收、后台设置；窗口只保留一个「发送剪贴板」按钮，没有文本输入框、发送文件选择器或应用内品牌图标。
-- [发送队列](../desktop/windows/queue.hpp)分别管理文件和文本，计入正在发送的任务。[文件夹](../desktop/windows/archive.cpp)以 ZIP 流发送。文本授权、锁屏和超时行为见[剪贴板直传](DEVELOPMENT.md#剪贴板直传)。
+- [发送队列](../desktop/windows/queue.cpp)分别管理文件和文本，计入正在发送的任务。[文件夹](../desktop/windows/archive.cpp)以 ZIP 流发送。文本授权、锁屏和超时行为见[剪贴板直传](DEVELOPMENT.md#剪贴板直传)。
 
 ### Linux 客户端
 

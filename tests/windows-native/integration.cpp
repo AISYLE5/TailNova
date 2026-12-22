@@ -3,6 +3,8 @@
 #include "process.hpp"
 #include <iphlpapi.h>
 #include "queue.hpp"
+#include "receiver.hpp"
+#include "tray.hpp"
 #include <cstdio>
 
 using namespace tn;
@@ -266,14 +268,14 @@ void testClipboardExchange()
     Handle listening(CreateEventW(nullptr, TRUE, FALSE, nullptr));
     require(listening);
     auto thread = worker([&] {
-        Listener listener;
+        ClipboardListener listener;
         listener.dispatch(true, nullptr, sink);
         require(listener.server != INVALID_SOCKET);
         locked = true;
         listener.dispatch(true, nullptr, sink);
         require(listener.server == INVALID_SOCKET && listener.timeout() == INFINITE);
 
-        Listener other;
+        ClipboardListener other;
         locked = false;
         other.dispatch(true, nullptr, sink);
         require(other.server != INVALID_SOCKET);

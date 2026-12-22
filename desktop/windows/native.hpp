@@ -96,23 +96,6 @@ inline wstring nativeString(const string& s) { return wide(s); }
 inline bool validUtf8(string_view s) {
     return MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),int(s.size()),nullptr,0)>0;
 }
-using ClipboardSink=void(*)(HWND,const wstring&);
-struct Listener {
-    Handle changes{CreateEventW(nullptr,FALSE,TRUE,nullptr)};
-    Handle incoming{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
-    Handle client;
-    HANDLE subscription=nullptr;
-    SOCKET server=INVALID_SOCKET;
-    Adapter local;
-    ULONGLONG retry=0;
-    Listener();
-    ~Listener();
-    DWORD timeout() const;
-    HANDLE ready() const { return client?client.h:incoming.h; }
-    void dispatch(bool rebind,HWND owner,ClipboardSink sink);
-};
-void tray(HWND iconWindow);
-DWORD dispatchDrop(IDataObject*,const RECT&,const RECT&,POINT,DWORD);
 void enqueue(Payload,HWND owner=nullptr);
 void notify(const wchar_t*);
 using ClipboardObject=HRESULT (WINAPI*)(IDataObject**);
@@ -126,11 +109,12 @@ bool saveKey(DWORD);
 string receiveDir();
 void setReceiveDir(const string& dir);
 void ensureReceiver();
-void collectFiles();
 void dialog();
-int receive();
+bool sessionAvailable();
+wstring executablePath();
+bool activateGui();
+void stopReceiver();
 enum class SetupNext { Done, OpenApp, Failed };
 enum class SetupAction { Open, Pin };
 SetupNext afterSetup(bool broker,SetupAction action,const wstring& token);
-int run(int,wchar_t**);
 }
