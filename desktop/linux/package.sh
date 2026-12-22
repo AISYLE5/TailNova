@@ -52,7 +52,6 @@ install -m 0644 "$root/desktop/linux/tailnova.png" \
     "$stage/usr/share/icons/hicolor/512x512/apps/tailnova.png"
 install -m 0644 "$root/desktop/linux/nautilus-taildrop.py" \
     "$stage/usr/share/nautilus-python/extensions/tailnova-nautilus.py"
-install -m 0644 "$root/desktop/linux/README.md" "$stage/usr/share/doc/tailnova/README.md"
 install -m 0644 "$root/LICENSE" "$stage/usr/share/doc/tailnova/copyright"
 # Compute the versioned runtime dependencies from the actual ELF, not from the
 # minimum source build target (GTK/GIO/libstdc++ ABIs differ by distribution).

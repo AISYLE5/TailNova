@@ -64,7 +64,7 @@ Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父�
 
 [任务队列](../desktop/common/jobs.hpp)统一计算容量并分派文本和文件。[文件发送](../desktop/common/files.cpp)按命令行长度分批，图片和[流式 ZIP](../desktop/common/zip.cpp)各自使用独立的标准输入流。平台层负责文件枚举与句柄、进程启动、网络接口、套接字等待、系统剪贴板和界面。
 
-[共享界面定义](../desktop/common/ui.hpp)控制状态栏、两个设置卡片、控件顺序、主要尺寸、中英文文案和托盘命令。[设备列表](../desktop/common/ui.cpp)统一生成连接状态、在线数量和设备标签。默认设备列表允许「每次询问」和已保存的离线项，临时发送列表只显示在线设备。临时选择仅用于当前任务。两端窗口均可缩放，共用默认宽度、最小内容尺寸、页边距和内容宽度上限。宽屏下内容居中，高度不足时可纵向滚动。Windows 用 Direct2D 绘制并处理命中测试，Linux 用 GTK4 原生控件按主题调整高度。
+[共享界面定义](../desktop/common/ui.hpp)控制状态栏、设置卡片、控件顺序、主要尺寸、中英文文案和托盘命令。[设备列表](../desktop/common/ui.cpp)统一生成连接状态、在线数量和设备标签。默认设备列表允许「每次询问」和已保存的离线项，临时发送列表只显示在线设备。临时选择仅用于当前任务。两端窗口均可缩放，共用默认宽度、最小内容尺寸、页边距和内容宽度上限。宽屏下内容居中，高度不足时可纵向滚动。Windows 用 Direct2D 绘制并处理命中测试，Linux 用 GTK4 原生控件按主题调整高度。
 
 [桌面基础定义](../desktop/common/base.hpp)提供命令行选项、默认快捷键和按键显示格式。[剪贴板规则](../desktop/common/clipboard.hpp)规定文件、图片、文本的读取优先级和内容限制。系统剪贴板对象、快捷键注册、配置持久化和桌面会话通知由平台负责。
 
@@ -73,7 +73,7 @@ Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父�
 - [状态查询](../desktop/windows/localapi.cpp)仅访问 TailNova 独立的受保护管道。内置 CLI 用于 Taildrop 文件传输。
 - [后台接收器与托盘](../desktop/windows/core.cpp)由 GUI 启动并按需重建，承载全局快捷键、托盘菜单（打开、发送剪贴板、退出）、剪贴板监听和自动收件。窗口关闭后接收器继续运行，托盘可重新打开窗口。
 - [托盘拖放](../desktop/windows/tray.cpp)只针对 TailNova 自己的托盘图标：平时用 `Shell_NotifyIconGetRect` 定位图标，图标位于溢出区时通过 UI Automation 查找；仅在拖动期间显示置顶透明覆盖窗口并注册 `IDropTarget`，把文件或文本交给同一发送队列。
-- [界面与交互](../desktop/windows/ui.cpp)使用与 Linux 相同的卡片布局和文案：状态头部、默认设备、剪贴板发送、文件接收、后台设置；窗口只保留一个「发送剪贴板」按钮，没有文本输入框、发送文件选择器或应用内品牌图标。
+- [界面与交互](../desktop/windows/ui.cpp)使用与 Linux 相同的状态栏和设置卡片。设置窗口没有发送按钮；快捷键、托盘或命令行可以直接发起发送。
 - [发送队列](../desktop/windows/queue.cpp)分别管理文件和文本，计入正在发送的任务。[文件夹](../desktop/windows/archive.cpp)以 ZIP 流发送。文本授权、锁屏和超时行为见[剪贴板直传](DEVELOPMENT.md#剪贴板直传)。
 
 ### Linux 客户端
@@ -81,4 +81,4 @@ Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父�
 - [LocalAPI 和接口发现](../desktop/linux/localapi.cpp)通过专有 Unix 套接字读取状态，[平台模块](../desktop/linux/platform.cpp)检查 `tailnova0` 状态和 `100.64.0.0/10` 地址。文件路径、配置和自动启动项使用 XDG 目录。
 - [传输适配](../desktop/linux/transport.cpp)负责套接字等待和内置 CLI 的输入输出。[子进程管理](../desktop/linux/process.cpp)在等待退出时同时读取输出，普通文件无需额外读写线程。仅在发送图片或 ZIP 时启动写入线程。[监听器](../desktop/linux/receiver.cpp)在 netlink 地址变化时重绑，监听失败后延迟重试。
 - [剪贴板](../desktop/linux/clipboard.cpp)通过 GDK4 读取文本、图片或文件列表；接收线程把写入请求交给 GLib 主循环。全局快捷键来自 XDG `GlobalShortcuts` 门户，托盘通过 StatusNotifierItem/DBusMenu 暴露操作。
-- [核心与界面](../desktop/linux/core.cpp)维护发送队列、自动收件和设置；[界面](../desktop/linux/ui.cpp)使用 GTK4/libadwaita。实现细节见 [Linux 客户端说明](../desktop/linux/README.md)。
+- [核心与界面](../desktop/linux/core.cpp)维护发送队列、自动收件和设置；[界面](../desktop/linux/ui.cpp)使用 GTK4/libadwaita。「每次询问」使用独立的设备选择窗口，不会打开设置窗口。用法见[桌面客户端说明](../desktop/README.md#发送与接收)。

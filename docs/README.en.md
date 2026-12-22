@@ -36,9 +36,7 @@ Set a default destination device or choose one each time you send.
 
 On Windows, you can also send files by dragging them onto the TailNova icon in the system tray.
 
-[Windows client guide](../desktop/windows/README.md)
-
-[Linux client guide](../desktop/linux/README.md)
+[Windows and Linux desktop guide](../desktop/README.md)
 
 ## Acknowledgments
 

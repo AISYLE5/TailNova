@@ -36,9 +36,7 @@ Android 锁屏时也可接收；Windows 与 Linux 客户端在桌面解锁时可
 
 Windows可将待发送文件拖至托盘发送
 
-[Windows 客户端说明](desktop/windows/README.md)
-
-[Linux 客户端说明](desktop/linux/README.md)
+[Windows 与 Linux 桌面客户端说明](desktop/README.md)
 
 ## 致谢
 
