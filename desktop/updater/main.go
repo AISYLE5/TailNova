@@ -561,6 +561,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, e)
 		os.Exit(1)
 	}
+	if len(args) > 0 && (args[0] == "--switch-core" || args[0] == "--apply-core") {
+		os.Exit(switchCLI(root, args))
+	}
 	if len(args) > 0 && args[0] == "update" {
 		if len(args) > 2 {
 			e = errors.New("usage: tailnova update [--check | --recover]")

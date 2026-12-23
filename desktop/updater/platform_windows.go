@@ -114,6 +114,9 @@ func applyGUI(root, key string) error {
 	if e := validateRoot(root); e != nil {
 		return e
 	}
+	return elevateInstalled(root, "update --confirmed="+key)
+}
+func elevateInstalled(root, parameters string) error {
 	type shellInfo struct {
 		Size, Mask                    uint32
 		Wnd                           uintptr
@@ -127,7 +130,7 @@ func applyGUI(root, key string) error {
 	}
 	v, _ := syscall.UTF16PtrFromString("runas")
 	ex, _ := syscall.UTF16PtrFromString(filepath.Join(root, "bin", "tailnova.exe"))
-	args, _ := syscall.UTF16PtrFromString("update --confirmed=" + key)
+	args, _ := syscall.UTF16PtrFromString(parameters)
 	info := shellInfo{Mask: 0x40 | 0x100, Verb: v, File: ex, Params: args, Show: 0}
 	info.Size = uint32(unsafe.Sizeof(info))
 	ok, _, err := syscall.NewLazyDLL("shell32.dll").NewProc("ShellExecuteExW").Call(uintptr(unsafe.Pointer(&info)))
@@ -144,7 +147,7 @@ func applyGUI(root, key string) error {
 		return e
 	}
 	if code != 0 {
-		return fmt.Errorf("administrator update failed (%d); run tailnova update in an administrator terminal for details", code)
+		return elevatedExit(code)
 	}
 	return nil
 }
@@ -206,4 +209,71 @@ func clientFor(root string, args []string) (string, error) {
 	default:
 		return "", errors.New("using the official Tailscale service; manage its account and settings with the official Tailscale app or CLI")
 	}
+}
+
+type elevatedExit uint32
+
+func (e elevatedExit) Error() string {
+	return fmt.Sprintf("administrator operation exited with code %d", uint32(e))
+}
+func elevateSwitch(root, target string) int {
+	e := elevateInstalled(root, "--apply-core "+target)
+	if e == nil {
+		return 0
+	}
+	var status elevatedExit
+	if errors.As(e, &status) {
+		return int(status)
+	}
+	if errors.Is(e, syscall.Errno(1223)) {
+		return 7
+	}
+	return 5
+}
+func (s platformService) state(k string) (unitState, error) {
+	q := "SwitchPrivateStatus"
+	if k == "official" {
+		q = "SwitchOfficialStatus"
+	}
+	v, e := s.ctl(q)
+	if e != nil {
+		return unitState{}, e
+	}
+	switch v {
+	case "Absent":
+		return unitState{}, nil
+	case "Running":
+		return unitState{true, true, true}, nil
+	case "Stopped":
+		return unitState{true, false, true}, nil
+	case "RunningDisabled":
+		return unitState{true, true, false}, nil
+	case "Disabled":
+		return unitState{true, false, false}, nil
+	}
+	return unitState{}, errors.New("service is busy or unverified")
+}
+func (s platformService) change(k string, on bool) error {
+	a := "Stop"
+	if on {
+		a = "Start"
+	}
+	if k == "official" {
+		a = "SwitchOfficial" + a
+	}
+	_, e := s.ctl(a)
+	return e
+}
+func (s platformService) check(k string) error {
+	off, e := guiBackend(s.root)
+	if e != nil {
+		return e
+	}
+	if off != (k == "official") {
+		return errors.New("active core changed during handoff")
+	}
+	if !off {
+		return health(s.root)
+	}
+	return nil
 }

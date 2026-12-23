@@ -104,3 +104,86 @@ func openAppRelease(url string) error { return exec.Command("/usr/bin/gio", "ope
 func clientFor(root string, _ []string) (string, error) {
 	return filepath.Join(root, "core", files()[0]), nil
 }
+
+func elevateSwitch(root, target string) int {
+	c := exec.Command("/usr/bin/pkexec", "--disable-internal-agent", filepath.Join(root, "tailnova-update"), "--apply-core", target)
+	e := c.Run()
+	if e == nil {
+		return 0
+	}
+	var x *exec.ExitError
+	if errors.As(e, &x) {
+		n := x.ExitCode()
+		if n == 126 || n == 127 {
+			return 7
+		}
+		if n >= 2 && n <= 7 {
+			return n
+		}
+	}
+	return 5
+}
+func unitFor(k string) string {
+	if k == "official" {
+		return "tailscaled.service"
+	}
+	return "tailnova-core.service"
+}
+func (s platformService) state(k string) (unitState, error) {
+	for attempt := 0; attempt < 32; attempt++ {
+		v, e := systemctl("show", "-p", "LoadState", "-p", "ActiveState", unitFor(k))
+		if e != nil {
+			return unitState{}, e
+		}
+		p := map[string]string{}
+		for _, line := range strings.Split(v, "\n") {
+			a, b, ok := strings.Cut(line, "=")
+			if ok {
+				p[a] = b
+			}
+		}
+		load, active := p["LoadState"], p["ActiveState"]
+		if load == "not-found" && active == "inactive" {
+			return unitState{}, nil
+		}
+		if load != "loaded" && load != "masked" {
+			return unitState{}, errors.New("invalid or missing systemd unit")
+		}
+		switch active {
+		case "active":
+			return unitState{true, true, load == "loaded"}, nil
+		case "inactive", "failed":
+			return unitState{true, false, load == "loaded"}, nil
+		}
+		if active != "activating" && active != "deactivating" && active != "reloading" {
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	return unitState{}, errors.New("service is changing; refresh and retry")
+}
+func (s platformService) change(k string, on bool) error {
+	action := "stop"
+	if on {
+		action = "start"
+	}
+	_, e := systemctl(action, unitFor(k))
+	return e
+}
+func (s platformService) check(k string) error {
+	state, e := s.state(k)
+	if e != nil {
+		return e
+	}
+	if !state.running {
+		return errors.New("target did not start")
+	}
+	if k == "private" {
+		off, e := s.state("official")
+		if e != nil || off.running {
+			return errors.New("official service changed during switch")
+		}
+		return health(s.root)
+	}
+	return nil
+}
