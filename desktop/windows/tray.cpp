@@ -189,6 +189,9 @@ struct Target final:IDropTarget {
         if (!ok) { hide(); return; }
         if (EqualRect(&slot,&r)) return;
         slot=r;
+        int radius=std::max(4L,std::min(r.right-r.left,r.bottom-r.top)/2);
+        HRGN mask=CreateRoundRectRgn(0,0,r.right-r.left+1,r.bottom-r.top+1,radius,radius);
+        if(mask&&!SetWindowRgn(window,mask,FALSE))DeleteObject(mask);
         SetWindowPos(window,HWND_TOPMOST,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_SHOWWINDOW|SWP_NOACTIVATE);
     }
     HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* data,DWORD keys,POINTL pt,DWORD* effect) override {

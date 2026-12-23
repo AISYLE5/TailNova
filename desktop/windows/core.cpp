@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+#include "modern-prompt.hpp"
 #include "core.hpp"
 #include "flyout.hpp"
 #include "queue.hpp"
@@ -160,7 +161,7 @@ void enqueue(Payload item,HWND owner) {
 }
 void notify(const wchar_t* details) {
     if (!details) details=ui::transferFailed.get();
-    try { worker([details]{ MessageBoxW(nullptr,details,title,MB_SETFOREGROUND|MB_ICONERROR); }); }
+    try { worker([details]{ modernPrompt(nullptr,details,title,MB_SETFOREGROUND|MB_ICONERROR); }); }
     catch (...) {}
 }
 int receive() {

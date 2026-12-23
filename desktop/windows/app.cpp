@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+#include "modern-prompt.hpp"
 #include "core.hpp"
 
 namespace tn {
@@ -55,7 +56,7 @@ int runApplication(int argc,wchar_t** argv) {
         return 0;
     } catch (...) {
         if (mode==Command::Window || mode==Command::SendFiles)
-            MessageBoxW(nullptr,tr(L"操作失败，请检查文件、设备和 Tailscale。",L"Check your files, devices and Tailscale."),title,MB_ICONERROR);
+            modernPrompt(nullptr,tr(L"操作失败，请检查文件、设备和 Tailscale。",L"Check your files, devices and Tailscale."),title,MB_ICONERROR);
         return 1;
     }
 }

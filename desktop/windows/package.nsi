@@ -4,6 +4,7 @@ Name "TailNova"
 OutFile "${OUTPUT}"
 SetCompressor /SOLID lzma
 ManifestDPIAware true
+ManifestSupportedOS Win10
 AllowSkipFiles off
 ShowInstDetails nevershow
 ShowUninstDetails nevershow
@@ -144,12 +145,58 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
+; Keep native wizard buttons usable with a keyboard, screen reader or high-contrast
+; theme. In ordinary mode clip only our own Back/Next/Cancel buttons to a capsule.
+!macro TNRoundWizardControl id
+  GetDlgItem $0 $HWNDPARENT ${id}
+  ${If} $0 != 0
+    System::Call '*(i,i,i,i)p.r1'
+    System::Call 'user32::GetClientRect(p r0,p r1)i.r4'
+    System::Call '*$1(i,i,i.r2,i.r3)'
+    System::Free $1
+    ${If} $4 != 0
+    ${AndIf} $2 > 1
+    ${AndIf} $3 > 1
+      IntOp $2 $2 + 1
+      IntOp $3 $3 + 1
+      System::Call 'gdi32::CreateRoundRectRgn(i 0,i 0,i r2,i r3,i r3,i r3)p.r1'
+      ${If} $1 != 0
+        System::Call 'user32::SetWindowRgn(p r0,p r1,i 1)i.r4'
+        ${If} $4 == 0
+          System::Call 'gdi32::DeleteObject(p r1)'
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro TNWizardFinish
+  System::Store S
+  ; NSIS UI runs in a 32-bit process: HIGHCONTRASTW has size 12.
+  System::Call '*(i 12,i 0,p 0)p.r1'
+  System::Call 'user32::SystemParametersInfoW(i 0x42,i 12,p r1,i 0)i.r0'
+  System::Call '*$1(i,i.r2,p)'
+  System::Free $1
+  IntOp $2 $2 & 1
+  ${If} $0 != 0
+  ${AndIf} $2 == 0
+    !insertmacro TNRoundWizardControl 1
+    !insertmacro TNRoundWizardControl 2
+    !insertmacro TNRoundWizardControl 3
+  ${EndIf}
+  System::Store L
+!macroend
+
 ; Use native text and system colors. No rail, header bitmap or stock illustration.
 Function InitPlainHeader
   ShowWindow $mui.Header.Image ${SW_HIDE}
+  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT,i 33,*i 2,i 4)'
+  !insertmacro TNWizardFinish
 FunctionEnd
 Function un.InitPlainHeader
   ShowWindow $mui.Header.Image ${SW_HIDE}
+  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT,i 33,*i 2,i 4)'
+  !insertmacro TNWizardFinish
 FunctionEnd
 
 !macro PlainPage
