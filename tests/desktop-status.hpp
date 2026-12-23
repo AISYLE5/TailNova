@@ -73,7 +73,7 @@ void testPeerStatus() {
 }
 
 void testDesktopUi() {
-    constexpr ui::Control order[]={ui::Control::Account,ui::Control::Device,ui::Control::Folder,
+    constexpr ui::Control order[]={ui::Control::Account,ui::Control::Backend,ui::Control::Device,ui::Control::Folder,
         ui::Control::Drive,ui::Control::Autostart,ui::Control::AppUpdate,ui::Control::CoreUpdate,ui::Control::Shortcut};
     static_assert(std::size(ui::settings)==std::size(order));
     for(size_t k=0;k<std::size(order);++k)require(ui::settings[k].control==order[k]);

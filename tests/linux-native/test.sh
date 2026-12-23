@@ -47,7 +47,7 @@ test -d "$fixture/extracted/测试目录/空文件夹"
 
 stdbuf -oL -eL "$build/native-integration" "$fixture"
 
-xvfb-run -a env TN_TEST_DRIVE_HELPER="$root/desktop/linux/taildrive.py" GDK_BACKEND=x11 GTK_A11Y=none GSK_RENDERER=cairo "$build/clipboard-test" \
+xvfb-run -a env TN_TEST_DRIVE_HELPER="$root/tests/linux-native/workspace-fixture.py" GDK_BACKEND=x11 GTK_A11Y=none GSK_RENDERER=cairo "$build/clipboard-test" \
     "$fixture/image.png" "$fixture/test & 文本.txt" "$fixture/测试目录/中文.txt"
 
 # Keep the GTK/DBus fixture out of the real desktop, config and account session.
@@ -63,12 +63,12 @@ cat > "$fixture/session.conf" <<'BUS'
 BUS
 env HOME="$fixture/home" XDG_CONFIG_HOME="$fixture/home/.config" XDG_DATA_HOME="$fixture/home/.local/share" \
     XDG_RUNTIME_DIR="$fixture/runtime" GSETTINGS_BACKEND=memory LC_ALL=C.UTF-8 \
-    TN_TEST_DRIVE_HELPER="$root/desktop/linux/taildrive.py" GDK_BACKEND=x11 GTK_A11Y=none GSK_RENDERER=cairo \
+    TN_TEST_DRIVE_HELPER="$root/tests/linux-native/workspace-fixture.py" GDK_BACKEND=x11 GTK_A11Y=none GSK_RENDERER=cairo \
     xvfb-run -a dbus-run-session --config-file="$fixture/session.conf" -- "$build/account-ui-test"
 # Give the HiDPI fixture enough physical pixels to test the wide breakpoint too.
 env HOME="$fixture/home" XDG_CONFIG_HOME="$fixture/home/.config" XDG_DATA_HOME="$fixture/home/.local/share" \
     XDG_RUNTIME_DIR="$fixture/runtime" GSETTINGS_BACKEND=memory LC_ALL=C.UTF-8 \
-    TN_TEST_DRIVE_HELPER="$root/desktop/linux/taildrive.py" GDK_BACKEND=x11 GDK_SCALE=2 GTK_A11Y=none GSK_RENDERER=cairo \
+    TN_TEST_DRIVE_HELPER="$root/tests/linux-native/workspace-fixture.py" GDK_BACKEND=x11 GDK_SCALE=2 GTK_A11Y=none GSK_RENDERER=cairo \
     xvfb-run -a -s "-screen 0 2560x1600x24" dbus-run-session --config-file="$fixture/session.conf" -- "$build/account-ui-test" --resize-only
 python3 "$root/tests/linux-native/taildrive.py"
 python3 "$root/tests/linux-native/drive-workspace.py"

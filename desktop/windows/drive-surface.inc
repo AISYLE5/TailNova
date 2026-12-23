@@ -10,7 +10,7 @@ struct DriveSurface {
               DWRITE_TEXT_ALIGNMENT align=DWRITE_TEXT_ALIGNMENT_LEADING) {
         auto &font=type[face];
         if (!font) {
-            constexpr float sizes[]={11,13,14,15,19,29,17};
+            constexpr float sizes[]={11,12,13,14,16,19,16};
             check(g.write->CreateTextFormat(chinese?L"Microsoft YaHei UI":L"Segoe UI",
                   nullptr,face==Caption||face==Body?DWRITE_FONT_WEIGHT_NORMAL:DWRITE_FONT_WEIGHT_SEMI_BOLD,
                   DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,sizes[face],chinese?L"zh-CN":L"en-US",&font));
@@ -57,18 +57,17 @@ struct DriveSurface {
             g.line(x+44,y+53,x+44,y+58,ink,1.5f);g.line(x+35,y+58,x+54,y+58,ink,1.5f);
         }
     }
-    void draw(HWND window,const DRAWITEMSTRUCT& p,const visual::Color& c,bool wide,bool remote,bool mounts,
+    void draw(HWND window,const DRAWITEMSTRUCT& p,const visual::Color& c,bool /*wide*/,bool remote,bool mounts,
               bool hero,const wstring& detail) {
         const UINT dpi=GetDpiForWindow(window);
         g.begin(p.hDC,p.rcItem,float(dpi?dpi:96));
         auto finish=Finally{[&]{if(FAILED(g.dc->EndDraw())){g.brush.Reset();g.dc.Reset();}}};
         const auto dim=g.dc->GetSize(); const float w=dim.width,h=dim.height;
         const int id=p.CtlID; bool night=c.bg==0,down=p.itemState&ODS_SELECTED,disabled=p.itemState&ODS_DISABLED;
-        unsigned bg=c.bg,fg=c.ink,mut=c.muted,rail=night?0x101010:0xf6f6f6,
+        unsigned bg=c.bg,fg=c.ink,mut=c.muted,
             soft=night?0x202020:0xf0f0f0, hair=night?0x393939:0xe0e0e0;
         bool nav=id==TD_LOCAL_TAB||id==TD_REMOTE_TAB;
-        bool onRail=wide&&(nav||id==TD_PRODUCT||id==TD_REFRESH||id==TD_RAIL_CAP);
-        g.dc->Clear(D2D1::ColorF(onRail?rail:bg));
+        g.dc->Clear(D2D1::ColorF(bg));
         if(w<2 || h<2)return;
         wchar_t buf[768]{}; GetWindowTextW(p.hwndItem,buf,768); wstring label=buf;
         float middle=h/2;
@@ -90,7 +89,7 @@ struct DriveSurface {
         else if(id==TD_RULE)g.line(0,.5f,w,.5f,hair);
         else if(id==TD_MESSAGE)text(label,{0,0,w,h},mut,Caption,true);
         else if((id==TD_SHARE||id==TD_OPEN)&&hero) {
-            g.box({1,1,w-1,h-1},15,down?soft:bg,hair);
+            g.box({1,1,w-1,h-1},14,down?soft:(night?0x101010:0xf9f9f9),hair);
             float art=w>330?85:62;
             if(w>330)illustration(id==TD_OPEN,15,middle-30,bg,soft,hair,fg);
             else {g.box({13,middle-18,49,middle+18},11,soft);pict(id,22,middle-9,fg);}

@@ -130,15 +130,20 @@ int main(int argc,char** argv){
             assert(updateButton(row));
             assert(std::string(adw_action_row_get_subtitle(ADW_ACTION_ROW(row)))==tn::ui::appVersion());
         }
-        if(titles.back()=="Tailscale core")assert(row==core.coreVersionRow && updateButton(row));
+        if(titles.back()=="Tailscale core")assert(row==core.coreVersionRow && !gtk_widget_get_sensitive(core.coreUpdateButton));
     }
-    assert((titles==std::vector<std::string>{"Account","Start at boot","TailNova version","Tailscale core","Set shortcut"}));
+    assert((titles==std::vector<std::string>{"Account","Connection backend","Start at boot","TailNova version","Tailscale core","Set shortcut"}));
     assert(GTK_IS_MENU_BUTTON(core.deviceButton) && std::string(gtk_menu_button_get_label(GTK_MENU_BUTTON(core.deviceButton)))=="Select");
     assert(gtk_widget_get_next_sibling(settings)==nullptr); // no bottom send card or button
     auto net=tn::parseStatus(R"({"BackendState":"NeedsLogin","Version":"1.106.6-test-build"})");
     core.model=tn::ui::Devices::from(net);core.applyNetworkUi();
     assert(std::string(adw_action_row_get_subtitle(ADW_ACTION_ROW(core.coreVersionRow)))=="1.106.6");
+    assert(gtk_widget_get_sensitive(core.coreUpdateButton));
     // Startup is the only settings switch. Keep the clipboard hotkey editor.
+    assert(core.heroDots.size()==3 && core.heroSubtitles.size()==3 && core.pageBodies.size()==3);
+    assert(core.backendRow && core.backendButton && core.backendCancel);
+    g_signal_emit_by_name(core.backendButton,"clicked");assert(core.confirmBackend==tn::Backend::Official && !core.switchPending);
+    g_signal_emit_by_name(core.backendCancel,"clicked");assert(core.confirmBackend==tn::Backend::Unavailable);
     assert(ADW_IS_SWITCH_ROW(core.autostartRow) && switchRows(GTK_WIDGET(core.window))==1);
     assert(ADW_IS_ACTION_ROW(core.shortcutRow) && gtk_widget_get_visible(core.shortcutRow));
     // Verify selecting a synthetic destination by its stable key, and that
@@ -169,19 +174,31 @@ int main(int argc,char** argv){
     if(g_getenv("TN_TEST_DRIVE_HELPER")){
         auto lookup=[&](const char* label){GtkWidget* hit=nullptr;for(int j=0;j<250&&!hit;++j){
             while(g_main_context_iteration(nullptr,FALSE)){}hit=frame(frame,gtk_stack_get_visible_child(stack),label);g_usleep(8000);}assert(hit);return hit;};
-        for(const char* text:{"Copy new field","Copy entry only","Copy read-only rule"}){
+        for(const char* text:{"Copy new field","Copy entry only","Copy rule"}){
             auto widget=gtk_widget_get_ancestor(lookup(text),GTK_TYPE_BUTTON);
             assert(widget && gtk_widget_get_visible(widget));
             auto value=static_cast<const char*>(g_object_get_data(G_OBJECT(widget),"tn-snippet"));
             assert(value && strstr(value,"you@example.com") && value[strlen(value)-1]==',');
-            if(!strcmp(text,"Copy read-only rule"))assert(strstr(value,"your_share") && strstr(value,"autogroup:self"));
+            if(!strcmp(text,"Copy rule"))assert(strstr(value,"your_share") && strstr(value,"autogroup:self"));
         }
         assert(g_list_model_get_n_items(gtk_window_get_toplevels())==windowCount);
-        auto advanced=lookup("Mounts and connections…");savePage(core.window,"shares");
-        g_signal_emit_by_name(gtk_widget_get_ancestor(advanced,GTK_TYPE_BUTTON),"clicked");
-        auto back=lookup("Cancel and go back");
-        g_signal_emit_by_name(gtk_widget_get_ancestor(back,GTK_TYPE_BUTTON),"clicked");
-        lookup("Mounts and connections…");
+        auto click=[&](const char* label){auto b=gtk_widget_get_ancestor(lookup(label),GTK_TYPE_BUTTON);assert(b);g_signal_emit_by_name(b,"clicked");};
+        lookup("My shares");lookup("fixture");lookup("Choose folder…");
+        auto contents=gtk_stack_get_visible_child(stack);
+        gtk_window_set_default_size(core.window,320,430);
+        for(int i=0;i<55;++i){while(g_main_context_iteration(nullptr,FALSE)){}g_usleep(6000);}
+        for(auto title:{"My shares","Shared with me","Choose folder…","Admin console"}){
+            auto w=gtk_widget_get_ancestor(lookup(title),GTK_TYPE_BUTTON);graphene_rect_t r{};
+            assert(gtk_widget_compute_bounds(w,contents,&r)&&r.origin.x>=0&&r.origin.x+r.size.width<=gtk_widget_get_width(contents)+1);
+        }
+        gtk_window_set_default_size(core.window,600,640);
+        auto entry=gtk_widget_get_ancestor(lookup("fixture"),GTK_TYPE_LIST_BOX_ROW);
+        gtk_list_box_select_row(GTK_LIST_BOX(gtk_widget_get_parent(entry)),GTK_LIST_BOX_ROW(entry));
+        click("Rename");lookup("Share name: lowercase letters, digits, spaces, underscores or parentheses");
+        click("Cancel and go back");lookup("fixture");savePage(core.window,"shares");
+        click("Shared with me");lookup("Browse shares");click("Mount options");
+        lookup("Mount at an empty directory");click("Cancel and go back");
+        lookup("Browse shares");click("My shares");lookup("fixture");
     }
     assert(g_list_model_get_n_items(gtk_window_get_toplevels())==windowCount);
     gtk_stack_set_visible_child_name(stack,"settings");

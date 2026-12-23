@@ -10,9 +10,9 @@ struct Color {
     unsigned bg,panel,ink,muted,line,accent,tint,button,hoverButton,onButton,good,bad;
 };
 // The only chromatic roles are connection/error indicators. Controls stay neutral.
-inline constexpr Color day{0xf5f5f5,0xffffff,0x191919,0x606060,0xd6d6d6,0x343434,0xececec,
+inline constexpr Color day{0xffffff,0xf9f9f9,0x191919,0x606060,0xd6d6d6,0x343434,0xececec,
                     0x303030,0x494949,0xffffff,0x187546,0xb3292d};
-inline constexpr Color night{0x161616,0x212121,0xf5f5f5,0xb8b8b8,0x494949,0xe2e2e2,0x383838,
+inline constexpr Color night{0x000000,0x101010,0xf5f5f5,0xb8b8b8,0x494949,0xe2e2e2,0x383838,
                       0xe2e2e2,0xffffff,0x191919,0x61d399,0xff8689};
 inline bool isDark() {
     DWORD light=1,n=sizeof light;

@@ -52,8 +52,7 @@ def info(text):ask("info",text)
 def confirm(text):return ask("confirm",text)=="yes"
 def menu(title,choices):
     if not choices:return None
-    home=[k for k,_ in choices]==["browse","add","list","advanced","console"]
-    answer=ask("home" if home else "menu",title,[label for _,label in choices])
+    answer=ask("menu",title,[label for _,label in choices])
     if answer is None:return None
     if not answer.isascii() or not answer.isdecimal() or int(answer)>=len(choices):raise ValueError("Invalid menu choice")
     return choices[int(answer)][0]
@@ -155,18 +154,37 @@ def browse(kind,scope):
         finally:
             if p.poll() is None:p.kill()
 
+def local_snapshot():
+    """Read status only. A row action is bound to this backend, account, name and displayed entry."""
+    kind=backend();scope=identity(kind);caps=capabilities(kind,scope)
+    if caps is not None and "drive:share" not in caps:
+        return kind,scope,{},tr("这台电脑尚未开通文件夹共享","Folder sharing is not enabled on this computer")
+    current=shares(drive(kind,"list",scope=scope))
+    return kind,scope,current,("" if current else tr("尚未共享任何文件夹","No folders shared yet"))
+
 def main():
     if os.getuid()==0:raise SystemExit("Start TailNova as your desktop user.")
-    choices=[("browse",tr("别人共享给我的","Shared with me")),("add",tr("共享一个文件夹","Share a folder")),("list",tr("管理我共享的文件夹","Manage my shared folders")),("advanced",tr("挂载与断开…","Mounts and connections…"))]
-    choices.append(("console",tr("前往 Tailscale 管理台","Open Tailscale admin console")))
     intro=tr("首次设置（本人未打标签设备）：在管理台 JSON editor 设置 drive:share / drive:access。保留原规则，替换示例邮箱和共享名 your_share，保存后刷新。",
              "First-time setup for your untagged devices: configure drive:share / drive:access in JSON editor. Keep existing rules, replace the email and your_share, save and refresh.")
     note=""
     while True:
-        action=menu((note+"\n\n" if note else "")+intro,choices)
-        note=""
-        if not action:return
         try:
+            shown_kind,shown_scope,current,message=local_snapshot()
+        except (OSError,ValueError,TypeError) as e:
+            shown_kind,shown_scope,current,message=None,None,{},str(e)
+        names=list(current)
+        fields=[note,message,*[t for n in names for t in (n,current[n])]]
+        action=ask("workspace",intro,fields)
+        note=""
+        if action is None:return
+        if action=="refresh":continue
+        try:
+            selected=None
+            if ":" in action:
+                action,_,index=action.partition(":")
+                if action not in ("rename","stop") or not index.isascii() or not index.isdecimal() or int(index)>=len(names):continue
+                selected=names[int(index)]
+            elif action not in ("add","browse","advanced","console"):continue
             if action=="console":
                 shell(["/usr/bin/gio","open",CONSOLE]);continue
             if action=="advanced":
@@ -189,31 +207,31 @@ def main():
             kind=backend()
             scope=identity(kind)
             caps=capabilities(kind,scope)
-            publishing=action in ("add","list")
+            publishing=action in ("add","rename","stop")
             if caps is not None and ("drive:share" if publishing else "drive:access") not in caps:
                 note=(tr("本机尚未开通文件夹共享。","Sharing folders is not enabled on this PC.") if publishing else
                       tr("本机尚未开通共享访问。","Shared folder access is not enabled on this PC."))
                 continue
             if action=="browse":browse(kind,scope);continue
             if action=="mount":mount(kind,scope);continue
-            current=shares(drive(kind,"list",scope=scope))
+            if selected is not None and (kind,scope)!=(shown_kind,shown_scope):
+                raise ValueError(tr("账号或内核已切换，请刷新。","Account or backend changed. Refresh first."))
+            latest=shares(drive(kind,"list",scope=scope))
+            if selected is not None and (selected not in latest or latest[selected]!=current[selected]):
+                raise ValueError(tr("共享已变更，请刷新。","Share changed. Refresh first."))
             if action=="add":
                 folder=dialog("--file-selection","--directory","--title="+tr("选择要共享的目录","Choose a directory to share"))
                 if not folder:continue
                 n=share_name()
                 if n is None:continue
-                if n in current:raise ValueError(tr("此名称已经被使用。","This name is already shared."))
+                if n in latest:raise ValueError(tr("此名称已经被使用。","This name is already shared."))
                 if confirm(tr("共享以下目录？哪些设备能查看或修改取决于网络管理员设置的权限，本机无法列出完整名单。","Share this folder? The network administrator sets who can view or edit it. This device cannot list every permitted recipient.")+"\n"+folder+"\n→ "+n):drive(kind,"share",n,str(Path(folder).resolve(strict=True)),scope=scope)
-            else:
-                if not current:info(tr("此电脑尚未共享目录。","This computer has no shares."));continue
-                old=menu(tr("本机共享目录","Shares on this computer"),[(n,n+"   "+v) for n,v in current.items()])
-                if old not in current:continue
-                op=menu(old,[("rename",tr("重命名","Rename")),("stop",tr("停止共享（保留文件）","Stop sharing (keep files)"))])
-                if op=="rename":
-                    n=share_name()
-                    if n is not None:
-                        if n in current:raise ValueError(tr("此名称已经被使用。","This name is already shared."))
-                        drive(kind,"rename",old,n,scope=scope)
-                elif op=="stop" and confirm(tr("停止共享但保留文件：","Stop sharing but keep files:")+" "+old):drive(kind,"unshare",old,scope=scope)
+            elif action=="rename":
+                n=share_name()
+                if n is not None:
+                    if n in latest:raise ValueError(tr("此名称已经被使用。","This name is already shared."))
+                    drive(kind,"rename",selected,n,scope=scope)
+            elif action=="stop" and confirm(tr("停止共享但保留文件：","Stop sharing but keep files:")+" "+selected):
+                drive(kind,"unshare",selected,scope=scope)
         except (ValueError,OSError,TypeError) as e:info(str(e))
 if __name__=="__main__":main()

@@ -26,7 +26,7 @@ inline constexpr Label transferFailed{
 constexpr int defaultWidth = 560, compactBelow = 440, minWidth = 280, minHeight = 180, maxPageWidth = 760;
 constexpr int compactInset = 12;
 constexpr int inset = 24, gap = 12, headerHeight = 84;
-enum class Control { Account, Device, Folder, Drive, Autostart, AppUpdate, CoreUpdate, Shortcut };
+enum class Control { Account, Backend, Device, Folder, Drive, Autostart, AppUpdate, CoreUpdate, Shortcut };
 struct Row {
     Control control;
     Label label;
@@ -34,6 +34,7 @@ struct Row {
 };
 constexpr Row settings[] = {
     {Control::Account, {TN_TEXT("账号"), TN_TEXT("Account")}, 62},
+    {Control::Backend, {TN_TEXT("连接内核"), TN_TEXT("Connection backend")}, 66},
     {Control::Device, {TN_TEXT("默认发送设备"), TN_TEXT("Default sending device")}, 60},
     {Control::Folder, {TN_TEXT("接收文件夹"), TN_TEXT("Receive folder")}, 60},
     {Control::Drive, {TN_TEXT("共享文件夹"), TN_TEXT("Shared folders")}, 60},

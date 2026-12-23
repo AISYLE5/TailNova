@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "process.hpp"
+#include "../common/workspace.hpp"
 #include "taildrive_ids.h"
 #include "visual.hpp"
 #include "taildrive-tutorial.hpp"
@@ -584,29 +585,26 @@ void layout(HWND h,State &s) {
     int width=MulDiv(area.right,1000,unit.right),height=MulDiv(area.bottom,1000,unit.bottom);
     bool wide=width>=402,remote=s.look.remote,has=!s.shares.empty();s.look.wide=wide;s.look.hasShares=has;
     bool tiny=width<255;
-    int rail=wide?98:0, pad=wide?24:15, body=std::min(446,width-rail-pad*2);
-    int x=rail+(width-rail-body)/2, end=x+body, setup=height-(tiny?169:133), head=wide?29:66, top=head+59;
+    int insetPx=MulDiv(MulDiv(area.right,96,GetDpiForWindow(h))<440?12:24,GetDpiForWindow(h),96);
+    int x=MulDiv(insetPx,1000,unit.right),body=std::max(60,width-2*x),end=x+body;
+    int setup=height-(tiny?169:133),head=34,top=head+59;
     auto put=[&](int id,int l,int t,int w,int ht){RECT r{l,t,l+w,t+ht};MapDialogRect(h,&r);
         SetWindowPos(GetDlgItem(h,id),nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOZORDER|SWP_NOACTIVATE);};
     auto show=[&](int id,bool visible){ShowWindow(GetDlgItem(h,id),visible?SW_SHOWNOACTIVATE:SW_HIDE);};
-    show(TD_RAIL_CAP,wide);show(TD_KICKER,wide);show(IDCANCEL,false);
-    if(wide){
-        put(TD_PRODUCT,12,13,rail-20,25);put(TD_RAIL_CAP,15,59,rail-22,11);
-        put(TD_LOCAL_TAB,7,75,rail-14,25);put(TD_REMOTE_TAB,7,103,rail-14,25);put(TD_REFRESH,10,height-39,rail-20,24);
-        put(TD_KICKER,x,13,body,12);
-    }else{
-        put(TD_PRODUCT,x,7,110,24);put(TD_REFRESH,end-56,7,56,24);
-        int half=std::min(94,(body-4)/2);put(TD_LOCAL_TAB,x,34,half,24);put(TD_REMOTE_TAB,x+half+4,34,half,24);
-    }
+    for(int id:{TD_RAIL_CAP,TD_KICKER,TD_PRODUCT,IDCANCEL})show(id,false);
+    int refresh=std::min(52,body/4),half=std::min(94,(body-refresh-8)/2);
+    put(TD_LOCAL_TAB,x,2,half,25);put(TD_REMOTE_TAB,x+half+3,2,half,25);put(TD_REFRESH,end-refresh,2,refresh,25);
     put(TD_TITLE,x,head,body,26);put(TD_HINT,x,head+28,body,22);put(TD_NET_HINT,x,head+28,body,22);
     show(TD_OWN,false);show(TD_NETWORK,false);show(TD_HINT,!remote);show(TD_NET_HINT,remote);
     show(TD_EMPTY,false);show(TD_LIST,!remote&&has);show(TD_SHARE,!remote);show(TD_OPEN,remote);
     show(TD_RENAME,!remote&&has);show(TD_REMOVE,!remote&&has);
     bool advanced=remote&&s.look.mounts;
-    int reserve=remote?(advanced?53:28):0, card=std::clamp(setup-top-reserve-10,37,wide?90:69);
+    int reserve=remote?(advanced?53:28):0;
+    if(remote || !has)setup=std::min(setup,top+47+reserve+18);
+    int card=std::clamp(setup-top-reserve-10,37,47);
     put(TD_SHARE,x,top,body,card);put(TD_OPEN,x,top,body,card);put(TD_EMPTY,x,top,body,card);
     // The list always has final geometry, including when empty, so resizing never scrolls offscreen.
-    int listTop=top+28,listBottom=setup-31;
+    int listTop=top+28,listBottom=height-(tiny?169:133)-31;
     put(TD_LIST,x,listTop,body,std::max(22,listBottom-listTop));
     if(has&&!remote){put(TD_SHARE,end-92,top-1,92,24);put(TD_OWN,x,top+1,body-100,18);show(TD_OWN,true);}
     put(TD_RENAME,x,listBottom+3,68,21);put(TD_REMOVE,x+75,listBottom+3,81,21);
@@ -775,6 +773,10 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
                                        {IDCANCEL, L"关闭"}})
                     set(h, id, txt);
             }
+            for(auto [id, label]: {std::pair<int,ui::Label>{TD_LOCAL_TAB,ui::share::local},{TD_REMOTE_TAB,ui::share::remote},
+                {TD_REFRESH,ui::share::refresh},{TD_SHARE,ui::share::add},{TD_OPEN,ui::share::browse},{TD_MAP_LABEL,ui::share::mounts},
+                {TD_RENAME,ui::share::rename},{TD_REMOVE,ui::share::stop},{TD_INTRO,ui::share::firstRun},
+                {TD_CONSOLE,ui::share::console},{TD_COPY_GRANT,ui::share::copyGrant}})set(h,id,label.get());
             RECT rc;
             GetClientRect(h, &rc);
             s->size = {rc.right, rc.bottom};
@@ -793,18 +795,8 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (!s)
             return FALSE;
         if (m == WM_ERASEBKGND && !s->look.hc) {
-            // Paint the rail on the parent. A background sibling would obscure
-            // interactive navigation during native printing and window resizes.
-            HDC dc=(HDC)wp; RECT pane{}; GetClientRect(h,&pane);
-            int saved=SaveDC(dc);
-            auto fill=[&](RECT r,unsigned color){SetDCBrushColor(dc,Look::rgb(color));FillRect(dc,&r,(HBRUSH)GetStockObject(DC_BRUSH));};
-            fill(pane,s->look.c.bg);
-            if(s->look.wide){
-                RECT mark{0,0,98,0}; MapDialogRect(h,&mark);
-                pane.right=mark.right;
-                fill(pane,s->look.c.bg==0?0x101010:0xf6f6f6);
-                pane.left=pane.right-1;fill(pane,s->look.c.bg==0?0x393939:0xe0e0e0);
-            }
+            HDC dc=(HDC)wp;RECT pane{};GetClientRect(h,&pane);
+            int saved=SaveDC(dc);SetDCBrushColor(dc,Look::rgb(s->look.c.bg));FillRect(dc,&pane,(HBRUSH)GetStockObject(DC_BRUSH));
             RestoreDC(dc,saved);return TRUE;
         }
         if (m == WM_SIZE) {
