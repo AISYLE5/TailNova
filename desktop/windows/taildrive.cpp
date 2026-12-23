@@ -889,8 +889,7 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         }
         if (LOWORD(wp) == TD_CONSOLE) {
             if ((INT_PTR)ShellExecuteW(h, L"open", consoleURL, nullptr, nullptr, SW_SHOWNORMAL) <= 32)
-                set(h, TD_MESSAGE, tr(L"无法打开浏览器，请访问 login.tailscale.com/admin/acls。",
-                                      L"Open login.tailscale.com/admin/acls in your browser."));
+                set(h, TD_MESSAGE, (wstring(tr(L"请在浏览器打开：", L"Open in your browser: ")) + consoleURL).c_str());
             return TRUE;
         }
         if (s->job && LOWORD(wp) != TD_SHARE)

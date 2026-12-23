@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-constexpr wchar_t consoleURL[] = L"https://login.tailscale.com/admin/acls";
+constexpr wchar_t consoleURL[] = L"https://console.tailscale.com/admin/acls/file";
 struct BrowseForm {
     Backend k;
     string scope;

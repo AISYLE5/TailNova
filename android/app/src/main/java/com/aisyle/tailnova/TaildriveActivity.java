@@ -205,14 +205,14 @@ public final class TaildriveActivity extends Activity {
         ui.removeCallbacksAndMessages(null);
         work.shutdownNow();
     }
-    private static final String CONSOLE_URL = "https://login.tailscale.com/admin/acls";
+    private static final String CONSOLE_URL = "https://console.tailscale.com/admin/acls/file";
     private boolean reloadAfterConsole;
     private void openConsole() {
         try {
             startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(CONSOLE_URL)));
             reloadAfterConsole = true;
         } catch (android.content.ActivityNotFoundException | SecurityException e) {
-            status.setText(R.string.drive_admin_unavailable);
+            status.setText(getString(R.string.drive_admin_unavailable, CONSOLE_URL));
         }
     }
     private boolean alive() {

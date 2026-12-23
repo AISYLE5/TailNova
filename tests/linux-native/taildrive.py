@@ -50,5 +50,5 @@ for caps,blocked in [(None,False),(set(),True),({"drive:access"},False)]:
         if blocked:assert choose.call_args.args[0]!=choose.call_args_list[0].args[0]
         external.assert_not_called()
 with patch.object(d.os,"getuid",return_value=1000),patch.object(d,"menu",side_effect=["console",None]),patch.object(d,"backend") as service,patch.object(d,"shell") as external:
-    d.main();external.assert_called_once_with(["/usr/bin/gio","open",d.CONSOLE]);service.assert_not_called()
+    d.main();external.assert_called_once_with(["/usr/bin/gio","open","https://console.tailscale.com/admin/acls/file"]);service.assert_not_called()
 print("PASS Linux browse, scoped actions, inline setup and explicit console navigation")

@@ -118,7 +118,7 @@ def mount(kind,scope):
     else:raise ValueError(tr("需要可用的 rclone 和 FUSE，或管理员预先配置的 davfs2 用户挂载项。未更改系统设置。","Install rclone and FUSE, or ask an administrator to configure a davfs2 user mount. No system settings were changed."))
     if target not in mounts():raise ValueError(tr("系统尚未确认挂载。","The system has not confirmed the mount."))
     info(tr("已挂载到：","Mounted at:")+" "+target)
-CONSOLE="https://login.tailscale.com/admin/acls"
+CONSOLE="https://console.tailscale.com/admin/acls/file"
 def capabilities(kind,scope):
     if backend()!=kind:raise ValueError(tr("连接已切换，请重试。","Connection changed; retry."))
     st=json.loads(shell([CLIENTS[kind],"status","--json"]));me=st.get("Self") or {}

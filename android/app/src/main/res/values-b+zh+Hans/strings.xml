@@ -305,7 +305,7 @@
     <string name="drive_folder_row">文件夹：%1$s</string>
     <string name="drive_file_row">文件：%1$s</string>
     <string name="drive_console">前往 Tailscale 管理台</string>
-    <string name="drive_admin_unavailable">无法打开浏览器，请访问 login.tailscale.com/admin/acls。</string>
+    <string name="drive_admin_unavailable">无法打开浏览器，请访问 %1$s。</string>
     <string name="drive_setup_title">首次设置</string>
     <string name="drive_setup_intro">适用于自己的未打标签设备。打开管理台的 JSON editor，保留原规则；替换示例邮箱和共享名 your_share，保存后刷新。</string>
     <string name="drive_setup_node">① 在 grants 前插入 nodeAttrs；如果已有 nodeAttrs，只把条目粘到它的 [ 后。</string>
