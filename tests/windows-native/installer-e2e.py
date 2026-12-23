@@ -81,7 +81,7 @@ def main():
         (t/'package.nsi').write_text(nsi,'utf-8')
         shutil.copy2(SRC/'update-service.ps1',t/'update-service.ps1')
         shutil.copy2(SRC/'tailnova.ico',t/'tailnova.ico')
-        for name in ('cli-path.ps1','install-clients.ps1','install-transaction.ps1','registry-cleanup.ps1'):
+        for name in ('cli-path.ps1','install-clients.ps1','install-windows.ps1','install-transaction.ps1','registry-cleanup.ps1'):
             shutil.copy2(SRC/name,t/name)
         shutil.copy2(SRC/'installer-strings.nsh',t/'installer-strings.nsh')
         # Only the package's real transactional file operations run. The fixture
@@ -90,12 +90,14 @@ def main():
 param([string]$Action,[string]$Payload)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot\install-transaction.ps1"
+. "$PSScriptRoot\install-clients.ps1"
 $root='@ROOT@'
 function Get-SetupServiceState($r) {return @{Owned=$false;Running=$false;Mode=''}}
 function Stop-SetupForRollback($r,$s) {}
 function Resume-SetupService($s) {}
 function Invoke-TailNovaCore($op) {
     if ($op -eq 'Start') {return '@SERVICE@'}
+    if ($op -in 'Prepare','Remove') {Stop-TailNovaClients $root; Test-ReplaceablePayload $root}
     if ($op -notin 'Prepare','Start','Remove') {throw "Unexpected internal operation: $op"}
 }
 $publish=(Get-Command Publish-SetupFile).ScriptBlock
@@ -130,6 +132,42 @@ try {
         assert rejected.returncode==1 and not install.exists(), 'wrong-architecture installer did not reject before install'
         print('PASS: opposite-architecture installer stopped before copying files')
         compile_fixture(arch,setup)
+        def with_running_clients(operation,headless=False):
+            # Put one tiny window-only image in the fixture installation, not in
+            # Program Files. The real NSIS entry point must release its image lock.
+            import time
+            fake=t/'window-fixture.exe'
+            if not fake.exists():
+                sp.run(['c++','-Os','-static','-municode','-mwindows',Path(__file__).with_name('installer-client.cpp'),'-o',fake],check=True)
+            shutil.copy2(fake,install/'TailNova.exe')
+            for root in (install,t/'unrelated'):
+                root.mkdir(exist_ok=True)
+                for marker in ('settings.ready','receiver.ready','headless.ready','settings.closed','modal.closed','receiver.closed','headless.mode'):
+                    (root/marker).unlink(missing_ok=True)
+            foreign=t/'unrelated/TailNova.exe';shutil.copy2(fake,foreign)
+            if headless:(install/'headless.mode').touch()
+            procs=[]
+            try:
+                for image,flag,ready in [(foreign,'--menu','settings.ready'),
+                                         (install/'TailNova.exe','--menu','headless.ready' if headless else 'settings.ready'),
+                                         (install/'TailNova.exe','--receive','receiver.ready')]:
+                    p=sp.Popen([image,flag]);procs.append(p)
+                    deadline=time.monotonic()+8
+                    while not (image.parent/ready).exists() and p.poll() is None and time.monotonic()<deadline:time.sleep(.05)
+                    assert (image.parent/ready).exists(),(flag,p.poll())
+                operation()
+                assert procs[0].poll() is None,'closed an unrelated same-named executable'
+                closed=procs[1].wait(timeout=3)
+                if not headless:assert closed==0,'settings did not exit gracefully'
+                assert procs[2].wait(timeout=2)==0 and (install/'receiver.closed').is_file()
+                if not headless:assert (install/'settings.closed').is_file() and (install/'modal.closed').is_file()
+            finally:
+                for p in procs:
+                    if p.poll() is None:p.terminate()
+                    p.wait(timeout=5)
+                for root in (install,t/'unrelated'):
+                    for marker in ('settings.ready','receiver.ready','headless.ready','settings.closed','modal.closed','receiver.closed','headless.mode'):
+                        (root/marker).unlink(missing_ok=True)
         def silent_install(): sp.run([setup,'/S'],check=True,timeout=120)
         try:
             mode=sys.argv[2] if len(sys.argv)>2 else 'pin'
@@ -195,7 +233,8 @@ try {
                 assert not (install/'.install-transaction').exists()
                 assert state()==original
             finally: sentinel.unlink()
-            silent_install()
+            with_running_clients(silent_install)
+            print('PASS: upgrade gracefully closed settings, its modal and the receiver; same-named unrelated app stayed open')
             assert digest(install/'TailNova.exe')==digest(gui)
             if retarget:assert desktop_link.read_bytes()==original_link, "repaired over user-edited shortcut"
             assert not action_marker.exists(), "silent repair must not open a GUI or change pins"
@@ -219,7 +258,8 @@ try {
                 assert not menu_link.exists() and not action_marker.exists()
             assert state()==original,'official service changed during install or upgrade'
             sp.run([sys.executable,str(Path(__file__).with_name('installer-icons.py')),setup,install/'Uninstall.exe'],check=True,timeout=25)
-            sp.run([install/'Uninstall.exe','/S','_?='+str(install)],check=True,timeout=60)
+            with_running_clients(lambda: sp.run([install/'Uninstall.exe','/S','_?='+str(install)],check=True,timeout=90),headless=True)
+            print('PASS: uninstall reaped the verified headless remnant and closed receiver; same-named unrelated app stayed open')
             assert not (install/'TailNova.exe').exists() and not (install/'core').exists() and not (install/'bin').exists()
             assert not list((t/'programs').iterdir())
             if retarget:assert desktop_link.read_bytes()==original_link, "removed user-edited shortcut"

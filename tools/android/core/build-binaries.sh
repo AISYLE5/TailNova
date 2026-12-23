@@ -73,4 +73,12 @@ cat > latest.json <<JSON
 }
 JSON
 
-echo "Built $asset, SHA256SUMS and latest.json"
+# Refresh the packager's standard seed only after building and validating the core.
+# Stage on the destination filesystem so packaging never observes a partial file.
+seed_dir="$REPO_ROOT/build/seed-bin"
+mkdir -p "$seed_dir"
+seed_tmp="$(mktemp "$seed_dir/.tailscaled-arm64.XXXXXX")"
+trap 'rm -rf "$WORKDIR"; rm -f "$seed_tmp"' EXIT
+install -m 0755 "$WORKDIR/tailscaled" "$seed_tmp"
+mv -f "$seed_tmp" "$seed_dir/tailscaled-arm64"
+echo "Built $asset, SHA256SUMS and latest.json; refreshed $seed_dir/tailscaled-arm64"

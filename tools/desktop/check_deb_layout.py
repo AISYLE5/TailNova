@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Reject Debian payloads whose public installation directories are inaccessible."""
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+
+REQUIRED = {".", "usr", "usr/lib/tailnova", "usr/share/nautilus-python",
+            "usr/share/nautilus-python/extensions", "usr/lib/systemd/system/tailscaled.service.d"}
+
+def check_stream(stream):
+    seen = set()
+    with tarfile.open(fileobj=stream, mode="r|") as tar:
+        for member in tar:
+            name = member.name.removeprefix("./").rstrip("/") or "."
+            if not member.isdir() or not (name in {".", "usr"} or name.startswith("usr/")):
+                continue
+            seen.add(name)
+            if (member.mode & 0o7777, member.uid, member.gid) != (0o755, 0, 0):
+                raise ValueError(f"Non-public directory in DEB: {name} ({member.mode:o}, {member.uid}:{member.gid})")
+    missing = REQUIRED - seen
+    if missing:
+        raise ValueError("Missing required installation directory: " + ", ".join(sorted(missing)))
+
+def check(path):
+    with subprocess.Popen(["dpkg-deb", "--fsys-tarfile", str(path)], stdout=subprocess.PIPE) as p:
+        try:
+            check_stream(p.stdout)
+            while p.stdout.read(65536):
+                pass
+        except BaseException:
+            p.kill()
+            raise
+        if p.wait():
+            raise ValueError("Cannot read Debian payload")
+    print("PASS public Debian directory layout:", Path(path).name)
+
+if __name__ == "__main__":
+    for path in sys.argv[1:]:
+        check(Path(path))

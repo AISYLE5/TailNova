@@ -45,7 +45,7 @@ python tools/package.py all
 
 ## 使用本地核心
 
-把自行构建或已核验的核心解出，设置 `TS_ANDROID_CORE` 指向单个 ARM64 核心文件；默认使用 `build/seed-bin/tailscaled-arm64`。
+在同一份仓库中运行 `tools/android/core/build-binaries.sh` 成功后，已校验的核心会自动写入默认位置，下次打包无需设置环境变量。若使用其他已核验的核心，先解出 `tailscaled`，再设置 `TS_ANDROID_CORE` 指向单个 ARM64 核心文件；默认使用 `build/seed-bin/tailscaled-arm64`。
 
 ```powershell
 $env:TS_ANDROID_CORE = (Resolve-Path .\build\local-core\tailscaled).Path
@@ -65,7 +65,7 @@ TS_ANDROID_CORE=build/local-core/tailscaled python tools/package.py android
 - APK 签名：默认使用已有 `android/app/keystore/tailnova.jks`，缺失时自动生成；也可用 `TAILNOVA_KEYSTORE` 指定一个必须存在的密钥文件，用 `TAILNOVA_KS_PASS` 提供密码（默认 `tailnova`）。保持升级签名一致，不提交密钥。
 - APK 默认用 R8 压缩。设置 `TAILNOVA_R8=0` 可对照 D8 构建。
 - 原生监督进程使用 Android NDK r27d，设置 `ANDROID_NDK_HOME` 或放在 `build/android-ndk-r27d`。脚本按宿主系统选择 `windows-x86_64` 或 `linux-x86_64` 工具链。
-- 模块：要求定制核心返回 `TailNova-ABI-4`。完整版使用 `build/seed-bin/tailscaled-arm64` 或 `TS_ANDROID_CORE`，不会重新编译守护进程。
+- 模块：在编译 APK 前检查 Android ARM64 核心的 `TailNova-ABI-4` 和 `drive-setup-needed` 共享状态；仅有 ABI 4 标记不够。完整版使用 `build/seed-bin/tailscaled-arm64` 或 `TS_ANDROID_CORE`，不会重新编译守护进程。
 - Windows 桌面端需要 PowerShell 7、CMake 3.25+、Ninja、NSIS 和适配目标架构的 MinGW-w64（ARM64 使用 LLVM-MinGW）。详见 [Windows 构建](../desktop/README.md#windows-构建)。
 - Linux 桌面端需要 CMake 3.20+、Ninja、pkg-config、GTK4 4.10+、libadwaita 1.4+、GLib/GIO 和 zlib 的开发包，以及 `dpkg-dev`（含 `dpkg-shlibdeps`）。详见 [Linux 构建](../desktop/README.md#linux-构建)。
 

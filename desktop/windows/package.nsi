@@ -72,6 +72,7 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "TailNova contributors"
   File "/oname=$PLUGINSDIR\core-service.ps1" "core-service.ps1"
   File "/oname=$PLUGINSDIR\cli-path.ps1" "cli-path.ps1"
   File "/oname=$PLUGINSDIR\install-clients.ps1" "install-clients.ps1"
+  File "/oname=$PLUGINSDIR\install-windows.ps1" "install-windows.ps1"
   File "/oname=$PLUGINSDIR\install-transaction.ps1" "install-transaction.ps1"
   File "/oname=$PLUGINSDIR\registry-cleanup.ps1" "registry-cleanup.ps1"
   ${DisableX64FSRedirection}

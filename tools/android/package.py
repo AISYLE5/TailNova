@@ -6,6 +6,7 @@ import shutil
 import sys
 import zipfile
 
+from .manifest_components import verify_manifest_classes
 from ..build_support import BUILD, IS_WINDOWS, ROOT, require, run, tool
 
 ANDROID = ROOT / "android"
@@ -66,7 +67,7 @@ def build_apk(work, version, code):
     run(aapt2, "compile", "--dir", SRC / "res", "-o", "res.zip", cwd=work)
     run(aapt2, "link", "-o", "base.apk", "-I", jar, "--manifest", "AndroidManifest.xml",
         "--min-sdk-version", "26", "--target-sdk-version", "34", "-R", "res.zip",
-        "--java", "gen", "--auto-add-overlay", cwd=work)
+        "--java", "gen", "--proguard", "manifest-keep.pro", "--auto-add-overlay", cwd=work)
     shared = list((APP / "src/shared/java").rglob("*.java"))
     for folder, roots in (("dex", (SRC / "java", work / "gen")),
                           ("module-dex", (APP / "src/module/java",))):
@@ -78,7 +79,7 @@ def build_apk(work, version, code):
         (work / folder).mkdir()
         shrink = folder == "dex" and os.getenv("TAILNOVA_R8", "1") == "1"
         compiler = "R8" if shrink else "D8"
-        options = ["--pg-conf", APP / "r8.pro", "--pg-map-output", work / "mapping.txt"] if shrink else []
+        options = ["--pg-conf", APP / "r8.pro", "--pg-conf", "manifest-keep.pro", "--pg-map-output", work / "mapping.txt"] if shrink else []
         run(java, "-cp", require(bt / "lib/d8.jar"), "com.android.tools.r8." + compiler, *options,
             "--release", "--min-api", "26", "--lib", jar, "--output", folder,
             argfile(work, folder + "-classes.txt", classes, quote=False), cwd=work)
@@ -101,6 +102,9 @@ def build_apk(work, version, code):
     meta = run(require(bt / f"aapt{EXE}"), "dump", "badging", apk, capture=True)
     if f"versionCode='{int(code)}' versionName='{version}'" not in meta:
         raise ValueError("APK 与 module.prop 的版本不一致")
+    with zipfile.ZipFile(apk) as z:
+        dexes = (z.read(n) for n in z.namelist() if re.fullmatch(r"classes(?:[2-9]|[1-9][0-9]+)?\.dex", n))
+        verify_manifest_classes(manifest, dexes)
     return apk
 
 
@@ -111,7 +115,21 @@ def arm64(path):
     return data
 
 
-def build_modules(work, version, apk):
+def read_module_core():
+    """Preflight the exact bytes the full module will ship, before building the APK."""
+    source = Path(os.environ.get("TS_ANDROID_CORE") or BUILD / "seed-bin/tailscaled-arm64")
+    if not source.is_file():
+        raise FileNotFoundError(f"找不到 Android ARM64 定制核心：{source}。"
+                                "运行 tools/android/core/build-binaries.sh，或用 TS_ANDROID_CORE 指向已核验的核心。")
+    data = arm64(source)
+    missing = [s for s in (b"TailNova-ABI-4", b"drive-setup-needed") if s not in data]
+    if missing:
+        raise ValueError(f"Android 核心 {source} 缺少 {', '.join(m.decode() for m in missing)}。"
+                         "请用当前源码重新构建核心，或用 TS_ANDROID_CORE 指向已核验的新版核心。")
+    return data
+
+
+def build_modules(work, version, apk, core):
     print("编译 tn-guard 并打包 ARM64 模块", flush=True)
     guard = work / "tn-guard-arm64"
     ndk = Path(os.environ.get("ANDROID_NDK_HOME") or BUILD / "android-ndk-r27d")
@@ -139,10 +157,7 @@ def build_modules(work, version, apk):
     modules = []
     for full in (False, True):
         if full:
-            source = Path(os.getenv("TS_ANDROID_CORE") or BUILD / "seed-bin/tailscaled-arm64")
-            contents["tailscale/bin/tailscaled-arm64"] = arm64(source)
-            if any(marker not in contents["tailscale/bin/tailscaled-arm64"] for marker in (b"TailNova-ABI-4", b"drive-setup-needed")):
-                raise ValueError("需要支持新版共享状态的定制核心 ABI 4，请重新构建并设置 TS_ANDROID_CORE")
+            contents["tailscale/bin/tailscaled-arm64"] = core
         path = work / ("TailNova-" + version + ("-full" if full else "") + ".zip")
         with zipfile.ZipFile(path, "w") as z:
             for name, data in contents.items():

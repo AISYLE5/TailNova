@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Assemble a Debian package from an existing build. Called by tools/package.py.
 set -euo pipefail
+# Package data is public; the mktemp scratch directory itself stays private.
+umask 022
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 out_dir=${1:?usage: package.sh OUT_DIR [VERSION]}
@@ -99,6 +101,11 @@ for path in ("TailNova","tailnova-backend","tailnova-update","core/tailscale","c
     if header[:6]!=b"\x7fELF\x02\x01" or int.from_bytes(header[18:20],"little")!=machine:
         raise SystemExit("Wrong binary architecture for "+path)
 VERIFY_ELF
+# GNU install/mkdir may create implicit parents with the caller or shared-mount mode.
+# Only normalize our temporary package image; never change existing system directories.
+chmod 0755 "$stage"
+find "$stage/usr" -type d -exec chmod 0755 -- {} +
 package="$out_dir/TailNova-${version}-${arch}.deb"
 dpkg-deb --root-owner-group --build "$stage" "$package" >/dev/null
+python3 "$root/tools/desktop/check_deb_layout.py" "$package"
 echo "built $package"

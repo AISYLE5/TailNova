@@ -16,7 +16,7 @@ import zipfile
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools.android.package import build_apk, build_modules
+from tools.android.package import build_apk, build_modules, read_module_core
 from tools.build_support import BUILD, IS_WINDOWS, ROOT, digest
 from tools.desktop.package import build_linux, build_windows
 
@@ -84,11 +84,13 @@ def main(argv=None):
     work = Path(tempfile.mkdtemp(prefix=f"{target}-", dir=staging))
     print(f"版本 {version} ({code})  目标 {target}\n构建目录 {work}", flush=True)
     products = []
+    core = read_module_core() if target in ("all", "android") else None
     if target in ("all", "android", "apk"):
         apk = build_apk(work, version, code)
         products.append(apk)
-        if target != "apk":
-            products.extend(build_modules(work, version, apk))
+        if core is not None:
+            products.extend(build_modules(work, version, apk, core))
+            del core
     if desktop_host and target in ("all", desktop_host):
         build_desktop = build_windows if desktop_host == "windows" else build_linux
         for arch in ("amd64", "arm64"):

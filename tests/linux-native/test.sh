@@ -72,5 +72,6 @@ env HOME="$fixture/home" XDG_CONFIG_HOME="$fixture/home/.config" XDG_DATA_HOME="
     xvfb-run -a -s "-screen 0 2560x1600x24" dbus-run-session --config-file="$fixture/session.conf" -- "$build/account-ui-test" --resize-only
 python3 "$root/tests/linux-native/taildrive.py"
 python3 "$root/tests/linux-native/drive-workspace.py"
+python3 "$root/tests/linux-native/deb-layout.py"
 python3 "$root/tests/linux-native/backend-handoff.py" || { rc=$?; [[ $rc == 77 ]] || exit "$rc"; }
 echo "PASS linux-native (including settings, tray identity and light/dark rendering)"

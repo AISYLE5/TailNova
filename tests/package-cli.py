@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import package
+from tools.android import package as android
 
 
 class PackageCLI(unittest.TestCase):
@@ -29,7 +30,8 @@ class PackageCLI(unittest.TestCase):
             with patch.multiple(package, IS_WINDOWS=host == "windows", BUILD=root / "build", DIST=dist,
                                 version_info=lambda: ("1.2.3", "1"),
                                 build_apk=lambda work, version, code: product(work, "app.apk"),
-                                build_modules=lambda work, version, apk: [product(work, "lite.zip"), product(work, "full.zip")],
+                                read_module_core=lambda: b"validated core",
+                                build_modules=lambda work, version, apk, core: [product(work, "lite.zip"), product(work, "full.zip")],
                                 build_windows=desktop("exe"), build_linux=desktop("deb")), \
                  patch.object(sys, "platform", "win32" if host == "windows" else "linux"), \
                  contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -52,6 +54,43 @@ class PackageCLI(unittest.TestCase):
                                    ([host], desktop), (["android"], mobile), (["apk"], {"app.apk"})]:
                 with self.subTest(host=host, argv=argv):
                     self.assertEqual(self.invoke(host, argv), expected)
+
+    def test_module_core_checked_before_apk(self):
+        for target in ("android", "all"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp, \
+                 patch.multiple(package, BUILD=Path(tmp), DIST=Path(tmp)/"dist"), \
+                 patch.object(package, "read_module_core", side_effect=ValueError("stale core")), \
+                 patch.object(package, "build_apk") as apk, contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(ValueError, "stale core"):
+                    package.main([target])
+                apk.assert_not_called()
+
+    def test_seed_and_explicit_override(self):
+        # An ABI-4 seed without the newer sharing status is still incompatible.
+        with tempfile.TemporaryDirectory() as tmp, patch.object(android, "BUILD", Path(tmp)), \
+             patch.dict(android.os.environ, {"TS_ANDROID_CORE": ""}):
+            seed = Path(tmp) / "seed-bin/tailscaled-arm64"
+            seed.parent.mkdir()
+            header = bytes.fromhex("7f454c460201") + bytes(12) + bytes.fromhex("b700")
+            stale = header + b"TailNova-ABI-4"
+            valid = stale + b"drive-setup-needed"
+            seed.write_bytes(stale)
+            with self.assertRaisesRegex(ValueError, "drive-setup-needed"):
+                android.read_module_core()
+            seed.write_bytes(valid)
+            self.assertEqual(android.read_module_core(), valid)
+            override = Path(tmp)/"override"
+            with patch.dict(android.os.environ, {"TS_ANDROID_CORE": str(override)}):
+                with self.assertRaises(FileNotFoundError):
+                    android.read_module_core()
+                override.write_bytes(stale)
+                with self.assertRaisesRegex(ValueError, "override"):
+                    android.read_module_core()
+                override.write_bytes(b"not ELF" + valid)
+                with self.assertRaises(ValueError):
+                    android.read_module_core()
+                override.write_bytes(valid+b"override")
+                self.assertEqual(android.read_module_core(), valid+b"override")
 
     def test_failed_build_keeps_diagnostics(self):
         with tempfile.TemporaryDirectory() as tmp:
