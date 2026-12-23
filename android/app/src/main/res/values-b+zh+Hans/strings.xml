@@ -305,10 +305,14 @@
     <string name="drive_folder_row">文件夹：%1$s</string>
     <string name="drive_file_row">文件：%1$s</string>
     <string name="drive_setup_title">首次使用 · Taildrive</string>
-    <string name="drive_setup_intro">在 Tailscale 管理台的「访问控制」中，为共享电脑启用 drive:share，为手机启用 drive:access，再指定哪些文件夹可读或可写。</string>
+    <string name="drive_setup_intro">JSON editor：在顶层添加 nodeAttrs，在已有 grants 中加入文件权限。展开首次教程查看两段示例。</string>
     <string name="drive_console">前往 Tailscale 管理台</string>
     <string name="drive_admin_unavailable">无法打开浏览器，请访问 login.tailscale.com/admin/acls。</string>
     <string name="drive_setup_needed">这台设备尚未开通共享文件夹访问。</string>
     <string name="drive_root_empty">暂时没有可见的共享。请确认对方已在电脑上共享文件夹并允许你访问。</string>
     <string name="drive_unknown">还无法确认当前连接状态。请先刷新，不必更改设置。</string>
+    <string name="drive_tutorial">首次教程 · JSON 编辑器示例</string>
+    <string name="drive_copy_attrs">复制 ① nodeAttrs</string>
+    <string name="drive_copy_grant">复制 ② grant</string>
+    <string name="drive_guide_copied">已复制，粘贴后请替换示例邮箱。</string>
 </resources>

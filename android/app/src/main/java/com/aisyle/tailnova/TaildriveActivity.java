@@ -73,6 +73,36 @@ public final class TaildriveActivity extends Activity {
         b.setOnClickListener(v -> fn.run());
         return b;
     }
+    private void addTutorial(LinearLayout parent) {
+        final String doc;
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(
+                getResources().openRawResource(R.raw.taildrive_setup), java.nio.charset.StandardCharsets.UTF_8))) {
+            StringBuilder b = new StringBuilder();
+            for (String s; (s = r.readLine()) != null;) b.append(s).append('\n');
+            doc = b.toString();
+        } catch (java.io.IOException e) { return; }
+        LinearLayout pane = new LinearLayout(this);
+        pane.setOrientation(LinearLayout.VERTICAL);
+        act(parent, R.string.drive_tutorial, () -> pane.setVisibility(
+                pane.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+        parent.addView(pane);
+        pane.setVisibility(View.GONE);
+        java.util.regex.Matcher blocks = java.util.regex.Pattern.compile("```jsonc\\n(.*?)\\n```",
+                java.util.regex.Pattern.DOTALL).matcher(doc);
+        for (int i=0; i<2 && blocks.find(); i++) {
+            final String value = blocks.group(1);
+            act(pane, i==0 ? R.string.drive_copy_attrs : R.string.drive_copy_grant, () -> {
+                android.content.ClipboardManager cb = getSystemService(android.content.ClipboardManager.class);
+                if (cb != null) {
+                    cb.setPrimaryClip(android.content.ClipData.newPlainText("Taildrive JSON", value));
+                    if(android.os.Build.VERSION.SDK_INT<33)Toast.makeText(this, R.string.drive_guide_copied, Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+        TextView guide=Ui.label(this,doc.replaceFirst("^# ", "").replace("```jsonc\n","").replace("```\n",""),14,ink);
+        guide.setTextIsSelectable(true);
+        pane.addView(guide);
+    }
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -144,6 +174,7 @@ public final class TaildriveActivity extends Activity {
         TextView details = Ui.label(this, getString(R.string.drive_setup_intro), 14, muted);
         details.setPadding(0, dp(6), 0, dp(8));
         introCard.addView(details);
+        addTutorial(introCard);
         act(introCard, R.string.drive_console, this::openConsole);
         LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1,-2);
         cardParams.topMargin = dp(20);

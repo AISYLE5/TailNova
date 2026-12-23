@@ -36,3 +36,8 @@
 #define TD_RAIL_CAP 236
 #define TD_KICKER 237
 #define TD_FORM_TITLE 238
+
+#define TD_GUIDE 239
+#define TD_GUIDE_TEXT 240
+#define TD_COPY_ATTR 241
+#define TD_COPY_GRANT 242

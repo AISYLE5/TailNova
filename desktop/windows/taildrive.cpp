@@ -2,6 +2,7 @@
 #include "process.hpp"
 #include "taildrive_ids.h"
 #include "visual.hpp"
+#include "taildrive-tutorial.hpp"
 #include <atomic>
 #include <dwmapi.h>
 #include <uxtheme.h>
@@ -284,7 +285,7 @@ struct Look {
                  : visual::Color{0xffffff,0xffffff,0x161616,0x555555,0xd2d2d2,0x333333,0xf0f0f0,
                                   0xffffff,0xebebeb,0x161616,0x161616,0x161616};
         DwmSetWindowAttribute(h, 20, &dark, sizeof dark);
-        for (int id : {TD_LIST, TD_ITEMS, TD_NAME})
+        for (int id : {TD_LIST, TD_ITEMS, TD_NAME, TD_GUIDE_TEXT})
             if (HWND field = GetDlgItem(h, id))
                 SetWindowTheme(field, hc ? nullptr : dark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
         if (!body) {
@@ -449,6 +450,43 @@ INT_PTR inlineForm(HINSTANCE module,int resource,HWND parent,DLGPROC proc,LPARAM
     if(IsWindow(f))DestroyWindow(f);
     if(IsWindow(parent)){RemovePropW(parent,activeForm);SendMessageW(parent,WM_SIZE,0,0);InvalidateRect(parent,nullptr,TRUE);}
     return result?result:IDCANCEL;
+}
+struct GuideForm{Look look;};
+INT_PTR CALLBACK guidePage(HWND h,UINT m,WPARAM w,LPARAM l){
+    auto s=(GuideForm*)GetWindowLongPtrW(h,DWLP_USER);
+    if(m==WM_INITDIALOG){
+        s=(GuideForm*)l;SetWindowLongPtrW(h,DWLP_USER,l);s->look.apply(h);
+        auto content=wide(tutorial::text(chinese));wstring crlf;
+        for(auto c:content){if(c==L'\n')crlf+=L'\r';crlf+=c;}
+        SetDlgItemTextW(h,TD_GUIDE_TEXT,crlf.c_str());
+        SetDlgItemTextW(h,TD_FORM_TITLE,tr(L"JSON 编辑器首次教程",L"JSON editor setup"));
+        SetDlgItemTextW(h,TD_COPY_ATTR,tr(L"复制 ① nodeAttrs",L"Copy ① nodeAttrs"));
+        SetDlgItemTextW(h,TD_COPY_GRANT,tr(L"复制 ② grant",L"Copy ② grant"));
+        SetDlgItemTextW(h,IDCANCEL,tr(L"返回",L"Back"));return TRUE;
+    }
+    if(!s)return FALSE;
+    if(m==WM_SIZE){
+        RECT r{};GetClientRect(h,&r);auto px=[&](int n){return MulDiv(n,GetDpiForWindow(h),96);};
+        int x=px(14),width=std::max(px(125),int(r.right)-2*x),height=r.bottom;
+        int gap=px(4),item=(width-2*gap)/3,bt=px(41);
+        MoveWindow(GetDlgItem(h,TD_FORM_TITLE),x,px(8),width,px(38),TRUE);
+        MoveWindow(GetDlgItem(h,TD_GUIDE_TEXT),x,px(52),width,std::max(1,height-px(66)-bt),TRUE);
+        bool narrow=width<px(400);
+        SetDlgItemTextW(h,TD_COPY_ATTR,narrow?tr(L"复制 ①",L"Copy ①"):tr(L"复制 ① nodeAttrs",L"Copy ① nodeAttrs"));
+        SetDlgItemTextW(h,TD_COPY_GRANT,narrow?tr(L"复制 ②",L"Copy ②"):tr(L"复制 ② grant",L"Copy ② grant"));
+        int i=0;for(int id:{TD_COPY_ATTR,TD_COPY_GRANT,IDCANCEL}){
+            MoveWindow(GetDlgItem(h,id),x+i*(item+gap),height-bt-px(7),item,bt,TRUE);++i;}
+        return TRUE;
+    }
+    if(m==WM_CLOSE||(m==WM_COMMAND&&LOWORD(w)==IDCANCEL)){doneForm(h,IDCANCEL);return TRUE;}
+    if(m==WM_COMMAND&&(LOWORD(w)==TD_COPY_ATTR||LOWORD(w)==TD_COPY_GRANT)){
+        try{auto f=tutorial::fragment(chinese,LOWORD(w)==TD_COPY_GRANT);require(!f.empty());putClipboard(h,wide(f));
+            SetDlgItemTextW(h,TD_FORM_TITLE,tr(L"已复制 · 粘贴后替换邮箱",L"Copied · replace the email after pasting"));}
+        catch(...){SetDlgItemTextW(h,TD_FORM_TITLE,tr(L"请在教程中选中文字复制",L"Select and copy the example instead"));}
+        return TRUE;
+    }
+    if(m==WM_THEMECHANGED||m==WM_SETTINGCHANGE)s->look.apply(h);
+    return s->look.paint(h,m,w,l);
 }
 #include "drive-folders.inc"
 struct NameForm {
@@ -745,8 +783,8 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
                                        {TD_RENAME, L"重命名"},
                                        {TD_REMOVE, L"停止共享"},
                                        {TD_REFRESH, L"刷新"},
-                                       {TD_INTRO, L"首次使用 · Taildrive"},
-                                       {TD_INTRO_BODY, L"在管理台的「访问控制」中，为共享电脑启用 drive:share，为访问设备启用 drive:access，再指定哪些文件夹可读或可写。"},
+                                       {TD_INTRO, L"首次教程 · JSON 示例 ›"},
+                                       {TD_INTRO_BODY, L"JSON editor：在顶层添加 nodeAttrs，在已有 grants 中加入文件权限。点「首次教程」查看可复制的示例。"},
                                        {TD_CONSOLE, L"前往 Tailscale 管理台"},
                                        {TD_NETWORK, L"浏览其他设备"},
                                        {TD_MOUNT, L"映射盘符"},
@@ -861,6 +899,7 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if(LOWORD(wp)==TD_MAP_LABEL){
             s->look.mounts=!s->look.mounts;layout(h,*s);InvalidateRect(GetDlgItem(h,TD_MAP_LABEL),nullptr,TRUE);return TRUE;
         }
+        if(LOWORD(wp)==TD_INTRO){GuideForm form;inlineForm(s->resources,TD_GUIDE,h,guidePage,(LPARAM)&form);return TRUE;}
         if (LOWORD(wp) == TD_CONSOLE) {
             if ((INT_PTR)ShellExecuteW(h, L"open", consoleURL, nullptr, nullptr, SW_SHOWNORMAL) <= 32)
                 set(h, TD_MESSAGE, tr(L"无法打开浏览器，请访问 login.tailscale.com/admin/acls。",
@@ -1126,6 +1165,16 @@ void testTaildriveManager(const wstring &fixture) {
     // Confirm the production editor consumes input in the current top-level
     // window. This probes the form only; it never invokes the sharing backend.
     ShowWindow(h,SW_SHOWNOACTIVATE);
+    require(SetTimer(h,62,30,[](HWND parent,UINT,UINT_PTR timer,DWORD){
+        HWND page=(HWND)GetPropW(parent,activeForm);if(!page)return;
+        KillTimer(parent,timer);require(GetAncestor(page,GA_ROOT)==GetAncestor(parent,GA_ROOT));
+        wchar_t guide[8192]{};GetDlgItemTextW(page,TD_GUIDE_TEXT,guide,8192);
+        require(wcsstr(guide,L"nodeAttrs") && wcsstr(guide,L"autogroup:self") && !wcsstr(guide,L"```"));
+        for(int i:{0,1})require(!tutorial::fragment(false,i).empty() && tutorial::fragment(false,i)==tutorial::fragment(true,i));
+        require(GetDlgItem(page,TD_COPY_ATTR) && GetDlgItem(page,TD_COPY_GRANT));
+        SetPropW(parent,L"TN.GuideSeen",(HANDLE)1);SendMessageW(page,WM_COMMAND,IDCANCEL,0);
+    }));
+    SendMessageW(h,WM_COMMAND,TD_INTRO,0);require(RemovePropW(h,L"TN.GuideSeen")!=nullptr);
     require(SetTimer(h,61,30,[](HWND parent,UINT,UINT_PTR timer,DWORD){
         HWND page=(HWND)GetPropW(parent,activeForm);if(!page)return;
         KillTimer(parent,timer);require(GetAncestor(page,GA_ROOT)==GetAncestor(parent,GA_ROOT));

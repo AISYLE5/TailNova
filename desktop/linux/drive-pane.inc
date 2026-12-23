@@ -42,6 +42,23 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
             else {string answer=val;p->send(answer=="!cancel"?nullptr:answer.c_str());}
         }),this);gtk_box_append(GTK_BOX(body),b);
     }
+    static GtkWidget* tutorialPane(){
+        auto expand=gtk_expander_new(tr("首次教程 · JSON 编辑器示例","Setup guide · JSON editor examples"));
+        auto group=gtk_box_new(GTK_ORIENTATION_VERTICAL,8);gtk_expander_set_child(GTK_EXPANDER(expand),group);
+        auto buttons=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,6);gtk_box_append(GTK_BOX(group),buttons);
+        for(int i=0;i<2;++i){
+            auto b=gtk_button_new_with_label(i?tr("复制 ② grant","Copy ② grant"):tr("复制 ① nodeAttrs","Copy ① nodeAttrs"));
+            auto fragment=tutorial::fragment(chinese,i);
+            g_object_set_data_full(G_OBJECT(b),"tn-snippet",g_strdup(fragment.c_str()),g_free);
+            g_signal_connect(b,"clicked",G_CALLBACK(+[](GtkButton* b,gpointer){
+                auto value=(const char*)g_object_get_data(G_OBJECT(b),"tn-snippet");
+                if(value&&*value)gdk_clipboard_set_text(gtk_widget_get_clipboard(GTK_WIDGET(b)),value);
+            }),nullptr);gtk_box_append(GTK_BOX(buttons),b);
+        }
+        auto body=label(GTK_BOX(group),tutorial::text(chinese).c_str());
+        gtk_label_set_selectable(GTK_LABEL(body),TRUE);gtk_label_set_wrap_mode(GTK_LABEL(body),PANGO_WRAP_WORD_CHAR);
+        return expand;
+    }
     void frame(string line){
         auto split=g_strsplit(line.c_str(),"\t",-1);vector<string> fields;
         for(int i=1;split[i];++i){gsize count=0;auto raw=g_base64_decode(split[i],&count);
@@ -57,7 +74,7 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
                 label(GTK_BOX(body),tr("这台电脑","On this computer"),"heading");option(2);option(3);
                 auto heading=label(GTK_BOX(body),tr("访问其他设备","Access other devices"),"heading");gtk_widget_set_margin_top(heading,8);option(1);option(4);
                 gtk_box_append(GTK_BOX(body),gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
-                label(GTK_BOX(body),fields[0].c_str(),"dim-label");option(5);
+                label(GTK_BOX(body),fields[0].c_str(),"dim-label");gtk_box_append(GTK_BOX(body),tutorialPane());option(5);
             }else for(size_t i=1;i<fields.size();++i)action(fields[i],std::to_string(i-1));
         }else if(type=="entry"){
             entry=gtk_entry_new();gtk_entry_set_max_length(GTK_ENTRY(entry),128);gtk_box_append(GTK_BOX(body),entry);

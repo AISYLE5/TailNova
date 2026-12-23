@@ -159,8 +159,8 @@ def main():
     if os.getuid()==0:raise SystemExit("Start TailNova as your desktop user.")
     choices=[("browse",tr("别人共享给我的","Shared with me")),("add",tr("共享一个文件夹","Share a folder")),("list",tr("管理我共享的文件夹","Manage my shared folders")),("advanced",tr("挂载与断开…","Mounts and connections…"))]
     choices.append(("console",tr("前往 Tailscale 管理台","Open Tailscale admin console")))
-    intro=tr("首次使用 · 在管理台的「访问控制」中，为共享电脑启用 drive:share，为访问设备启用 drive:access，再指定哪些文件夹可读或可写。",
-             "First-time setup · In Access controls, enable drive:share on the sharing PC and drive:access on viewers. Grant read or write access to the folders you choose.")
+    intro=tr("首次使用：JSON editor 中用 nodeAttrs 开启 drive:share / drive:access，再往已有 grants 加文件权限。展开教程查看插入位置。",
+             "First-time setup: nodeAttrs enables drive:share / drive:access. Add file permission inside the existing grants. Expand the guide for placement.")
     note=""
     while True:
         action=menu((note+"\n\n" if note else "")+intro,choices)

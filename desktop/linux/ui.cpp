@@ -2,6 +2,7 @@
 #include "core.hpp"
 #include <adwaita.h>
 #include "../common/workspace.hpp"
+#include "taildrive-tutorial.hpp"
 #include <cstring>
 #include <cstdio>
 #include <algorithm>

@@ -169,6 +169,11 @@ int main(int argc,char** argv){
     if(g_getenv("TN_TEST_DRIVE_HELPER")){
         auto lookup=[&](const char* label){GtkWidget* hit=nullptr;for(int j=0;j<250&&!hit;++j){
             while(g_main_context_iteration(nullptr,FALSE)){}hit=frame(frame,gtk_stack_get_visible_child(stack),label);g_usleep(8000);}assert(hit);return hit;};
+        auto exp=gtk_widget_get_ancestor(lookup("Setup guide · JSON editor examples"),GTK_TYPE_EXPANDER);assert(exp);
+        gtk_expander_set_expanded(GTK_EXPANDER(exp),TRUE);
+        assert(lookup("Copy ① nodeAttrs") && lookup("Copy ② grant"));
+        assert(g_list_model_get_n_items(gtk_window_get_toplevels())==windowCount);
+        gtk_expander_set_expanded(GTK_EXPANDER(exp),FALSE);
         auto advanced=lookup("Mounts and connections…");savePage(core.window,"shares");
         g_signal_emit_by_name(gtk_widget_get_ancestor(advanced,GTK_TYPE_BUTTON),"clicked");
         auto back=lookup("Cancel and go back");

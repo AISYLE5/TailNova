@@ -307,10 +307,14 @@
     <string name="drive_folder_row">Folder: %1$s</string>
     <string name="drive_file_row">File: %1$s</string>
     <string name="drive_setup_title">First-time setup</string>
-    <string name="drive_setup_intro">In Tailscale Access controls, enable drive:share on the sharing computer and drive:access on this phone. Grant read or write access to the folders you choose.</string>
+    <string name="drive_setup_intro">JSON editor: add nodeAttrs at the top level and add a file permission to the existing grants. Expand the guide for both snippets.</string>
     <string name="drive_console">Open Tailscale admin console</string>
     <string name="drive_admin_unavailable">Open login.tailscale.com/admin/acls in your browser.</string>
     <string name="drive_setup_needed">Shared folder access is not enabled on this device.</string>
     <string name="drive_root_empty">No shared folders are visible yet. Check that the other computer has shared a folder with you.</string>
     <string name="drive_unknown">Cannot verify the current connection yet. Refresh before changing any settings.</string>
+    <string name="drive_tutorial">Setup guide · JSON editor examples</string>
+    <string name="drive_copy_attrs">Copy ① nodeAttrs</string>
+    <string name="drive_copy_grant">Copy ② grant</string>
+    <string name="drive_guide_copied">Copied. Replace the example email before saving.</string>
 </resources>

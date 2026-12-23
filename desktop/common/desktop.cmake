@@ -7,6 +7,16 @@ if(NOT tn_version_line MATCHES "^version=([0-9]+[.][0-9]+[.][0-9]+)$")
 endif()
 target_compile_definitions(bridge PRIVATE TN_APP_VERSION="${CMAKE_MATCH_1}")
 
+# Embed the same offline guide that Android reads as a localized raw resource.
+set(tn_res "${CMAKE_CURRENT_LIST_DIR}/../../android/app/src/main/res")
+set(tn_en "${tn_res}/raw/taildrive_setup.md")
+set(tn_zh "${tn_res}/raw-b+zh+Hans/taildrive_setup.md")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${tn_en}" "${tn_zh}")
+file(READ "${tn_en}" tn_en_text)
+file(READ "${tn_zh}" tn_zh_text)
+configure_file("${CMAKE_CURRENT_LIST_DIR}/taildrive-tutorial.hpp.in" "${CMAKE_CURRENT_BINARY_DIR}/taildrive-tutorial.hpp" @ONLY)
+target_include_directories(bridge PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+
 # Same-role platform implementations have the same filenames in both directories.
 # Keep this list shared; list OS-only additions in the platform CMakeLists.txt.
 target_sources(bridge PRIVATE

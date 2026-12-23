@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#pragma once
+#include <string>
+#include <string_view>
+namespace tn::tutorial {
+inline constexpr std::string_view en=R"TN(@tn_en_text@)TN", zh=R"TN(@tn_zh_text@)TN";
+inline std::string text(bool cn){
+    std::string s(cn?zh:en);if(s.starts_with("# "))s.erase(0,2);
+    for(std::string_view mark:{"```jsonc\n","```\n"}){
+        for(auto i=s.find(mark);i!=s.npos;i=s.find(mark))s.erase(i,mark.size());
+    }
+    return s;
+}
+inline std::string fragment(bool cn,int idx){
+    auto s=cn?zh:en;constexpr std::string_view open="```jsonc\n";
+    for(int i=0;i<=idx;++i){
+        auto a=s.find(open);if(a==s.npos)return {};
+        s.remove_prefix(a+open.size());auto b=s.find("\n```");if(b==s.npos)return {};
+        if(i==idx)return std::string(s.substr(0,b));
+        s.remove_prefix(b+4);
+    }
+    return {};
+}
+}
