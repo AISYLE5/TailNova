@@ -1,0 +1,4 @@
+{
+  "target": ["you@example.com"],
+  "attr": ["drive:share", "drive:access"]
+}

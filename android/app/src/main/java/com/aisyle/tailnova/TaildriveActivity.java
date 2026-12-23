@@ -73,35 +73,30 @@ public final class TaildriveActivity extends Activity {
         b.setOnClickListener(v -> fn.run());
         return b;
     }
-    private void addTutorial(LinearLayout parent) {
-        final String doc;
+    private void copyPolicy(boolean existing, boolean grant) {
+        int id = grant ? R.raw.taildrive_grant : R.raw.taildrive_node;
         try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(
-                getResources().openRawResource(R.raw.taildrive_setup), java.nio.charset.StandardCharsets.UTF_8))) {
-            StringBuilder b = new StringBuilder();
-            for (String s; (s = r.readLine()) != null;) b.append(s).append('\n');
-            doc = b.toString();
-        } catch (java.io.IOException e) { return; }
-        LinearLayout pane = new LinearLayout(this);
-        pane.setOrientation(LinearLayout.VERTICAL);
-        act(parent, R.string.drive_tutorial, () -> pane.setVisibility(
-                pane.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
-        parent.addView(pane);
-        pane.setVisibility(View.GONE);
-        java.util.regex.Matcher blocks = java.util.regex.Pattern.compile("```jsonc\\n(.*?)\\n```",
-                java.util.regex.Pattern.DOTALL).matcher(doc);
-        for (int i=0; i<2 && blocks.find(); i++) {
-            final String value = blocks.group(1);
-            act(pane, i==0 ? R.string.drive_copy_attrs : R.string.drive_copy_grant, () -> {
-                android.content.ClipboardManager cb = getSystemService(android.content.ClipboardManager.class);
-                if (cb != null) {
-                    cb.setPrimaryClip(android.content.ClipData.newPlainText("Taildrive JSON", value));
-                    if(android.os.Build.VERSION.SDK_INT<33)Toast.makeText(this, R.string.drive_guide_copied, Toast.LENGTH_SHORT).show();
-                }
-            });
+                getResources().openRawResource(id), java.nio.charset.StandardCharsets.UTF_8))) {
+            StringBuilder out = new StringBuilder();
+            for (String line; (line = r.readLine()) != null;) out.append(line).append('\n');
+            String value = out.toString().trim();
+            value = !grant && !existing ? "\"nodeAttrs\": [\n" + value + "\n]," : value + ",";
+            android.content.ClipboardManager cb = getSystemService(android.content.ClipboardManager.class);
+            if (cb == null) throw new IllegalStateException();
+            cb.setPrimaryClip(android.content.ClipData.newPlainText("Taildrive JSON", value));
+            if (android.os.Build.VERSION.SDK_INT < 33) Toast.makeText(this,R.string.drive_guide_copied,Toast.LENGTH_SHORT).show();
+        } catch (java.io.IOException | RuntimeException e) {
+            Toast.makeText(this,R.string.drive_copy_failed,Toast.LENGTH_SHORT).show();
         }
-        TextView guide=Ui.label(this,doc.replaceFirst("^# ", "").replace("```jsonc\n","").replace("```\n",""),14,ink);
-        guide.setTextIsSelectable(true);
-        pane.addView(guide);
+    }
+    private void addSetup(LinearLayout parent) {
+        TextView first = Ui.label(this,getString(R.string.drive_setup_node),14,ink);
+        first.setPadding(0,dp(10),0,0); parent.addView(first);
+        act(parent,R.string.drive_copy_attrs,() -> copyPolicy(false,false));
+        act(parent,R.string.drive_copy_entry,() -> copyPolicy(true,false));
+        TextView second = Ui.label(this,getString(R.string.drive_setup_grant),14,ink);
+        second.setPadding(0,dp(10),0,0); parent.addView(second);
+        act(parent,R.string.drive_copy_grant,() -> copyPolicy(false,true));
     }
     @Override
     protected void onCreate(Bundle b) {
@@ -174,8 +169,8 @@ public final class TaildriveActivity extends Activity {
         TextView details = Ui.label(this, getString(R.string.drive_setup_intro), 14, muted);
         details.setPadding(0, dp(6), 0, dp(8));
         introCard.addView(details);
-        addTutorial(introCard);
         act(introCard, R.string.drive_console, this::openConsole);
+        addSetup(introCard);
         LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1,-2);
         cardParams.topMargin = dp(20);
         root.addView(introCard,cardParams);

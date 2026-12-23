@@ -7,13 +7,14 @@ if(NOT tn_version_line MATCHES "^version=([0-9]+[.][0-9]+[.][0-9]+)$")
 endif()
 target_compile_definitions(bridge PRIVATE TN_APP_VERSION="${CMAKE_MATCH_1}")
 
-# Embed the same offline guide that Android reads as a localized raw resource.
-set(tn_res "${CMAKE_CURRENT_LIST_DIR}/../../android/app/src/main/res")
-set(tn_en "${tn_res}/raw/taildrive_setup.md")
-set(tn_zh "${tn_res}/raw-b+zh+Hans/taildrive_setup.md")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${tn_en}" "${tn_zh}")
-file(READ "${tn_en}" tn_en_text)
-file(READ "${tn_zh}" tn_zh_text)
+# Copyable JSON snippets, shared with Android.
+set(tn_raw "${CMAKE_CURRENT_LIST_DIR}/../../android/app/src/main/res/raw")
+foreach(kind IN ITEMS node grant)
+    set(src "${tn_raw}/taildrive_${kind}.txt")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${src}")
+    file(READ "${src}" tn_${kind})
+    string(STRIP "${tn_${kind}}" tn_${kind})
+endforeach()
 configure_file("${CMAKE_CURRENT_LIST_DIR}/taildrive-tutorial.hpp.in" "${CMAKE_CURRENT_BINARY_DIR}/taildrive-tutorial.hpp" @ONLY)
 target_include_directories(bridge PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 

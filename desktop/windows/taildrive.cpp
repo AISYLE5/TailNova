@@ -285,7 +285,7 @@ struct Look {
                  : visual::Color{0xffffff,0xffffff,0x161616,0x555555,0xd2d2d2,0x333333,0xf0f0f0,
                                   0xffffff,0xebebeb,0x161616,0x161616,0x161616};
         DwmSetWindowAttribute(h, 20, &dark, sizeof dark);
-        for (int id : {TD_LIST, TD_ITEMS, TD_NAME, TD_GUIDE_TEXT})
+        for (int id : {TD_LIST, TD_ITEMS, TD_NAME})
             if (HWND field = GetDlgItem(h, id))
                 SetWindowTheme(field, hc ? nullptr : dark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
         if (!body) {
@@ -451,42 +451,10 @@ INT_PTR inlineForm(HINSTANCE module,int resource,HWND parent,DLGPROC proc,LPARAM
     if(IsWindow(parent)){RemovePropW(parent,activeForm);SendMessageW(parent,WM_SIZE,0,0);InvalidateRect(parent,nullptr,TRUE);}
     return result?result:IDCANCEL;
 }
-struct GuideForm{Look look;};
-INT_PTR CALLBACK guidePage(HWND h,UINT m,WPARAM w,LPARAM l){
-    auto s=(GuideForm*)GetWindowLongPtrW(h,DWLP_USER);
-    if(m==WM_INITDIALOG){
-        s=(GuideForm*)l;SetWindowLongPtrW(h,DWLP_USER,l);s->look.apply(h);
-        auto content=wide(tutorial::text(chinese));wstring crlf;
-        for(auto c:content){if(c==L'\n')crlf+=L'\r';crlf+=c;}
-        SetDlgItemTextW(h,TD_GUIDE_TEXT,crlf.c_str());
-        SetDlgItemTextW(h,TD_FORM_TITLE,tr(L"JSON 编辑器首次教程",L"JSON editor setup"));
-        SetDlgItemTextW(h,TD_COPY_ATTR,tr(L"复制 ① nodeAttrs",L"Copy ① nodeAttrs"));
-        SetDlgItemTextW(h,TD_COPY_GRANT,tr(L"复制 ② grant",L"Copy ② grant"));
-        SetDlgItemTextW(h,IDCANCEL,tr(L"返回",L"Back"));return TRUE;
-    }
-    if(!s)return FALSE;
-    if(m==WM_SIZE){
-        RECT r{};GetClientRect(h,&r);auto px=[&](int n){return MulDiv(n,GetDpiForWindow(h),96);};
-        int x=px(14),width=std::max(px(125),int(r.right)-2*x),height=r.bottom;
-        int gap=px(4),item=(width-2*gap)/3,bt=px(41);
-        MoveWindow(GetDlgItem(h,TD_FORM_TITLE),x,px(8),width,px(38),TRUE);
-        MoveWindow(GetDlgItem(h,TD_GUIDE_TEXT),x,px(52),width,std::max(1,height-px(66)-bt),TRUE);
-        bool narrow=width<px(400);
-        SetDlgItemTextW(h,TD_COPY_ATTR,narrow?tr(L"复制 ①",L"Copy ①"):tr(L"复制 ① nodeAttrs",L"Copy ① nodeAttrs"));
-        SetDlgItemTextW(h,TD_COPY_GRANT,narrow?tr(L"复制 ②",L"Copy ②"):tr(L"复制 ② grant",L"Copy ② grant"));
-        int i=0;for(int id:{TD_COPY_ATTR,TD_COPY_GRANT,IDCANCEL}){
-            MoveWindow(GetDlgItem(h,id),x+i*(item+gap),height-bt-px(7),item,bt,TRUE);++i;}
-        return TRUE;
-    }
-    if(m==WM_CLOSE||(m==WM_COMMAND&&LOWORD(w)==IDCANCEL)){doneForm(h,IDCANCEL);return TRUE;}
-    if(m==WM_COMMAND&&(LOWORD(w)==TD_COPY_ATTR||LOWORD(w)==TD_COPY_GRANT)){
-        try{auto f=tutorial::fragment(chinese,LOWORD(w)==TD_COPY_GRANT);require(!f.empty());putClipboard(h,wide(f));
-            SetDlgItemTextW(h,TD_FORM_TITLE,tr(L"已复制 · 粘贴后替换邮箱",L"Copied · replace the email after pasting"));}
-        catch(...){SetDlgItemTextW(h,TD_FORM_TITLE,tr(L"请在教程中选中文字复制",L"Select and copy the example instead"));}
-        return TRUE;
-    }
-    if(m==WM_THEMECHANGED||m==WM_SETTINGCHANGE)s->look.apply(h);
-    return s->look.paint(h,m,w,l);
+tutorial::Part copyPart(int id){
+    if(id==TD_COPY_ATTR)return tutorial::Part::Field;
+    if(id==TD_COPY_ENTRY)return tutorial::Part::Entry;
+    return tutorial::Part::Grant;
 }
 #include "drive-folders.inc"
 struct NameForm {
@@ -617,7 +585,7 @@ void layout(HWND h,State &s) {
     bool wide=width>=402,remote=s.look.remote,has=!s.shares.empty();s.look.wide=wide;s.look.hasShares=has;
     bool tiny=width<255;
     int rail=wide?98:0, pad=wide?24:15, body=std::min(446,width-rail-pad*2);
-    int x=rail+(width-rail-body)/2, end=x+body, setup=height-(tiny?120:80), head=wide?29:66, top=head+59;
+    int x=rail+(width-rail-body)/2, end=x+body, setup=height-(tiny?169:133), head=wide?29:66, top=head+59;
     auto put=[&](int id,int l,int t,int w,int ht){RECT r{l,t,l+w,t+ht};MapDialogRect(h,&r);
         SetWindowPos(GetDlgItem(h,id),nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOZORDER|SWP_NOACTIVATE);};
     auto show=[&](int id,bool visible){ShowWindow(GetDlgItem(h,id),visible?SW_SHOWNOACTIVATE:SW_HIDE);};
@@ -645,9 +613,20 @@ void layout(HWND h,State &s) {
     show(TD_MAP_LABEL,remote);put(TD_MAP_LABEL,x,top+card+3,body,22);
     for(int id:{TD_DRIVES,TD_MOUNT,TD_UNMOUNT})show(id,advanced);
     int slot=std::min(76,(body-8)/3);put(TD_DRIVES,x,top+card+27,slot,21);put(TD_MOUNT,x+slot+4,top+card+27,slot,21);put(TD_UNMOUNT,x+2*(slot+4),top+card+27,slot,21);
-    put(TD_RULE,x,setup,body,1);put(TD_INTRO,x,setup+5,body-117,18);put(TD_CONSOLE,end-113,setup+4,113,20);
-    if(tiny){put(TD_INTRO,x,setup+4,body,18);put(TD_INTRO_BODY,x,setup+24,body,51);put(TD_CONSOLE,x,setup+74,body,20);}
-    else put(TD_INTRO_BODY,x,setup+25,body,31);
+    put(TD_RULE,x,setup,body,1);
+    int console=std::min(86,body/2),bw=std::min(59,(body-8)/3);
+    put(TD_INTRO,x,setup+2,body-console-3,20);put(TD_CONSOLE,end-console,setup+2,console,20);
+    if(tiny){
+        put(TD_STEP_NODE,x,setup+23,body,25);
+        put(TD_COPY_ATTR,x,setup+49,bw,19);put(TD_COPY_ENTRY,x+bw+3,setup+49,bw,19);
+        put(TD_STEP_GRANT,x,setup+71,body,22);put(TD_COPY_GRANT,x,setup+94,bw,19);
+        put(TD_INTRO_BODY,x,setup+115,body,32);
+    }else{
+        put(TD_STEP_NODE,x,setup+24,body-2*bw-10,33);
+        put(TD_COPY_ATTR,end-2*bw-3,setup+28,bw,21);put(TD_COPY_ENTRY,end-bw,setup+28,bw,21);
+        put(TD_STEP_GRANT,x,setup+60,body-bw-6,24);put(TD_COPY_GRANT,end-bw,setup+60,bw,21);
+        put(TD_INTRO_BODY,x,setup+85,body,26);
+    }
     put(TD_MESSAGE,x,height-21,body,17);
 }
 void busy(HWND h, bool yes) {
@@ -783,9 +762,12 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
                                        {TD_RENAME, L"重命名"},
                                        {TD_REMOVE, L"停止共享"},
                                        {TD_REFRESH, L"刷新"},
-                                       {TD_INTRO, L"首次教程 · JSON 示例 ›"},
-                                       {TD_INTRO_BODY, L"JSON editor：在顶层添加 nodeAttrs，在已有 grants 中加入文件权限。点「首次教程」查看可复制的示例。"},
-                                       {TD_CONSOLE, L"前往 Tailscale 管理台"},
+                                       {TD_INTRO, L"首次设置"},
+                                       {TD_STEP_NODE, L"① 在 grants 前插入 nodeAttrs；已有该字段，只在它的 [ 后插入条目。"},
+                                       {TD_STEP_GRANT, L"② 在 grants 的 [ 后插入只读授权。"},
+                                       {TD_INTRO_BODY, L"JSON editor：仅本人未打标签设备。替换示例邮箱和共享名 your_share，保留原规则；保存后刷新。"},
+                                       {TD_COPY_ATTR, L"复制新字段"}, {TD_COPY_ENTRY, L"只复制条目"},
+                                       {TD_COPY_GRANT, L"复制授权"},{TD_CONSOLE, L"打开管理台"},
                                        {TD_NETWORK, L"浏览其他设备"},
                                        {TD_MOUNT, L"映射盘符"},
                                        {TD_OPEN, L"浏览共享"},
@@ -833,7 +815,7 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         }
         if (m == WM_GETMINMAXINFO && s->outer.cx) {
             auto *v = (MINMAXINFO *)lp;
-            RECT min{0,0,295,302}; MapDialogRect(h,&min);
+            RECT min{0,0,295,355}; MapDialogRect(h,&min);
             v->ptMinTrackSize = {min.right+s->outer.cx-s->size.cx,min.bottom+s->outer.cy-s->size.cy};
             return TRUE;
         }
@@ -899,7 +881,12 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if(LOWORD(wp)==TD_MAP_LABEL){
             s->look.mounts=!s->look.mounts;layout(h,*s);InvalidateRect(GetDlgItem(h,TD_MAP_LABEL),nullptr,TRUE);return TRUE;
         }
-        if(LOWORD(wp)==TD_INTRO){GuideForm form;inlineForm(s->resources,TD_GUIDE,h,guidePage,(LPARAM)&form);return TRUE;}
+        if(LOWORD(wp)==TD_COPY_ATTR||LOWORD(wp)==TD_COPY_ENTRY||LOWORD(wp)==TD_COPY_GRANT){
+            try{putClipboard(h,wide(tutorial::snippet(copyPart(LOWORD(wp)))));
+                set(h,TD_MESSAGE,tr(L"已复制，粘贴到 JSON editor 即可。",L"Copied. Paste into JSON editor."));}
+            catch(...){set(h,TD_MESSAGE,tr(L"复制失败，请重试。",L"Could not copy. Try again."));}
+            return TRUE;
+        }
         if (LOWORD(wp) == TD_CONSOLE) {
             if ((INT_PTR)ShellExecuteW(h, L"open", consoleURL, nullptr, nullptr, SW_SHOWNORMAL) <= 32)
                 set(h, TD_MESSAGE, tr(L"无法打开浏览器，请访问 login.tailscale.com/admin/acls。",
@@ -1165,16 +1152,13 @@ void testTaildriveManager(const wstring &fixture) {
     // Confirm the production editor consumes input in the current top-level
     // window. This probes the form only; it never invokes the sharing backend.
     ShowWindow(h,SW_SHOWNOACTIVATE);
-    require(SetTimer(h,62,30,[](HWND parent,UINT,UINT_PTR timer,DWORD){
-        HWND page=(HWND)GetPropW(parent,activeForm);if(!page)return;
-        KillTimer(parent,timer);require(GetAncestor(page,GA_ROOT)==GetAncestor(parent,GA_ROOT));
-        wchar_t guide[8192]{};GetDlgItemTextW(page,TD_GUIDE_TEXT,guide,8192);
-        require(wcsstr(guide,L"nodeAttrs") && wcsstr(guide,L"autogroup:self") && !wcsstr(guide,L"```"));
-        for(int i:{0,1})require(!tutorial::fragment(false,i).empty() && tutorial::fragment(false,i)==tutorial::fragment(true,i));
-        require(GetDlgItem(page,TD_COPY_ATTR) && GetDlgItem(page,TD_COPY_GRANT));
-        SetPropW(parent,L"TN.GuideSeen",(HANDLE)1);SendMessageW(page,WM_COMMAND,IDCANCEL,0);
-    }));
-    SendMessageW(h,WM_COMMAND,TD_INTRO,0);require(RemovePropW(h,L"TN.GuideSeen")!=nullptr);
+    for(int id:{TD_COPY_ATTR,TD_COPY_ENTRY,TD_COPY_GRANT}){
+        auto button=GetDlgItem(h,id);
+        require(button && (GetWindowLongPtrW(button,GWL_STYLE)&WS_VISIBLE) && GetParent(button)==h);
+        auto json=tutorial::snippet(copyPart(id));require(json.ends_with(",") && json.find("you@example.com")!=json.npos);
+        require((json.find("nodeAttrs")!=json.npos)==(id==TD_COPY_ATTR));
+        require((json.find("your_share")!=json.npos)==(id==TD_COPY_GRANT));
+    }
     require(SetTimer(h,61,30,[](HWND parent,UINT,UINT_PTR timer,DWORD){
         HWND page=(HWND)GetPropW(parent,activeForm);if(!page)return;
         KillTimer(parent,timer);require(GetAncestor(page,GA_ROOT)==GetAncestor(parent,GA_ROOT));

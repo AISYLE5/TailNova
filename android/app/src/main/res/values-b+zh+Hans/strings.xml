@@ -304,15 +304,18 @@
     <string name="drive_browse_heading">浏览共享</string>
     <string name="drive_folder_row">文件夹：%1$s</string>
     <string name="drive_file_row">文件：%1$s</string>
-    <string name="drive_setup_title">首次使用 · Taildrive</string>
-    <string name="drive_setup_intro">JSON editor：在顶层添加 nodeAttrs，在已有 grants 中加入文件权限。展开首次教程查看两段示例。</string>
     <string name="drive_console">前往 Tailscale 管理台</string>
     <string name="drive_admin_unavailable">无法打开浏览器，请访问 login.tailscale.com/admin/acls。</string>
+    <string name="drive_setup_title">首次设置</string>
+    <string name="drive_setup_intro">适用于自己的未打标签设备。打开管理台的 JSON editor，保留原规则；替换示例邮箱和共享名 your_share，保存后刷新。</string>
+    <string name="drive_setup_node">① 在 grants 前插入 nodeAttrs；如果已有 nodeAttrs，只把条目粘到它的 [ 后。</string>
+    <string name="drive_setup_grant">② 在 grants 的 [ 后插入只读授权。</string>
+    <string name="drive_copy_attrs">复制新字段</string>
+    <string name="drive_copy_entry">只复制条目</string>
+    <string name="drive_copy_grant">复制只读授权</string>
+    <string name="drive_guide_copied">已复制。</string>
+    <string name="drive_copy_failed">复制失败，请重试。</string>
     <string name="drive_setup_needed">这台设备尚未开通共享文件夹访问。</string>
     <string name="drive_root_empty">暂时没有可见的共享。请确认对方已在电脑上共享文件夹并允许你访问。</string>
     <string name="drive_unknown">还无法确认当前连接状态。请先刷新，不必更改设置。</string>
-    <string name="drive_tutorial">首次教程 · JSON 编辑器示例</string>
-    <string name="drive_copy_attrs">复制 ① nodeAttrs</string>
-    <string name="drive_copy_grant">复制 ② grant</string>
-    <string name="drive_guide_copied">已复制，粘贴后请替换示例邮箱。</string>
 </resources>

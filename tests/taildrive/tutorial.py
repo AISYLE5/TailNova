@@ -33,29 +33,26 @@ def parse(fixture):
 
 def main():
     original = parse(DEFAULT)
-    blocks = []
-    for loc in ("raw", "raw-b+zh+Hans"):
-        text = (RES / loc / "taildrive_setup.md").read_text("utf8")
-        fragments = re.findall(r"```jsonc\n(.*?)\n```", text, re.S)
-        assert len(fragments) == 2 and all(x.endswith(",") for x in fragments)
-        blocks.append(fragments)
-        attrs, grant = fragments
-        user = "reader@example.com"
-        fixture = DEFAULT.replace('"grants": [', attrs + '\n"grants": [\n' + grant)
-        policy = parse(fixture.replace("you@example.com", user))
-        device_rule = {"target": [user], "attr": ["drive:share", "drive:access"]}
-        assert policy["nodeAttrs"] == [device_rule]
-        assert policy["ssh"] == original["ssh"]
-        assert policy["grants"][1:] == original["grants"]
-        assert policy["grants"][0] == {"src": [user], "dst": ["autogroup:self"],
-            "app": {"tailscale.com/cap/drive": [{"shares": ["docs"], "access": "ro"}]}}
-        existing = {"target": ["tag:example"], "attr": ["funnel"]}
-        old = DEFAULT.replace('"grants": [','"nodeAttrs": [' + json.dumps(existing) + '],\n"grants": [')
-        obj = attrs.split("[", 1)[1].rsplit("]", 1)[0].strip()
-        merged = old.replace('"nodeAttrs": [','"nodeAttrs": [' + obj + ',').replace("you@example.com",user)
-        assert parse(merged)["nodeAttrs"] == [device_rule, existing]
-    assert blocks[0] == blocks[1], "localized snippets differ"
-    print("PASS offline tutorial: insert and merge without replacing network or SSH rules")
+    # The two raw objects are shared by Android and the native desktop builds.
+    node = (RES / "raw/taildrive_node.txt").read_text("utf8").strip()
+    rule = (RES / "raw/taildrive_grant.txt").read_text("utf8").strip()
+    field, entry, grant = '"nodeAttrs": [\n' + node + '\n],', node + ',', rule + ','
+    user, name = "reader@example.com", "my_photos"
+    def personalize(s):
+        return s.replace("you@example.com", user).replace("your_share", name)
+    policy = parse(personalize(DEFAULT.replace('"grants": [',field + '\n"grants": [\n' + grant)))
+    attrs = {"target": [user], "attr": ["drive:share", "drive:access"]}
+    assert policy["nodeAttrs"] == [attrs]
+    assert policy["ssh"] == original["ssh"]
+    assert policy["grants"][1:] == original["grants"]
+    assert policy["grants"][0] == {"src": [user], "dst": ["autogroup:self"],
+        "app": {"tailscale.com/cap/drive": [{"shares": [name], "access": "ro"}]}}
+    other = {"target": ["tag:sample"], "attr": ["funnel"]}
+    old = DEFAULT.replace('"grants": [','"nodeAttrs": [' + json.dumps(other) + '],\n"grants": [')
+    existing = parse(personalize(old.replace('"nodeAttrs": [','"nodeAttrs": [' + entry)))
+    assert existing["nodeAttrs"] == [attrs,other]
+    assert existing["ssh"] == original["ssh"] and existing["grants"] == original["grants"]
+    print("PASS 3 clipboard snippets: new field, existing array, named read-only grant")
 
 
 if __name__ == "__main__":

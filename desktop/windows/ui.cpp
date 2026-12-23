@@ -42,7 +42,7 @@ struct Window:Canvas {
     ui::Page page=ui::Page::Transfer;
     HWND tabs[3]{},clip{},drive{};std::shared_ptr<void> driveState;
     HINSTANCE fixtureResources{};bool fixture=false;
-    int bar=0,driveHeight=550;
+    int bar=0,driveHeight=660;
     void controls(){
         bar=54;
         for(int i=0;i<3;++i)tabs[i]=CreateWindowW(L"BUTTON",ui::sections[i].get(),
@@ -521,7 +521,7 @@ struct Window:Canvas {
             int width=LOWORD(lp);
             if(GetWindowLongPtrW(hwnd,GWL_STYLE)&WS_VSCROLL)width+=GetSystemMetricsForDpi(SM_CXVSCROLL,dpi);
             compact=MulDiv(width,96,dpi)<ui::compactBelow;
-            driveHeight=MulDiv(width,96,dpi)<450?700:550;
+            driveHeight=MulDiv(width,96,dpi)<450?800:660;
             if(!sizingPicker)total=page==ui::Page::Shares?driveHeight:bodyHeight();
             SCROLLINFO info{sizeof info,SIF_RANGE|SIF_PAGE|SIF_POS,0,total-1,UINT(viewport),scroll};
             scroll=SetScrollInfo(hwnd,SB_VERT,&info,TRUE);

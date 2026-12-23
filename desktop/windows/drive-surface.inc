@@ -85,7 +85,7 @@ struct DriveSurface {
             if(active||down)g.box({1,1,w-1,h-1},9,night?0x2a2a2a:0xe8e8e8);
             pict(id,12,middle-9,active?fg:mut);text(label,{39,0,w-5,h},active?fg:mut,active?Strong:Body);
         }else if(id==TD_TITLE||id==TD_FORM_TITLE)text(label,{0,0,w,h},fg,Head);
-        else if(id==TD_HINT||id==TD_NET_HINT||id==TD_INTRO_BODY)text(label,{0,0,w,h},mut,Caption,true);
+        else if(id==TD_HINT||id==TD_NET_HINT||id==TD_INTRO_BODY||id==TD_STEP_NODE||id==TD_STEP_GRANT)text(label,{0,0,w,h},mut,Caption,true);
         else if(id==TD_INTRO||id==TD_OWN||id==TD_NETWORK)text(label,{0,0,w,h},fg,Strong);
         else if(id==TD_RULE)g.line(0,.5f,w,.5f,hair);
         else if(id==TD_MESSAGE)text(label,{0,0,w,h},mut,Caption,true);
