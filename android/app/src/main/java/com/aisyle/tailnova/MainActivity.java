@@ -1018,9 +1018,6 @@ public class MainActivity extends Activity {
 	private void buildSend() {
 		pSend.removeAllViews();
 		pSend.addView(Ui.pageTitle(this, R.string.nav_send));
-		TextView drive = Ui.tonal(this,getString(R.string.drive_title));
-		drive.setOnClickListener(v -> startActivity(new Intent(this,TaildriveActivity.class)));
-		pSend.addView(drive);
 
 		if (chosen.isEmpty() && !defaultTargets.isEmpty()) {
 			for (String n : defaultTargets.split(",")) {
@@ -1042,10 +1039,8 @@ public class MainActivity extends Activity {
 		if (peerList.isEmpty()) {
 			emptyPeers(t);
 		} else {
-			if (onlinePeers.size() > 1) {
-				t.setBackground(null);
-				t.addView(selectTools());
-			}
+			// Device rows live in the adapter below the heading.
+			t.setVisibility(View.GONE);
 		}
 		peerAdapter.submit(peerList);
 		if (footerCount == pendingUris.size() && footerSignedIn == signedIn(status)) {
@@ -1215,33 +1210,6 @@ public class MainActivity extends Activity {
 		box.addView(sub);
 
 		g.addView(box);
-	}
-
-	/** Select all / none, for sending to more than one device. */
-	private View selectTools() {
-		LinearLayout tools = new LinearLayout(this);
-		tools.setOrientation(LinearLayout.HORIZONTAL);
-		tools.setGravity(Gravity.CENTER_VERTICAL);
-		tools.setPadding(0, 0, 0, dp(4));
-
-		TextView all = chip(getString(R.string.select_all));
-		all.setOnClickListener(v -> {
-			chosen.addAll(onlinePeers);
-			saveTargets();
-			buildSend();
-		});
-		TextView none = chip(getString(R.string.select_none));
-		none.setOnClickListener(v -> {
-			chosen.clear();
-			saveTargets();
-			buildSend();
-		});
-
-		tools.addView(all);
-		View gap = new View(this);
-		tools.addView(gap, new LinearLayout.LayoutParams(0, 1, 1f));
-		tools.addView(none);
-		return tools;
 	}
 
 	/** What is waiting to go: the files that arrived through the share sheet. */
@@ -1752,6 +1720,7 @@ public class MainActivity extends Activity {
 				getString(R.string.t_webclient_sub), flags, online);
 
 		buildTaildropSettings();
+		buildTaildriveSettings();
 
 		// Appearance sits last on purpose: it is the group someone goes
 		// looking for once, not the one they came to this tab for.
@@ -1970,6 +1939,12 @@ public class MainActivity extends Activity {
 				v -> openTaildropFolder());
 		action(td, R.drawable.ic_list, getString(R.string.folder_open_with),
 				ReceiveFolderOpener.label(this), v -> chooseFolderViewer());
+	}
+
+	private void buildTaildriveSettings() {
+		LinearLayout drive = group(pSettings, getString(R.string.taildrive_group));
+		action(drive, R.drawable.ic_folder, getString(R.string.drive_title), null,
+				v -> startActivity(new Intent(this, TaildriveActivity.class)));
 	}
 
 	private void chooseFolderViewer() {

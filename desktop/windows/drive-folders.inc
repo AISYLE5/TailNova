@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: BSD-3-Clause
-constexpr wchar_t consoleURL[] = L"https://console.tailscale.com/admin/acls/file";
 struct BrowseForm {
     Backend k;
     string scope;
@@ -85,9 +84,41 @@ void readBrowser(HWND h, BrowseForm &s, void (*verify)(const BrowseForm &)=check
     if (!n && WaitForSingleObject(s.child.process, 0) == WAIT_OBJECT_0)
         fail(msg(L"无法读取共享目录。", L"Could not read shared folders."));
 }
+void layoutBrowser(HWND h){
+    RECT r{};GetClientRect(h,&r);const auto dpi=GetDpiForWindow(h);
+    auto px=[&](int n){return MulDiv(n,dpi,96);};
+    const int w=r.right,v=r.bottom,x=w<px(440)?px(12):px(24),gap=px(6),body=std::max(3,w-2*x);
+    const int bw=std::max(1,std::min(px(108),(body-2*gap)/3)),bh=px(36);
+    const int titleY=px(10),hintY=px(48),listY=px(94),footer=std::max(listY+px(32),v-x-bh);
+    auto put=[&](int id,int left,int top,int width,int height){SetWindowPos(GetDlgItem(h,id),nullptr,left,top,
+        std::max(1,width),std::max(1,height),SWP_NOZORDER|SWP_NOACTIVATE);};
+    put(TD_FORM_TITLE,x,titleY,body,px(32));put(TD_TIP,x,hintY,body,px(40));
+    put(TD_ITEMS,x,listY,body,footer-gap-listY);
+    int left=w-x-3*bw-2*gap;
+    for(int id:{TD_BACK,IDOK,IDCANCEL}){put(id,left,footer,bw,bh);left+=bw+gap;}
+}
 INT_PTR CALLBACK browseView(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     auto s = (BrowseForm *)GetWindowLongPtrW(h, DWLP_USER);
     try {
+        if(m==WM_MEASUREITEM && wp==TD_ITEMS){
+            ((MEASUREITEMSTRUCT*)lp)->itemHeight=MulDiv(47,GetDpiForWindow(h),96);return TRUE;
+        }
+        if(m==WM_DRAWITEM&&wp==TD_ITEMS&&s){
+            auto& d=*(DRAWITEMSTRUCT*)lp;
+            if(d.itemID>=s->options.size())return TRUE;
+            const auto& label=s->options[d.itemID];
+            if(!s->look.hc&&!s->look.noHardware)try{
+                if(!s->look.surface)s->look.surface=std::make_unique<DriveSurface>();
+                s->look.surface->fileRow(h,d,s->look.c,label,L"",false);return TRUE;
+            }catch(...){s->look.surface.reset();s->look.noHardware=true;}
+            int save=SaveDC(d.hDC);bool sel=d.itemState&ODS_SELECTED;
+            FillRect(d.hDC,&d.rcItem,GetSysColorBrush(sel?COLOR_HIGHLIGHT:COLOR_WINDOW));
+            SetBkMode(d.hDC,TRANSPARENT);SetTextColor(d.hDC,GetSysColor(sel?COLOR_HIGHLIGHTTEXT:COLOR_WINDOWTEXT));
+            RECT r=d.rcItem;InflateRect(&r,-8,0);
+            DrawTextW(d.hDC,label.c_str(),-1,&r,DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS);
+            if(d.itemState&ODS_FOCUS)DrawFocusRect(d.hDC,&r);
+            RestoreDC(d.hDC,save);return TRUE;
+        }
         if (m == WM_INITDIALOG) {
             s = (BrowseForm *)lp;
             SetWindowLongPtrW(h, DWLP_USER, lp);
@@ -114,19 +145,7 @@ INT_PTR CALLBACK browseView(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             ((MINMAXINFO *)lp)->ptMinTrackSize = {s->outer.cx, s->outer.cy};
             return TRUE;
         }
-        if (m == WM_SIZE) {
-            RECT unit{0, 0, 7, 8};
-            MapDialogRect(h, &unit);
-            int x = unit.right, y = unit.bottom, w = LOWORD(lp), v = HIWORD(lp), bh = y * 2 + 4, bw = x * 10;
-            SetWindowPos(GetDlgItem(h,TD_FORM_TITLE),nullptr,2*x,2*y,w-4*x,4*y,SWP_NOZORDER);
-            SetWindowPos(GetDlgItem(h, TD_TIP), nullptr, 2*x, 7*y, w - 4*x, 3*y, SWP_NOZORDER);
-            SetWindowPos(GetDlgItem(h, TD_ITEMS), nullptr, 2*x, 11*y, w - 4*x, std::max(8, v - 14*y - bh),
-                         SWP_NOZORDER);
-            for (auto b : {std::pair<int, int>{TD_BACK, 3}, {IDOK, 2}, {IDCANCEL, 1}})
-                SetWindowPos(GetDlgItem(h, b.first), nullptr, w - b.second * (bw + x), v - y - bh, bw, bh,
-                             SWP_NOZORDER);
-            return TRUE;
-        }
+        if(m==WM_SIZE){layoutBrowser(h);return TRUE;}
         if (m == WM_TIMER) {
             readBrowser(h, *s);
             return TRUE;

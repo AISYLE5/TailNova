@@ -10,15 +10,28 @@ struct Color {
     unsigned bg,panel,ink,muted,line,accent,tint,button,hoverButton,onButton,good,bad;
 };
 // The only chromatic roles are connection/error indicators. Controls stay neutral.
-inline constexpr Color day{0xffffff,0xf9f9f9,0x191919,0x606060,0xd6d6d6,0x343434,0xececec,
+inline constexpr Color day{0xffffff,0xf6f6f6,0x191919,0x595959,0xe5e5e5,0x343434,0xececec,
                     0x303030,0x494949,0xffffff,0x187546,0xb3292d};
-inline constexpr Color night{0x000000,0x101010,0xf5f5f5,0xb8b8b8,0x494949,0xe2e2e2,0x383838,
+inline constexpr Color night{0x000000,0x181818,0xf5f5f5,0xb8b8b8,0x383838,0xe2e2e2,0x383838,
                       0xe2e2e2,0xffffff,0x191919,0x61d399,0xff8689};
 inline bool isDark() {
     DWORD light=1,n=sizeof light;
     RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
         L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&n);
     return !light;
+}
+inline bool contrastMode(){
+    HIGHCONTRASTW hc{sizeof hc};
+    return SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof hc,&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON);
+}
+inline unsigned systemRole(int index){
+    COLORREF c=GetSysColor(index);
+    return (unsigned(GetRValue(c))<<16)|(unsigned(GetGValue(c))<<8)|unsigned(GetBValue(c));
+}
+inline Color palette(bool dark){
+    if(!contrastMode())return dark?night:day;
+    auto bg=systemRole(COLOR_WINDOW),fg=systemRole(COLOR_WINDOWTEXT),sel=systemRole(COLOR_HIGHLIGHT);
+    return {bg,bg,fg,fg,fg,fg,systemRole(COLOR_BTNFACE),sel,sel,systemRole(COLOR_HIGHLIGHTTEXT),fg,fg};
 }
 inline wstring keyLabel(DWORD code) {
     if (!code) return tr(L"已停用",L"Disabled");
@@ -57,6 +70,16 @@ struct Canvas {
     }
     void line(float x,float y,float X,float Y,unsigned color,float weight=1) {
         dc->DrawLine({x,y},{X,Y},paint(color),weight);
+    }
+    void folder(float x,float y,unsigned ink){
+        ComPtr<ID2D1PathGeometry> path;ComPtr<ID2D1GeometrySink> sink;
+        if(FAILED(factory->CreatePathGeometry(&path))||FAILED(path->Open(&sink)))return;
+        auto pt=[&](float a,float b){return D2D1::Point2F(x+a,y+b);};
+        auto arc=[&](float a,float b,float c,float d){sink->AddQuadraticBezier(D2D1::QuadraticBezierSegment(pt(a,b),pt(c,d)));};
+        sink->BeginFigure(pt(2,3),D2D1_FIGURE_BEGIN_HOLLOW);sink->AddLine(pt(7,3));arc(8,3,9,4);
+        sink->AddLine(pt(10,5));sink->AddLine(pt(16,5));arc(18,5,18,7);sink->AddLine(pt(18,14));
+        arc(18,16,16,16);sink->AddLine(pt(2,16));arc(0,16,0,14);sink->AddLine(pt(0,5));arc(0,3,2,3);
+        sink->EndFigure(D2D1_FIGURE_END_CLOSED);if(SUCCEEDED(sink->Close()))dc->DrawGeometry(path.Get(),paint(ink),1.5f);
     }
     enum Style { Label,Small,Body,Medium,Heading,Title,Symbol };
     void text(const wstring& s,Rect r,unsigned color,Style style=Body,bool center=false,bool right=false) {

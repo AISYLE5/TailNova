@@ -45,6 +45,11 @@ constexpr auto styleSheet = R"CSS(
 .tn-work-row {padding:10px 14px;border-radius:8px;}
 .tn-window .boxed-list .tn-work-row {background:transparent;box-shadow:none;border:none;}
 .tn-window stackswitcher {margin:5px;}
+.tn-window .tn-narrow-tabs {margin:0 8px 4px;}
+.tn-window .tn-narrow-tabs button {min-width:0;padding:3px 12px;}
+.tn-window label.tn-policy-address link { color: @tn_text; text-decoration-line: underline; }
+.tn-window .tn-empty {padding:16px 14px; background:@tn_panel; border-radius:10px; border:1px solid @tn_edge;}
+.tn-window button.tn-action {padding:5px 12px; border-radius:7px;}
 .tn-window button.tn-share-tab { background-color: transparent; color: @tn_muted; }
 .tn-window button.tn-share-tab:hover { background-color: @tn_control; color: @tn_text; }
 .tn-window button.tn-share-tab.tn-current, .tn-window .tn-share-list > row:selected { background-color: @tn_active; color: @tn_text; }
@@ -295,7 +300,7 @@ GtkWidget* makeHero(Core& core,ui::Page which) {
     gtk_box_append(GTK_BOX(hero), texts);
 
     core.heroDots.push_back(dot);core.heroSubtitles.push_back(subtitle);
-    if(which==ui::Page::Transfer){core.heroDot=dot;core.heroSubtitle=subtitle;}
+    if(which==ui::Page::Settings){core.heroDot=dot;core.heroSubtitle=subtitle;}
     return hero;
 }
 // Keep the same native control alive across a resize: keyboard focus, open
@@ -358,7 +363,10 @@ void onSwitchBackend(GtkButton* b,gpointer data){
 }
 void setCompact(Core& c,bool small,GtkWidget* page){
     c.compactLayout=small;
-    if(c.window)if(auto drive=static_cast<DrivePane*>(g_object_get_data(G_OBJECT(c.window),"tn-sharing-pane")))drive->compact(small);
+    for(auto [key,visible]:{std::pair{"tn-wide-tabs",!small},{"tn-narrow-tabs",small},{"tn-narrow-title",small}}){
+        if(auto w=static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(c.window),key)))gtk_widget_set_visible(w,visible);
+    }
+
     for(auto pane:c.pageBodies){gtk_widget_set_margin_start(pane,small?ui::compactInset:ui::inset);gtk_widget_set_margin_end(pane,small?ui::compactInset:ui::inset);}
     syncBackendButton(c);
     for(const auto& a:c.adaptiveActions)presentAction(a.widget,a.label,a.icon,a.context,small);
@@ -475,19 +483,6 @@ void Core::applyNetworkUi() {
             model.accountLabel());
         gtk_widget_set_sensitive(accountButton,model.serviceReady&&!model.official&&!accountPending);
     }
-    if(deviceOverview){
-        gtk_label_set_text(GTK_LABEL(deviceHeading),ui::peerHeading(model.count()));
-        auto box=GTK_BOX(deviceOverview);
-        while(auto w=gtk_widget_get_first_child(deviceOverview))gtk_box_remove(box,w);
-        if(model.devices.empty())DrivePane::label(box,model.busy()?tr("正在读取…","Loading…"):model.unavailableReason(),"dim-label");
-        for(size_t i=0;i<std::min<size_t>(ui::peerPreviewLimit,model.devices.size());++i){
-            auto &d=model.devices[i];auto row=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,12);
-            gtk_box_append(GTK_BOX(row),gtk_image_new_from_icon_name(d.mobile?"phone-symbolic":"computer-symbolic"));
-            auto name=DrivePane::label(GTK_BOX(row),(d.name.empty()?d.label:d.name).c_str());gtk_widget_set_hexpand(name,TRUE);
-            DrivePane::label(GTK_BOX(row),d.address.c_str(),"dim-label");gtk_widget_set_margin_top(row,5);gtk_widget_set_margin_bottom(row,5);
-            gtk_box_append(box,row);
-        }
-    }
     gtk_widget_set_sensitive(deviceButton,!model.busy()&&model.serviceReady);
     adw_action_row_set_subtitle(ADW_ACTION_ROW(peerRow),model.busy()?tr("正在读取设备…","Loading devices…"):model.label(model.selected,false));
     if(!model.busy()){
@@ -542,12 +537,21 @@ void buildWindow(Core& core,const char* driveHelper) {
     auto* stack=GTK_STACK(gtk_stack_new());gtk_stack_set_hhomogeneous(stack,FALSE);gtk_stack_set_vhomogeneous(stack,FALSE);
     gtk_stack_set_transition_type(stack,GTK_STACK_TRANSITION_TYPE_CROSSFADE);
     auto* tabs=gtk_stack_switcher_new();gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(tabs),stack);
-    adw_header_bar_set_title_widget(ADW_HEADER_BAR(header),tabs);
+    // GNOME window controls and both tabs need around 400 px on one line.
+    // Keep window controls accessible and move navigation below them on narrow windows.
+    auto titleBox=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,0),compactTitle=gtk_label_new("TailNova");
+    gtk_widget_add_css_class(compactTitle,"heading");gtk_box_append(GTK_BOX(titleBox),compactTitle);gtk_box_append(GTK_BOX(titleBox),tabs);
+    adw_header_bar_set_title_widget(ADW_HEADER_BAR(header),titleBox);
+    auto narrowTabs=gtk_stack_switcher_new();gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(narrowTabs),stack);
+    gtk_widget_add_css_class(narrowTabs,"tn-narrow-tabs");gtk_widget_set_halign(narrowTabs,GTK_ALIGN_FILL);
+    adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar),narrowTabs);
+    g_object_set_data(G_OBJECT(window),"tn-wide-tabs",tabs);g_object_set_data(G_OBJECT(window),"tn-narrow-title",compactTitle);
+    g_object_set_data(G_OBJECT(window),"tn-narrow-tabs",narrowTabs);
     GtkWidget *page=nullptr;
     auto mounted=[&](GtkWidget* content,const char* id,int index){
         auto scroll=gtk_scrolled_window_new();gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),GTK_POLICY_NEVER,GTK_POLICY_AUTOMATIC);
         auto col=ADW_CLAMP(adw_clamp_new());adw_clamp_set_unit(col,ADW_LENGTH_UNIT_PX);
-        adw_clamp_set_maximum_size(col,ui::maxPageWidth);adw_clamp_set_child(col,content);
+        adw_clamp_set_maximum_size(col,ui::pageWidthLimit(static_cast<ui::Page>(index)));adw_clamp_set_child(col,content);
         gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll),GTK_WIDGET(col));
         gtk_stack_add_titled(stack,scroll,id,ui::sections[index].get());
     };
@@ -558,20 +562,17 @@ void buildWindow(Core& core,const char* driveHelper) {
         gtk_widget_set_margin_top(box,12);gtk_widget_set_margin_bottom(box,ui::inset);
         GtkView view{core,box};
         core.pageBodies.push_back(box);view.header(which);
-        if(which==ui::Page::Transfer)page=box;
+        if(which==ui::Page::Settings)page=box;
         if(which==ui::Page::Shares){auto shares=DrivePane::create(driveHelper);gtk_box_append(GTK_BOX(box),shares);
             auto ref=static_cast<std::shared_ptr<DrivePane>*>(g_object_get_data(G_OBJECT(shares),"tn-drive"));
+            (*ref)->hero=gtk_widget_get_first_child(box);gtk_widget_set_visible((*ref)->hero,FALSE);
             g_object_set_data(G_OBJECT(window),"tn-sharing-pane",ref->get());return box;}
         view.card(0,0);for(auto r:ui::settings)if(ui::onPage(r.control,which))view.row(r,0);
-        if(which==ui::Page::Transfer){
-            auto h=core.deviceHeading=DrivePane::label(GTK_BOX(box),ui::peerHeading(core.model.count()),"heading");gtk_widget_set_margin_top(h,14);
-            core.deviceOverview=gtk_box_new(GTK_ORIENTATION_VERTICAL,4);gtk_box_append(GTK_BOX(box),core.deviceOverview);
-        }
         return box;
     };
-    mounted(group(ui::Page::Transfer),"transfer",0);
-    mounted(group(ui::Page::Shares),"shares",1);
-    mounted(group(ui::Page::Settings),"settings",2);
+    for(auto which:{ui::Page::Settings,ui::Page::Shares}){
+        const int i=static_cast<int>(which);mounted(group(which),ui::pageKeys[i],i);
+    }
     g_signal_connect(stack,"notify::visible-child",G_CALLBACK(+[](GObject*,GParamSpec*,gpointer p){auto c=static_cast<Core*>(p);c->confirmBackend=Backend::Unavailable;syncBackendButton(*c);}),&core);
     g_object_set_data(G_OBJECT(window),"tn-workspace-stack",stack);
     g_object_set_data(G_OBJECT(window),"tn-account-core",&core);
@@ -593,7 +594,7 @@ void buildWindow(Core& core,const char* driveHelper) {
     auto* keys=gtk_event_controller_key_new();
     g_signal_connect(keys,"key-pressed",G_CALLBACK(+[](GtkEventControllerKey*,guint key,guint,GdkModifierType mods,gpointer data)->gboolean{
         auto& c=*static_cast<Core*>(data);
-        if((mods & gtk_accelerator_get_default_mod_mask())==GDK_CONTROL_MASK && key>=GDK_KEY_1 && key<=GDK_KEY_3){
+        if((mods & gtk_accelerator_get_default_mod_mask())==GDK_CONTROL_MASK && key>=GDK_KEY_1 && key<GDK_KEY_1+ui::pageCount){
             auto stack=GTK_STACK(g_object_get_data(G_OBJECT(c.window),"tn-workspace-stack"));
             gtk_stack_set_visible_child_name(stack,ui::pageKeys[key-GDK_KEY_1]);return TRUE;
         }

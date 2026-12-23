@@ -2,21 +2,28 @@
 #pragma once
 #include "ui.hpp"
 namespace tn::ui {
-enum class Page { Transfer, Shares, Settings };
-inline constexpr Label sections[]={{TN_TEXT("传输"),TN_TEXT("Transfer")},{TN_TEXT("共享"),TN_TEXT("Shares")},{TN_TEXT("设置"),TN_TEXT("Settings")}};
+enum class Page { Settings, Shares };
+constexpr int pageWidthLimit(Page p){return p==Page::Shares?1000:maxPageWidth;}
+inline constexpr Label sections[]={{TN_TEXT("设置"),TN_TEXT("Settings")},{TN_TEXT("共享"),TN_TEXT("Shares")}};
 // Shared information architecture. System pickers, drive letters and mount paths remain native.
 enum class ShareArea { Local, Remote };
 namespace share {
+inline constexpr auto policyUrl=TN_TEXT("https://console.tailscale.com/admin/acls/file");
 inline constexpr Label local{TN_TEXT("我共享的"),TN_TEXT("My shares")}, remote{TN_TEXT("共享给我的"),TN_TEXT("Shared with me")},
-    refresh{TN_TEXT("刷新"),TN_TEXT("Refresh")}, add{TN_TEXT("选择文件夹…"),TN_TEXT("Choose folder…")},
+    refresh{TN_TEXT("刷新"),TN_TEXT("Refresh")}, add{TN_TEXT("添加文件夹"),TN_TEXT("Add folder")},
     browse{TN_TEXT("浏览共享"),TN_TEXT("Browse shares")}, mounts{TN_TEXT("挂载选项"),TN_TEXT("Mount options")},
+    folders{TN_TEXT("共享文件夹"),TN_TEXT("Shared folders")}, networkFolders{TN_TEXT("网络文件夹"),TN_TEXT("Network folders")},
+    noFolders{TN_TEXT("还没有共享文件夹"),TN_TEXT("No shared folders yet")},
+    emptyHint{TN_TEXT("添加一个文件夹，让网络中的设备访问它。"),TN_TEXT("Add a folder to make it available on your network.")},
+    networkHint{TN_TEXT("打开其他设备共享的文件夹。"),TN_TEXT("Open folders shared by other devices.")},
+    more{TN_TEXT("更多操作"),TN_TEXT("More actions")},
     rename{TN_TEXT("重命名"),TN_TEXT("Rename")}, stop{TN_TEXT("停止共享"),TN_TEXT("Stop sharing")},
-    firstRun{TN_TEXT("首次设置"),TN_TEXT("First-time setup")}, console{TN_TEXT("打开管理台"),TN_TEXT("Admin console")},
+    firstRun{TN_TEXT("首次设置"),TN_TEXT("First-time setup")},
+    setupNote{TN_TEXT("打开配置文件，保留现有规则，合并下方的 Taildrive 配置。此规则允许同一 Tailscale 网络内的设备读取、修改或删除已共享的文件。"),TN_TEXT("Open the policy file and merge the Taildrive settings below, keeping your existing rules. Devices in this tailnet will be able to read, change, or delete files in shared folders.")},
     copyGrant{TN_TEXT("复制授权"),TN_TEXT("Copy rule")};
 }
-inline constexpr int peerPreviewLimit=4;
-inline Text peerHeading(int count){return count>peerPreviewLimit?tr(TN_TEXT("在线设备 · 前 4 台"),TN_TEXT("Online devices · first 4")):tr(TN_TEXT("在线设备"),TN_TEXT("Online devices"));}
-inline constexpr const char* pageKeys[]={"transfer","shares","settings"};
+inline constexpr int pageCount=sizeof(sections)/sizeof(sections[0]);
+inline constexpr const char* pageKeys[pageCount]={"settings","shares"};
 inline Text backendResult(int code){
     switch(code){
     case 0:return tr(TN_TEXT("内核已切换。"),TN_TEXT("Backend switched."));
@@ -32,8 +39,7 @@ inline Text backendName(bool official){return official?tr(TN_TEXT("当前：官�
 inline Text switchWarning(){return tr(TN_TEXT("会短暂断网；账号独立，不修改系统自启。"),TN_TEXT("Brief disconnect. Separate accounts; startup policy stays unchanged."));}
 inline Text confirmSwitch(){return tr(TN_TEXT("确认切换"),TN_TEXT("Confirm switch"));}
 constexpr bool onPage(Control c,Page p) {
-    if(c==Control::Drive || p==Page::Shares)return false;
-    return (c==Control::Device||c==Control::Folder)==(p==Page::Transfer);
+    return p==Page::Settings && c!=Control::Drive;
 }
 constexpr int sectionHeight(Page p,bool compact){
     int total=headerHeight+16;

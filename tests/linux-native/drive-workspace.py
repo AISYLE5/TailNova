@@ -12,7 +12,7 @@ with subprocess.Popen([sys.executable, root/"tests/linux-native/workspace-fixtur
     def answer(raw):
         worker.stdin.write(raw+bytes([10])); worker.stdin.flush()
     kind, fields = read()
-    assert kind == b"workspace" and "drive:share" in fields[0] and fields[3]=="fixture"
+    assert kind == b"workspace" and fields[0]=="" and fields[3]=="fixture"
     answer(base64.b64encode(b"advanced"))
     kind, fields = read()
     assert kind == b"menu" and "Mount at an empty directory" in fields

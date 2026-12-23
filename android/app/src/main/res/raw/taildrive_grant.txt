@@ -1,9 +1,9 @@
 {
-  "src": ["you@example.com"],
-  "dst": ["autogroup:self"],
+  "src": ["*"],
+  "dst": ["*"],
   "app": {
     "tailscale.com/cap/drive": [
-      {"shares": ["your_share"], "access": "ro"}
+      {"shares": ["*"], "access": "rw"}
     ]
   }
 }

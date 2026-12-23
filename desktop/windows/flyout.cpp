@@ -2,6 +2,7 @@
 #include "flyout.hpp"
 #include <oleacc.h>
 #include <cwctype>
+#include <dwmapi.h>
 
 namespace tn::flyout {
 using namespace visual;
@@ -21,11 +22,12 @@ Rows tray(DWORD shortcut) {
             {ui::Quit,Kind::Quit,tr(L"退出",L"Quit TailNova"),L""}};
 }
 static int hintWidth(const Row& row){
-    return row.detail.empty()?0:std::clamp(int(row.detail.size()*8+10),92,210);
+    return row.detail.empty()?0:std::clamp(int(row.detail.size()*8+10),row.kind==Kind::Send?92:34,210);
 }
 int width(const Rows& rows){
     for(const auto& row:rows)if(row.kind==Kind::Send)return std::max(248,166+hintWidth(row));
-    return 312;
+    for(const auto& row:rows)if(row.kind==Kind::Desktop||row.kind==Kind::Mobile||row.kind==Kind::Heading)return 312;
+    return 234;
 }
 int height(const Row& row){
     switch(row.kind){
@@ -49,6 +51,13 @@ void glyph(Canvas& cv,Kind k,float x,float y,unsigned ink){
         line(11.5f,16.5f,7.5f,11);line(7.5f,11,1,8);line(7.5f,11,16.5f,1.5f);break;
     case Kind::Quit:line(8,2,2,2);line(2,2,2,16);line(2,16,8,16);line(7,9,17,9);
         line(13,5,17,9);line(13,13,17,9);break;
+    case Kind::Edit:line(3,13,13,3);line(13,3,16,6);line(16,6,6,16);line(6,16,2,17);line(2,17,3,13);break;
+    case Kind::Stop:box(2,2,16,16,6);line(5,9,13,9);break;
+    case Kind::Reset:cv.dc->DrawEllipse(D2D1::Ellipse({x+9,y+9},6,6),cv.paint(ink),1.45f);line(3,2,3,7);line(3,7,8,7);break;
+    case Kind::Copy:box(1,1,12,12,3);box(6,6,17,17,3);break;
+    case Kind::SelectAll:box(1,1,17,17,4);line(4,9,8,13);line(8,13,14,6);break;
+    case Kind::Drive:box(1,4,17,15,3);line(4,11,14,11);break;
+    case Kind::Checked:line(2,9,7,14);line(7,14,16,4);break;
     default:break;
     }
 }
@@ -66,7 +75,7 @@ void draw(Canvas& cv,HDC target,RECT r,UINT dpi,const Row& row,bool dark,bool se
     }else if(row.kind==Kind::Divider){
         cv.line(12,h/2,w-12,h/2,c.line);
     }else{
-        if(selected)cv.box({4,2,w-4,h-2},7,c.tint);
+        if(selected)cv.box({5,2,w-5,h-2},12,c.tint);
         if(row.kind==Kind::Desktop||row.kind==Kind::Mobile){
             const float top=(h-32)/2;
             cv.box({14,top,46,top+32},8,selected?c.panel:c.bg);
@@ -103,6 +112,26 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
     }
     auto* s=reinterpret_cast<Host*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
+    // WM_ENTERIDLE supplies the actual native popup for THIS menu loop.
+    // Keep keyboard, Narrator and click-outside behavior with USER32; do not
+    // hook the desktop or modify other applications' menus.
+    if(s&&s->canvas&&msg==WM_ENTERIDLE&&wp==MSGF_MENU&&lp){
+        HWND menu=(HWND)lp;wchar_t cls[24]{};
+        if(GetWindowThreadProcessId(menu,nullptr)==GetCurrentThreadId()&&GetClassNameW(menu,cls,24)&&wcscmp(cls,L"#32768")==0){
+            RECT r{};GetWindowRect(menu,&r);
+            if(r.right>r.left+8&&r.bottom>r.top+8){
+                DWORD mode=2;DwmSetWindowAttribute(menu,33,&mode,sizeof mode);
+                // Non-composited classic popups ignore DWMWA_WINDOW_CORNER_PREFERENCE.
+                HRGN old=CreateRectRgn(0,0,0,0);
+                if(old && GetWindowRgn(menu,old)==ERROR){
+                    int d=MulDiv(20,s->dpi,96);
+                    HRGN round=CreateRoundRectRgn(0,0,r.right-r.left+1,r.bottom-r.top+1,d,d);
+                    if(round&&!SetWindowRgn(menu,round,TRUE))DeleteObject(round);
+                }
+                if(old)DeleteObject(old);
+            }
+        }
+    }
     if(s&&msg==WM_MEASUREITEM){
         auto* m=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);
         if(m->CtlType==ODT_MENU && m->itemData){

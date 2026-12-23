@@ -7,13 +7,13 @@ if(NOT tn_version_line MATCHES "^version=([0-9]+[.][0-9]+[.][0-9]+)$")
 endif()
 target_compile_definitions(bridge PRIVATE TN_APP_VERSION="${CMAKE_MATCH_1}")
 
-# Copyable JSON snippets, shared with Android.
+# JSON policy resources shared with Android.
 set(tn_raw "${CMAKE_CURRENT_LIST_DIR}/../../android/app/src/main/res/raw")
-foreach(kind IN ITEMS node grant)
+foreach(kind IN ITEMS node grant context)
     set(src "${tn_raw}/taildrive_${kind}.txt")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${src}")
     file(READ "${src}" tn_${kind})
-    string(STRIP "${tn_${kind}}" tn_${kind})
+    string(REGEX REPLACE "[\r\n]+$" "" tn_${kind} "${tn_${kind}}")
 endforeach()
 configure_file("${CMAKE_CURRENT_LIST_DIR}/taildrive-tutorial.hpp.in" "${CMAKE_CURRENT_BINARY_DIR}/taildrive-tutorial.hpp" @ONLY)
 target_include_directories(bridge PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")

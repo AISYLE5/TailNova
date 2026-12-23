@@ -56,7 +56,6 @@ public:
     Backend confirmBackend=Backend::Unavailable;
     bool switchPending=false;
     string backendNotice;
-    GtkWidget *deviceOverview=nullptr,*deviceHeading=nullptr;
     GtkWidget* accountRow=nullptr;
     GtkWidget* accountButton=nullptr;
     GtkWidget* coreVersionRow=nullptr;

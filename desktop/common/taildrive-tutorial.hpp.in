@@ -2,11 +2,15 @@
 #pragma once
 #include <string>
 namespace tn::tutorial {
-enum class Part { Field, Entry, Grant };
-inline std::string snippet(Part part) {
-    const std::string node=R"TN(@tn_node@)TN";
-    if (part == Part::Field) return "\"nodeAttrs\": [\n" + node + "\n],";
-    if (part == Part::Entry) return node + ",";
-    return std::string(R"TN(@tn_grant@)TN") + ",";
+inline std::string indent(const std::string& value,int spaces){
+    std::string pad(spaces,' '),out=pad;
+    for(auto c:value){out+=c;if(c=='\n')out+=pad;}
+    return out;
+}
+// The three clients render the same policy as one selectable, read-only document.
+inline std::string document(){
+    auto result="{\n  \"nodeAttrs\": [\n"+indent(R"TN(@tn_node@)TN",4)+"\n  ],\n  \"grants\": [\n"
+           +indent(R"TN(@tn_grant@)TN",4)+",\n"+R"TN(@tn_context@)TN";
+    return result;
 }
 }

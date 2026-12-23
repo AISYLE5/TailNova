@@ -36,10 +36,7 @@ Devices Devices::from(Network net) {
     }
     result.state = State::Connected;
     result.subtitle = tr(TN_TEXT("已连接"), TN_TEXT("Connected"));
-    auto sep=tr(TN_TEXT("·"),TN_TEXT(" · "));
-    result.subtitle += sep; result.subtitle += nativeString(net.pc); result.subtitle += sep;
-    result.subtitle += nativeString(std::to_string(net.peers.size()));
-    result.subtitle += tr(TN_TEXT("台设备"), net.peers.size() == 1 ? TN_TEXT(" device") : TN_TEXT(" devices"));
+    if(!net.pc.empty()){result.subtitle+=TN_TEXT(" · ");result.subtitle+=nativeString(net.pc);}
     result.devices.reserve(net.peers.size());
     for (auto& peer : net.peers) {
         auto address = nativeString(peer.ip);

@@ -4,7 +4,7 @@
 #include "visual.hpp"
 
 namespace tn::flyout {
-enum class Kind { Heading, Divider, Desktop, Mobile, Open, Send, Quit };
+enum class Kind { Heading, Divider, Desktop, Mobile, Open, Send, Quit, Edit, Stop, Reset, Copy, SelectAll, Drive, Checked };
 struct Row { UINT id; Kind kind; wstring label, detail; };
 using Rows=vector<Row>;
 Rows devices(const ui::Devices& model);

@@ -5,10 +5,14 @@ spec=spec_from_file_location("drive",Path(__file__).resolve().parents[2]/"deskto
 d=module_from_spec(spec);spec.loader.exec_module(d)
 d.backend=lambda:"private"
 d.identity=lambda kind:"fixture"
-d.capabilities=lambda *args:{"drive:share","drive:access"}
+import os
+d.capabilities=lambda *args:set() if os.environ.get("TN_TEST_SETUP_ONLY") else {"drive:share","drive:access"}
 def drive(kind,cmd,*args,**kw):
     assert cmd=="list"
-    return "name            path              as\n------------    --------------    ----\nfixture         /demo/FixtureShare    user"
+    items=[("photos","/home/demo/Pictures","demo"),("projects","/home/demo/Projects","demo")] if os.getenv("TN_TEST_FOLDERS_PREVIEW") else [("fixture","/demo/FixtureShare","user")]
+    name=max(len(x[0]) for x in items);path=max(len(x[1]) for x in items)
+    fmt=lambda a,b,c:f"{a:<{name}}    {b:<{path}}    {c}"
+    return "\n".join([fmt("name","path","as"),fmt("-"*name,"-"*path,"----"),*[fmt(*x) for x in items]])
 d.drive=drive
 def offline(*a,**kw):raise AssertionError("External calls must not be used by this fixture")
 d.shell=offline

@@ -53,8 +53,41 @@ public final class TaildriveActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService work = Executors.newSingleThreadExecutor();
     private final ArrayDeque<Integer> pages = new ArrayDeque<>();
-    private LinearLayout root, rows, introCard;
-    private TextView heading, status, jobLabel, cancel;
+    private LinearLayout root, workspace, rows, introCard;
+    private boolean onlyGuide=true;
+    private final Runnable recheck=this::load;
+    private ProgressBar loading;
+    private ImageView empty;
+    private LinearLayout transfer;
+    private String lastJobError = "";
+    private FrameLayout barFrame;
+    private ImageButton refresh;
+    private ImageButton tool(LinearLayout bar,int drawable,int label,Runnable click){
+        ImageButton b=new ImageButton(this);b.setImageResource(drawable);b.setColorFilter(ink);
+        b.setContentDescription(getString(label));b.setOnClickListener(v->click.run());
+        android.util.TypedValue ripple=new android.util.TypedValue();
+        if(getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless,ripple,true))b.setBackgroundResource(ripple.resourceId);
+        if(android.os.Build.VERSION.SDK_INT>=26)b.setTooltipText(getString(label));
+        b.setPadding(dp(12),dp(12),dp(12),dp(12));bar.addView(b,new LinearLayout.LayoutParams(dp(48),dp(48)));return b;
+    }
+    private void notice(String text) {
+        if (active && alive()) Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+    }
+
+    private void transferState(boolean visible) {
+        transfer.setContentDescription(visible ? getString(R.string.drive_download, filename) : null);
+        transfer.setVisibility(visible ? View.VISIBLE : View.GONE);
+    }
+
+    private void pageButton(int label, boolean previous, Runnable click) {
+        LinearLayout holder = new LinearLayout(this);
+        holder.setGravity(android.view.Gravity.END);
+        rows.addView(holder);
+        ImageButton button = tool(holder, R.drawable.ic_chevron, label, click);
+        boolean rtl = holder.getResources().getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        button.setRotation(previous != rtl ? 180f : 0f);
+    }
+
     private ScrollView pageScroll;
     private String displayedPath;
     private String path = "/", scope = "-", job = "", filename = "";
@@ -64,39 +97,25 @@ public final class TaildriveActivity extends Activity {
     private int dp(int n) {
         return Ui.dp(this, n);
     }
-    private TextView act(LinearLayout parent, int res, Runnable fn) {
-        TextView b = actionLabel(getString(res));
-        boolean row = parent.getOrientation() == LinearLayout.HORIZONTAL;
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(row ? -2 : -1, -2);
-        if (row) lp.setMarginEnd(dp(8)); else lp.topMargin = dp(6);
-        parent.addView(b, lp);
-        b.setOnClickListener(v -> fn.run());
-        return b;
-    }
-    private void copyPolicy(boolean existing, boolean grant) {
-        int id = grant ? R.raw.taildrive_grant : R.raw.taildrive_node;
+    private String rawText(int id) throws java.io.IOException {
         try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(
                 getResources().openRawResource(id), java.nio.charset.StandardCharsets.UTF_8))) {
             StringBuilder out = new StringBuilder();
             for (String line; (line = r.readLine()) != null;) out.append(line).append('\n');
-            String value = out.toString().trim();
-            value = !grant && !existing ? "\"nodeAttrs\": [\n" + value + "\n]," : value + ",";
-            android.content.ClipboardManager cb = getSystemService(android.content.ClipboardManager.class);
-            if (cb == null) throw new IllegalStateException();
-            cb.setPrimaryClip(android.content.ClipData.newPlainText("Taildrive JSON", value));
-            if (android.os.Build.VERSION.SDK_INT < 33) Toast.makeText(this,R.string.drive_guide_copied,Toast.LENGTH_SHORT).show();
-        } catch (java.io.IOException | RuntimeException e) {
-            Toast.makeText(this,R.string.drive_copy_failed,Toast.LENGTH_SHORT).show();
+            return out.length()==0?"":out.substring(0,out.length()-1);
         }
     }
+    private String indent4(String s){return "    "+s.replace("\n","\n    ");}
     private void addSetup(LinearLayout parent) {
-        TextView first = Ui.label(this,getString(R.string.drive_setup_node),14,ink);
-        first.setPadding(0,dp(10),0,0); parent.addView(first);
-        act(parent,R.string.drive_copy_attrs,() -> copyPolicy(false,false));
-        act(parent,R.string.drive_copy_entry,() -> copyPolicy(true,false));
-        TextView second = Ui.label(this,getString(R.string.drive_setup_grant),14,ink);
-        second.setPadding(0,dp(10),0,0); parent.addView(second);
-        act(parent,R.string.drive_copy_grant,() -> copyPolicy(false,true));
+        try{
+            String json="{\n  \"nodeAttrs\": [\n"+indent4(rawText(R.raw.taildrive_node))+
+                    "\n  ],\n  \"grants\": [\n"+indent4(rawText(R.raw.taildrive_grant))+",\n"+rawText(R.raw.taildrive_context);
+            TextView code=Ui.label(this,json,13,ink);
+            code.setTypeface(android.graphics.Typeface.MONOSPACE);
+            code.setTextDirection(View.TEXT_DIRECTION_LTR);code.setGravity(android.view.Gravity.LEFT);
+            code.setTextIsSelectable(true);
+            code.setPadding(dp(4),dp(3),dp(4),dp(3));parent.addView(code);
+        }catch(java.io.IOException e){Toast.makeText(this,R.string.drive_json_unavailable,Toast.LENGTH_SHORT).show();}
     }
     @Override
     protected void onCreate(Bundle b) {
@@ -111,7 +130,24 @@ public final class TaildriveActivity extends Activity {
         pageScroll = new ScrollView(this);
         pageScroll.setFillViewport(true);
         pageScroll.setBackgroundColor(paper);
-        setContentView(pageScroll);
+        LinearLayout screen=new LinearLayout(this);screen.setOrientation(LinearLayout.VERTICAL);screen.setBackgroundColor(paper);
+        barFrame=new FrameLayout(this);barFrame.setVisibility(View.GONE);screen.addView(barFrame,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout bar=new LinearLayout(this){
+            @Override protected void onMeasure(int width,int height){
+                int max=Math.min(View.MeasureSpec.getSize(width),dp(620));super.onMeasure(View.MeasureSpec.makeMeasureSpec(max,View.MeasureSpec.EXACTLY),height);
+            }
+        };
+        bar.setGravity(android.view.Gravity.CENTER_VERTICAL);bar.setPadding(dp(8),dp(8),dp(8),dp(6));
+        barFrame.addView(bar,new FrameLayout.LayoutParams(-1,-2,android.view.Gravity.CENTER_HORIZONTAL));
+        TextView brand = Ui.label(this, getString(R.string.taildrive_group).toUpperCase(Locale.ROOT), 14, ink);
+        brand.setTypeface(null, android.graphics.Typeface.BOLD);
+        brand.setLetterSpacing(0.09f);
+        brand.setPadding(dp(12), 0, dp(8), 0);
+        if (android.os.Build.VERSION.SDK_INT >= 28) brand.setAccessibilityHeading(true);
+        bar.addView(brand, new LinearLayout.LayoutParams(0,-2,1));
+        tool(bar,R.drawable.ic_drive_back,R.string.drive_back,this::up);
+        refresh=tool(bar,R.drawable.ic_refresh,R.string.drive_retry,this::load);
+        screen.addView(pageScroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(screen);
         FrameLayout center = new FrameLayout(this);
         pageScroll.addView(center);
         root = new LinearLayout(this) {
@@ -124,57 +160,73 @@ public final class TaildriveActivity extends Activity {
         root.setOrientation(1);
         root.setPadding(dp(20), dp(20), dp(20), dp(24));
         root.setBackgroundColor(paper);
-        TextView brand = Ui.label(this,"TAILDRIVE",12,muted);
-        brand.setLetterSpacing(.12f);
-        root.addView(brand);
-        TextView title = Ui.pageTitle(this, R.string.drive_title);
-        title.setTextColor(ink);
-        root.addView(title);
-        TextView caption = Ui.label(this, getString(R.string.drive_intro), 14, muted);
-        caption.setPadding(0,dp(4),0,dp(14));
-        root.addView(caption);
-        LinearLayout bar = new LinearLayout(this);
-        root.addView(bar);
-        act(bar, R.string.drive_back, this::up);
-        act(bar, R.string.drive_retry, this::load);
-        heading = Ui.label(this, "", 18, ink);
-        heading.setTypeface(null, android.graphics.Typeface.BOLD);
-        heading.setPadding(0,dp(18),0,dp(6));
-        if (android.os.Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
-        heading.setTextIsSelectable(true);
-        root.addView(heading);
-        status = Ui.label(this, "", 14, muted);
-        root.addView(status);
-        jobLabel = Ui.label(this, "", 14, ink);
-        root.addView(jobLabel);
-        cancel = act(root, R.string.drive_cancel, () -> {
+        workspace=new LinearLayout(this);workspace.setOrientation(LinearLayout.VERTICAL);
+        workspace.setVisibility(View.GONE);root.addView(workspace);
+        loading = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
+        loading.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(muted));
+        loading.setContentDescription(getString(R.string.drive_loading));
+        LinearLayout.LayoutParams loadingParams = new LinearLayout.LayoutParams(dp(24), dp(24));
+        loadingParams.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+        workspace.addView(loading, loadingParams);
+        empty = new ImageView(this);
+        empty.setImageResource(R.drawable.ic_folder);
+        empty.setColorFilter(muted);
+        empty.setVisibility(View.GONE);
+        LinearLayout.LayoutParams emptyParams = new LinearLayout.LayoutParams(dp(30), dp(30));
+        emptyParams.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+        emptyParams.topMargin = dp(20);
+        workspace.addView(empty, emptyParams);
+        transfer = new LinearLayout(this);
+        transfer.setGravity(android.view.Gravity.END | android.view.Gravity.CENTER_VERTICAL);
+        workspace.addView(transfer);
+        ProgressBar downloading = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
+        downloading.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(muted));
+        transfer.addView(downloading, new LinearLayout.LayoutParams(dp(20),dp(20)));
+        tool(transfer, R.drawable.ic_drive_cancel, R.string.drive_cancel, () -> {
             String id = job;
-            if (!id.isEmpty())
-                work.execute(() -> {
-                    try {
-                        Api.drive("cancel", id);
-                    } catch (Exception ignored) {
-                    }
-                });
+            if (!id.isEmpty()) work.execute(() -> {
+                try { Api.drive("cancel", id); } catch (Exception e) {
+                    ui.post(() -> notice(why(e)));
+                }
+            });
         });
-        cancel.setVisibility(View.GONE);
+        transferState(false);
         rows = new LinearLayout(this);
         rows.setOrientation(LinearLayout.VERTICAL);
-        root.addView(rows);
+        workspace.addView(rows);
         introCard = new LinearLayout(this);
         introCard.setOrientation(LinearLayout.VERTICAL);
         introCard.setBackground(shape(16));
         introCard.setPadding(dp(16), dp(12), dp(16), dp(12));
-        introCard.addView(Ui.label(this, getString(R.string.drive_setup_title), 16, ink));
-        TextView details = Ui.label(this, getString(R.string.drive_setup_intro), 14, muted);
-        details.setPadding(0, dp(6), 0, dp(8));
-        introCard.addView(details);
-        act(introCard, R.string.drive_console, this::openConsole);
+        TextView explanation=Ui.label(this,getString(R.string.drive_setup_link),14,ink);
+        introCard.addView(explanation);
+        // The address itself is the link, never the surrounding instructions.
+        android.text.SpannableString address=new android.text.SpannableString(CONSOLE_URL);
+        address.setSpan(new android.text.style.ClickableSpan(){
+            @Override public void onClick(View v){openConsole();}
+        },0,address.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        TextView link=Ui.label(this,address,14,ink);link.setLinkTextColor(ink);
+        link.setTextDirection(View.TEXT_DIRECTION_LTR);link.setTextIsSelectable(true);
+        link.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+        link.setPadding(0,dp(6),0,dp(10));introCard.addView(link);
         addSetup(introCard);
         LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1,-2);
         cardParams.topMargin = dp(20);
         root.addView(introCard,cardParams);
-        load();
+        // Do not flash the first-time instructions before the core has answered.
+        introCard.setVisibility(View.GONE);
+        workspace.setVisibility(View.VISIBLE);
+        barFrame.setVisibility(View.VISIBLE);
+        root.setPadding(dp(20),0,dp(20),dp(24));
+    }
+    private void setGuideMode(boolean guide){
+        onlyGuide=guide;
+        workspace.setVisibility(guide?View.GONE:View.VISIBLE);barFrame.setVisibility(guide?View.GONE:View.VISIBLE);
+        root.setPadding(dp(20),guide?dp(20):0,dp(20),dp(24));
+        introCard.setVisibility(guide?View.VISIBLE:View.GONE);
+        introCard.setBackground(null);introCard.setPadding(0,0,0,0);
+        LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)introCard.getLayoutParams();
+        lp.topMargin=0;introCard.setLayoutParams(lp);
     }
     @Override
     protected void onSaveInstanceState(Bundle b) {
@@ -185,17 +237,15 @@ public final class TaildriveActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if(reloadAfterConsole){reloadAfterConsole=false;load();}
-        active = true;
+        active = true;load();
         if (!job.isEmpty()) {
-            jobLabel.setText(getString(R.string.drive_download, filename));
-            cancel.setVisibility(View.VISIBLE);
+            transferState(true);
             ui.post(poll);
         }
     }
     @Override
     protected void onPause() {
-        active = false;
+        active = false;++seq;ui.removeCallbacks(recheck);
         ui.removeCallbacks(poll);
         super.onPause();
     }
@@ -206,13 +256,11 @@ public final class TaildriveActivity extends Activity {
         work.shutdownNow();
     }
     private static final String CONSOLE_URL = "https://console.tailscale.com/admin/acls/file";
-    private boolean reloadAfterConsole;
     private void openConsole() {
         try {
             startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(CONSOLE_URL)));
-            reloadAfterConsole = true;
         } catch (android.content.ActivityNotFoundException | SecurityException e) {
-            status.setText(getString(R.string.drive_admin_unavailable, CONSOLE_URL));
+            Toast.makeText(this,getString(R.string.drive_admin_unavailable, CONSOLE_URL),Toast.LENGTH_LONG).show();
         }
     }
     private boolean alive() {
@@ -278,16 +326,17 @@ public final class TaildriveActivity extends Activity {
         return getString(res);
     }
     private void load() {
+        ui.removeCallbacks(recheck);
         int token = ++seq;
         String dir = path;
         int at = offset;
         String expected = (dir.equals("/") && at == 0) ? "-" : scope;
-        introCard.setVisibility(dir.equals("/") ? View.VISIBLE : View.GONE);
-        heading.setText(dir.equals("/") ? getString(R.string.drive_browse_heading) : dir);
+        refresh.setEnabled(false);
         if (!dir.equals(displayedPath)) pageScroll.scrollTo(0,0);
         displayedPath=dir;
         rows.removeAllViews();
-        status.setText(R.string.drive_loading);
+        loading.setVisibility(View.VISIBLE);
+        empty.setVisibility(View.GONE);
         work.execute(() -> {
             try {
                 JSONObject reply = Api.drive("list", dir, String.valueOf(at), expected);
@@ -295,11 +344,15 @@ public final class TaildriveActivity extends Activity {
                 ui.post(() -> {
                     if (!alive() || token != seq)
                         return;
-                    scope = reply.optString("scope", "-");
+                    if(onlyGuide)setGuideMode(false);
+                    refresh.setEnabled(true);scope = reply.optString("scope", "-");
                     rows.removeAllViews();
-                    status.setText(arr.length() == 0 ? getString(dir.equals("/") ? R.string.drive_root_empty : R.string.drive_empty) : "");
+                    loading.setVisibility(View.GONE);
+                    empty.setImageResource(R.drawable.ic_folder);
+                    empty.setContentDescription(getString(dir.equals("/") ? R.string.drive_root_empty : R.string.drive_empty));
+                    empty.setVisibility(arr.length() == 0 ? View.VISIBLE : View.GONE);
                     if (!pages.isEmpty())
-                        act(rows, R.string.drive_prev, () -> {
+                        pageButton(R.string.drive_prev, true, () -> {
                             offset = pages.pop();
                             load();
                         });
@@ -310,13 +363,10 @@ public final class TaildriveActivity extends Activity {
                         String name = item.optString("name");
                         boolean folder = item.optBoolean("folder");
                         TextView b = actionLabel(name);
-                        android.graphics.drawable.Drawable icon = getDrawable(folder ? R.drawable.ic_folder : R.drawable.ic_download).mutate();
+                        android.graphics.drawable.Drawable icon = getDrawable(folder ? R.drawable.ic_folder : R.drawable.ic_drive_file).mutate();
                         icon.setTint(muted); icon.setBounds(0,0,dp(20),dp(20));
-                        android.graphics.drawable.Drawable arrow = null;
-                        if (folder) {
-                            arrow=getDrawable(R.drawable.ic_chevron).mutate();
-                            arrow.setTint(muted); arrow.setBounds(0,0,dp(16),dp(16));
-                        }
+                        android.graphics.drawable.Drawable arrow=getDrawable(folder?R.drawable.ic_chevron:R.drawable.ic_download).mutate();
+                        arrow.setTint(muted);arrow.setBounds(0,0,dp(18),dp(18));
                         b.setCompoundDrawablesRelative(icon,null,arrow,null);
                         b.setCompoundDrawablePadding(dp(12));
                         b.setMinHeight(dp(52));
@@ -330,7 +380,7 @@ public final class TaildriveActivity extends Activity {
                         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
                         rows.addView(b, lp);
                         View rule=new View(this); rule.setBackgroundColor(line);
-                        rows.addView(rule,new LinearLayout.LayoutParams(-1,1));
+                        LinearLayout.LayoutParams divider=new LinearLayout.LayoutParams(-1,1);divider.setMarginStart(dp(36));rows.addView(rule,divider);
                         String child = (dir.equals("/") ? "" : dir) + "/" + name;
                         b.setOnClickListener(v -> {
                             if (folder) {
@@ -343,7 +393,7 @@ public final class TaildriveActivity extends Activity {
                         });
                     }
                     if (reply.optBoolean("more"))
-                        act(rows, R.string.drive_more, () -> {
+                        pageButton(R.string.drive_more, false, () -> {
                             pages.push(offset);
                             offset = reply.optInt("next");
                             load();
@@ -352,16 +402,16 @@ public final class TaildriveActivity extends Activity {
             } catch (Exception e) {
                 ui.post(() -> {
                     if (alive() && token == seq) {
-                        if ("drive-account".equals(e.getMessage())) {
-                            scope = "-";
-                            path = "/";
-                            pages.clear();
-                            offset = 0;
-                            introCard.setVisibility(View.VISIBLE);
-                            heading.setText(R.string.drive_browse_heading);
-                            displayedPath="/"; pageScroll.scrollTo(0,0);
+                        loading.setVisibility(View.GONE);
+                        refresh.setEnabled(true);String why=e.getMessage();
+                        if(DriveSetup.guideOnError(why,onlyGuide)){
+                            scope="-";path="/";pages.clear();offset=0;
+                            setGuideMode(true);pageScroll.scrollTo(0,0);displayedPath="/";
+                            if(active)ui.postDelayed(recheck,8000);
+                            return;
                         }
-                        status.setText(why(e));
+                        if(onlyGuide)setGuideMode(false);
+                        notice(why(e));
                     }
                 });
             }
@@ -390,15 +440,14 @@ public final class TaildriveActivity extends Activity {
                         return;
                     job = id;
                     filename = name;
-                    jobLabel.setText(getString(R.string.drive_download, name));
-                    cancel.setVisibility(View.VISIBLE);
+                    lastJobError = "";
+                    transferState(true);
                     if (active)
                         ui.post(poll);
                 });
             } catch (Exception e) {
                 ui.post(() -> {
-                    if (alive())
-                        jobLabel.setText(why(e));
+                    notice(why(e));
                 });
             }
         });
@@ -414,6 +463,7 @@ public final class TaildriveActivity extends Activity {
                     if (!alive() || !id.equals(job))
                         return;
                     String state = r.optString("state");
+                    lastJobError = "";
                     if ("running".equals(state)) {
                         if (active)
                             ui.postDelayed(poll, 900);
@@ -421,19 +471,21 @@ public final class TaildriveActivity extends Activity {
                     }
                     job = "";
                     getPreferences(0).edit().remove("download").remove("file").apply();
-                    cancel.setVisibility(View.GONE);
-                    jobLabel.setText("done".equals(state)
+                    transferState(false);
+                    notice("done".equals(state)
                             ? getString(R.string.drive_done, r.optString("detail"))
                             : why(new Exception(r.optString("detail"))));
                 });
             } catch (Exception e) {
                 ui.post(() -> {
                     if (alive() && id.equals(job)) {
-                        jobLabel.setText(why(e));
+                        String message = why(e);
+                        if (!message.equals(lastJobError)) notice(message);
+                        lastJobError = message;
                         if ("drive-job-gone".equals(e.getMessage())) {
                             job = "";
                             getPreferences(0).edit().remove("download").remove("file").apply();
-                            cancel.setVisibility(View.GONE);
+                            transferState(false);
                         } else if (active)
                             ui.postDelayed(poll, 3000);
                     }

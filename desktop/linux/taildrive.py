@@ -73,13 +73,14 @@ def drive(kind,*args,scope=None):
 def shares(table):
     lines=table.splitlines()
     if len(lines)<2:raise ValueError(tr("无法读取共享列表。","Cannot read the share list."))
-    m=re.fullmatch(r"(-{4,})    -{4,}    -{2,}\s*",lines[1])
+    m=re.fullmatch(r"(-{4,})    (-{4,})    -{2,}\s*",lines[1])
     if not m:raise ValueError(tr("无法识别共享列表格式。","Unrecognized share list format."))
-    width=len(m[1]);out={}
+    width=len(m[1]);start=width+4;end=start+len(m[2]);out={}
     for row in lines[2:]:
         name=row[:width].strip()
         if not good_name(name):raise ValueError(tr("共享名称格式无效。","Invalid share name."))
-        out[name]=row[width:].strip()
+        if len(row)<end:raise ValueError("Incomplete Taildrive row")
+        out[name]=(row[start:end].rstrip(" "),row[end:].strip())
     return out
 def good_name(n):return bool(n and len(n)<=128 and n==n.strip() and re.fullmatch(r"[a-z0-9_() ]+",n))
 def share_name():
@@ -157,24 +158,27 @@ def browse(kind,scope):
 def local_snapshot():
     """Read status only. A row action is bound to this backend, account, name and displayed entry."""
     kind=backend();scope=identity(kind);caps=capabilities(kind,scope)
-    if caps is not None and "drive:share" not in caps:
-        return kind,scope,{},tr("这台电脑尚未开通文件夹共享","Folder sharing is not enabled on this computer")
-    current=shares(drive(kind,"list",scope=scope))
-    return kind,scope,current,("" if current else tr("尚未共享任何文件夹","No folders shared yet"))
+    if caps is None or "drive:share" not in caps:
+        return kind,scope,{},"",caps
+    try:current=shares(drive(kind,"list",scope=scope))
+    except (OSError,ValueError,TypeError) as e:return kind,scope,{},str(e),caps
+    return kind,scope,current,("" if current else tr("尚未共享任何文件夹","No folders shared yet")),caps
 
 def main():
     if os.getuid()==0:raise SystemExit("Start TailNova as your desktop user.")
-    intro=tr("首次设置（本人未打标签设备）：在管理台 JSON editor 设置 drive:share / drive:access。保留原规则，替换示例邮箱和共享名 your_share，保存后刷新。",
-             "First-time setup for your untagged devices: configure drive:share / drive:access in JSON editor. Keep existing rules, replace the email and your_share, save and refresh.")
     note=""
     while True:
         try:
-            shown_kind,shown_scope,current,message=local_snapshot()
+            shown_kind,shown_scope,current,message,caps=local_snapshot()
         except (OSError,ValueError,TypeError) as e:
-            shown_kind,shown_scope,current,message=None,None,{},str(e)
+            shown_kind,shown_scope,current,message,caps=None,None,{},str(e),None
         names=list(current)
-        fields=[note,message,*[t for n in names for t in (n,current[n])]]
-        action=ask("workspace",intro,fields)
+        fields=[note,message,*[t for n in names for t in (n,current[n][0])]]
+        can_share="drive:share" in (caps or ())
+        can_access="drive:access" in (caps or ())
+        mode=("workspace" if can_access and can_share else "workspace-local" if can_share else
+              "workspace-remote" if can_access else "setup")
+        action=ask(mode,"",fields if mode!="setup" else [])
         note=""
         if action is None:return
         if action=="refresh":continue
@@ -187,6 +191,7 @@ def main():
             elif action not in ("add","browse","advanced","console"):continue
             if action=="console":
                 shell(["/usr/bin/gio","open",CONSOLE]);continue
+            if mode=="setup":continue
             if action=="advanced":
                 action=menu(tr("挂载与断开","Mounts and connections"),[("mount",tr("挂载到空目录","Mount at an empty directory")),("open",tr("打开已挂载目录","Open a mounted directory")),("unmount",tr("断开挂载","Disconnect a mount"))])
                 if not action:continue

@@ -24,7 +24,7 @@
 #define TD_INTRO 221
 #define TD_BROWSE 222
 #define TD_TIP 223
-#define TD_INTRO_BODY 224
+#define TD_POLICY 224
 #define TD_ITEMS 227
 #define TD_BACK 228
 #define TD_PRODUCT 229
@@ -37,8 +37,10 @@
 #define TD_KICKER 237
 #define TD_FORM_TITLE 238
 
-#define TD_STEP_NODE 239
-#define TD_STEP_GRANT 240
-#define TD_COPY_ATTR 241
-#define TD_COPY_GRANT 242
-#define TD_COPY_ENTRY 243
+#define TD_SETUP_NOTE 239
+#ifdef TN_RESIZE_TEST
+#define TN_DRIVE_FIXTURE_ROWS (WM_APP + 66)
+#define TN_DRIVE_FIXTURE_POLICY (WM_APP + 67)
+#endif
+#define TN_DRIVE_CHECK (WM_APP + 68)
+#define TN_DRIVE_REMEASURE (WM_APP + 69)

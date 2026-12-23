@@ -13,7 +13,7 @@ DEFAULT = """// Default network policy; existing rules are not tutorial material
         {"src":["*"],"dst":["*"],"ip":["*"]},
     ],
     "ssh": [
-        {"action":"accept","src":["autogroup:member"],"dst":["autogroup:self"],"users":["autogroup:nonroot","root"]},
+        {"action":"check","src":["autogroup:member"],"dst":["autogroup:self"],"users":["autogroup:nonroot","root"]},
     ],
 }
 """
@@ -37,22 +37,29 @@ def main():
     node = (RES / "raw/taildrive_node.txt").read_text("utf8").strip()
     rule = (RES / "raw/taildrive_grant.txt").read_text("utf8").strip()
     field, entry, grant = '"nodeAttrs": [\n' + node + '\n],', node + ',', rule + ','
-    user, name = "reader@example.com", "my_photos"
-    def personalize(s):
-        return s.replace("you@example.com", user).replace("your_share", name)
-    policy = parse(personalize(DEFAULT.replace('"grants": [',field + '\n"grants": [\n' + grant)))
-    attrs = {"target": [user], "attr": ["drive:share", "drive:access"]}
+    policy = parse(DEFAULT.replace('"grants": [',field + '\n"grants": [\n' + grant))
+    attrs = {"target": ["*"], "attr": ["drive:share", "drive:access"]}
     assert policy["nodeAttrs"] == [attrs]
     assert policy["ssh"] == original["ssh"]
     assert policy["grants"][1:] == original["grants"]
-    assert policy["grants"][0] == {"src": [user], "dst": ["autogroup:self"],
-        "app": {"tailscale.com/cap/drive": [{"shares": [name], "access": "ro"}]}}
+    assert policy["grants"][0] == {"src": ["*"], "dst": ["*"],
+        "app": {"tailscale.com/cap/drive": [{"shares": ["*"], "access": "rw"}]}}
     other = {"target": ["tag:sample"], "attr": ["funnel"]}
     old = DEFAULT.replace('"grants": [','"nodeAttrs": [' + json.dumps(other) + '],\n"grants": [')
-    existing = parse(personalize(old.replace('"nodeAttrs": [','"nodeAttrs": [' + entry)))
+    existing = parse(old.replace('"nodeAttrs": [','"nodeAttrs": [' + entry))
     assert existing["nodeAttrs"] == [attrs,other]
     assert existing["ssh"] == original["ssh"] and existing["grants"] == original["grants"]
-    print("PASS 3 clipboard snippets: new field, existing array, named read-only grant")
+    # Exact structure of the single selectable document, including the original policy.
+    indent=lambda s:"    "+s.replace("\n","\n    ")
+    newfield='  "nodeAttrs": [\n'+indent(node)+'\n  ],'
+    newrule=indent(rule)+','
+    tail=(RES/"raw/taildrive_context.txt").read_text("utf8").rstrip("\r\n")
+    text="\n".join(("{",newfield,'  "grants": [',newrule,tail))
+    joined=json.loads(text,object_pairs_hook=unique)
+    assert joined==policy and joined["grants"][1:]==original["grants"] and joined["ssh"]==original["ssh"]
+    assert "you@example.com" not in text and "share_name" not in text and all('"ssh"' not in s for s in (newfield,newrule))
+    print("PASS one valid JSON policy, two exact insertions, original network and SSH rules preserved")
+
 
 
 if __name__ == "__main__":
