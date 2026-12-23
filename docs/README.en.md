@@ -34,9 +34,9 @@ Sign in to the same Tailscale account on both devices and keep them online.
 
 ## Shared folders (Taildrive)
 
-Choose **This computer → Share a folder** on Linux or **On this PC → Choose folder…** on Windows to publish a local directory. On Windows, select **Shared with me → Browse shares**; on Linux, choose **Access other devices → Shared with me**. The browser shows the networks, computers and shared folders you can browse; desktop mounting is optional. On Android, open **Send → Shared with me** and choose **Save** only when you want a local copy. Android still requires the supported rooted ARM64 installation; the full module includes the matching core.
+On Windows and Linux, open **Shares → My shares → Add folder** to publish a folder. To browse another computer, select **Shared with me → Browse shares**. Mounting is optional. On Android, open **Settings → Taildrive → View shared folders**, then tap a file and choose **Save to phone** to download it. Android does not mount the remote folders in a file manager; it requires the matching rooted ARM64 module.
 
-No API token is required by TailNova. Open the [first-time JSON editor guide](../android/app/src/main/res/raw/taildrive_setup.md) from the shared folders screen. It shows exactly where to insert the two snippets without replacing existing network or SSH rules. Select **Open Tailscale admin console** to configure Access controls in your browser. TailNova does not open a setup wizard. An empty folder list alone does not mean access is disabled. Taildrive application grants determine who can read or edit published files; the app does not rewrite those rules or share Downloads automatically.
+If Taildrive is not enabled, open https://console.tailscale.com/admin/acls/file and merge the Taildrive settings shown in the app into your existing policy. Keep existing network and SSH rules. The example lets devices in the same tailnet read, change, or delete files in folders you explicitly share. TailNova does not request an API token, change the policy for you, or share Downloads automatically. An empty folder list alone does not mean access is disabled.
 
 ## Additional features
 
