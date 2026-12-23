@@ -1,4 +1,11 @@
 {
-  "repo": "AISYLE5/TailNova",
-  "status": "unpublished"
+  "version": "1.106.7",
+  "tag": "v1.106.7-android",
+  "longVersion": "1.106.7-td2641f8fb",
+  "gitCommit": "d2641f8fb86254fe12d145ff57e6846603ef0257",
+  "assets": {
+    "arm64": "tailscale_1.106.7_arm64.tgz"
+  },
+  "publishedAtEpoch": 1798033698,
+  "repo": "AISYLE5/TailNova"
 }
