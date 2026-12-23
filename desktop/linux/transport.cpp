@@ -18,7 +18,7 @@ void runFileCp(const PathList& command, TransferInput input) {
     Fd cancel = input ? makeEvent() : Fd{};
     std::thread writer;
     Finally join{[&] { if (writer.joinable()) writer.join(); }};
-    auto child = spawn(cli(), command, bool(input), false);
+    auto child = spawn(input.official ? officialClient : cli(), command, bool(input), false);
     if (input) {
         writer = std::thread([&, pipe = std::move(child.input)]() mutable {
             try {
@@ -47,8 +47,8 @@ void runFileCp(const PathList& command, TransferInput input) {
     require(code == 0 && !output.failed);
 }
 
-FileCollector::FileCollector(string directory, std::function<void(const string&)> onError)
-    : directory(std::move(directory)), onError(std::move(onError)) {}
+FileCollector::FileCollector(string directory, std::function<void(const string&)> onError, bool official)
+    : directory(std::move(directory)), onError(std::move(onError)), official(official) {}
 
 FileCollector::~FileCollector() { stop(); }
 
@@ -76,7 +76,7 @@ void FileCollector::run() {
         try {
             require(g_mkdir_with_parents(directory.c_str(), 0700) == 0,
                     tr("无法创建收件目录。", "Cannot create the receive folder."));
-            auto child = spawn(cli(), collectCommand(directory), false, true);
+            auto child = spawn(official ? officialClient : cli(), collectCommand(directory), false, true);
             child.wait(cancel.get());
             if (!stopping(0) && onError)
                 onError(tr("Taildrop 自动收件进程已退出，将自动重试。", "Taildrop auto-receive exited; retrying."));

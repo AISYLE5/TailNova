@@ -52,6 +52,16 @@ static void checkPalette(tn::Core& c, bool dark, GtkWidget* popup=nullptr){
     assert(!other&&(popup||coloredDot));
     g_object_unref(texture);gsk_render_node_unref(node);g_object_unref(paintable);
 }
+static void savePage(GtkWindow* window,const char* page){
+    if(!g_getenv("TN_TEST_WORKSPACE_PREVIEW"))return;
+    for(int i=0;i<35;++i){while(g_main_context_iteration(nullptr,FALSE)){}g_usleep(8000);}
+    auto w=GTK_WIDGET(window);auto paint=gtk_widget_paintable_new(w);auto snap=gtk_snapshot_new();
+    gdk_paintable_snapshot(paint,snap,gtk_widget_get_width(w),gtk_widget_get_height(w));
+    auto node=gtk_snapshot_free_to_node(snap);assert(node);
+    auto tx=gsk_renderer_render_texture(gtk_native_get_renderer(GTK_NATIVE(w)),node,nullptr);
+    auto name=std::string(g_getenv("TN_TEST_WORKSPACE_PREVIEW"))+"/Linux-"+page+".png";
+    assert(gdk_texture_save_to_png(tx,name.c_str()));g_object_unref(tx);gsk_render_node_unref(node);g_object_unref(paint);
+}
 // Ask the actual StatusNotifierItem just as a desktop tray host would.
 static void checkTrayIcon(){
     auto* bus=g_bus_get_sync(G_BUS_TYPE_SESSION,nullptr,nullptr);assert(bus);
@@ -69,11 +79,48 @@ static void checkTrayIcon(){
     assert(std::string(g_variant_get_string(icon,nullptr))=="tailnova");
     g_variant_unref(icon);g_variant_unref(reply);tray.stop();g_object_unref(bus);
 }
-int main(){
+// Exercise the live GTK allocation, not just the declared minimum size.
+static void resizeWindow(tn::Core& c){
+    auto* win=GTK_WIDGET(c.window);
+    auto* scroll=gtk_widget_get_ancestor(c.accountRow,GTK_TYPE_SCROLLED_WINDOW);
+    assert(scroll);
+    for(auto size:{std::pair{320,245},std::pair{900,600},std::pair{300,450},std::pair{560,620}}){
+        gtk_window_set_default_size(c.window,size.first,size.second);
+        bool small=size.first<tn::ui::compactBelow;
+        for(int i=0;i<150;++i){
+            while(g_main_context_iteration(nullptr,FALSE)){}
+            if((gtk_widget_get_width(win)<tn::ui::compactBelow)==small && c.compactLayout==small &&
+               abs(gtk_widget_get_height(win)-size.second)<55)break;
+            g_usleep(8000);
+        }
+        assert(c.compactLayout==small);
+        assert((gtk_menu_button_get_icon_name(GTK_MENU_BUTTON(c.deviceButton))!=nullptr)==small);
+        assert((gtk_button_get_icon_name(GTK_BUTTON(c.accountButton))!=nullptr)==small);
+        for(auto* action:{c.accountButton,c.coreUpdateButton}){
+            graphene_rect_t r{};assert(gtk_widget_compute_bounds(action,scroll,&r));
+            assert(r.size.width>12 && r.origin.x>=0 && r.origin.x+r.size.width<=gtk_widget_get_width(scroll)+1);
+        }
+        auto* adj=gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroll));
+        if(size.second==245){
+            double bottom=gtk_adjustment_get_upper(adj)-gtk_adjustment_get_page_size(adj);assert(bottom>0);
+            gtk_adjustment_set_value(adj,bottom);assert(gtk_adjustment_get_value(adj)>=bottom-1);
+            gtk_adjustment_set_value(adj,0);
+        }
+    }
+}
+int main(int argc,char** argv){
     adw_init();checkTrayIcon();
     auto* app=gtk_application_new("org.aisyle.TailNova.AccountFixture",G_APPLICATION_NON_UNIQUE);
     assert(g_application_register(G_APPLICATION(app),nullptr,nullptr));
-    tn::Core core(app);tn::buildWindow(core);assert(updateButton(GTK_WIDGET(core.window)));
+    if(argc==2 && std::string(argv[1])=="--preview-zh"){
+        assert(g_getenv("TN_TEST_DRIVE_HELPER")&&g_getenv("TN_TEST_WORKSPACE_PREVIEW"));
+        tn::chinese=true;g_setenv("LC_ALL","zh_CN.UTF-8",TRUE);
+        tn::Core preview(app);tn::buildWindow(preview,g_getenv("TN_TEST_DRIVE_HELPER"));
+        gtk_window_present(preview.window);auto stack=GTK_STACK(g_object_get_data(G_OBJECT(preview.window),"tn-workspace-stack"));
+        gtk_stack_set_visible_child_name(stack,"shares");savePage(preview.window,"sharing-zh");
+        preview.shutdown();gtk_window_destroy(preview.window);g_object_unref(app);return 0;
+    }
+    tn::Core core(app);tn::buildWindow(core,g_getenv("TN_TEST_DRIVE_HELPER")?g_getenv("TN_TEST_DRIVE_HELPER"):"/usr/lib/tailnova/taildrive.py");assert(updateButton(GTK_WIDGET(core.window)));
     auto* settings=gtk_widget_get_parent(core.accountRow);
     std::vector<std::string> titles;
     for(auto* row=gtk_widget_get_first_child(settings);row;row=gtk_widget_get_next_sibling(row)){
@@ -85,7 +132,7 @@ int main(){
         }
         if(titles.back()=="Tailscale core")assert(row==core.coreVersionRow && updateButton(row));
     }
-    assert((titles==std::vector<std::string>{"Account","Default sending device","Receive folder","Start at boot","TailNova version","Tailscale core","Set shortcut"}));
+    assert((titles==std::vector<std::string>{"Account","Start at boot","TailNova version","Tailscale core","Set shortcut"}));
     assert(GTK_IS_MENU_BUTTON(core.deviceButton) && std::string(gtk_menu_button_get_label(GTK_MENU_BUTTON(core.deviceButton)))=="Select");
     assert(gtk_widget_get_next_sibling(settings)==nullptr); // no bottom send card or button
     auto net=tn::parseStatus(R"({"BackendState":"NeedsLogin","Version":"1.106.6-test-build"})");
@@ -104,14 +151,51 @@ int main(){
     assert(core.settings.defaultPeer.empty() && core.model.selected==0);
     gtk_window_present(core.window);
     while(g_main_context_iteration(nullptr,FALSE)){}
+    auto stack=GTK_STACK(g_object_get_data(G_OBJECT(core.window),"tn-workspace-stack"));assert(stack);
+    auto visibleTab=gtk_widget_get_ancestor(gtk_stack_get_visible_child(stack),GTK_TYPE_WINDOW);assert(visibleTab==GTK_WIDGET(core.window));
+    auto switcher=[&](auto&& self,GtkWidget* w)->GtkWidget*{
+        if(GTK_IS_STACK_SWITCHER(w))return w;
+        for(auto c=gtk_widget_get_first_child(w);c;c=gtk_widget_get_next_sibling(c))if(auto child=self(self,c))return child;
+        return nullptr;};
+    auto nav=switcher(switcher,GTK_WIDGET(core.window));assert(nav && gtk_widget_get_mapped(nav));
+    auto windowCount=g_list_model_get_n_items(gtk_window_get_toplevels());
+    savePage(core.window,"transfer");
+    gtk_stack_set_visible_child_name(stack,"shares");
+    auto frame=[&](auto&& self,GtkWidget* w,const char* needle)->GtkWidget*{
+        if(GTK_IS_LABEL(w)&&!strcmp(gtk_label_get_text(GTK_LABEL(w)),needle))return w;
+        for(auto c=gtk_widget_get_first_child(w);c;c=gtk_widget_get_next_sibling(c))if(auto found=self(self,c,needle))return found;
+        return nullptr;
+    };
+    if(g_getenv("TN_TEST_DRIVE_HELPER")){
+        auto lookup=[&](const char* label){GtkWidget* hit=nullptr;for(int j=0;j<250&&!hit;++j){
+            while(g_main_context_iteration(nullptr,FALSE)){}hit=frame(frame,gtk_stack_get_visible_child(stack),label);g_usleep(8000);}assert(hit);return hit;};
+        auto advanced=lookup("Mounts and connections…");savePage(core.window,"shares");
+        g_signal_emit_by_name(gtk_widget_get_ancestor(advanced,GTK_TYPE_BUTTON),"clicked");
+        auto back=lookup("Cancel and go back");
+        g_signal_emit_by_name(gtk_widget_get_ancestor(back,GTK_TYPE_BUTTON),"clicked");
+        lookup("Mounts and connections…");
+    }
+    assert(g_list_model_get_n_items(gtk_window_get_toplevels())==windowCount);
+    gtk_stack_set_visible_child_name(stack,"settings");
+    savePage(core.window,"settings");
+    resizeWindow(core);
+    if(argc==2 && std::string(argv[1])=="--resize-only"){
+        core.shutdown();gtk_window_destroy(core.window);g_object_unref(app);
+        puts("PASS GTK resize fixture");return 0;
+    }
+    gtk_stack_set_visible_child_name(stack,"transfer");
     for(bool dark:{false,true}){
         core.updatingUi=true;adw_switch_row_set_active(ADW_SWITCH_ROW(core.autostartRow),dark);core.updatingUi=false;
-        gtk_widget_grab_focus(core.accountButton);checkPalette(core,dark);
+        gtk_widget_grab_focus(core.deviceButton);checkPalette(core,dark);
         gtk_menu_button_popup(GTK_MENU_BUTTON(core.deviceButton));
         auto* menu=gtk_menu_button_get_popover(GTK_MENU_BUTTON(core.deviceButton));
         assert(menu&&gtk_widget_get_visible(GTK_WIDGET(menu)));
         checkPalette(core,dark,GTK_WIDGET(menu));gtk_menu_button_popdown(GTK_MENU_BUTTON(core.deviceButton));
     }
+    assert(core.picker.open({},{}));core.picker.devicesUpdated(core.model);
+    assert(core.picker.window()==core.window && !strcmp(gtk_stack_get_visible_child_name(stack),"send-target"));
+    gtk_stack_set_visible_child_name(stack,"settings");
+    assert(!core.picker.window()&&g_list_model_get_n_items(gtk_window_get_toplevels())==windowCount);
     // Asking for a recipient must not map Settings, create duplicate windows,
     // or change the default. Cancelling cannot send the clipboard or files.
     gtk_widget_set_visible(GTK_WIDGET(core.window),FALSE);
@@ -119,6 +203,7 @@ int main(){
     core.picker.devicesUpdated(core.model);
     auto* chooser=core.picker.window();
     assert(chooser && chooser!=core.window && gtk_widget_get_visible(GTK_WIDGET(chooser)));
+    assert(gtk_window_get_resizable(chooser));
     assert(!gtk_widget_get_visible(GTK_WIDGET(core.window)));
     assert(!gtk_window_get_transient_for(chooser));
     assert(!core.picker.open({}, {}) && core.picker.window()==chooser);
@@ -126,7 +211,10 @@ int main(){
     assert(!core.picker.window() && !gtk_widget_get_visible(GTK_WIDGET(core.window)));
     assert(core.settings.defaultPeer.empty());
     gtk_window_present(core.window);
-    core.model.serviceReady=true;core.model.state=tn::ui::State::Offline;core.model.signedIn=false;
+    gtk_stack_set_visible_child_name(stack,"settings");
+    core.model.serviceReady=true;core.model.official=true;core.applyNetworkUi();
+    assert(!gtk_widget_get_sensitive(core.accountButton) && !gtk_widget_get_sensitive(core.coreUpdateButton));
+    core.model.official=false;core.model.state=tn::ui::State::Offline;core.model.signedIn=false;
     core.applyNetworkUi();
     assert(gtk_widget_get_sensitive(core.accountButton));
     assert(std::string(gtk_button_get_label(GTK_BUTTON(core.accountButton)))=="Sign in");
@@ -134,18 +222,10 @@ int main(){
     assert(std::string(adw_action_row_get_subtitle(ADW_ACTION_ROW(core.accountRow)))=="me@example.test");
     assert(std::string(gtk_button_get_label(GTK_BUTTON(core.accountButton)))=="Sign out");
     g_signal_emit_by_name(core.accountButton,"clicked");
-    auto* windows=gtk_window_get_toplevels();bool found=false;
-    for(guint i=0;i<g_list_model_get_n_items(windows);i++){
-        auto* w=g_list_model_get_item(windows,i);
-        if(ADW_IS_MESSAGE_DIALOG(w)){
-            auto*d=ADW_MESSAGE_DIALOG(w);
-            assert(std::string(adw_message_dialog_get_default_response(d))=="cancel");
-            assert(adw_message_dialog_has_response(d,"logout"));
-            assert(adw_message_dialog_get_response_appearance(d,"logout")==ADW_RESPONSE_DESTRUCTIVE);
-            adw_message_dialog_response(d,"cancel");found=true;
-        }
-        g_object_unref(w);
-    }
-    assert(found&&!core.accountPending);
+    assert(!strcmp(gtk_stack_get_visible_child_name(stack),"signout"));
+    assert(g_list_model_get_n_items(gtk_window_get_toplevels())==windowCount);
+    auto cancel=frame(frame,gtk_stack_get_visible_child(stack),"Cancel");assert(cancel);
+    g_signal_emit_by_name(gtk_widget_get_ancestor(cancel,GTK_TYPE_BUTTON),"clicked");
+    assert(!core.accountPending&&!strcmp(gtk_stack_get_visible_child_name(stack),"settings"));
     core.shutdown();gtk_window_destroy(core.window);g_object_unref(app);
 }

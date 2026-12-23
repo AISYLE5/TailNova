@@ -5,6 +5,7 @@ go to private test locations. Requires the standard official Windows install.
 """
 import ctypes
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess as sp
@@ -40,14 +41,21 @@ def main():
         install=t/'installed'
         (t/'programs').mkdir(); (t/'desktop').mkdir()
         nsi=(SRC/'package.nsi').read_text('utf-8')
+        # Fixture-only overrides; never change the user's display language or touch SCM.
+        lang=os.environ.get('TN_WIZARD_TEST_LANG','')
+        assert lang in ('','1033','2052')
+        if lang:nsi=nsi.replace('Function .onInit\n','Function .onInit\n  StrCpy $LANGUAGE '+lang+'\n')
+        service=os.environ.get('TN_WIZARD_TEST_SERVICE','Official')
+        assert service in ('Official','Owned')
+
         for old,new,expected in [
                 ('RequestExecutionLevel admin','RequestExecutionLevel user',1),
                 ('SetCompressor /SOLID lzma','SetCompressor zlib',1),
-                ('"$PROGRAMFILES64\\TailNova"',f'"{install}"',2),
-                ('$SMPROGRAMS',str(t/'programs'),2),
+                ('"$PROGRAMFILES64\\TailNova"',f'"{install}"',3),
+                ('$SMPROGRAMS',str(t/'programs'),3),
                 ('Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TailNova',key,1),
                 ('$DESKTOP',str(t/'desktop'),4),
-                (' HKLM ',' HKCU ',10)]:
+                (' HKLM ',' HKCU ',14)]:
             # Abort before compiling if release destinations have changed.
             count=nsi.count(old)
             assert count==expected,(old,count,expected)
@@ -87,6 +95,7 @@ function Get-SetupServiceState($r) {return @{Owned=$false;Running=$false;Mode=''
 function Stop-SetupForRollback($r,$s) {}
 function Resume-SetupService($s) {}
 function Invoke-TailNovaCore($op) {
+    if ($op -eq 'Start') {return '@SERVICE@'}
     if ($op -notin 'Prepare','Start','Remove') {throw "Unexpected internal operation: $op"}
 }
 $publish=(Get-Command Publish-SetupFile).ScriptBlock
@@ -96,8 +105,8 @@ function Publish-SetupFile($src,$dst,$bak) {
 }
 try {
     switch ($Action) {
-        'Probe' {[Console]::Out.Write('OfficialRunning')}
-        'Install' {Invoke-SetupTransaction $root $Payload}
+        'Probe' {[Console]::Out.Write('@PROBE@')}
+        'Install' {[Console]::Out.Write([string](Invoke-SetupTransaction $root $Payload))}
         'Remove' {$null=Invoke-SetupRemoval $root}
         'AddCli' {}
         'RemoveCli' {}
@@ -107,7 +116,7 @@ try {
     exit 0
 } catch {[Console]::Error.WriteLine($_.Exception.Message);exit 1}
 """
-        (t/'core-service.ps1').write_text(isolated.replace('@ROOT@',str(install).replace("'","''")),'utf-8')
+        (t/'core-service.ps1').write_text(isolated.replace('@ROOT@',str(install).replace("'","''")).replace('@SERVICE@',service).replace('@PROBE@','OfficialRunning' if service=='Official' else 'OfficialStopped'),'utf-8')
         setup=t/'fixture.exe'
         gui=ROOT/('build/native-arm64' if arch=='arm64' else 'build/native')/'TailNova.exe'
         def compile_fixture(target,file):
@@ -129,7 +138,7 @@ try {
             assert finish in ('open','close','x')
             if len(sys.argv)>1:
                 # An optional UI driver exercises Welcome -> Install -> Finish.
-                capture = ROOT/'build/diagnostics/screenshots/windows/windows-setup-fixture.png'
+                capture = ROOT/'build/diagnostics/screenshots/windows'/f'wizard-{lang or "system"}-{service}-{mode}'/'welcome.png'
                 capture.parent.mkdir(parents=True,exist_ok=True)
                 sp.run([sys.executable,sys.argv[1],setup,capture,mode,finish,result],check=True,timeout=130)
             else: silent_install()
@@ -146,20 +155,25 @@ try {
             if expected:
                 assert action_marker.read_text()==expected
                 action_marker.unlink()
-            assert (t/'programs/TailNova.lnk').is_file()
+            menu_link=t/'programs/TailNova.lnk'
+            assert menu_link.is_file()==pin_test
             assert (t/'desktop/TailNova.lnk').is_file()==chose_desktop
             cli=install/'bin/tailnova.exe'
             for flags,expected in [(['update','--help'],b'--check'),(['up','--help'],b'tailnova up'),(['status','--help'],b'--json'),(['version'],str(json.loads((seed/'seed.json').read_text())['lock']['version']).encode())]:
                 q=sp.run([cli,*flags],capture_output=True,timeout=10)
                 assert q.returncode==0 and expected in q.stdout+q.stderr,(flags,q.returncode)
-            # The official daemon is running, but our dedicated service is
-            # intentionally absent in this fixture. Success would be a leak.
-            if not dedicated:
-                proc=sp.run([install/'bin/tailnova.exe','version','--daemon'],capture_output=True,timeout=18)
-                assert proc.returncode != 0, 'bundled CLI unexpectedly reached a service'
-                assert b'tailnova' in proc.stderr.lower(), 'expected private pipe diagnostic'
-                print('PASS: bundled CLI refuses to use the running official daemon')
-            expected_entries=['TailNova.lnk']
+            # Test the public read-only CLI against the official service, without
+            # compromising the private CLI used for core updates and health checks.
+            if original and original['State']=='Running':
+                official=Path(original['PathName'].strip('"')).with_name('tailscale.exe')
+                actual=json.loads(sp.check_output([cli,'status','--json'],timeout=15))
+                ref=json.loads(sp.check_output([official,'status','--json'],timeout=15))
+                assert (actual['BackendState'],actual['Self']['ID'])==(ref['BackendState'],ref['Self']['ID'])
+                assert sp.run([install/'TailNova.exe','--query-backend']).returncode==11
+                if not dedicated or dedicated=='Stopped':
+                    assert sp.run([install/'core/tailscale.exe','version','--daemon'],capture_output=True,timeout=18).returncode!=0
+                print('PASS: same official backend and node via the public CLI; private health checks remain isolated')
+            expected_entries=['TailNova.lnk'] if pin_test else []
             assert sorted(x.name for x in (t/'programs').iterdir())==expected_entries
             retarget=chose_desktop and len(sys.argv)>5 and sys.argv[5]=='retarget'
             desktop_link=t/'desktop/TailNova.lnk'
@@ -186,6 +200,23 @@ try {
             if retarget:assert desktop_link.read_bytes()==original_link, "repaired over user-edited shortcut"
             assert not action_marker.exists(), "silent repair must not open a GUI or change pins"
             assert (t/'desktop/TailNova.lnk').is_file()==chose_desktop
+            assert menu_link.is_file()==pin_test, 'silent repair changed the Start menu choice'
+            if mode=='both' and len(sys.argv)>1 and not retarget:
+                # Only explicit choices are remembered; uncheck both on repair.
+                repair_capture=capture.parent/'repair'/'welcome.png'
+                repair_capture.parent.mkdir(exist_ok=True)
+                sp.run([sys.executable,sys.argv[1],setup,repair_capture,'none','close',result,'both'],check=True,timeout=130)
+                assert not menu_link.exists() and not desktop_link.exists() and not action_marker.exists()
+            if mode=='none':
+                # Simulate the previous installer's unconditional link. It must
+                # not be promoted to consent on upgrade.
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER,key,0,winreg.KEY_SET_VALUE) as k:
+                    winreg.DeleteValue(k,'StartShortcut')
+                sp.run(['powershell.exe','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',
+                        t/'start-shortcuts.ps1','Add',t/'programs',install],check=True,timeout=30)
+                assert menu_link.exists()
+                silent_install()
+                assert not menu_link.exists() and not action_marker.exists()
             assert state()==original,'official service changed during install or upgrade'
             sp.run([sys.executable,str(Path(__file__).with_name('installer-icons.py')),setup,install/'Uninstall.exe'],check=True,timeout=25)
             sp.run([install/'Uninstall.exe','/S','_?='+str(install)],check=True,timeout=60)

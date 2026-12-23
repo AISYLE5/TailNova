@@ -76,9 +76,25 @@ func (s platformService) active() (bool, error) {
 	}
 	return false, errors.New("TailNova service busy")
 }
-func (s platformService) stop() error    { _, e := s.ctl("Stop"); return e }
-func (s platformService) start() error   { _, e := s.ctl("Start"); return e }
-func (s platformService) healthy() error { return health(s.root) }
+func (s platformService) stop() error  { _, e := s.ctl("Stop"); return e }
+func (s platformService) start() error { _, e := s.ctl("Start"); return e }
+func (s platformService) healthy() error {
+	shared, e := guiBackend(s.root)
+	if e != nil {
+		return e
+	}
+	if shared { // Only our passive supervisor should run; do not probe the official API.
+		running, e := s.active()
+		if e != nil {
+			return e
+		}
+		if !running {
+			return errors.New("private supervisor not running")
+		}
+		return nil
+	}
+	return health(s.root)
+}
 
 func msg(s string, flags uint32) uintptr {
 	p, e := syscall.UTF16PtrFromString(s)
@@ -143,4 +159,51 @@ func openAppRelease(url string) error {
 		return fmt.Errorf("ShellExecuteW: %v (%d)", last, r)
 	}
 	return nil
+}
+
+// Ask the installed GUI's read-only SCM selector. Reserved exit codes keep
+// crashes or missing files from accidentally authorizing another backend.
+func guiBackend(root string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, filepath.Join(root, "TailNova.exe"), "--query-backend")
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		switch exit.ExitCode() {
+		case 10:
+			return false, nil
+		case 11:
+			return true, nil
+		}
+	}
+	return false, errors.New("network service is changing or could not be verified; retry after it has started")
+}
+func clientFor(root string, args []string) (string, error) {
+	private := filepath.Join(root, "core", files()[0])
+	// Help and the local version are properties of the bundled CLI.
+	if (len(args) == 1 && (args[0] == "--help" || args[0] == "-h")) || (len(args) == 2 && (args[1] == "--help" || args[1] == "-h")) {
+		return private, nil
+	}
+	if len(args) == 0 || len(args) == 1 && args[0] == "version" {
+		return private, nil
+	}
+	shared, e := guiBackend(root)
+	if e != nil {
+		return "", e
+	}
+	if !shared {
+		return private, nil
+	}
+	switch args[0] {
+	case "status", "ip", "ping", "file", "drive", "netcheck", "whois", "version":
+		var pf [260]uint16
+		r, _, _ := syscall.NewLazyDLL("shell32.dll").NewProc("SHGetFolderPathW").Call(0, 0x26, 0, 0, uintptr(unsafe.Pointer(&pf[0])))
+		if r != 0 {
+			return "", errors.New("cannot locate the installed official Tailscale client")
+		}
+		return filepath.Join(syscall.UTF16ToString(pf[:]), "Tailscale", "tailscale.exe"), nil
+	default:
+		return "", errors.New("using the official Tailscale service; manage its account and settings with the official Tailscale app or CLI")
+	}
 }

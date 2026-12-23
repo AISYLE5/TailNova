@@ -13,9 +13,9 @@ def prepare(system, arch):
         raise ValueError("unsupported update target")
     src = ROOT/"desktop/updater"
     h = hashlib.sha256()
-    for p in sorted([src/"go.mod",*src.glob("*.go")]):
+    for p in sorted([src/"go.mod",*src.rglob("*.go")]):
         if not p.name.endswith("_test.go"):
-            h.update(p.name.encode()); h.update(p.read_bytes().replace(b"\r\n",b"\n"))
+            h.update(p.relative_to(src).as_posix().encode()+b"\0"); h.update(p.read_bytes().replace(b"\r\n",b"\n"))
     dest = ROOT/"build/core-updater"/h.hexdigest()[:16]/(system+"-"+arch)/("tailnova.exe" if system=="windows" else "tailnova-update")
     if dest.is_file(): return dest
     env=dict(os.environ, GOOS=system, GOARCH=arch, CGO_ENABLED="0", GOWORK="off",GOFLAGS="",GOTOOLCHAIN="local")

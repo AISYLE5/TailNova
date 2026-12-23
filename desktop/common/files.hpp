@@ -13,6 +13,7 @@ inline PathList collectCommand(const NativeString& directory) {
 struct TransferInput {
     const Folder* folder = nullptr;
     const string* png = nullptr;
+    bool official = false; // Pin each batch to the same backend that authenticated the destination.
 
     explicit operator bool() const { return folder || png; }
     void writeTo(OutputPipe pipe) const {

@@ -118,6 +118,14 @@ int main(int argc, char** argv) {
     }
     try {
         resetRuntime();
+        static_assert(classifyBackend("loaded","active")==Backend::Official);
+        static_assert(classifyBackend("loaded","inactive")==Backend::Private);
+        static_assert(classifyBackend("not-found","inactive")==Backend::Private);
+        static_assert(classifyBackend("masked","inactive")==Backend::Private);
+        static_assert(classifyBackend("loaded","activating")==Backend::Unavailable);
+        static_assert(classifyBackend("loaded","deactivating")==Backend::Unavailable);
+        static_assert(classifyBackend("error","active")==Backend::Unavailable);
+        static_assert(classifyBackend("loaded","failed")==Backend::Unavailable);
         testLocalStatus();
         testPeerStatus();
         testDesktopUi();

@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 void testLocalStatus() {
+    auto caps=[](const string& attrs){return parseStatus(R"({"BackendState":"Running","Self":{"ID":"pc","UserID":1,"Online":true,"TailscaleIPs":["100.64.0.1"],"CapMap":)"+attrs+R"(},"Peer":{"p":{"CapMap":{"drive:share":null}}}})");};
+    auto emptyCaps=caps("{}"); require(emptyCaps.driveCapsKnown && !emptyCaps.driveAccess && !emptyCaps.driveShare);
+    auto accessOnly=caps(R"({"drive:access":null})"); require(accessOnly.driveAccess && !accessOnly.driveShare);
+    auto shareOnly=caps(R"({"drive:share":[]})"); require(!shareOnly.driveAccess && shareOnly.driveShare);
+    auto missing=caps("null"); require(!missing.driveCapsKnown && !missing.driveShare && !missing.driveAccess);
+
     TransferOutput output;
     output.consume("no failure FA");
     require(!output.failed);
@@ -68,7 +74,7 @@ void testPeerStatus() {
 
 void testDesktopUi() {
     constexpr ui::Control order[]={ui::Control::Account,ui::Control::Device,ui::Control::Folder,
-        ui::Control::Autostart,ui::Control::AppUpdate,ui::Control::CoreUpdate,ui::Control::Shortcut};
+        ui::Control::Drive,ui::Control::Autostart,ui::Control::AppUpdate,ui::Control::CoreUpdate,ui::Control::Shortcut};
     static_assert(std::size(ui::settings)==std::size(order));
     for(size_t k=0;k<std::size(order);++k)require(ui::settings[k].control==order[k]);
     auto fresh=ui::Devices::from(parseStatus(R"({"BackendState":"NeedsLogin","Version":"1.106.6-test-build"})"));

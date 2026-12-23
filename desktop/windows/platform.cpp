@@ -3,8 +3,11 @@
 #include <iphlpapi.h>
 
 namespace tn {
-wstring cli() { return known(FOLDERID_ProgramFiles)+L"\\TailNova\\bin\\tailnova.exe"; }
+wstring cli() { return known(FOLDERID_ProgramFiles)+L"\\TailNova\\core\\tailscale.exe"; }
 Adapter tailAdapter() {
+    auto source=activeBackend();
+    if (source==Backend::Unavailable) return {};
+    const wchar_t* adapter=source==Backend::Official?L"Tailscale":L"TailNova";
     ULONG size=16384;
     vector<BYTE> storage(size);
     auto flags=GAA_FLAG_SKIP_ANYCAST|GAA_FLAG_SKIP_MULTICAST|GAA_FLAG_SKIP_DNS_SERVER;
@@ -15,7 +18,7 @@ Adapter tailAdapter() {
         if (result!=NO_ERROR) return {};
         for (auto a=list;a;a=a->Next) {
             if (!a->IfIndex || a->OperStatus!=IfOperStatusUp || !a->FriendlyName ||
-                _wcsicmp(a->FriendlyName,L"TailNova")) continue;
+                _wcsicmp(a->FriendlyName,adapter)) continue;
             for (auto p=a->FirstUnicastAddress;p;p=p->Next) {
                 auto addr=reinterpret_cast<sockaddr_in*>(p->Address.lpSockaddr);
                 if (addr->sin_family!=AF_INET || !tailnetAddress(ntohl(addr->sin_addr.s_addr))) continue;
@@ -105,22 +108,23 @@ static bool receiverRunning() {
     return FindWindowExW(HWND_MESSAGE,nullptr,L"TailNova.Receiver",shortcutName)!=nullptr;
 }
 static void startReceiver() {
-    stopReceiver();
     auto cmd=receiverCommand();
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
     require(CreateProcessW(executablePath().c_str(),cmd.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi));
     Handle process(pi.hProcess),thread(pi.hThread);
-    for (int i=0;i<60;++i) {
-        auto window=FindWindowExW(HWND_MESSAGE,nullptr,L"TailNova.Receiver",shortcutName);
-        DWORD pid=0;
-        if (window && GetWindowThreadProcessId(window,&pid) && pid==pi.dwProcessId) return;
-        if (WaitForSingleObject(process,25)!=WAIT_TIMEOUT) break;
+    // Concurrent launches share the receiver mutex. Wait for its winner, even
+    // if the specific process we just launched has already exited normally.
+    for (int i=0;i<200;++i) {
+        if (receiverRunning()) return;
+        DWORD code=0;
+        if (GetExitCodeProcess(process,&code) && code!=STILL_ACTIVE && code!=0) break;
+        Sleep(25);
     }
     throw Error{tr(L"后台接收器未能启动。",L"Background receiver did not start.")};
 }
 static void restartIfRunning() {
-    if (receiverRunning()) startReceiver();
+    if (receiverRunning()) {stopReceiver(); startReceiver();}
 }
 void ensureReceiver() {
     if (!receiverRunning()) startReceiver();
@@ -140,6 +144,27 @@ void setAutostart(bool enabled) {
     }
 }
 
+void quitDesktop() {
+    try { requestSettingsExit(); } catch (...) {} // Never strand the receiver if a settings window is gone.
+    if (stopping) SetEvent(stopping);
+}
+void requestSettingsExit() {
+    // The settings UI is a separate process; closing receipt alone does not close it.
+    auto image=executablePath();
+    EnumWindows([](HWND w,LPARAM ctx)->BOOL {
+        wchar_t cls[64]{};
+        if(!GetClassNameW(w,cls,64) || wcscmp(cls,L"TailNova.UI")) return TRUE;
+        DWORD pid=0; GetWindowThreadProcessId(w,&pid);
+        Handle p(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid));
+        if(!p)return TRUE;
+        wchar_t path[32768]; DWORD n=32768,again=0;
+        if(QueryFullProcessImageNameW(p,0,path,&n) &&
+            !_wcsicmp(path,((const wstring*)ctx)->c_str()) &&
+            GetWindowThreadProcessId(w,&again) && again==pid)
+            PostMessageW(w,setupQuitMessage,0,0);
+        return TRUE;
+    },(LPARAM)&image);
+}
 bool activateGui() {
     auto window=FindWindowW(L"TailNova.UI",nullptr);
     if (!window) return false;

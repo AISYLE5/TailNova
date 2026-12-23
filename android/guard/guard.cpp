@@ -721,7 +721,7 @@ int main(int argc,char** argv) {
     setenv("HOME","/data/adb/tailscale/",1);
     setenv("TMPDIR","/data/adb/tailscale/tmp",1);
     setenv("TS_MOD_DIR","/data/adb/modules/tailnova",0);
-    setenv("TS_DROP_DIR","/sdcard/Download/Taildrop",0);
+    setenv("TS_DROP_DIR","/data/adb/tailscale/incoming",0);
     if(!strcmp(name,"tailscaled.update")){
         const char* op=!strcmp(argv[1],"run")?"update":!strcmp(argv[1],"rollback")?"rollback":
                        !strcmp(argv[1],"check")?"update-check":!strcmp(argv[1],"status")?"update-status":nullptr;

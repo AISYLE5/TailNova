@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "../common/network.hpp"
+#include "backend.hpp"
 
 namespace tn {
 inline const string defaultAccelerator = [] {

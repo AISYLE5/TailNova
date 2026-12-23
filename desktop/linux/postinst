@@ -9,15 +9,8 @@ if [ "$1" = configure ]; then
     fi
     if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
         systemctl daemon-reload
-        # The package's drop-in prevents official activation on subsequent boots.
-        # Stop an already-running official daemon without touching its credentials.
-        if systemctl --quiet is-active tailscaled.service; then
-            deb-systemd-invoke stop tailscaled.service
-            if systemctl --quiet is-active tailscaled.service; then
-                echo "Official Tailscale is still active; refusing to run a second network core." >&2
-                exit 1
-            fi
-        fi
+        # Never stop, restart or enable the user's official service. The
+        # private unit's ExecCondition permits startup only when it is safe.
         deb-systemd-invoke restart tailnova-core.service
     fi
 fi

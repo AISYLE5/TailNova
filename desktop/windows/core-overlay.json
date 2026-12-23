@@ -4,6 +4,11 @@
       "const serviceName = \"Tailscale\"",
       "const serviceName = \"TailNovaCore\"",
       1
+    ],
+    [
+      "babysitProc(ctx, args, logger.Printf)",
+      "tailnovaRunCore(ctx, args, logger.Printf)",
+      1
     ]
   ],
   "cmd/tailscaled/tailscaled.go": [

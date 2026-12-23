@@ -162,13 +162,21 @@ struct Node {
     string id, user, os, ip, name;
     bool online = false, tagged = false;
 
-    explicit Node(Reader& r) {
+    bool capsKnown=false, driveAccess=false, driveShare=false;
+    explicit Node(Reader& r, bool self=false) {
         r.object([&](const string& key) {
             if (key == "ID") id = r.str();
             else if (key == "HostName") name = r.str();
             else if (key == "OS") os = r.str();
             else if (key == "Online") online = r.primitive() == "true";
-            else if (key == "Tags" && r.peek() == '[') {
+            else if (self && key == "CapMap" && r.peek()=='{') {
+                capsKnown=true;
+                r.object([&](const string& cap) {
+                    if (cap=="drive:access") driveAccess=true;
+                    if (cap=="drive:share") driveShare=true;
+                    r.skip();
+                });
+            } else if (key == "Tags" && r.peek() == '[') {
                 r.take('[');
                 if (!r.take(']')) {
                     tagged = true;
@@ -220,10 +228,11 @@ Network parseStatus(string_view s) {
         } else if (field == "HaveNodeKey") {
             haveNodeKey = r.primitive() == "true";
         } else if (field == "Self" && r.peek() == '{') {
-            Node me(r);
+            Node me(r, true);
             if (!validNodeId(me.id) || me.user.empty() || me.ip.empty()) return;
             net.online = me.online && !me.tagged;
             net.pc = me.ip;
+            net.driveCapsKnown=me.capsKnown; net.driveAccess=me.driveAccess; net.driveShare=me.driveShare;
             owner = me.user;
             selfTagged = me.tagged;
             net.identity = owner + ":" + me.id;

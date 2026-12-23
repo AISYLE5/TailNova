@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: BSD-3-Clause
-#include "../common/ui.hpp"
+#include "../common/workspace.hpp"
+#include "taildrive_ids.h"
 #include "process.hpp"
-#include <d2d1.h>
-#include <dwrite.h>
+#include "visual.hpp"
 #include <dwmapi.h>
 #include <shobjidl.h>
 #include <cmath>
 
 namespace tn {
+HWND createDrivePage(HWND,std::shared_ptr<void>&,bool,HINSTANCE);
 namespace {
-using Rect=D2D1_RECT_F;
-constexpr DWORD windowStyle=WS_OVERLAPPEDWINDOW;
+using namespace visual;
+constexpr DWORD windowStyle=WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN;
 constexpr int pickerRows=5, itemHeight=44;
 SIZE windowSize(int width,int height,UINT dpi) {
     RECT r{0,0,MulDiv(width,dpi,96),MulDiv(height,dpi,96)};
@@ -20,78 +21,7 @@ SIZE windowSize(int width,int height,UINT dpi) {
 
 enum {
     peerId=2,receiveDirId=4,autostartId=5,
-    recordId=6,accountId=9,coreUpdateId=10,appUpdateId=11,firstId=100
-};
-struct Color {
-    unsigned bg,panel,ink,muted,line,accent,tint,button,hoverButton,onButton,good,bad;
-};
-// The only chromatic roles are connection/error indicators. Controls stay neutral.
-constexpr Color day{0xf5f5f5,0xffffff,0x191919,0x606060,0xd6d6d6,0x343434,0xececec,
-                    0x303030,0x494949,0xffffff,0x187546,0xb3292d};
-constexpr Color night{0x161616,0x212121,0xf5f5f5,0xb8b8b8,0x494949,0xe2e2e2,0x383838,
-                      0xe2e2e2,0xffffff,0x191919,0x61d399,0xff8689};
-bool isDark() {
-    DWORD light=1,n=sizeof light;
-    RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-        L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&n);
-    return !light;
-}
-wstring keyLabel(DWORD code) {
-    if (!code) return tr(L"已停用",L"Disabled");
-    auto k=HIWORD(code);
-    string key=k==VK_SPACE?"space":k>=VK_F1?"F"+std::to_string(k-VK_F1+1):string(1,char(k));
-    return wide(Shortcut{LOWORD(code),key}.label());
-}
-struct Canvas {
-    ComPtr<ID2D1Factory> factory;
-    ComPtr<IDWriteFactory> write;
-    ComPtr<ID2D1DCRenderTarget> dc;
-    ComPtr<ID2D1SolidColorBrush> brush;
-    ComPtr<IDWriteTextFormat> fonts[7][3];
-    Canvas() {
-        check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory.GetAddressOf()));
-        check(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),
-            reinterpret_cast<IUnknown**>(write.GetAddressOf())));
-    }
-    void begin(HDC target,RECT bounds,float dpi) {
-        if (!dc) {
-            auto props=D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
-                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE));
-            check(factory->CreateDCRenderTarget(&props,&dc));
-            check(dc->CreateSolidColorBrush(D2D1::ColorF(0),&brush));
-        }
-        check(dc->BindDC(target,&bounds));
-        dc->SetDpi(dpi,dpi);
-        dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-        dc->BeginDraw();
-    }
-    ID2D1Brush* paint(unsigned color) { brush->SetColor(D2D1::ColorF(color)); return brush.Get(); }
-    void box(Rect r,float radius,unsigned fill,unsigned border=0,float stroke=1) {
-        auto rr=D2D1::RoundedRect(r,radius,radius);
-        dc->FillRoundedRectangle(rr,paint(fill));
-        if (border) dc->DrawRoundedRectangle(rr,paint(border),stroke);
-    }
-    void line(float x,float y,float X,float Y,unsigned color,float weight=1) {
-        dc->DrawLine({x,y},{X,Y},paint(color),weight);
-    }
-    enum Style { Label,Small,Body,Medium,Heading,Title,Symbol };
-    void text(const wstring& s,Rect r,unsigned color,Style style=Body,bool center=false,bool right=false) {
-        int align=right?2:center?1:0;
-        auto& font=fonts[style][align];
-        if (!font) {
-            constexpr float sizes[]={12,13,14,14,16,23,17};
-            check(write->CreateTextFormat(style==Symbol?L"Segoe MDL2 Assets":chinese?L"Microsoft YaHei UI":L"Segoe UI",
-                nullptr,(style==Label || (style>=Medium && style<=Title))?DWRITE_FONT_WEIGHT_SEMI_BOLD:DWRITE_FONT_WEIGHT_NORMAL,
-                DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,sizes[style],chinese?L"zh-CN":L"en-US",&font));
-            font->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-            font->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            font->SetTextAlignment(align==1?DWRITE_TEXT_ALIGNMENT_CENTER:align==2?DWRITE_TEXT_ALIGNMENT_TRAILING:DWRITE_TEXT_ALIGNMENT_LEADING);
-            ComPtr<IDWriteInlineObject> mark;
-            DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};
-            if (SUCCEEDED(write->CreateEllipsisTrimmingSign(font.Get(),&mark))) font->SetTrimming(&trim,mark.Get());
-        }
-        dc->DrawText(s.c_str(),s.size(),font.Get(),r,paint(color),D2D1_DRAW_TEXT_OPTIONS_CLIP);
-    }
+    recordId=6,accountId=9,coreUpdateId=10,appUpdateId=11,driveId=12,firstId=100
 };
 struct Result { ui::Devices model; std::atomic_bool ready=false; };
 struct Area { int id; Rect r; };
@@ -99,26 +29,92 @@ struct Window:Canvas {
     HWND hwnd=nullptr;
     UINT dpi=96;
     bool dark=isDark(),open=false;
-    bool editing=false,invalid=false;
+    bool editing=false,invalid=false,sizingPicker=false;
     DWORD code=defaultKey;
-    wstring shortcutHint;
+    wstring shortcutHint,logoutAccount;
+    bool confirmLogout=false;
     Color c=day;
     vector<Area> hits;
     ui::Devices model;
     std::shared_ptr<Result> query;
     Handle accountProcess,updateProcess,appCheckProcess;
     int offset=0,hover=0,pressed=0,focus=0;
+    ui::Page page=ui::Page::Transfer;
+    HWND tabs[3]{},clip{},drive{};std::shared_ptr<void> driveState;
+    HINSTANCE fixtureResources{};bool fixture=false;
+    int bar=0,driveHeight=550;
+    void controls(){
+        bar=54;
+        for(int i=0;i<3;++i)tabs[i]=CreateWindowW(L"BUTTON",ui::sections[i].get(),
+            WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,0,0,1,1,hwnd,(HMENU)(INT_PTR)(80+i),GetModuleHandleW(nullptr),nullptr);
+        clip=CreateWindowExW(WS_EX_CONTROLPARENT,L"STATIC",L"",WS_CHILD|WS_CLIPCHILDREN,0,0,1,1,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
+    }
+    void place(){
+        if(!clip)return;
+        RECT r{};GetClientRect(hwnd,&r);int top=MulDiv(bar,dpi,96),h=std::max(1,(int)r.bottom-top);
+        int w=r.right,tab=std::min(MulDiv(108,dpi,96),w/3),x=(w-3*tab)/2;
+        for(int i=0;i<3;++i)MoveWindow(tabs[i],x+i*tab,MulDiv(7,dpi,96),tab,MulDiv(39,dpi,96),TRUE);
+        MoveWindow(clip,0,top,w,h,TRUE);
+        if(drive)MoveWindow(drive,0,-MulDiv(scroll,dpi,96),w,std::max(h,MulDiv(driveHeight,dpi,96)),TRUE);
+    }
+    void switchPage(ui::Page next){
+        if(next==page)return;
+        if(next==ui::Page::Shares && !drive){
+            drive=createDrivePage(clip,driveState,fixture,fixtureResources);if(!drive)return;
+            ShowWindow(drive,SW_SHOWNOACTIVATE);
+        }
+        confirmLogout=false;closePicker();cancelEdit();focus=hover=pressed=0;scroll=0;page=next;
+        ShowWindow(clip,page==ui::Page::Shares?SW_SHOWNOACTIVATE:SW_HIDE);
+        RECT r{};GetClientRect(hwnd,&r);
+        SendMessageW(hwnd,WM_SIZE,0,MAKELPARAM(r.right,r.bottom));SetFocus(hwnd);
+        for(auto t:tabs)InvalidateRect(t,nullptr,TRUE);
+        repaint();
+    }
+    bool navDraw(DRAWITEMSTRUCT* a){
+        if(!a||a->CtlID<80||a->CtlID>82)return false;
+        begin(a->hDC,a->rcItem,float(dpi));dc->SetTransform(D2D1::Matrix3x2F::Identity());
+        auto d=dc->GetSize();float w=d.width,h=d.height;dc->Clear(D2D1::ColorF(c.bg));
+        bool selected=(int)page==(int)a->CtlID-80;
+        if(selected||(a->itemState&ODS_SELECTED))box({2,1,w-2,h-1},9,c.tint);
+        if((a->itemState&ODS_FOCUS)&&!(a->itemState&ODS_NOFOCUSRECT))
+            dc->DrawRoundedRectangle(D2D1::RoundedRect({3,2,w-3,h-2},8,8),paint(c.ink),1.2f);
+        text(ui::sections[a->CtlID-80].get(),{3,0,w-3,h},selected?c.ink:c.muted,selected?Medium:Body,true);
+        if(FAILED(dc->EndDraw()))dc.Reset();
+        return true;
+    }
+    int bodyHeight() const {
+        int base=ui::sectionHeight(page,compact);
+        return page==ui::Page::Transfer?base+52+40*std::max(1,std::min(4,model.count())):base;
+    }
+    void devicesOverview(){
+        float y=ui::sectionHeight(page,compact)+6;
+        text(model.count()>4?tr(L"在线设备 · 前 4 台",L"Online devices · first 4"):tr(L"在线设备",L"Online devices"),{pad,y,right,y+26},c.ink,Heading);y+=34;
+        int n=std::min(4,model.count());
+        if(!n){text(model.busy()?tr(L"正在读取…",L"Loading…"):model.unavailableReason(),{pad,y,right,y+30},c.muted,Small);return;}
+        for(int i=0;i<n;++i){
+            auto &d=model.devices[i];float split=std::max(labelX+68,right-134);
+            text(d.mobile?L"\uE8EA":L"\uE7F4",{pad,y,pad+26,y+38},c.muted,Symbol,true);
+            text(d.name.empty()?d.label:d.name,{pad+36,y,split,y+38},c.ink,Body);
+            text(d.address,{split,y,right,y+38},c.muted,Small,false,true);
+            y+=40;if(i+1<n)line(pad+36,y-1,right,y-1,c.line);
+        }
+    }
     int rowCount() const { return model.rows(false); }
     Rect deviceBounds{},keyBounds{};
-    float origin=0,right=0;
+    float origin=0,right=0,pad=ui::inset,labelX=ui::inset+18;
+    bool compact=false;
+    int total=ui::contentHeight;
+    int visiblePickerRows() const {
+        return std::min(rowCount(),std::clamp((viewport-20)/itemHeight,1,pickerRows));
+    }
     int scroll=0,viewport=ui::contentHeight,wheel=0;
     void scrollTo(int position) {
-        int next=std::clamp(position,0,std::max(0,ui::contentHeight-viewport));
+        int next=std::clamp(position,0,std::max(0,total-viewport));
         if (scroll==next) return;
         scroll=next;
         hover=0;
         hits.clear();
-        SetScrollPos(hwnd,SB_VERT,scroll,TRUE);
+        SetScrollPos(hwnd,SB_VERT,scroll,TRUE);place();
         repaint();
     }
     void ensureVisible(float top,float bottom) {
@@ -129,12 +125,18 @@ struct Window:Canvas {
         if (!open) return;
         focus=peerId;
         open=false;
+        total=bodyHeight();scrollTo(std::min(scroll,std::max(0,total-viewport)));
+        SCROLLINFO info{sizeof info,SIF_RANGE|SIF_PAGE|SIF_POS,0,total-1,UINT(viewport),scroll};SetScrollInfo(hwnd,SB_VERT,&info,TRUE);
         repaint();
     }
     void showPicker(int index) {
+        sizingPicker=true;
+        total=std::max(total,int(deviceBounds.bottom)+16+visiblePickerRows()*itemHeight);
+        SCROLLINFO info{sizeof info,SIF_RANGE|SIF_PAGE|SIF_POS,0,total-1,UINT(viewport),scroll};SetScrollInfo(hwnd,SB_VERT,&info,TRUE);
+        sizingPicker=false;
         focus=firstId+index;
         reveal(index);
-        ensureVisible(deviceBounds.top-4,deviceBounds.bottom+16+std::min(rowCount(),pickerRows)*itemHeight);
+        ensureVisible(deviceBounds.bottom+4,deviceBounds.bottom+12+visiblePickerRows()*itemHeight);
     }
     bool startOn=false;
     wstring recvPath;
@@ -173,13 +175,15 @@ struct Window:Canvas {
         if (!query || !query->ready) return;
         if(open){query.reset();return;} // keep the open picker tied to its original device list
         model=std::move(query->model);
+        if(model.official||!model.signedIn||model.accountEmail!=logoutAccount)confirmLogout=false;
         model.select(defaultPeer());
+        if(page==ui::Page::Transfer && hwnd){RECT r{};GetClientRect(hwnd,&r);SendMessageW(hwnd,WM_SIZE,0,MAKELPARAM(r.right,r.bottom));}
         query.reset();
         offset=0;
         repaint();
     }
     int hit(int x,int y) {
-        float a=x*96.f/dpi-origin,b=y*96.f/dpi+scroll;
+        float a=x*96.f/dpi-origin,b=y*96.f/dpi-bar+scroll;
         for (auto it=hits.rbegin();it!=hits.rend();++it) {
             auto r=it->r;
             if (a>=r.left && a<r.right && b>=r.top && b<r.bottom) return it->id;
@@ -202,64 +206,54 @@ struct Window:Canvas {
         box({cx-8,r.top+3,cx+8,r.bottom-3},8,on?c.onButton:c.panel,on?0:c.muted);
     }
     void header() {
-        text(title,{ui::inset,16,right,46},c.ink,Title);
-        box({ui::inset,53,ui::inset+6,59},3,model.busy()?c.muted:model.state==ui::State::Connected?c.good:c.bad);
-        text(model.subtitle,{ui::inset+14,48,right,70},c.muted,Small);
+        text(page==ui::Page::Transfer?tr(L"设备与传输",L"Devices & transfers"):tr(L"设置",L"Settings"),{pad,16,right,46},c.ink,Title);
+        box({pad,53,pad+6,59},3,model.busy()?c.muted:model.state==ui::State::Connected?c.good:c.bad);
+        text(model.subtitle,{pad+14,48,right,70},c.muted,Small);
     }
-    void card(float y,float height) {
-        box({ui::inset,y,right,y+height},16,c.panel,c.line);
-    }
-    static constexpr float labelX=ui::inset+18,controlX=ui::inset+16;
-    void row(const ui::Row& row,float y) {
-        auto label=row.label.get();
-        switch (row.control) {
-        case ui::Control::Account: {
-            text(label,{labelX,y+4,right-135,y+28},c.ink,Body);
-            auto sub=accountProcess?tr(L"正在处理账号请求…",L"Working…"):
-                model.accountLabel();
-            text(sub,{labelX,y+29,right-134,y+50},c.muted,Small);
-            button(accountId,{right-124,y+12,right-16,y+48},model.signedIn?tr(L"退出登录",L"Sign out"):tr(L"登录账号",L"Sign in"),
-                   !model.signedIn,model.serviceReady && !accountProcess,false,Small);
-            break;
+    void card(float y,float height) { box({pad,y,right,y+height},16,c.panel,c.line); }
+    void row(const ui::Row& spec,float y) {
+        const auto label=spec.label.get();
+        if(spec.control==ui::Control::Autostart){
+            if(hover==autostartId)box({pad+6,y+2,right-6,y+spec.height-2},10,c.tint);
+            hits.push_back({autostartId,{pad,y,right,y+spec.height}});
+            text(label,{labelX,y,right-66,y+spec.height},c.ink,Body);
+            toggle({right-54,y+15,right-10,y+37},startOn);return;
         }
-        case ui::Control::AppUpdate:
-        case ui::Control::CoreUpdate: {
-            bool app=row.control==ui::Control::AppUpdate;
-            text(label,{labelX,y+4,right-135,y+29},c.ink,Body);
-            text(app?ui::appVersion():model.coreVersionLabel(),{labelX,y+29,right-135,y+50},c.muted,Small);
-            button(app?appUpdateId:coreUpdateId,{right-124,y+10,right-16,y+46},tr(L"检查更新",L"Check updates"),false,app?!appCheckProcess:!updateProcess,false,Small);
-            break;
-        }
-        case ui::Control::Device: {
-            deviceBounds={ui::inset,y,right,y+row.height};
-            text(label,{labelX,y+4,right-135,y+29},c.ink,Body);
-            text(model.busy()?tr(L"正在读取设备…",L"Loading devices…"):model.label(model.selected,false),
-                 {labelX,y+29,right-135,y+50},c.muted,Small);
-            button(peerId,{right-124,y+10,right-16,y+46},ui::select.get(),false,!model.busy(),false,Small);
-            break;
-        }
+        // The label and action share a row at normal widths. On a narrow
+        // window the entire text lane is available, with the same action below.
+        Rect action=compact?Rect{labelX,y+51,right-16,y+86}:Rect{right-130,y+11,right-16,y+47};
+        const float end=compact?right-16:action.left-12;
+        const wchar_t* caption=L"";wstring sub;int id=0;bool enabled=true,primary=false,bad=false;
+        switch(spec.control){
+        case ui::Control::Account:
+            id=accountId;sub=accountProcess?tr(L"正在处理账号请求…",L"Working…"):model.accountLabel();
+            caption=model.official?tr(L"打开 Tailscale",L"Open Tailscale"):model.signedIn?tr(L"退出登录",L"Sign out"):tr(L"登录账号",L"Sign in");
+            if(confirmLogout){sub=tr(L"此设备将断开连接；按 Esc 可取消。",L"This device will disconnect. Esc cancels.");caption=tr(L"确认退出",L"Confirm sign out");}
+            enabled=(model.serviceReady||model.official)&&!accountProcess;primary=!model.signedIn;break;
+        case ui::Control::AppUpdate:case ui::Control::CoreUpdate:{
+            bool app=spec.control==ui::Control::AppUpdate;
+            id=app?appUpdateId:coreUpdateId;sub=app?ui::appVersion():model.official?L"Tailscale · "+wstring(model.coreVersionLabel()):wstring(model.coreVersionLabel());
+            enabled=app?!appCheckProcess:(!updateProcess&&model.serviceReady&&!model.official);
+            caption=tr(L"检查更新",L"Check updates");break;}
+        case ui::Control::Device:
+            id=peerId;deviceBounds={pad,y,right,y+spec.height};
+            sub=model.busy()?tr(L"正在读取设备…",L"Loading devices…"):model.label(model.selected,false);
+            caption=ui::select.get();enabled=!model.busy()&&model.serviceReady;break;
+        case ui::Control::Drive:
+            id=driveId;sub=tr(L"本机共享和网络驱动器",L"Local shares and network drives");caption=tr(L"管理",L"Manage");break;
         case ui::Control::Folder:
-            if (hover==receiveDirId) box({ui::inset+6,y,right-6,y+52},12,c.tint);
-            text(label,{labelX,y+4,right-132,y+26},c.ink,Body);
-            text(recvPath,{labelX,y+26,right-132,y+44},c.muted,Small);
-            button(receiveDirId,{right-122,y+6,right-16,y+37},ui::change.get(),false,true,false,Small);
-            break;
-        case ui::Control::Autostart:
-            if (hover==autostartId) box({ui::inset+6,y,right-6,y+46},12,c.tint);
-            hits.push_back({autostartId,{ui::inset,y,right,y+46}});
-            text(label,{labelX,y,right-66,y+46},c.ink,Body);
-            toggle({right-54,y+10,right-10,y+32},startOn);
-            break;
-        case ui::Control::Shortcut: shortcut(label,y); break;
+            id=receiveDirId;sub=model.official?tr(L"由官方 Tailscale 接收（下载文件夹）",L"Received by Tailscale in Downloads"):recvPath;
+            caption=ui::change.get();enabled=!model.official;break;
+        case ui::Control::Shortcut:
+            id=recordId;keyBounds=action;bad=invalid;
+            sub=shortcutHint.empty()?keyLabel(code):shortcutHint;
+            if(editing&&shortcutHint.empty())sub=tr(L"按组合键，Enter 保存；Esc 取消。",L"Press keys; Enter saves, Esc cancels.");
+            caption=editing?tr(L"保存",L"Save"):ui::setKey.get();enabled=!editing||!invalid;break;
+        default:return;
         }
-    }
-    void shortcut(ui::Text label,float y) {
-        text(label,{labelX,y+4,right-135,y+29},c.ink,Body);
-        wstring sub=shortcutHint.empty()?keyLabel(code):shortcutHint;
-        if(editing && shortcutHint.empty())sub=tr(L"按组合键，Enter 保存；Esc 取消。",L"Press keys; Enter saves, Esc cancels.");
-        text(sub,{labelX,y+29,right-135,y+51},invalid?c.bad:c.muted,Small);
-        keyBounds={right-124,y+10,right-16,y+46};
-        button(recordId,keyBounds,editing?tr(L"保存",L"Save"):ui::setKey.get(),false,!editing||!invalid,false,Small);
+        text(label,{labelX,y+4,end,y+27},c.ink,Body);
+        text(sub,{labelX,y+26,end,y+48},bad?c.bad:c.muted,Small);
+        button(id,action,caption,primary,enabled,false,Small);
     }
     void changeKey(){
         if(editing){if(!invalid)commit(code);return;}
@@ -278,17 +272,28 @@ struct Window:Canvas {
     void picker() {
         hits.clear();
         hits.push_back({peerId,deviceBounds});
-        int count=std::min(pickerRows,rowCount());
+        int count=visiblePickerRows();
         float top=deviceBounds.bottom+10;
-        box({ui::inset,top-6,right,top+count*itemHeight},12,c.panel,c.line);
+        box({pad,top-6,right,top+count*itemHeight},12,c.panel,c.line);
         for (int i=0;i<count;++i) {
             int j=offset+i;
             float y=top+i*itemHeight;
-            Rect r{ui::inset+6,y,right-6,y+itemHeight};
+            Rect r{pad+6,y,right-6,y+itemHeight};
             hits.push_back({firstId+j,r});
-            if ((j==model.selected) || hover==firstId+j || focus==firstId+j)
-                box(r,8,c.tint);
-            text(model.label(j,false),{labelX,y,right-16,y+itemHeight},c.ink,Body);
+            const bool selected=j==model.selected;
+            if (selected || hover==firstId+j || focus==firstId+j)
+                box(r,8,c.tint,focus==firstId+j?c.line:0);
+            if (j>0 && j<=model.count()) {
+                const auto& device=model.devices[j-1];
+                text(device.name,{labelX,y+2,right-42,y+25},c.ink,Medium);
+                text(device.address,{labelX,y+22,right-42,y+42},c.muted,Label);
+            } else {
+                text(model.label(j,false),{labelX,y,right-42,y+itemHeight},c.ink,Body);
+            }
+            if(selected){
+                line(right-33,y+22,right-29,y+26,c.accent,1.7f);
+                line(right-29,y+26,right-22,y+18,c.accent,1.7f);
+            }
         }
     }
     void draw(HDC h,RECT r) {
@@ -297,12 +302,20 @@ struct Window:Canvas {
         begin(h,r,float(dpi));
         dc->Clear(D2D1::ColorF(c.bg));
         float width=(r.right-r.left)*96.f/dpi;
-        float page=std::min(width,float(ui::maxPageWidth));
-        origin=std::floor((width-page)/2);
-        right=page-ui::inset;
+        float pageWidth=std::min(width,float(ui::maxPageWidth));
+        origin=std::floor((width-pageWidth)/2);
+        pad=compact?ui::compactInset:ui::inset;
+        right=pageWidth-pad;labelX=pad+(compact?14:18);
         dc->SetTransform(D2D1::Matrix3x2F::Translation(origin,float(-scroll)));
-        ui::layout(*this);
+        dc->SetTransform(D2D1::Matrix3x2F::Translation(origin,float(bar-scroll)));
+        if(page!=ui::Page::Shares)ui::section(*this,page,compact);
+        if(page==ui::Page::Transfer)devicesOverview();
         if (open && !model.busy()) picker();
+        if(bar){
+            dc->SetTransform(D2D1::Matrix3x2F::Identity());
+            dc->FillRectangle({0,0,width,float(bar)},paint(c.bg));line(0,float(bar)-1,width,float(bar)-1,c.line);
+            if(width>625)text(L"TailNova",{20,0,130,float(bar)},c.ink,Heading);
+        }
         if (FAILED(dc->EndDraw())) dc.Reset();
     }
     wstring chooseFolder() {
@@ -324,7 +337,7 @@ struct Window:Canvas {
         return path;
     }
     void reveal(int i) {
-        int count=pickerRows;
+        int count=visiblePickerRows();
         if (i<offset) offset=i;
         if (i>=offset+count) offset=i-count+1;
         offset=std::clamp(offset,0,std::max(0,rowCount()-count));
@@ -358,6 +371,7 @@ struct Window:Canvas {
         repaint();
     }
     void action(int id) {
+        if(id!=accountId)confirmLogout=false;
         if (editing && id!=recordId) cancelEdit();
         if (open && id<firstId && id!=peerId) { closePicker(); return; }
         try {
@@ -373,8 +387,9 @@ struct Window:Canvas {
             }
             focus=id;
             switch (id) {
+            case driveId: switchPage(ui::Page::Shares);break;
             case peerId:
-                if (!model.busy()) {
+                if (!model.busy() && model.serviceReady) {
                     open=!open;
                     if (open) showPicker(model.selected);
                 }
@@ -387,15 +402,24 @@ struct Window:Canvas {
                 SetTimer(hwnd,44,300,nullptr);repaint();break;
             }
             case coreUpdateId: {
-                if(updateProcess)break;
+                if(updateProcess || !model.serviceReady || activeBackend()!=Backend::Private)break;
                 auto exe=known(FOLDERID_ProgramFiles)+L"\\TailNova\\bin\\tailnova.exe";
                 auto p=launch(exe,chinese?L"update --ui-zh":L"update --ui-en",true);
                 updateProcess=std::move(p.process);SetTimer(hwnd,43,300,nullptr);repaint();break;
             }
             case accountId: {
-                if (accountProcess || !model.serviceReady) break;
-                if (model.signedIn && MessageBoxW(hwnd,tr(L"退出后这台设备会断开连接，下次使用需要重新登录。",L"This device will disconnect and must sign in again."),
-                    tr(L"退出账号？",L"Sign out of this device?"),MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES) break;
+                if (accountProcess || (!model.serviceReady && !model.official)) break;
+                if (model.official) {
+                    if (activeBackend()!=Backend::Official) break;
+                    const auto exe=known(FOLDERID_ProgramFilesX64)+L"\\Tailscale\\tailscale-ipn.exe";
+                    require(reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd,L"open",exe.c_str(),nullptr,nullptr,SW_SHOWNORMAL))>32);
+                    break;
+                }
+                if (activeBackend()!=Backend::Private) break;
+                if(model.signedIn){
+                    if(!confirmLogout || logoutAccount!=model.accountEmail){confirmLogout=true;logoutAccount=model.accountEmail;break;}
+                    confirmLogout=false;
+                }
                 auto exe=known(FOLDERID_ProgramFiles)+L"\\TailNova\\bin\\tailnova.exe";
                 auto p=launch(exe,model.signedIn?L"--tailnova-gui-account logout":L"--tailnova-gui-account login",true);
                 accountProcess=std::move(p.process);
@@ -404,6 +428,7 @@ struct Window:Canvas {
             }
             case recordId: changeKey();break;
             case receiveDirId: {
+                if (model.official || activeBackend()!=Backend::Private) break;
                 auto folder=chooseFolder();
                 if (!folder.empty() && folder!=recvPath) { setReceiveDir(utf8(folder)); recvPath=folder; }
                 break;
@@ -419,7 +444,9 @@ struct Window:Canvas {
         repaint();
     }
     bool key(int k) {
+        if(GetKeyState(VK_CONTROL)<0 && k>=49 && k<=51){switchPage((ui::Page)(k-49));return true;}
         if (k==VK_ESCAPE) {
+            if(confirmLogout){confirmLogout=false;repaint();return true;}
             if (open) { closePicker(); return true; }
             if (editing) { cancelEdit(); repaint(); return true; }
             return false;
@@ -436,6 +463,10 @@ struct Window:Canvas {
             return true;
         }
         if(k==VK_F5){reload();return true;}
+        if(!open && (k==VK_PRIOR||k==VK_NEXT||k==VK_HOME||k==VK_END)){
+            scrollTo(k==VK_HOME?0:k==VK_END?total:scroll+(k==VK_NEXT?viewport:-viewport));
+            return true;
+        }
         if (k==VK_TAB && !hits.empty()) {
             if (editing) cancelEdit();
             int i=0,count=int(hits.size());
@@ -465,21 +496,36 @@ struct Window:Canvas {
     LRESULT handle(UINT msg,WPARAM wp,LPARAM lp) {
         int x=short(LOWORD(lp)),y=short(HIWORD(lp));
         switch (msg) {
+        case WM_CREATE: controls();return 0;
+        case WM_DRAWITEM:if(navDraw((DRAWITEMSTRUCT*)lp))return TRUE;break;
+        case WM_COMMAND:if(LOWORD(wp)>=80&&LOWORD(wp)<=82){switchPage((ui::Page)(LOWORD(wp)-80));return 0;}break;
         case WM_GETMINMAXINFO: {
             auto size=windowSize(ui::minWidth,ui::minHeight,dpi);
             size.cx+=GetSystemMetricsForDpi(SM_CXVSCROLL,dpi);
+            MONITORINFO mi{sizeof mi};
+            if(GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&mi)){
+                size.cx=std::min(size.cx,mi.rcWork.right-mi.rcWork.left);
+                size.cy=std::min(size.cy,mi.rcWork.bottom-mi.rcWork.top);
+            }
             reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize={size.cx,size.cy};
             return 0;
         }
         case WM_SIZE: {
             if (wp==SIZE_MINIMIZED) return 0;
-            closePicker();
+            if(!sizingPicker)closePicker();
             hits.clear();
             hover=pressed=0;
-            viewport=std::max(1,MulDiv(HIWORD(lp),96,dpi));
-            SCROLLINFO info{sizeof info,SIF_RANGE|SIF_PAGE|SIF_POS,0,ui::contentHeight-1,UINT(viewport),scroll};
+            viewport=std::max(1,MulDiv(HIWORD(lp),96,dpi)-bar);
+            // Ignore the non-client scrollbar when choosing a breakpoint: its
+            // appearance must not change the very mode that made it necessary.
+            int width=LOWORD(lp);
+            if(GetWindowLongPtrW(hwnd,GWL_STYLE)&WS_VSCROLL)width+=GetSystemMetricsForDpi(SM_CXVSCROLL,dpi);
+            compact=MulDiv(width,96,dpi)<ui::compactBelow;
+            driveHeight=MulDiv(width,96,dpi)<450?700:550;
+            if(!sizingPicker)total=page==ui::Page::Shares?driveHeight:bodyHeight();
+            SCROLLINFO info{sizeof info,SIF_RANGE|SIF_PAGE|SIF_POS,0,total-1,UINT(viewport),scroll};
             scroll=SetScrollInfo(hwnd,SB_VERT,&info,TRUE);
-            repaint();
+            place();repaint();
             return 0;
         }
         case WM_VSCROLL: {
@@ -491,10 +537,11 @@ struct Window:Canvas {
             case SB_PAGEDOWN: scrollTo(scroll+viewport); break;
             case SB_THUMBTRACK: case SB_THUMBPOSITION: scrollTo(HIWORD(wp)); break;
             case SB_TOP: scrollTo(0); break;
-            case SB_BOTTOM: scrollTo(ui::contentHeight); break;
+            case SB_BOTTOM: scrollTo(total); break;
             }
             return 0;
         }
+        case WM_PRINTCLIENT:{RECT r{};GetClientRect(hwnd,&r);if(!IsRectEmpty(&r))draw((HDC)wp,r);return 0;}
         case WM_PAINT: {
             PAINTSTRUCT ps;
             auto h=BeginPaint(hwnd,&ps);
@@ -505,7 +552,7 @@ struct Window:Canvas {
             return 0;
         }
         case WM_ERASEBKGND: return 1;
-        case WM_SETTINGCHANGE: case WM_THEMECHANGED: theme(); return 0;
+        case WM_SETTINGCHANGE: case WM_THEMECHANGED: theme();if(drive)SendMessageW(drive,msg,wp,lp);for(auto t:tabs)if(t)InvalidateRect(t,nullptr,TRUE);return 0;
         case WM_DPICHANGED: {
             dpi=HIWORD(wp);
             auto r=(RECT*)lp;
@@ -513,7 +560,24 @@ struct Window:Canvas {
             repaint();
             return 0;
         }
+        case setupQuitMessage:
+            SetTimer(hwnd,46,200,nullptr);
+            PostMessageW(hwnd,WM_TIMER,46,0); return 0;
         case WM_TIMER:
+            if(wp==46) {
+                // A modal dialog runs a nested message loop. Close the active
+                // owned dialog first, so its normal cancel/cleanup path runs.
+                if(IsWindowEnabled(hwnd)) { KillTimer(hwnd,46); PostMessageW(hwnd,WM_CLOSE,0,0); }
+                else EnumThreadWindows(GetCurrentThreadId(),[](HWND child,LPARAM owner)->BOOL {
+                    if(!IsWindowEnabled(child)) return TRUE;
+                    wchar_t cls[64]{};
+                    if(!GetClassNameW(child,cls,64)||wcscmp(cls,L"#32770"))return TRUE;
+                    for(HWND p=GetWindow(child,GW_OWNER);p;p=GetWindow(p,GW_OWNER))
+                        if(p==(HWND)owner){PostMessageW(child,WM_CLOSE,0,0);break;}
+                    return TRUE;
+                },(LPARAM)hwnd);
+                return 0;
+            }
             if(wp==45 && IsWindowVisible(hwnd) && !IsIconic(hwnd))reload(true);
             if (wp==44 && appCheckProcess && WaitForSingleObject(appCheckProcess,0)==WAIT_OBJECT_0) {
                 appCheckProcess.close();KillTimer(hwnd,44);repaint();
@@ -549,7 +613,7 @@ struct Window:Canvas {
             int steps=wheel/WHEEL_DELTA;
             wheel%=WHEEL_DELTA;
             if (open && !query) {
-                offset=std::clamp(offset-steps,0,std::max(0,rowCount()-pickerRows));
+                offset=std::clamp(offset-steps,0,std::max(0,rowCount()-visiblePickerRows()));
                 repaint();
             } else scrollTo(scroll-steps*48);
             return 0;
@@ -594,7 +658,7 @@ void dialog() {
     auto hwnd=CreateWindowExW(0,cls.lpszClassName,title,windowStyle,r.left,r.top,1,1,nullptr,nullptr,cls.hInstance,&state);
     require(hwnd);
     state.dpi=GetDpiForWindow(hwnd);
-    auto size=windowSize(ui::defaultWidth,ui::contentHeight,state.dpi);
+    auto size=windowSize(840,635,state.dpi);
     int w=std::min(size.cx,r.right-r.left),h=std::min(size.cy,r.bottom-r.top);
     SetWindowPos(hwnd,HWND_TOP,(r.left+r.right-w)/2,(r.top+r.bottom-h)/2,w,h,SWP_NOACTIVATE);
     state.theme(); state.reload(); SetTimer(hwnd,45,15000,nullptr);
@@ -613,13 +677,122 @@ void dialog() {
             if (!PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) continue;
             if (msg.message==WM_QUIT) break;
         } else if (GetMessageW(&msg,nullptr,0,0)<=0) break;
+        if(msg.message==WM_KEYDOWN && GetKeyState(VK_CONTROL)<0 && msg.wParam>=49 && msg.wParam<=51){
+            state.switchPage((ui::Page)(msg.wParam-49));continue;}
+        if(state.page==ui::Page::Shares&&state.drive&&IsDialogMessageW(state.drive,&msg))continue;
         TranslateMessage(&msg); DispatchMessageW(&msg);
     }
 }
 // Used only by the offline test executable, with synthetic device names.
+#ifdef TN_RESIZE_TEST
+// Hidden real window exercises WM_SIZE, the native scrollbar and Direct2D
+// hit targets without launching a receiver, reading a clipboard or signing in.
+void verifyDesktopQuit() {
+    if(!GetEnvironmentVariableW(L"TN_TEST_SHELL_PICKER",nullptr,0))return;
+    // Run on the isolated test desktop. Exercise the tray's actual shared Quit
+    // handler, main WndProc and a nested modal. No receiver or network is opened.
+    Window state; WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"TailNova.UI";
+    require(RegisterClassW(&wc)!=0 || GetLastError()==ERROR_CLASS_ALREADY_EXISTS);
+    HWND owner=CreateWindowW(wc.lpszClassName,L"test",WS_OVERLAPPEDWINDOW,0,0,200,200,nullptr,nullptr,wc.hInstance,&state);
+    require(owner);
+    Finally cleanup{[&]{if(IsWindow(owner))DestroyWindow(owner);UnregisterClassW(wc.lpszClassName,wc.hInstance);}};
+    HWND modal=CreateWindowW(L"#32770",L"fixture",WS_POPUP,0,0,100,100,owner,nullptr,wc.hInstance,nullptr);
+    require(modal);EnableWindow(owner,FALSE);
+    WNDPROC close=[](HWND h,UINT msg,WPARAM w,LPARAM l)->LRESULT {
+        if(msg==WM_CLOSE){EnableWindow(GetWindow(h,GW_OWNER),TRUE);DestroyWindow(h);return 0;}
+        return DefWindowProcW(h,msg,w,l);
+    };
+    SetWindowLongPtrW(modal,GWLP_WNDPROC,(LONG_PTR)close);
+    Handle signal(CreateEventW(nullptr,TRUE,FALSE,nullptr));require(signal);
+    auto previous=stopping;stopping=signal;
+    Finally reset{[&]{stopping=previous;}};
+    ui::activate(ui::Quit,[]{},[]{},quitDesktop);
+    require(WaitForSingleObject(signal,0)==WAIT_OBJECT_0);
+    auto deadline=GetTickCount64()+3500;
+    while(IsWindow(owner) && GetTickCount64()<deadline){
+        MSG msg;
+        while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}
+        Sleep(10);
+    }
+    require(!IsWindow(owner) && !IsWindow(modal));
+}
+void verifyWindowResize() {
+    Window s;
+    WNDCLASSW cls{};cls.lpfnWndProc=proc;cls.hInstance=GetModuleHandleW(nullptr);
+    cls.lpszClassName=L"TailNova.Test.Resize";RegisterClassW(&cls);
+    HWND wnd=CreateWindowExW(WS_EX_TOOLWINDOW,cls.lpszClassName,L"",windowStyle,
+        0,0,400,400,nullptr,nullptr,cls.hInstance,&s);require(wnd);
+    Finally close{[&]{DestroyWindow(wnd);}};
+    wchar_t appPath[32768]{};require(GetModuleFileNameW(nullptr,appPath,32768)>0);
+    wstring gui=appPath;gui.resize(gui.find_last_of(wchar_t(92))+1);gui+=L"TailNova.exe";
+    auto resource=LoadLibraryExW(gui.c_str(),nullptr,LOAD_LIBRARY_AS_DATAFILE);require(resource);
+    Finally releaseResource{[&]{FreeLibrary(resource);}};
+    s.recvPath=L"C:\\Users\\Public\\Downloads\\TailNova";s.fixture=true;s.fixtureResources=(HINSTANCE)resource;
+    ShowWindow(wnd,SW_SHOWNOACTIVATE);
+    SendMessageW(s.tabs[1],BM_CLICK,0,0);
+    auto embedded=s.drive;require(embedded && GetAncestor(embedded,GA_ROOT)==wnd && IsWindowVisible(embedded));
+    SendMessageW(s.tabs[2],BM_CLICK,0,0);require(!IsWindowVisible(embedded)&&s.page==ui::Page::Settings);
+    SendMessageW(s.tabs[1],BM_CLICK,0,0);require(s.drive==embedded&&IsWindowVisible(embedded));
+    SendMessageW(s.tabs[0],BM_CLICK,0,0);require(s.page==ui::Page::Transfer&&!IsWindowVisible(embedded));
+    Network net;net.online=true;net.backend="Running";net.peers={{"one","100.64.0.2",L"Demo"}};
+    for(int i=3;i<=14;++i)net.peers.push_back({std::to_string(i),"100.64.0."+std::to_string(i),L"Fixture"});
+    s.model=ui::Devices::from(std::move(net));s.model.select("");
+    wchar_t previewDir[32768]{};
+    if(GetEnvironmentVariableW(L"TN_TEST_WORKSPACE_PREVIEW",previewDir,32768)){
+        auto sz=windowSize(840,630,GetDpiForWindow(wnd));SetWindowPos(wnd,nullptr,0,0,sz.cx,sz.cy,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOMOVE);
+        for(auto page:{ui::Page::Transfer,ui::Page::Shares,ui::Page::Settings}){
+            s.switchPage(page);RedrawWindow(wnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW);
+            RECT r{};GetClientRect(wnd,&r);HDC screen=GetDC(wnd),dc=CreateCompatibleDC(screen);
+            auto bitmap=CreateCompatibleBitmap(screen,r.right,r.bottom);require(dc&&bitmap);
+            auto prev=SelectObject(dc,bitmap);require(PrintWindow(wnd,dc,PW_CLIENTONLY));
+            SelectObject(dc,prev);DeleteDC(dc);ReleaseDC(wnd,screen);
+            Payload png;png.bitmap={bitmap,[](void* p){DeleteObject(p);}};encodeImage(png);
+            wstring file=wstring(previewDir)+wchar_t(92)+L"Windows-"+std::to_wstring((int)page)+L".png";
+            Handle f(CreateFileW(file.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr));require(f);writeAll(f,png.png.data(),png.png.size());
+        }
+        s.switchPage(ui::Page::Transfer);
+    }
+    { // The OS owns the actual non-client DPI. Offscreen tests cover other scale factors.
+        UINT dpi=s.dpi=GetDpiForWindow(wnd);
+        for(auto dim:{SIZE{320,180},SIZE{900,620},SIZE{280,240},SIZE{560,640},SIZE{440,280}}){
+            auto outer=windowSize(dim.cx,dim.cy,dpi);
+            SetWindowPos(wnd,nullptr,0,0,outer.cx,outer.cy,SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOMOVE);
+            RECT r;GetClientRect(wnd,&r);require(!IsRectEmpty(&r));
+            HDC dc=CreateCompatibleDC(nullptr);
+            BITMAPINFO bi{};bi.bmiHeader={sizeof(BITMAPINFOHEADER),r.right,-r.bottom,1,32,BI_RGB};
+            void* bits=nullptr;auto bm=CreateDIBSection(dc,&bi,DIB_RGB_COLORS,&bits,nullptr,0);
+            require(dc&&bm);auto previous=SelectObject(dc,bm);
+            Finally free{[&]{SelectObject(dc,previous);DeleteObject(bm);DeleteDC(dc);}};
+            auto check=[&](bool ok,const char* part){
+                if(!ok)std::fprintf(stderr,"resize %ldx%ld @ %u failed: %s (view=%d, scroll=%d, compact=%d, client=%ldx%ld)\n",
+                    dim.cx,dim.cy,dpi,part,s.viewport,s.scroll,int(s.compact),r.right,r.bottom);
+                require(ok);
+            };
+            if(dim.cx<=320||dim.cx>=560)check(s.compact==(dim.cx<ui::compactBelow),"breakpoint");
+            s.scrollTo(0);s.draw(dc,r);
+            for(const auto& a:s.hits)check(a.r.left>=s.pad && a.r.right<=s.right && a.r.right>a.r.left,"action width");
+            auto it=std::find_if(s.hits.begin(),s.hits.end(),[](auto& a){return a.id==peerId;});
+            check(it!=s.hits.end() && ((it->r.top-s.deviceBounds.top>40)==s.compact),"device action position");
+            s.action(peerId);check(s.open,"open picker");s.draw(dc,r);
+            check(s.focus>=firstId && s.visiblePickerRows()>0,"picker focus");
+            for(const auto& a:s.hits)if(a.id>=firstId)
+                check(a.r.top>=s.scroll && a.r.bottom<=s.scroll+s.viewport+1,"picker clipped");
+            for(int i=0;i<s.rowCount();++i)s.key(VK_DOWN);
+            s.draw(dc,r);check(s.hits.back().id==firstId+s.rowCount()-1,"last selectable device");
+            s.closePicker();s.key(VK_END);s.draw(dc,r);
+            check(s.scroll+s.viewport>=s.total,"device overview reachable at end");
+            auto bottom=s.hits.back().r;s.ensureVisible(bottom.top,bottom.bottom);
+            check(bottom.bottom<=s.scroll+s.viewport && bottom.top>=s.scroll,"last action clipped");
+            s.key(VK_HOME);require(s.scroll==0);
+        }
+    }
+}
+#endif
 void preview(HDC h,RECT r,UINT dpi,bool dark) {
     Window w;
     w.dpi=dpi; w.dark=dark; w.c=dark?night:day;
+    w.compact=MulDiv(r.right-r.left,96,dpi)<ui::compactBelow;
+    w.total=ui::pageHeight(w.compact); w.viewport=MulDiv(r.bottom-r.top,96,dpi);
     w.startOn=true;
     w.recvPath=L"C:\\Users\\Public\\Downloads\\TailNova";
     Network net;

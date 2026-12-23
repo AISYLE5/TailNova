@@ -33,6 +33,7 @@ Var CoreMode
 Var FinishShown
 Var OpenChoice
 Var FinishNote
+Var StartOwned
 Var Failure
 !define UninstallKey "Software\Microsoft\Windows\CurrentVersion\Uninstall\TailNova"
 !define MUI_ICON "tailnova.ico"
@@ -44,6 +45,9 @@ Var Failure
 !define MUI_CUSTOMFUNCTION_UNGUIINIT un.InitPlainHeader
 Page custom WelcomePage
 Page custom ShortcutPage ShortcutLeave
+!define MUI_PAGE_HEADER_TEXT "$(ProgressTitle)"
+!define MUI_PAGE_HEADER_SUBTEXT "$(ProgressFiles)"
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW ProgressPageShow
 !define MUI_INSTFILESPAGE_PROGRESSBAR smooth
 !insertmacro MUI_PAGE_INSTFILES
 Page custom FinishPage FinishOpen
@@ -107,8 +111,24 @@ Function .onInit
   SetShellVarContext all
   StrCpy $FinishShown 0
   StrCpy $OpenChoice 0
+  StrCpy $StartOwned 0
   StrCpy $PinChoice 0
   StrCpy $DesktopChoice 0
+  ; New installs start with no shortcuts. Restore only a recorded user choice.
+  ClearErrors
+  ReadRegDWORD $0 HKLM "${UninstallKey}" "StartShortcut"
+  ${If} ${Errors}
+    ; Pre-opt-in installers created a Start link automatically. This is not
+    ; consent. Only consider its removal at the known registered install path;
+    ; the helper separately validates the exact link target and arguments.
+    ReadRegStr $0 HKLM "${UninstallKey}" "InstallLocation"
+    ${If} $0 == "$PROGRAMFILES64\TailNova"
+      StrCpy $StartOwned 1
+    ${EndIf}
+  ${ElseIf} $0 == 1
+    StrCpy $StartOwned 1
+    StrCpy $PinChoice 1
+  ${EndIf}
   ClearErrors
   ReadRegDWORD $0 HKLM "${UninstallKey}" "DesktopShortcut"
   ${IfNot} ${Errors}
@@ -139,22 +159,35 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+!macro SectionLabel y caption
+  ${NSD_CreateLabel} 0u ${y} 100% 12u "${caption}"
+  Pop $0
+  SendMessage $0 ${WM_SETFONT} $mui.Header.Text.Font 1
+!macroend
+
+; All page positions use font-relative dialog units. The same left edge and
+; vertical rhythm carry through setup; no artwork or custom-drawn controls.
 Function WelcomePage
-  !insertmacro MUI_HEADER_TEXT "$(SetupTitle)" "Windows ${ArchLabel}"
+  !insertmacro MUI_HEADER_TEXT "$(SetupTitle)" "$(BuildInfo)"
   !insertmacro PlainPage
-  ${NSD_CreateLabel} 6u 6u 95% 14u "${VERSION}"
+  !insertmacro SectionLabel 5u "$(SetupIntroTitle)"
+  ${NSD_CreateLabel} 0u 20u 100% 23u "$(SetupIntro)"
   Pop $0
-  ${NSD_CreateLabel} 6u 29u 95% 19u "$(SetupIntro)"
-  Pop $0
-  ${NSD_CreateLabel} 6u 52u 95% 35u "$(SetupPolicy)"
+  !insertmacro SectionLabel 52u "$(NetworkTitle)"
+  ${If} $CoreMode == "OfficialRunning"
+    ${NSD_CreateLabel} 0u 67u 100% 34u "$(SetupOfficial)"
+  ${Else}
+    ${NSD_CreateLabel} 0u 67u 100% 34u "$(SetupPolicy)"
+  ${EndIf}
   Pop $0
   nsDialogs::Show
 FunctionEnd
 
 Function FinishPage
-  !insertmacro MUI_HEADER_TEXT "$(ReadyTitle)" "Windows ${ArchLabel}  /  ${VERSION}"
+  !insertmacro MUI_HEADER_TEXT "$(ReadyTitle)" "$(BuildInfo)"
   !insertmacro PlainPage
-  ${NSD_CreateLabel} 6u 8u 95% 76u "$FinishNote"
+  !insertmacro SectionLabel 5u "$(NetworkTitle)"
+  ${NSD_CreateLabel} 0u 20u 100% 26u "$FinishNote"
   Pop $0
   StrCpy $FinishShown 1
   SendMessage $mui.Button.Next ${WM_SETTEXT} 0 "STR:$(OpenLabel)"
@@ -166,16 +199,12 @@ Function FinishPage
 FunctionEnd
 
 Function ShortcutPage
-  ${If} $CoreMode == "OfficialRunning"
-    !insertmacro MUI_HEADER_TEXT "$(LinkTitle)" "$(ActiveNotice)"
-  ${Else}
-    !insertmacro MUI_HEADER_TEXT "$(LinkTitle)" "$(LinkIntro)"
-  ${EndIf}
+  !insertmacro MUI_HEADER_TEXT "$(LinkTitle)" "$(LinkIntro)"
   !insertmacro PlainPage
-  ${NSD_CreateCheckbox} 6u 10u 95% 16u "$(PinLabel)"
+  ${NSD_CreateCheckbox} 0u 5u 100% 16u "$(PinLabel)"
   Pop $PinBox
   ${NSD_SetState} $PinBox $PinChoice
-  ${NSD_CreateCheckbox} 6u 32u 95% 16u "$(DesktopLabel)"
+  ${NSD_CreateCheckbox} 0u 28u 100% 16u "$(DesktopLabel)"
   Pop $DesktopBox
   ${NSD_SetState} $DesktopBox $DesktopChoice
   nsDialogs::Show
@@ -227,7 +256,19 @@ Function FinishAbort
   ${EndIf}
 FunctionEnd
 
+Function ProgressPageShow
+  ; NSIS refreshes this filename during extraction even when details are hidden.
+  ; The header subtitle reports the current step instead of a temporary path.
+  ShowWindow $mui.InstFilesPage.Text ${SW_HIDE}
+FunctionEnd
+
+!macro Progress message
+  IfSilent +2
+  SendMessage $mui.Header.SubText ${WM_SETTEXT} 0 "STR:${message}"
+!macroend
+
 Section "TailNova"
+  !insertmacro Progress "$(ProgressFiles)"
   SetRegView 64
   SetShellVarContext all
   StrCpy $INSTDIR "$PROGRAMFILES64\TailNova"
@@ -251,7 +292,12 @@ Section "TailNova"
   IfErrors 0 +3
     SetErrorLevel 1
     Abort
+  !insertmacro Progress "$(ProgressService)"
   !insertmacro CORE Install
+  StrCpy $FinishNote "$(OwnFinish)"
+  ${If} $CoreMode == "Official"
+    StrCpy $FinishNote "$(ActiveNotice)"
+  ${EndIf}
   WriteRegStr HKLM "${UninstallKey}" "DisplayName" "TailNova"
   WriteRegStr HKLM "${UninstallKey}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKLM "${UninstallKey}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
@@ -259,41 +305,36 @@ Section "TailNova"
   WriteRegStr HKLM "${UninstallKey}" "DisplayIcon" "$INSTDIR\TailNova.exe,0"
   !insertmacro CORE AddCli
   SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=2500
-  StrCpy $FinishNote "$(OwnFinish)"
-  ; Register the installed app in All apps, independent of optional per-user pinning.
-  !insertmacro TNSHORTCUT Add "$SMPROGRAMS"
-  ${If} $0 == 0
-    IfSilent pin_done
-    ${If} $PinChoice == 1
-      ; Opt-in only: ask the current user's Start entry once, without navigating Explorer.
-      ClearErrors
-      StrCpy $0 1
+  !insertmacro Progress "$(ProgressFinish)"
+  ${If} $PinChoice == 1
+    !insertmacro TNSHORTCUT Add "$SMPROGRAMS"
+    ${If} $0 == 0
+      StrCpy $StartOwned 1
+      ; Pinning is best-effort and requires the interactive user's consent.
+      ; Repairing silently may restore the chosen link, but never requests a pin.
+      IfSilent skip_pin
       ExecWait '"$INSTDIR\TailNova.exe" --setup-pin' $0
-      ${If} $0 == 0
-      ${AndIfNot} ${Errors}
-        StrCpy $FinishNote "$FinishNote$\r$\n$\r$\n$(PinVerified)"
-      ${Else}
-        StrCpy $FinishNote "$FinishNote$\r$\n$\r$\n$(PinNotVerified)"
-      ${EndIf}
+      skip_pin:
+    ${Else}
+      StrCpy $StartOwned 0
     ${EndIf}
-    pin_done:
-  ${Else}
-    StrCpy $FinishNote "$FinishNote$\r$\n$\r$\n$(MenuFailure)"
+  ${ElseIf} $StartOwned == 1
+    !insertmacro TNSHORTCUT Remove "$SMPROGRAMS"
+    StrCpy $StartOwned 0
   ${EndIf}
+  WriteRegDWORD HKLM "${UninstallKey}" "StartShortcut" $StartOwned
   ReadRegDWORD $0 HKLM "${UninstallKey}" "DesktopShortcut"
   ${If} $DesktopChoice == 1
     ${If} ${FileExists} "$DESKTOP\TailNova.lnk"
     ${AndIf} $0 != 1
       ; Never overwrite an unrelated shortcut.
       StrCpy $DesktopChoice 0
-      MessageBox MB_OK|MB_ICONINFORMATION "$(LinkExists)" /SD IDOK
     ${Else}
       ; A user may have redirected our old .lnk since the last installation.
       ; A historical checkbox alone is not proof that we still own the file.
       !insertmacro TNSHORTCUT Add "$DESKTOP"
       ${If} $0 != 0
         StrCpy $DesktopChoice 0
-        StrCpy $FinishNote "$FinishNote$\r$\n$\r$\n$(DesktopFailure)"
       ${EndIf}
     ${EndIf}
   ${ElseIf} $0 == 1
@@ -314,7 +355,10 @@ Section "Uninstall"
   !insertmacro CORE CleanRegistration
   !insertmacro CORE RemoveCli
   SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=2500
-  !insertmacro TNSHORTCUT Remove "$SMPROGRAMS"
+  ReadRegDWORD $0 HKLM "${UninstallKey}" "StartShortcut"
+  ${If} $0 == 1
+    !insertmacro TNSHORTCUT Remove "$SMPROGRAMS"
+  ${EndIf}
   Delete "$INSTDIR\.core-update.lock"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"

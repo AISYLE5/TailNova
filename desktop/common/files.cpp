@@ -64,7 +64,7 @@ bool sendFiles(const Payload& item, const string& key) {
         }
         batch.args.push_back(nativeString(peer->ip + ":"));
         try {
-            runFileCp(batch.args, {batch.folder.get(), batch.png});
+            runFileCp(batch.args, {batch.folder.get(), batch.png, net.official});
         } catch (const Error& error) {
             if (stopped() || error.hasMessage()) throw;
             throw Error{tr(TN_TEXT("Taildrop 未完成传输。请先核对对方已收到的项目，再重试。"),

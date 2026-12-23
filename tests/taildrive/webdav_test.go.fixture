@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copy into the prepared upstream feature/tailnova package to check interoperability.
+package bridge
+import("context";"net";"net/http";"net/http/httptest";"os";"path/filepath";"io";"testing";"golang.org/x/net/webdav")
+func TestRealWebDAVClient(t *testing.T){
+ root:=t.TempDir();p:=filepath.Join(root,"demo","laptop","docs");if err:=os.MkdirAll(p,0755);err!=nil{t.Fatal(err)}
+ if err:=os.WriteFile(filepath.Join(p,"合同 #1.txt"),[]byte("taildrive fixture"),0600);err!=nil{t.Fatal(err)}
+ h:=&webdav.Handler{FileSystem:webdav.Dir(root),LockSystem:webdav.NewMemLS()}
+ srv:=httptest.NewServer(h);defer srv.Close()
+ cl:=&http.Client{Transport:&http.Transport{Proxy:nil,DialContext:func(ctx context.Context,_,addr string)(net.Conn,error){if addr!=driveAddress{t.Fatal("unexpected destination",addr)};return (&net.Dialer{}).DialContext(ctx,"tcp",srv.Listener.Addr().String())}}}
+ for i,path:=range []string{"/","/demo","/demo/laptop","/demo/laptop/docs"}{v,e:=driveList(context.Background(),cl,path);if e!=nil||len(v)!=1||v[0].Folder!=(i<3){t.Fatal(path,v,e)}}
+ r,e:=driveRequest(context.Background(),cl,"GET","/demo/laptop/docs/合同 #1.txt");if e!=nil{t.Fatal(e)};defer r.Body.Close();b,e:=io.ReadAll(r.Body);if e!=nil||string(b)!="taildrive fixture"{t.Fatal(string(b),e)}
+}

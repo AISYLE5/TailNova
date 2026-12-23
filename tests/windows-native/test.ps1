@@ -14,6 +14,7 @@ try {
     foreach($test in 'installer-service','install-transaction','registry-cleanup','install-locks','cli-path','start-shortcuts') {
         & "$env:WINDIR/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PSScriptRoot/$test.ps1"
     }
+    python "$PSScriptRoot/core-handoff.py"
     # Build a small Unicode fixture with an empty folder, a hidden file and data
     # that must survive the ZIP round trip byte for byte.
     New-Item -ItemType Directory -Force -Path "$fixture/测试目录/空文件夹" | Out-Null
@@ -22,6 +23,8 @@ try {
     [IO.File]::WriteAllText("$fixture/测试目录/hidden", "")
     [IO.File]::SetAttributes("$fixture/测试目录/hidden", [IO.FileAttributes]::Hidden)
 
+    & "$native/flyout-test.exe"
+    & "$native/tray-registration-test.exe"
     & "$native/native-tests.exe" $fixture
     & "$native/desktop-transfer.exe"
 

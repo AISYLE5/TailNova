@@ -141,8 +141,8 @@ def build_modules(work, version, apk):
         if full:
             source = Path(os.getenv("TS_ANDROID_CORE") or BUILD / "seed-bin/tailscaled-arm64")
             contents["tailscale/bin/tailscaled-arm64"] = arm64(source)
-            if b"TailNova-ABI-4" not in contents["tailscale/bin/tailscaled-arm64"]:
-                raise ValueError("需要定制核心 ABI 4，请设置 TS_ANDROID_CORE")
+            if any(marker not in contents["tailscale/bin/tailscaled-arm64"] for marker in (b"TailNova-ABI-4", b"drive-setup-needed")):
+                raise ValueError("需要支持新版共享状态的定制核心 ABI 4，请重新构建并设置 TS_ANDROID_CORE")
         path = work / ("TailNova-" + version + ("-full" if full else "") + ".zip")
         with zipfile.ZipFile(path, "w") as z:
             for name, data in contents.items():

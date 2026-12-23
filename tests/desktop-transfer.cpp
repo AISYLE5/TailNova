@@ -27,6 +27,10 @@ Adapter tailAdapter() {
     return {receiving ? "127.0.0.2" : "127.0.0.1", index};
 }
 
+#ifdef _WIN32
+Backend activeBackend() {return Backend::Private;}
+#endif
+
 Network localStatus(Deadline until) {
     require(nowMs() < until);
     return receiving

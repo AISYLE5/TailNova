@@ -15,6 +15,8 @@
 #include "../common/network.hpp"
 
 namespace tn {
+enum class Backend { Private, Official, Unavailable };
+Backend activeBackend();
 using std::wstring;
 using Microsoft::WRL::ComPtr;
 constexpr auto guardName = L"Local\\TailNova.Clipboard";
@@ -113,6 +115,9 @@ void dialog();
 bool sessionAvailable();
 wstring executablePath();
 bool activateGui();
+constexpr UINT setupQuitMessage=WM_APP+93;
+void requestSettingsExit();
+void quitDesktop();
 void stopReceiver();
 enum class SetupNext { Done, OpenApp, Failed };
 enum class SetupAction { Open, Pin };

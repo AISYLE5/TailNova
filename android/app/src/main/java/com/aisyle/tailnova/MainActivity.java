@@ -201,6 +201,12 @@ public class MainActivity extends Activity {
 		tab(restoreTab(savedInstanceState), false);
 		if (savedInstanceState == null) cleanCache();
 		askNotificationPermission();
+		Store.restoreLegacyChoice(this, () -> ui.post(() -> {
+			if (!isDestroyed()) {
+				dirty[TAB_SETTINGS] = true;
+				buildVisible();
+			}
+		}));
 	}
 
 	private static final int REQ_NOTIFY = 4242;
@@ -1012,6 +1018,9 @@ public class MainActivity extends Activity {
 	private void buildSend() {
 		pSend.removeAllViews();
 		pSend.addView(Ui.pageTitle(this, R.string.nav_send));
+		TextView drive = Ui.tonal(this,getString(R.string.drive_title));
+		drive.setOnClickListener(v -> startActivity(new Intent(this,TaildriveActivity.class)));
+		pSend.addView(drive);
 
 		if (chosen.isEmpty() && !defaultTargets.isEmpty()) {
 			for (String n : defaultTargets.split(",")) {

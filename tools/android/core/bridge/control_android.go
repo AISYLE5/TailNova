@@ -29,10 +29,11 @@ const home = "/data/adb/tailscale"
 const socket = home + "/run/core.sock"
 
 type service struct {
+	driveJob    driveJob
 	accountLock sync.Mutex
 	delivery    struct {
 		sync.Mutex
-		active, again, pull, arrival bool
+		active, again, pull bool
 	}
 	lb      *ipnlocal.LocalBackend
 	client  local.Client
@@ -171,7 +172,7 @@ func (s *service) handle(c net.Conn) {
 		c.SetDeadline(time.Now().Add(25 * time.Second))
 		s.admin(c, strings.Split(string(raw[:len(raw)-1]), "\x00"))
 	case "TN4 drain\n", "TN4 pull\n", "TN4 arrival\n":
-		s.deliver(op == "TN4 pull\n", op == "TN4 arrival\n")
+		s.deliver(op == "TN4 pull\n")
 	case "TN4 health\n":
 		fmt.Fprintln(c, s.probe())
 	case "TN4 watch\n":

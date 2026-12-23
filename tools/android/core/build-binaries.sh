@@ -51,6 +51,7 @@ go test -c -tags="$BUILD_TAGS" -o "$WORKDIR/bridge.test" ./feature/tailnova
 go build -trimpath \
 	-tags="$BUILD_TAGS" -ldflags="$LDFLAGS" -o "$WORKDIR/tailscaled" ./cmd/tailscaled
 grep -aFq TailNova-ABI-4 "$WORKDIR/tailscaled" || exit 1
+grep -aFq drive-setup-needed "$WORKDIR/tailscaled" || exit 1
 file "$WORKDIR/tailscaled" | grep -Eq 'ELF.*aarch64.*linker64' || {
 	echo "!! Expected an Android ARM64 executable" >&2
 	exit 1

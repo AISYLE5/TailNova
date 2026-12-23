@@ -23,9 +23,10 @@ inline constexpr Label transferFailed{
     TN_TEXT("Send failed. Check the device, files and Taildrop. Check what arrived before retrying.")};
 
 // Logical units. The window may grow beyond the centered content column.
-constexpr int defaultWidth = 560, minWidth = 440, minHeight = 320, maxPageWidth = 760;
+constexpr int defaultWidth = 560, compactBelow = 440, minWidth = 280, minHeight = 180, maxPageWidth = 760;
+constexpr int compactInset = 12;
 constexpr int inset = 24, gap = 12, headerHeight = 84;
-enum class Control { Account, Device, Folder, Autostart, AppUpdate, CoreUpdate, Shortcut };
+enum class Control { Account, Device, Folder, Drive, Autostart, AppUpdate, CoreUpdate, Shortcut };
 struct Row {
     Control control;
     Label label;
@@ -35,6 +36,7 @@ constexpr Row settings[] = {
     {Control::Account, {TN_TEXT("账号"), TN_TEXT("Account")}, 62},
     {Control::Device, {TN_TEXT("默认发送设备"), TN_TEXT("Default sending device")}, 60},
     {Control::Folder, {TN_TEXT("接收文件夹"), TN_TEXT("Receive folder")}, 60},
+    {Control::Drive, {TN_TEXT("共享文件夹"), TN_TEXT("Shared folders")}, 60},
     {Control::Autostart, {TN_TEXT("开机自启动"), TN_TEXT("Start at boot")}, 52},
     {Control::AppUpdate, {TN_TEXT("TailNova 版本"), TN_TEXT("TailNova version")}, 60},
     {Control::CoreUpdate, {TN_TEXT("Tailscale 内核"), TN_TEXT("Tailscale core")}, 60},
@@ -48,12 +50,23 @@ constexpr int cardHeight(const auto& rows) {
 constexpr int contentHeight = headerHeight + cardHeight(settings) + 16;
 
 // GTK negotiates row heights with the theme. Direct2D uses logical pixels.
-template<class View> void layout(View& view) {
+constexpr int rowHeight(const Row& row, bool compact) {
+    return compact && row.control != Control::Autostart ? 96 : row.height;
+}
+constexpr int pageHeight(bool compact) {
+    int h=headerHeight+16;
+    for(const auto& row:settings) h+=rowHeight(row,compact);
+    return h;
+}
+template<class View> void layout(View& view, bool compact=false) {
     view.header();
     int y = headerHeight;
     auto card = [&](const auto& rows) {
-        view.card(y, cardHeight(rows));
-        for (const auto& row : rows) {
+        int height=0;
+        for(const auto& row:rows)height+=rowHeight(row,compact);
+        view.card(y,height);
+        for (auto row : rows) {
+            row.height=rowHeight(row,compact);
             view.row(row, y);
             y += row.height;
         }
@@ -82,7 +95,12 @@ void activate(int id, Show show, Capture capture, Exit quit) {
 Text appVersion();
 
 enum class State { Loading, Connected, Offline, Failed };
-struct Device { string key; NativeString label; };
+struct Device {
+    string key;
+    NativeString label; // compact, single-line presentation
+    NativeString name, address;
+    bool mobile = false;
+};
 
 // Only real, online destinations live in devices. The settings picker adds
 // "Ask every time" before them and, if needed, the saved offline row after.
@@ -105,7 +123,7 @@ struct Devices {
     }
     Text coreVersionLabel() const { return coreVersion.empty() ? tr(TN_TEXT("版本暂不可用"),TN_TEXT("Version unavailable")) : coreVersion.c_str(); }
     bool signedIn=false;
-    bool serviceReady=false;
+    bool serviceReady=false, official=false;
     bool busy() const { return state == State::Loading; }
     bool available() const { return state == State::Connected && !devices.empty(); }
     int count() const { return int(devices.size()); }

@@ -23,7 +23,7 @@ import java.io.FileNotFoundException;
  * SecurityException and looked like a dead button. Building the provider
  * ourselves is the only way to hand out a URI we are allowed to grant.
  *
- * <p>Scope is one directory -- {@code Download/Taildrop} by default, or
+ * <p>Scope is one directory -- {@code Download/TailNova} by default, or
  * whatever the user picked on the System tab -- exposed as a single root. It
  * is not a general file browser: every id is resolved to a real path inside
  * that one directory, and anything else is rejected.

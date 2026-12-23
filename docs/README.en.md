@@ -19,24 +19,40 @@ On Android, you need an ARM64 device running Android 8.0 or later, with either M
 
 The Windows and Linux clients include the Tailscale core, so you don't need to install the official Tailscale client.
 
-Android can receive transfers even when the screen is locked. On Windows and Linux, the desktop session must be unlocked to receive transfers.
+## File transfers
 
-## Android
+Sign in to the same Tailscale account on both devices and keep them online.
 
-- **Send**: Choose a device and send it files or text. You can also share files to TailNova from other apps.
-- **Bypass**: Choose an outgoing network interface for traffic matching a destination IPv4 address, protocol, and port. Matching traffic bypasses Tailscale.
-- **Settings**: Configure routing, SSH, and wireless debugging. Choose where to save incoming files.
-- **System**: Check the status of local services and start or stop them.
-
-## Windows and Linux
-
-Use a customizable keyboard shortcut to send text, images, or files from the clipboard.
-
-Set a default destination device or choose one each time you send.
-
-On Windows, you can also send files by dragging them onto the TailNova icon in the system tray.
+| Action | Android | Windows | Linux |
+| --- | --- | --- | --- |
+| Send files | Select files in **Send**, or share them to TailNova from another app | Copy files and press your shortcut, or drag them onto the TailNova tray icon | Copy files and press your shortcut, or install `python3-nautilus` to send from the Nautilus context menu |
+| Send text or images | Enter text in **Send**, or send an image as a file | Copy text or an image and press your shortcut | Copy text or an image and press your shortcut |
+| Choose a recipient | Select a device when sending | Use a default device or choose each time | Use a default device or choose each time |
+| Receive transfers | Even while the screen is locked | Desktop must be unlocked | Desktop must be unlocked |
 
 [Windows and Linux desktop guide](../desktop/README.md)
+
+## Shared folders (Taildrive)
+
+Choose **This computer → Share a folder** on Linux or **On this PC → Choose folder…** on Windows to publish a local directory. On Windows, select **Shared with me → Browse shares**; on Linux, choose **Access other devices → Shared with me**. The browser shows the networks, computers and shared folders you can browse; desktop mounting is optional. On Android, open **Send → Shared with me** and choose **Save** only when you want a local copy. Android still requires the supported rooted ARM64 installation; the full module includes the matching core.
+
+No API token is required by TailNova. The shared folders screen explains first-time setup. Select **Open Tailscale admin console** to configure Access controls in your browser. TailNova does not open a setup wizard. An empty folder list alone does not mean access is disabled. Existing network rules determine who can read or edit published files; the app does not rewrite those rules or share Downloads automatically.
+
+## Additional features
+
+### Android
+
+- Incoming files go to the `TailNova` subfolder of Downloads by default. Choose another folder in Settings. Upgrading does not move existing files.
+- Choose an outgoing interface by destination IPv4 address, protocol, and port. Matching traffic bypasses Tailscale.
+- Configure routing, SSH, and wireless debugging (ADB). Check the status of local services and start or stop them.
+
+### Windows
+
+When the official Tailscale service is running, TailNova uses your existing connection and device list. If the service is stopped or not installed, TailNova uses its bundled core instead. Sign in separately the first time you use it.
+
+### Linux
+
+As on Windows, TailNova uses the official Tailscale connection and device list while its service is running. When the service is stopped or not installed, TailNova uses its bundled core with a separate node identity. Enable autostart to launch the background receiver when you sign in to the desktop.
 
 ## Acknowledgments
 

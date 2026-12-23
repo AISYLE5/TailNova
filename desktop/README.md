@@ -1,18 +1,27 @@
 # TailNova 桌面客户端
 
+Windows 与 Linux 共用三个页签：**传输**可查看在线设备、选择默认目标和接收目录；**共享**可管理本机共享、浏览其他设备或挂载；**设置**集中账号、启动、版本和快捷键。切换功能不会另开 TailNova 管理窗口。选择本机文件夹时仍使用系统选择器，打开远程文件夹时进入系统文件管理器。
+
 Windows 和 Linux 客户端都能与同一 Tailscale 账号下的 Windows、Linux、Android 设备互传剪贴板和文件。安装包自带网络核心和命令行工具，无需另装官方 Tailscale 客户端。
 
 ## Windows 安装
 
-按系统架构选择 `TailNova-<版本>-amd64.exe`（x64）或 `TailNova-<版本>-arm64.exe`（ARM64）。安装网络服务需要管理员权限。安装后从开始菜单打开 **TailNova**，在「账号」一行登录。桌面快捷方式和固定到开始菜单可分别选择。
+按系统架构选择 `TailNova-<版本>-amd64.exe`（x64）或 `TailNova-<版本>-arm64.exe`（ARM64）。安装网络服务需要管理员权限。开始菜单和桌面快捷方式均按勾选创建。勾选开始菜单时，安装程序也会在 Windows 允许的情况下尝试固定。两项均未勾选时，可在安装完成页选择「打开」，或运行 `%ProgramFiles%\TailNova\TailNova.exe`。打开后可在「账号」一行登录。
 
-TailNova 使用独立的 `TailNovaCore` 服务、网卡和 `%ProgramData%\TailNova` 节点状态，不复用官方客户端的登录。如果官方服务正在运行，安装器会提示断开并关闭其自启，但不会删除官方客户端或数据。卸载时恢复原启动设置，除非管理员其后另作修改。
+Windows 会按官方 Tailscale 服务的运行状态自动选择内核。官方服务运行时，TailNova 使用当前用户已有的官方连接和设备列表；账号与核心更新由官方客户端管理，收到的文件保存到 Windows 下载文件夹。官方托盘未运行时，TailNova 通过官方命令行收取文件。官方服务已停止或未安装时，TailNova 启动自己的内核，使用自己的账号状态和收件目录。官方服务再次启动时，TailNova 让出网络。两套节点身份独立，首次使用私有内核需单独登录。官方服务已运行但未登录、连接失败或权限不足时，不会切换到另一个账号重试。
 
 升级时先从托盘退出，再运行新安装包。卸载可从 Windows 的「已安装的应用」进行；卸载会清理 TailNova 的服务和当前用户的应用设置，但保留收件文件和节点身份。如需退出本设备的账号，请先运行 `tailnova logout`。
 
+旧版 TailNova 卸载后，如果官方服务仍显示“已禁用”，且你确实想恢复官方自启，可在管理员 PowerShell 中执行：
+
+```powershell
+Set-Service Tailscale -StartupType Automatic
+Start-Service Tailscale
+```
+
 ## Linux 安装
 
-适用于使用 systemd、支持 TUN 的 64 位 Linux 图形桌面。桌面程序需要 GTK 4.10+、libadwaita 1.4+ 和 GLib/GIO；剪贴板需要 Wayland 或 X11 会话，不能在纯 SSH 终端中使用。
+适用于使用 systemd 249 或更高版本、支持 TUN 的 64 位 Linux 图形桌面。桌面程序需要 GTK 4.10+、libadwaita 1.4+ 和 GLib/GIO；剪贴板需要 Wayland 或 X11 会话，不能在纯 SSH 终端中使用。
 
 在 Debian / Ubuntu 的安装包所在目录安装。下面以 1.0.0 为例，实际版本以下载的文件名为准：
 
@@ -21,9 +30,25 @@ dpkg --print-architecture    # amd64 或 arm64
 sudo apt install "./TailNova-1.0.0-$(dpkg --print-architecture).deb"
 ```
 
-从系统应用菜单打开 **TailNova**，在「账号」一行登录；也可运行 `sudo tailnova up` 并打开输出的授权链接。若当前用户没有管理节点或使用 Taildrop 的权限，运行 `sudo tailnova set --operator="$USER"`。不要用 `sudo` 启动图形界面。
+从系统应用菜单打开 **TailNova**，在「账号」一行登录自带内核（使用官方服务时请从官方客户端登录）；也可在自带内核模式运行 `sudo tailnova up` 并打开输出的授权链接。若当前用户没有管理节点或使用 Taildrop 的权限，由管理员为当前后端配置操作员（自带内核用 `sudo tailnova set --operator="$USER"`；官方服务用 `sudo tailscale set --operator="$USER"`）。不要用 `sudo` 启动图形界面。
 
-安装包注册 `tailnova-core.service` 并使用独立的 `tailnova0` 网卡，节点状态位于 `/var/lib/tailnova-core`。安装时会停止已运行的官方服务；在 TailNova 卸载前，官方服务不会同时接管网络。升级时用同一条 `apt install` 命令指定新包；卸载用 `sudo apt remove tailnova`。
+安装不会停止官方 `tailscaled.service`。官方服务运行时，TailNova 直接使用它的连接、设备列表和 `tailscale0` 网卡；登录和核心更新由官方客户端管理。如果官方服务未登录、不可访问或正在切换，TailNova 不会改用另一个账号重试。官方服务停止或未安装时，TailNova 通过 `tailnova-core.service` 启动自带内核，使用独立的 `tailnova0` 网卡和 `/var/lib/tailnova-core` 节点状态。首次使用该节点需单独登录。升级时用同一条 `apt install` 命令指定新包；卸载用 `sudo apt remove tailnova`。
+
+## Taildrive 共享文件夹
+
+**共享一个文件夹（Windows、Linux）**：在设置里打开「共享文件夹」。Windows 切到「我共享的」并点「选择文件夹」；Linux 在「这台电脑」下点「共享一个文件夹」。选择本机目录，为它起一个共享名，核对路径后再发布。只有手动选择的目录会发布；停止共享不会删除文件。这不是同步，也不会共享下载目录。谁能看、谁能修改，由网络管理员设置；本机无法可靠列出所有获准的用户或判断他们的有效权限。
+
+**别人共享给我的（三端）**：Windows 切到「共享给我的」并点「浏览共享」；Linux 在「访问其他设备」下点「别人共享给我的」。两端都依次选择网络、共享电脑、共享文件夹；最后在系统文件管理器里打开选中的目录。无需先挂载。安卓在「发送」页进入「别人共享给我的」，可浏览内部目录，点「保存到手机」才下载，不覆盖同名文件。安卓不发布本机目录；推荐使用与 APK 匹配的完整模块。
+
+**第一次未开通怎么办？** 不需要将管理 API 令牌交给 TailNova。共享入口直接说明设置步骤。点「前往 Tailscale 管理台」后，浏览器才会打开官方「访问控制」页面。应用不会弹出开通向导或替你修改网络规则。共享窗口跟随系统外观：浅色模式白底黑字，深色模式黑底白字。管理员可按 [Tailscale 官方指引](https://tailscale.com/docs/features/taildrive#configure-taildrive)在管理台启用所选共享电脑和访问设备，并为需要的共享指定只读或读写。管理员处理后回到应用，点刷新/重试。
+
+**如何分辨结果**：目录为空只说明当前没有可见项目。单个目录拒绝访问，请联系共享者；连接中断、服务未启动或状态未知时先恢复连接再重试。更换账号或后端后重新刷新。
+
+**可选挂载**：Windows 在「共享给我的」中点「浏览共享」即可打开文件夹，无需映射。需要盘符时，展开「网络驱动器选项」，选择盘符后点「映射盘符」。Windows WebClient 被禁用时不会强改服务设置。Linux 可用 rclone/FUSE 挂载到当前用户的空目录；也可使用管理员预配置好的 davfs2 用户挂载项。断开本机挂载不会影响别人使用共享。
+
+## 窗口大小
+
+设置窗口可自由拉伸。宽屏时内容居中显示；窄窗口下，Windows 会把操作按钮放到说明下方，Linux 会把按钮收成图标（悬停可看说明）。窗口较矮时可纵向滚动，Linux 的设备选择窗口也可以单独调整大小。
 
 ## 发送与接收
 
@@ -35,7 +60,7 @@ sudo apt install "./TailNova-1.0.0-$(dpkg --print-architecture).deb"
 
 | 操作 | Windows | Linux |
 | --- | --- | --- |
-| 选择设备 | 在鼠标位置弹出系统菜单 | 在独立小列表中单击，或用方向键和 `Enter` 选择；切到其他窗口即取消。Wayland 由桌面决定弹出位置，指定默认设备时也可能短暂出现剪贴板提示 |
+| 选择设备 | 在鼠标位置弹出设备菜单，分行显示名称和 IP 地址。可用方向键和 `Enter` 选择，`Esc` 取消 | 在独立小列表中单击，或用方向键和 `Enter` 选择；切到其他窗口即取消。Wayland 由桌面决定弹出位置，指定默认设备时也可能短暂出现剪贴板提示 |
 | 更改快捷键 | 在「设置快捷键」录入组合键，`Enter` 保存，`Esc` 取消 | 通过桌面的 `GlobalShortcuts` 门户设置，首次注册可能需要确认；桌面不支持时可改用托盘或命令 |
 | 直接发送文件 | 将文件或文本拖到 TailNova 自己的托盘图标 | 安装 `python3-nautilus` 后，在 Nautilus 文件管理器右键选「通过 TailNova 发送」 |
 | 用户设置 | `HKCU\Software\TailNova\Clipboard` | `~/.config/tailnova/config.ini`；自动启动项在 `~/.config/autostart/tailnova.desktop` |

@@ -85,6 +85,9 @@ def prepare(system, arch):
     cli_overlay = ROOT / "feeds/desktop-cli-overlay.json"
     account_src = ROOT / "desktop/common/accountflow.go"
     lock = dict(lock, accountFlowSHA256=digest(account_src), cliOverlaySHA256=digest(cli_overlay), **{system+"OverlaySHA256":digest(overlay), system+"BuildTags":"ts_omit_clientupdate"})
+    priority_src = ROOT / "desktop/windows/core-priority.go"
+    if system == "windows":
+        lock["prioritySHA256"] = digest(priority_src)
     cache_id = hashlib.sha256(json.dumps(lock, sort_keys=True).encode()).hexdigest()[:16]
     seed = CACHE / cache_id / (system + "-" + arch)
     if seed.exists():
@@ -110,6 +113,8 @@ def prepare(system, arch):
         writable_module_copy(src, build_src)
         src = build_src
         shutil.copyfile(account_src, src / "cmd/tailscale/cli/tailnova_account.go")
+        if system == "windows":
+            shutil.copyfile(priority_src, src / "cmd/tailscaled/tailnova_priority_windows.go")
         for profile in (overlay, cli_overlay):
             for name, edits in json.loads(profile.read_text("utf-8")).items():
                 orig = src / name

@@ -59,6 +59,8 @@
 			android:windowSoftInputMode="adjustResize"
 			android:configChanges="orientation|screenSize|keyboardHidden" />
 
+		<activity android:name=".TaildriveActivity" android:exported="false" android:label="@string/drive_title" />
+
 		<activity
 			android:name=".MainActivity"
 			android:exported="true"
@@ -101,7 +103,7 @@
 			</intent-filter>
 		</activity>
 
-		<!--Exposes Download/Taildrop to the system file browser, which is
+		<!--Exposes Download/TailNova to the system file browser, which is
 		     what lets "Open folder" land in Files at that folder. The
 		     DOCUMENTS_PROVIDER filter is what registers the root with the
 		     platform document UI; without it FilesActivity cannot resolve

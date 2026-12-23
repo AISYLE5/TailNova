@@ -12,7 +12,7 @@
 | Root 生命周期 | NDK C++20、Bionic、RAII、epoll、signalfd、inotify、timerfd | 单线程父进程直接托管 tailscaled，负责启动、停机、崩溃恢复、升级交接。Shell 限于安装、卸载、引导 |
 | Android 系统剪贴板 | 小型 Java DEX、app_process、Android Binder | 按需校验系统状态和写入剪贴板。Go 核心负责网络监听、队列和节点校验 |
 | Windows | C++20、Win32、COM / OLE、Direct2D、DirectWrite、WIC、Winsock | 随包安装 Tailscale 核心及 CLI。GUI 窗口按需创建，后台接收器托管全局快捷键、托盘菜单与拖放、剪贴板监听与自动收件；界面与 Linux 保持一致 |
-| Linux | C++20、GTK4/libadwaita、GIO/D-Bus、LocalAPI、内置 CLI、zlib | 随包安装 Tailscale 核心及 CLI。单实例客户端在后台监听 `tailnova0:43821`，按需执行传输；XDG 门户管理全局快捷键，StatusNotifierItem 提供托盘菜单 |
+| Linux | C++20、GTK4/libadwaita、GIO/D-Bus、LocalAPI、内置 CLI、zlib | 随包安装 Tailscale 核心及 CLI。单实例客户端在后台监听当前后端的隧道地址和 43821 端口，按需执行传输；XDG 门户管理全局快捷键，StatusNotifierItem 提供托盘菜单 |
 | 网络核心与绕行 | 上游 Go tailscaled、系统 TUN、Linux 策略路由、现有 netmon 与 Taildrop | 在核心内处理网络事件和绕行规则，普通数据包不经过独立代理 |
 
 ```mermaid
@@ -28,7 +28,7 @@ flowchart TB
         Client["C++ TailNova · 每会话一实例"] <-->|"受保护管道或内置 CLI"| Service["内置 Tailscale 核心服务"]
     end
     subgraph Linux["Linux 桌面"]
-        LClient["C++ TailNova · 单实例"] <-->|"LocalAPI 或内置 CLI"| LService["内置 Tailscale 核心服务"]
+        LClient["C++ TailNova · 单实例"] <-->|"LocalAPI 或对应 CLI"| LService["官方服务优先，否则使用自带内核"]
         LPortal["XDG Portal / 托盘"] <-->|"快捷键、菜单"| LClient
     end
     Client <-->|"TCP 43821 文本"| LClient
@@ -78,7 +78,7 @@ Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父�
 
 ### Linux 客户端
 
-- [LocalAPI 和接口发现](../desktop/linux/localapi.cpp)通过专有 Unix 套接字读取状态，[平台模块](../desktop/linux/platform.cpp)检查 `tailnova0` 状态和 `100.64.0.0/10` 地址。文件路径、配置和自动启动项使用 XDG 目录。
-- [传输适配](../desktop/linux/transport.cpp)负责套接字等待和内置 CLI 的输入输出。[子进程管理](../desktop/linux/process.cpp)在等待退出时同时读取输出，普通文件无需额外读写线程。仅在发送图片或 ZIP 时启动写入线程。[监听器](../desktop/linux/receiver.cpp)在 netlink 地址变化时重绑，监听失败后延迟重试。
+- [LocalAPI 和接口发现](../desktop/linux/localapi.cpp)根据 systemd 服务状态使用官方或自带内核的 Unix 套接字，[平台模块](../desktop/linux/platform.cpp)检查对应的 `tailscale0` 或 `tailnova0` 状态和 `100.64.0.0/10` 地址。文件路径、配置和自动启动项使用 XDG 目录。
+- [传输适配](../desktop/linux/transport.cpp)负责套接字等待和当前后端 CLI 的输入输出。[子进程管理](../desktop/linux/process.cpp)在等待退出时同时读取输出，普通文件无需额外读写线程。仅在发送图片或 ZIP 时启动写入线程。[监听器](../desktop/linux/receiver.cpp)在 netlink 地址变化时重绑，监听失败后延迟重试。
 - [剪贴板](../desktop/linux/clipboard.cpp)通过 GDK4 读取文本、图片或文件列表；接收线程把写入请求交给 GLib 主循环。全局快捷键来自 XDG `GlobalShortcuts` 门户，托盘通过 StatusNotifierItem/DBusMenu 暴露操作。
 - [核心与界面](../desktop/linux/core.cpp)维护发送队列、自动收件和设置；[界面](../desktop/linux/ui.cpp)使用 GTK4/libadwaita。「每次询问」使用独立的设备选择窗口，不会打开设置窗口。用法见[桌面客户端说明](../desktop/README.md#发送与接收)。

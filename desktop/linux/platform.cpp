@@ -8,7 +8,6 @@
 
 namespace tn {
 namespace {
-constexpr auto interfaceName = "tailnova0";
 string configFile() {
     char* path = g_build_filename(g_get_user_config_dir(), "tailnova", "config.ini", nullptr);
     string result = path ? path : "";
@@ -66,10 +65,13 @@ string desktopExecQuote(string value) {
 } // namespace
 
 string cli() {
-    return "/usr/bin/tailnova";
+    return "/usr/lib/tailnova/core/tailscale";
 }
 
 Adapter tailAdapter() {
+    auto mode = activeBackend();
+    if (mode == Backend::Unavailable) return {};
+    const auto* interfaceName = mode == Backend::Official ? "tailscale0" : "tailnova0";
     unsigned index = if_nametoindex(interfaceName);
     if (!index) return {};
     Fd sock(::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0));

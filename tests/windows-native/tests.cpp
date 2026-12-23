@@ -7,6 +7,9 @@
 
 namespace tn {
 void preview(HDC, RECT, UINT, bool);
+void verifyWindowResize();
+void verifyDesktopQuit();
+void testTaildriveManager(const wstring&);
 }
 
 namespace {
@@ -131,7 +134,8 @@ void renderPreview(UINT dpi, bool dark, bool zh, int pageWidth=ui::defaultWidth,
     const auto pixels = static_cast<const DWORD*>(data);
     // The status dot may be green/red. Everything else in our actual bitmap,
     // including button text, toggles and anti-aliased edges, must be gray.
-    const int dotLeft=std::max(0,pageWidth-ui::maxPageWidth)/2+ui::inset;
+    const int pad=pageWidth<ui::compactBelow?ui::compactInset:ui::inset;
+    const int dotLeft=std::max(0,pageWidth-ui::maxPageWidth)/2+pad;
     bool chromaticStatus=false;
     for(int y=0;y<height;++y)for(int x=0;x<width;++x){
         DWORD c=pixels[y*width+x];
@@ -145,7 +149,7 @@ void renderPreview(UINT dpi, bool dark, bool zh, int pageWidth=ui::defaultWidth,
     auto color = [&](int x) {
         return pixels[MulDiv(ui::headerHeight + 36, dpi, 96) * width + MulDiv(x, dpi, 96)] & 0xffffff;
     };
-    int edge = std::max(0, pageWidth - ui::maxPageWidth) / 2 + ui::inset;
+    int edge = std::max(0, pageWidth - ui::maxPageWidth) / 2 + pad;
     require(color(edge - 6) == color(0) && color(pageWidth - edge + 6) == color(0));
     require(color(edge + 6) != color(0) && color(pageWidth - edge - 6) != color(0));
 
@@ -183,12 +187,16 @@ int wmain(int argc, wchar_t** argv)
         puts("ok: archive, image");
 
         step = "render";
+        testTaildriveManager(outputDir);
+        verifyDesktopQuit();
+        verifyWindowResize();
         const bool originalChinese = chinese;
         for (bool zh : {true, false})
             for (bool dark : {true, false})
                 for (UINT dpi : {96, 144, 192})
                     renderPreview(dpi, dark, zh);
-        renderPreview(144, false, false, ui::minWidth, ui::minHeight);
+        for(int width:{ui::minWidth,320,ui::compactBelow-1,ui::compactBelow,ui::compactBelow+1})
+            renderPreview(144,false,false,width,ui::minHeight);
         renderPreview(96, true, true, ui::maxPageWidth+320, 720);
         chinese = originalChinese;
         puts("ok: previews");

@@ -87,11 +87,58 @@ std::optional<Payload> fromObject(IDataObject* object,UINT f) {
     require(data.tymed==DWORD(medium));
     return fromHandle(f,f==CF_BITMAP?static_cast<HANDLE>(data.hBitmap):static_cast<HANDLE>(data.hGlobal));
 }
-template<class Read> std::optional<Payload> chooseClipboardPayload(Read read) {
+const wchar_t* fileError() {
+    return tr(L"无法读取已复制的文件或文件夹。请先保存到本机后再复制。未发送图片预览。",
+              L"The copied file or folder could not be read. Save it locally and copy it again. No preview was sent.");
+}
+bool advertised(IDataObject* obj,UINT type) {
+    if (!obj || !type) return false;
+    FORMATETC fmt{CLIPFORMAT(type),nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};
+    return obj->QueryGetData(&fmt)==S_OK;
+}
+// Explorer may publish PIDLs or a Win32 file list alongside a preview image.
+// Resolve the complete file selection across both providers before trying media.
+std::optional<Payload> filePayload(IDataObject* obj,bool system) {
+    auto raw=[&](UINT f){return system && f && IsClipboardFormatAvailable(f);};
+    if (raw(CF_HDROP)) {
+        Clipboard lock(nullptr);
+        if (auto h=GetClipboardData(CF_HDROP)) return fromHandle(CF_HDROP,h);
+    }
+    if (obj)
+        if (auto selected=fromObject(obj,CF_HDROP)) return selected;
+    const auto shell=RegisterClipboardFormatW(CFSTR_SHELLIDLIST);
+    if (advertised(obj,shell) || raw(shell)) {
+        ComPtr<IShellItemArray> items;
+        require(obj && SUCCEEDED(SHCreateShellItemArrayFromDataObject(obj,IID_PPV_ARGS(&items))) && items,fileError());
+        DWORD count=0;
+        require(SUCCEEDED(items->GetCount(&count)) && count<=pathCountLimit,fileError());
+        Payload selected;
+        size_t bytes=0;
+        for (DWORD i=0;i<count;++i) {
+            ComPtr<IShellItem> item;
+            require(SUCCEEDED(items->GetItemAt(i,&item)) && item,fileError());
+            PWSTR path=nullptr;
+            require(SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,&path)) && path,fileError());
+            Finally free{[&]{CoTaskMemFree(path);}};
+            size_t size=wcsnlen(path,32768);
+            bytes+=size*sizeof(wchar_t);
+            require(size && size<32768 && bytes<=pathBytesLimit,fileError());
+            selected.paths.emplace_back(path,size);
+        }
+        if (count) return selected;
+    }
+    // Virtual items may have a thumbnail but no usable filesystem path.
+    for (auto name:{L"FileGroupDescriptorW",L"FileGroupDescriptor"}) {
+        auto f=RegisterClipboardFormatW(name);
+        if (advertised(obj,f) || raw(f)) throw Error{fileError()};
+    }
+    require(!raw(CF_HDROP),fileError());
+    return {};
+}
+template<class Read> std::optional<Payload> chooseMediaPayload(Read read) {
     for (auto kind:clipboardOrder) {
-        if (kind==Format::Files) {
-            if (auto payload=read(CF_HDROP)) return payload;
-        } else if (kind==Format::Image) {
+        if (kind==Format::Files) continue; // already resolved by filePayload
+        if (kind==Format::Image) {
             bool failed=false;
             for (UINT f:{RegisterClipboardFormatW(L"PNG"),RegisterClipboardFormatW(L"image/png"),UINT(CF_BITMAP)}) {
                 if (!f) continue;
@@ -126,26 +173,26 @@ void putClipboard(HWND hwnd,const wstring& text) {
     put(CF_UNICODETEXT,text.c_str(),(text.size()+1)*2);
 }
 Payload extract(IDataObject* object) {
-    for (UINT f:{CF_HDROP,CF_UNICODETEXT,CF_TEXT})
+    if (auto selected=filePayload(object,false)) return std::move(*selected);
+    for (UINT f:{CF_UNICODETEXT,CF_TEXT})
         if (auto payload=fromObject(object,f)) return std::move(*payload);
     throw Error{tr(L"没有可发送的文件或文字。",L"Drag files or text to send.")};
 }
-namespace {
-Payload captureClipboard(ClipboardObject getClipboard) {
+Payload captureClipboardPayload(ClipboardObject getClipboard) {
     // Explorer and editors can publish delayed OLE formats. Use the same
     // IDataObject reader as drag-and-drop rather than requesting raw handles first.
     ComPtr<IDataObject> object;
     for (int i=0;i<6;++i) {
         auto result=getClipboard(object.ReleaseAndGetAddressOf());
-        if (SUCCEEDED(result)) {
-            if (object) {
-                auto payload=chooseClipboardPayload([&](UINT f){return fromObject(object.Get(),f);});
-                if (payload) return std::move(*payload);
-            }
-            break;
-        }
+        if (SUCCEEDED(result)) break;
         if (result!=CLIPBRD_E_CANT_OPEN) break;
         if (i+1<6) Sleep(20);
+    }
+    const bool system=getClipboard==OleGetClipboard;
+    if (auto selected=filePayload(object.Get(),system)) return std::move(*selected);
+    if (object) {
+        auto payload=chooseMediaPayload([&](UINT f){return fromObject(object.Get(),f);});
+        if (payload) return std::move(*payload);
     }
     object.Reset();
     // A supplied IDataObject provider is self-contained (offline fixtures must
@@ -153,19 +200,13 @@ Payload captureClipboard(ClipboardObject getClipboard) {
     // formats when the OLE object does not expose them, including DIB bitmaps.
     if (getClipboard==OleGetClipboard) {
         Clipboard clip(nullptr);
-        auto payload=chooseClipboardPayload([](UINT f)->std::optional<Payload> {
+        auto payload=chooseMediaPayload([](UINT f)->std::optional<Payload> {
             if (!IsClipboardFormatAvailable(f)) return {};
             return fromHandle(f,GetClipboardData(f));
         });
         if (payload) return std::move(*payload);
     }
     throw Error{emptyClipboard()};
-}
-}
-Job captureClipboardJob(string destination,ClipboardObject getClipboard) {
-    require(!destination.empty(),tr(L"请先选择默认发送设备。",L"Choose a default send device first."));
-    auto item=captureClipboard(getClipboard);
-    return {std::move(item),std::move(destination)};
 }
 // WIC runs on the sending worker after the system clipboard has been closed.
 void encodeImage(Payload& item) {

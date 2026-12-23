@@ -100,3 +100,7 @@ func applyGUI(root, key string) error {
 }
 
 func openAppRelease(url string) error { return exec.Command("/usr/bin/gio", "open", url).Run() }
+
+func clientFor(root string, _ []string) (string, error) {
+	return filepath.Join(root, "core", files()[0]), nil
+}

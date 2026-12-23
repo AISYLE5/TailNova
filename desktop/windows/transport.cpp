@@ -3,8 +3,25 @@
 #include "process.hpp"
 #include "transport.hpp"
 #include <bcrypt.h>
+#include <tlhelp32.h>
 namespace tn {
 namespace {
+// Let the official interactive client collect its own inbox. If only its
+// service is running, do a single authorized get into the same Downloads
+// folder; never run a second long-lived collector against the shared daemon.
+bool officialTrayInSession() {
+    DWORD session=0;
+    if (!ProcessIdToSessionId(GetCurrentProcessId(),&session)) return true;
+    Handle snap(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0));
+    PROCESSENTRY32W item{};item.dwSize=sizeof item;
+    if (!snap || !Process32FirstW(snap,&item)) return true;
+    do {
+        DWORD other=0;
+        if (!_wcsicmp(item.szExeFile,L"tailscale-ipn.exe") &&
+            ProcessIdToSessionId(item.th32ProcessID,&other) && other==session) return true;
+    } while (Process32NextW(snap,&item));
+    return false;
+}
 wstring commandLine(const PathList& args) {
     wstring command;
     for (const auto& arg : args) {
@@ -14,7 +31,8 @@ wstring commandLine(const PathList& args) {
     return command;
 }
 void call(wstring args,DWORD timeout,TransferInput input={},bool discard=false) {
-    auto [inputPipe,outputPipe,process,job]=launch(cli(),std::move(args),discard,true);
+    auto path=input.official?known(FOLDERID_ProgramFilesX64)+L"\\Tailscale\\tailscale.exe":cli();
+    auto [inputPipe,outputPipe,process,job]=launch(path,std::move(args),discard,true);
     TransferOutput output;
     Handle reader,writer;
     Finally join{[&] {
@@ -54,6 +72,16 @@ void call(wstring args,DWORD timeout,TransferInput input={},bool discard=false) 
 void collectFiles() {
     for (;;) {
         try {
+            auto source=activeBackend();
+            if (source==Backend::Official && !officialTrayInSession()) {
+                auto dir=known(FOLDERID_Downloads);
+                TransferInput official{};official.official=true;
+                call(commandLine({L"file",L"get",L"--conflict=rename",dir}),transferTimeoutMs,official,true);
+            }
+            if (source!=Backend::Private) {
+                if (WaitForSingleObject(stopping,collectorRetryMs)==WAIT_OBJECT_0) break;
+                continue;
+            }
             auto dir=wide(receiveDir());
             int result=SHCreateDirectoryExW(nullptr,dir.c_str(),nullptr);
             require(result==ERROR_SUCCESS || result==ERROR_ALREADY_EXISTS);

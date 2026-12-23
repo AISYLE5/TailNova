@@ -79,6 +79,14 @@ final class Api {
 		call("receive-dir", path);
 	}
 
+	static boolean restoreChosenReceiveDir(String path) throws Exception {
+		return call("receive-dir", path, "restore-existing").optBoolean("restored");
+	}
+
+	static JSONObject drive(String... args) throws Exception {
+		String[] cmd = new String[args.length+1]; cmd[0]="taildrive"; System.arraycopy(args,0,cmd,1,args.length); return call(cmd);
+	}
+
 	static JSONObject bypass() throws Exception {
 		return parseObject(callRaw(DEFAULT_TIMEOUT_MS, "bypass"));
 	}

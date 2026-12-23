@@ -160,7 +160,7 @@ index 76054ef..d74cda0 100644
  
  func (e *Extension) setPlatformDefaultDirectFileRoot() {
 +	if runtime.GOOS == "android" {
-+		dir := "/sdcard/Download/Taildrop"
++		dir := "/data/adb/tailscale/incoming"
 +		if err := os.MkdirAll(dir, 0o700); err == nil {
 +			e.directFileRoot = dir
 +		}

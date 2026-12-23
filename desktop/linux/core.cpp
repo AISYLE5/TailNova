@@ -23,16 +23,32 @@ void Core::start() {
     resetRuntime();
     queue.start();
     listener.start();
+    systemBus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, nullptr, nullptr);
+    if (systemBus) {
+        serviceWatch = g_dbus_connection_signal_subscribe(systemBus, "org.freedesktop.systemd1",
+            "org.freedesktop.DBus.Properties", "PropertiesChanged", officialUnitPath,
+            "org.freedesktop.systemd1.Unit", G_DBUS_SIGNAL_FLAGS_NONE,
+            [](GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar*, GVariant*, gpointer data) {
+                static_cast<Core*>(data)->updateBackend();
+            }, this, nullptr);
+        auto* subscribed = g_dbus_connection_call_sync(systemBus, "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+            "org.freedesktop.systemd1.Manager", "Subscribe", nullptr, nullptr,
+            G_DBUS_CALL_FLAGS_NONE, 1500, nullptr, nullptr);
+        if (subscribed) g_variant_unref(subscribed);
+    }
     watcher = std::make_unique<NetlinkWatcher>([this] {
+        updateBackend();
         if (!locked && tailAdapter() != listener.binding) listener.rebind();
     });
-    startCollector();
+    updateBackend();
 }
 
 void Core::shutdown() {
     if (quitting.exchange(true)) return;
     picker.close();
     if (window) g_object_set_data(G_OBJECT(window),"tn-account-core",nullptr);
+    if (serviceWatch) g_dbus_connection_signal_unsubscribe(systemBus, serviceWatch);
+    g_clear_object(&systemBus);
     requestStop();
     collector.reset();
     listener.stop();
@@ -156,12 +172,23 @@ bool Core::commitClipboard(const string& text) {
     return future.get();
 }
 
+void Core::updateBackend() {
+    if (quitting) return;
+    auto current = activeBackend();
+    if (source == current) return;
+    source = current;
+    startCollector(); // cancel the old long-lived Taildrop get before switching accounts
+    listener.rebind();
+    if (window) refresh(true);
+}
+
 void Core::startCollector() {
     collector.reset();
+    if (source == Backend::Unavailable) return;
     collector = std::make_unique<FileCollector>(
         settings.receiveDir, [this](const string& why) {
             if (!quitting && !stopped()) notify(why, tr("自动收件", "Auto-receive"), true);
-        });
+        }, source == Backend::Official);
     collector->start();
 }
 

@@ -1,7 +1,6 @@
 # Elevated installer helper; Probe is read-only. No account state is copied.
 param([ValidateSet('Probe','Install','Remove','AddCli','RemoveCli','CleanRegistration')][string]$Action = 'Probe', [string]$Payload)
 $ErrorActionPreference = 'Stop'
-$script:mark = 'HKLM:\SOFTWARE\TailNova\CoreSwitch'
 $script:dedicated = 'TailNovaCore'
 $script:label = 'TailNova networking core'
 . "$PSScriptRoot\install-clients.ps1"
@@ -25,47 +24,17 @@ function Delete-Scm($Name) {
     & "$env:SystemRoot\System32\sc.exe" delete $Name | Out-Null
     if ($LASTEXITCODE) { throw "Could not remove $Name." }
 }
-function Get-OfficialSnapshot {
-    $r=Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Tailscale'
-    if ($r.Start -notin 2,3,4) { throw 'Unsupported Tailscale startup type.' }
-    [pscustomobject]@{ Startup=[int]$r.Start; Delayed=[int]($r.DelayedAutoStart -eq 1) }
-}
-function Suspend-Official($Service) {
-    $cfg=Get-OfficialSnapshot
-    if (!(Test-Path -LiteralPath $script:mark)) {
-        # One protected registry value is the complete rollback record. Write
-        # it before changing SCM, and never replace it on repair/upgrade.
-        New-Item -Path $script:mark -Force | Out-Null
-    }
-    $r=Get-ItemProperty $script:mark
-    if (!$r.Prior) {
-        $wasRunning=[int]($Service.State -eq 'Running')
-        New-ItemProperty $script:mark -Name Prior -Value "$($cfg.Startup),$($cfg.Delayed),$wasRunning" -PropertyType String -Force | Out-Null
-    }
-    Set-Service -Name Tailscale -StartupType Disabled
-    Stop-Scm $Service
-}
-function Set-PriorMode($Mode) {
-    & "$env:SystemRoot\System32\sc.exe" config Tailscale 'start=' $Mode | Out-Null
-    if ($LASTEXITCODE) { throw 'Could not restore the official service startup mode.' }
-}
-function Restore-Official($Service,$KnownOfficial) {
-    if (!(Test-Path -LiteralPath $script:mark)) { return }
-    $prior=(Get-ItemProperty $script:mark).Prior
-    # If the official client was removed/replaced or an administrator changed
-    # its startup setting while installed, do not reconfigure or resurrect it.
-    if ($KnownOfficial -and $prior -match '^([234]),([01]),([01])$' -and $Service.StartMode -eq 'Disabled') {
-        $start=$Matches[1];$delayed=$Matches[2];$running=$Matches[3]
-        $mode=switch ($start) { '2' { if ($delayed -eq '1') {'delayed-auto'} else {'auto'} }; '3' {'demand'}; '4' {'disabled'} }
-        Set-PriorMode $mode
-        if ($running -eq '1' -and $start -ne '4') { Start-Service Tailscale -ErrorAction Stop }
-    }
-    Remove-Item -LiteralPath $script:mark -ErrorAction Stop
-}
 function Wait-CoreApi($Binary) {
     $cli=Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($Binary))) 'core\tailscale.exe'
     $until=[DateTime]::UtcNow.AddSeconds(45)
     do {
+        $other=Read-Scm Tailscale
+        if ($other -and $other.State -ne 'Stopped') {
+            if (!(Path-Matches $other (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Tailscale\tailscaled.exe') 'Tailscale')) {throw 'TN_OTHER'}
+            if ($other.State -eq 'Running') {return 'Official'}
+            Start-Sleep -Milliseconds 300
+            continue
+        }
         $p=New-Object Diagnostics.Process
         $p.StartInfo.FileName=$cli
         $p.StartInfo.Arguments='version --daemon'
@@ -75,7 +44,7 @@ function Wait-CoreApi($Binary) {
         $p.StartInfo.RedirectStandardError=$true
         try {
             [void]$p.Start()
-            if ($p.WaitForExit(2500)) { if ($p.ExitCode -eq 0) { return } }
+            if ($p.WaitForExit(2500)) { if ($p.ExitCode -eq 0) { return 'Owned' } }
             else { $p.Kill();$p.WaitForExit() }
         } finally { $p.Dispose() }
         Start-Sleep -Milliseconds 300
@@ -95,8 +64,7 @@ function Invoke-TailNovaCore([string]$Operation) {
     $root=Join-Path $pf 'TailNova'
     if ($Operation -eq 'Install') {
         if (!$Payload) {throw 'TN_MISSING'}
-        Invoke-SetupTransaction $root $Payload
-        return 'Installed'
+        return (Invoke-SetupTransaction $root $Payload)
     }
     if ($Operation -eq 'CleanRegistration') {
         . "$PSScriptRoot\registry-cleanup.ps1"
@@ -122,7 +90,9 @@ function Invoke-TailNovaCore([string]$Operation) {
         Stop-TailNovaClients $root
         $wasRunning=$owned -and $ours.State -eq 'Running'
         try {
-            if ($owned) {Stop-Scm $ours}
+            if ($owned) {
+                Stop-Scm $ours
+            }
             Test-ReplaceablePayload $root
         } catch {
             if ($wasRunning) {Start-Service $script:dedicated -ErrorAction Stop}
@@ -130,14 +100,12 @@ function Invoke-TailNovaCore([string]$Operation) {
         }
         if ($Operation -eq 'Prepare') {return 'Prepared'}
         if ($owned) {Delete-Scm $script:dedicated}
-        Restore-Official $other $official
         return 'Removed'
     }
     if ($unknown) {throw 'TN_OTHER'}
     if (!(Test-Path -LiteralPath $binary -PathType Leaf)) {throw 'TN_MISSING'}
     $created=$false
     try {
-        if ($official) { Suspend-Official $other }
         if (!$owned) {
             New-Service -Name $script:dedicated -BinaryPathName ('"'+$binary+'"') -DisplayName $script:label -StartupType Automatic | Out-Null
             $created=$true
@@ -145,8 +113,10 @@ function Invoke-TailNovaCore([string]$Operation) {
         if ($owned) { Set-Service -Name $script:dedicated -StartupType Automatic }
         Start-Service -Name $script:dedicated
         (Get-Service $script:dedicated).WaitForStatus('Running',[TimeSpan]::FromSeconds(30))
-        Wait-CoreApi $binary
-        return 'Owned'
+        $now=Read-Scm Tailscale
+        if ($now -and !(Path-Matches $now $officialImage 'Tailscale')) {throw 'TN_OTHER'}
+        if ($now -and $now.State -eq 'Running') {return 'Official'}
+        return (Wait-CoreApi $binary)
     } catch {
         $why=$_
         $failed=Read-Scm $script:dedicated
@@ -155,7 +125,6 @@ function Invoke-TailNovaCore([string]$Operation) {
             if ($created) { Delete-Scm $script:dedicated }
 
         }
-        if (!$owned -and $official) { Restore-Official (Read-Scm Tailscale) $true }
         throw $why
     }
 }

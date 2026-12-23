@@ -38,7 +38,7 @@ Android 更新器只接受比当前版本新的核心，并等待清单中的发
 
 ## Windows 和 Linux
 
-Windows x64/ARM64、Linux amd64/arm64 使用 TailNova 自己的更新通道。通道只更新内置 Tailscale CLI、守护进程、许可与平台配套文件（Windows 含 Wintun），不更新桌面程序、服务配置、官方客户端或账号状态。安装包仍带离线种子。首次安装即可使用独立更新器。
+Windows x64/ARM64、Linux amd64/arm64 使用 TailNova 自己的更新通道。通道只更新内置 Tailscale CLI、守护进程、许可与平台配套文件（Windows 含 Wintun），不更新桌面程序、服务配置、官方客户端或账号状态。Windows 或 Linux 正在使用官方服务时，官方核心仍由 Tailscale 管理，TailNova 不替换它。安装包仍带离线种子。首次安装即可使用独立更新器。
 
 ### 核心和桌面应用是两条通道
 

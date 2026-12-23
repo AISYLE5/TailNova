@@ -45,12 +45,17 @@ public:
     bool clipboardPending = false;
 
     GtkWindow* window = nullptr;
+    bool compactLayout=false;
+    struct ActionSize { GtkWidget* widget; const char* label; const char* icon; const char* context; };
+    vector<ActionSize> adaptiveActions;
     GtkWidget* toastOverlay = nullptr;
     GtkWidget* heroSubtitle = nullptr;
     GtkWidget* heroDot = nullptr;
+    GtkWidget* deviceOverview=nullptr;
     GtkWidget* accountRow=nullptr;
     GtkWidget* accountButton=nullptr;
     GtkWidget* coreVersionRow=nullptr;
+    GtkWidget* coreUpdateButton=nullptr;
     bool accountPending=false;
     GtkWidget* peerRow = nullptr;
     GtkWidget* deviceButton = nullptr;
@@ -64,6 +69,10 @@ private:
     void sendFailed(const string& why);
     void networkResult(ui::Devices result);
     void startCollector();
+    void updateBackend();
+    Backend source = Backend::Unavailable;
+    GDBusConnection* systemBus = nullptr;
+    guint serviceWatch = 0;
 
     SendQueue queue;
     ClipboardListener listener;
@@ -72,5 +81,5 @@ private:
     std::thread refreshThread;
 };
 
-void buildWindow(Core& core);
+void buildWindow(Core& core,const char* driveHelper="/usr/lib/tailnova/taildrive.py");
 } // namespace tn

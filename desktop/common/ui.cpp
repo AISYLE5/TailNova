@@ -10,6 +10,11 @@ Devices Devices::load() {
     } catch (...) {
         Devices result;
         result.state = State::Failed;
+        if (activeBackend()==Backend::Official) {
+            result.official=true;
+            result.subtitle=tr(TN_TEXT("无法连接官方 Tailscale，请检查登录状态或访问权限。"),TN_TEXT("Cannot reach the official Tailscale service. Check sign-in and access."));
+            return result;
+        }
         result.subtitle = tr(TN_TEXT("无法连接 Tailscale"), TN_TEXT("Cannot reach Tailscale"));
         return result;
     }
@@ -21,6 +26,7 @@ Devices Devices::from(Network net) {
     result.signedIn=net.hasAccount;
     if(result.signedIn)result.accountEmail=nativeString(net.accountEmail);
     result.serviceReady=!net.backend.empty();
+    result.official=net.official;
     if (!net.online) {
         result.state = State::Offline;
         result.subtitle = net.backend=="NeedsLogin" ? tr(TN_TEXT("等待登录"),TN_TEXT("Not signed in")) :
@@ -36,8 +42,9 @@ Devices Devices::from(Network net) {
     result.subtitle += tr(TN_TEXT("台设备"), net.peers.size() == 1 ? TN_TEXT(" device") : TN_TEXT(" devices"));
     result.devices.reserve(net.peers.size());
     for (auto& peer : net.peers) {
-        peer.name += nativeString(" · " + peer.ip);
-        result.devices.push_back({std::move(peer.key), std::move(peer.name)});
+        auto address = nativeString(peer.ip);
+        auto label = peer.name + nativeString(" · ") + address;
+        result.devices.push_back({std::move(peer.key), std::move(label), std::move(peer.name), std::move(address), peer.android});
     }
     return result;
 }

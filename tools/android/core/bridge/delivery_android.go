@@ -47,12 +47,13 @@ func moveDelivery(dst *os.Root, dir, path string) error {
 	return os.Remove(path)
 }
 
-const dropDir = "/sdcard/Download/Taildrop"
+// Only this module-owned inbox is swept. The public receive folder may
+// already contain unrelated files and must never be used as a staging area.
+const dropDir = "/data/adb/tailscale/incoming"
 
-func (s *service) deliver(pull, arrival bool) {
+func (s *service) deliver(pull bool) {
 	s.delivery.Lock()
 	s.delivery.pull = s.delivery.pull || pull
-	s.delivery.arrival = s.delivery.arrival || arrival
 	if s.delivery.active {
 		s.delivery.again = true
 		s.delivery.Unlock()
@@ -61,12 +62,10 @@ func (s *service) deliver(pull, arrival bool) {
 	s.delivery.active = true
 	for {
 		pull = s.delivery.pull
-		arrival = s.delivery.arrival
 		s.delivery.pull = false
-		s.delivery.arrival = false
 		s.delivery.again = false
 		s.delivery.Unlock()
-		s.drain(pull, arrival)
+		s.drain(pull)
 		s.delivery.Lock()
 		if !s.delivery.again {
 			break
@@ -76,7 +75,7 @@ func (s *service) deliver(pull, arrival bool) {
 	s.delivery.Unlock()
 }
 
-func (s *service) drain(pull, arrival bool) {
+func (s *service) drain(pull bool) {
 	if !wanted() {
 		return
 	}
@@ -85,44 +84,22 @@ func (s *service) drain(pull, arrival bool) {
 		return
 	}
 	defer dst.Close()
-	path, _ := read(home + "/taildrop.dir")
-	if path == "" {
-		path = "/storage/emulated/0/Download/Taildrop"
-	}
-	if !strings.HasPrefix(path, "/storage/") {
+	saved, err := read(home + "/taildrop.dir")
+	if err != nil {
 		return
 	}
-	dir := strings.TrimPrefix(path, "/storage/")
-	if dst.MkdirAll(dir, 0755) != nil {
-		return
-	}
-	target, e := dst.Stat(dir)
+	dir, e := prepareReceiveDir(dst, saved)
 	if e != nil {
 		return
 	}
 	count := 0
-	drop, dropErr := os.Stat(dropDir)
-	if dropErr == nil && os.SameFile(drop, target) {
-		// The core writes directly into the configured receive folder. Only
-		// a fresh inotify event, not a health-scan rescan, warrants an alert.
-		if arrival {
-			entries, _ := os.ReadDir(dropDir)
-			for _, entry := range entries {
-				if entry.Type().IsRegular() && !strings.HasSuffix(entry.Name(), ".partial") {
-					count = 1
-					break
-				}
-			}
+	entries, _ := os.ReadDir(dropDir)
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || strings.HasSuffix(entry.Name(), ".partial") {
+			continue
 		}
-	} else {
-		entries, _ := os.ReadDir(dropDir)
-		for _, entry := range entries {
-			if !entry.Type().IsRegular() || strings.HasSuffix(entry.Name(), ".partial") {
-				continue
-			}
-			if moveDelivery(dst, dir, filepath.Join(dropDir, entry.Name())) == nil {
-				count++
-			}
+		if moveDelivery(dst, dir, filepath.Join(dropDir, entry.Name())) == nil {
+			count++
 		}
 	}
 	if pull {

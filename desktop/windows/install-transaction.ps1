@@ -136,7 +136,7 @@ function Invoke-SetupTransaction([string]$Root,[string]$Payload) {
             foreach($name in $script:setupFiles) {
                 Publish-SetupFile (Join-Path $new $name) (Join-Path $Root $name) (Join-Path $prior $name)
             }
-            $null=Invoke-TailNovaCore Start
+            $installedMode=Invoke-TailNovaCore Start
             [IO.File]::WriteAllText((Join-Path $work 'committed'),'installed')
         } catch {
             $cause=$_.Exception.Message
@@ -145,6 +145,7 @@ function Invoke-SetupTransaction([string]$Root,[string]$Payload) {
             throw $cause
         }
         Clear-SetupWork $work
+        return $installedMode
     } finally {$handle.Dispose()}
 }
 

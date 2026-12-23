@@ -167,7 +167,7 @@ void testClipboardAndRouting()
     const int initialReads = clipboardReads;
     clipboardFixture = makeDataObject(CF_UNICODETEXT, text);
     auto capture = [&] {
-        return captureClipboardJob(key, getFixtureClipboard);
+        return Job{captureClipboardPayload(getFixtureClipboard),key};
     };
 
     auto plain = capture();
@@ -224,14 +224,48 @@ void testClipboardAndRouting()
     require(readFixture(L"file-ok") == "ok");
     require(readFixture(L"stream.zip") == readFixture(L"sample.zip"));
 
-    // No default means no clipboard read, regardless of the clipboard contents.
-    bool missingRejected = false;
-    try {
-        (void)captureClipboardJob({}, getFixtureClipboard);
-    } catch (const Error&) {
-        missingRejected = true;
-    }
-    require(missingRejected && clipboardReads == initialReads + 5);
+    require(MoveFileW((root+L"\\stream.zip").c_str(),(root+L"\\batch.zip").c_str()));
+    bool queued=false;
+    require(!routeSnapshot(plain.item,[]{return string{};},[&](Job){queued=true;}));
+    require(!queued && clipboardReads==initialReads+5);
+
+    // A Shell item list and its thumbnail describe one folder, not an image.
+    // Ask Windows to generate the real PIDL data for our disposable fixture.
+    ComPtr<IShellItem> shellFolder;
+    check(SHCreateItemFromParsingName(folder.c_str(),nullptr,IID_PPV_ARGS(&shellFolder)));
+    ComPtr<IDataObject> shellData;
+    check(shellFolder->BindToHandler(nullptr,BHID_DataObject,IID_PPV_ARGS(&shellData)));
+    FORMATETC shellFormat{CLIPFORMAT(RegisterClipboardFormatW(CFSTR_SHELLIDLIST)),nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};
+    STGMEDIUM shellMedium{};
+    check(shellData->GetData(&shellFormat,&shellMedium));
+    clipboardFixture = makeDataObject(CF_UNICODETEXT, L"folder preview");
+    check(clipboardFixture->SetData(&shellFormat,&shellMedium,TRUE));
+    addBytes(clipboardFixture.Get(),pngFormat,png.data(),png.size());
+    auto selectedFolder=capture();
+    require(selectedFolder.item.paths==PathList{folder} && selectedFolder.item.png.empty(),
+            L"Shell folder was sent as its thumbnail");
+    // During "Ask every time" the system clipboard switches back to an image.
+    // The selected destination must receive the earlier folder snapshot.
+    bool routed=routeSnapshot(std::move(selectedFolder.item),[&]{
+        clipboardFixture=makeDataObject(CF_UNICODETEXT,L"changed");
+        addBytes(clipboardFixture.Get(),pngFormat,png.data(),png.size());
+        return string("123:desktop");
+    },[&](Job job){
+        require(job.item.paths==PathList{folder} && job.item.png.empty());
+        require(sendFiles(job.item,job.destination));
+    });
+    require(routed && clipboardReads==initialReads+6);
+    require(readFixture(L"stream.zip")==readFixture(L"sample.zip"));
+
+    // A virtual file with a preview must not silently turn into a PNG.
+    clipboardFixture=makeDataObject(CF_UNICODETEXT,L"attachment");
+    FILEGROUPDESCRIPTORW desc{};desc.cItems=1;
+    wcscpy_s(desc.fgd[0].cFileName,L"fixture.txt");
+    addBytes(clipboardFixture.Get(),RegisterClipboardFormatW(L"FileGroupDescriptorW"),&desc,sizeof desc);
+    addBytes(clipboardFixture.Get(),pngFormat,png.data(),png.size());
+    bool virtualRejected=false;
+    try { (void)capture(); } catch (Error&) { virtualRejected=true; }
+    require(virtualRejected);
 
     // An empty clipboard is rejected when reading it is actually attempted.
     clipboardFixture = makeDataObject(CF_UNICODETEXT, text);
@@ -242,7 +276,7 @@ void testClipboardAndRouting()
     } catch (const Error&) {
         emptyRejected = true;
     }
-    require(emptyRejected && clipboardReads == initialReads + 6);
+    require(emptyRejected && clipboardReads == initialReads + 8);
 
     // Sending to an offline/missing default fails without another attempt.
     require(!sendText("123:missing", utf8(text)));
@@ -320,6 +354,10 @@ void testClipboardExchange()
 namespace tn {
 std::atomic_bool locked = false;
 HANDLE stopping = nullptr;
+
+#ifdef _WIN32
+Backend activeBackend() {return Backend::Private;}
+#endif
 
 Network localStatus(ULONGLONG until)
 {

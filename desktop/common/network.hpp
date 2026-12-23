@@ -28,7 +28,9 @@ struct Network {
     vector<Peer> peers;
     string backend;
     bool hasAccount=false;
+    bool official=false; // Backend selected for this status snapshot
     string coreVersion, accountEmail;
+    bool driveCapsKnown=false, driveAccess=false, driveShare=false;
 
     const Peer* unique(const string& value, string Peer::*field) const {
         const Peer* found = nullptr;

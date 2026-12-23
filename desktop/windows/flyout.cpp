@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#include "flyout.hpp"
+#include <oleacc.h>
+#include <cwctype>
+
+namespace tn::flyout {
+using namespace visual;
+
+Rows devices(const ui::Devices& model) {
+    Rows rows{{0,Kind::Heading,tr(L"发送到设备",L"Send to device"),
+               std::to_wstring(model.count())+tr(L" 台在线",L" online")}};
+    for(const auto& d:model.devices)
+        rows.push_back({UINT(rows.size()),d.mobile?Kind::Mobile:Kind::Desktop,d.name.empty()?d.label:d.name,d.address});
+    return rows;
+}
+Rows tray(DWORD shortcut) {
+    return {{0,Kind::Heading,L"TailNova",L""},
+            {ui::Open,Kind::Open,tr(L"打开主窗口",L"Open TailNova"),L""},
+            {ui::Send,Kind::Send,ui::send.get(),shortcut?keyLabel(shortcut):L""},
+            {0,Kind::Divider,L"",L""},
+            {ui::Quit,Kind::Quit,tr(L"退出",L"Quit TailNova"),L""}};
+}
+static int hintWidth(const Row& row){
+    return row.detail.empty()?0:std::clamp(int(row.detail.size()*8+10),92,210);
+}
+int width(const Rows& rows){
+    for(const auto& row:rows)if(row.kind==Kind::Send)return std::max(248,166+hintWidth(row));
+    return 312;
+}
+int height(const Row& row){
+    switch(row.kind){
+    case Kind::Heading:return 42;
+    case Kind::Divider:return 9;
+    case Kind::Desktop:case Kind::Mobile:return 54;
+    default:return 38;
+    }
+}
+namespace {
+void glyph(Canvas& cv,Kind k,float x,float y,unsigned ink){
+    auto line=[&](float a,float b,float c,float d){cv.line(x+a,y+b,x+c,y+d,ink,1.45f);};
+    auto box=[&](float a,float b,float c,float d,float r){
+        cv.dc->DrawRoundedRectangle(D2D1::RoundedRect({x+a,y+b,x+c,y+d},r,r),cv.paint(ink),1.45f);
+    };
+    switch(k){
+    case Kind::Desktop:box(1,2.5f,17,13,1.5f);line(9,13,9,16);line(5.5f,16,12.5f,16);break;
+    case Kind::Mobile:box(4,1,14,17,2.2f);line(7.5f,14.5f,10.5f,14.5f);break;
+    case Kind::Open:box(1.5f,2,16.5f,15.5f,2);line(2,6,16,6);break;
+    case Kind::Send:line(1,8,16.5f,1.5f);line(16.5f,1.5f,11.5f,16.5f);
+        line(11.5f,16.5f,7.5f,11);line(7.5f,11,1,8);line(7.5f,11,16.5f,1.5f);break;
+    case Kind::Quit:line(8,2,2,2);line(2,2,2,16);line(2,16,8,16);line(7,9,17,9);
+        line(13,5,17,9);line(13,13,17,9);break;
+    default:break;
+    }
+}
+}
+void draw(Canvas& cv,HDC target,RECT r,UINT dpi,const Row& row,bool dark,bool selected){
+    const auto& c=dark?night:day;
+    float w=(r.right-r.left)*96.f/dpi,h=(r.bottom-r.top)*96.f/dpi;
+    cv.begin(target,r,float(dpi));
+    cv.dc->SetTransform(D2D1::Matrix3x2F::Identity());
+    cv.dc->Clear(D2D1::ColorF(c.panel));
+    if(row.kind==Kind::Heading){
+        cv.text(row.label,{16,1,w-(row.detail.empty()?16.f:82.f),h-2},c.ink,Canvas::Heading);
+        if(!row.detail.empty())cv.text(row.detail,{w-87,1,w-16,h-2},c.muted,Canvas::Small,false,true);
+        cv.line(12,h-1,w-12,h-1,c.tint);
+    }else if(row.kind==Kind::Divider){
+        cv.line(12,h/2,w-12,h/2,c.line);
+    }else{
+        if(selected)cv.box({4,2,w-4,h-2},7,c.tint);
+        if(row.kind==Kind::Desktop||row.kind==Kind::Mobile){
+            const float top=(h-32)/2;
+            cv.box({14,top,46,top+32},8,selected?c.panel:c.bg);
+            glyph(cv,row.kind,21,top+7,c.accent);
+            cv.text(row.label,{56,5,w-14,h/2+3},c.ink,Canvas::Medium);
+            cv.text(row.detail,{56,h/2,w-14,h-5},c.muted,Canvas::Small);
+        }else{
+            glyph(cv,row.kind,15,(h-18)/2,c.accent);
+            // Shortcuts keep their own lane; long localized labels are ellipsized.
+            const float tail=w-14-hintWidth(row);
+            cv.text(row.label,{46,0,tail,h},c.ink,Canvas::Body);
+            if(!row.detail.empty())cv.text(row.detail,{tail+3,0,w-14,h},c.muted,Canvas::Small,false,true);
+        }
+    }
+    if(FAILED(cv.dc->EndDraw())){cv.dc.Reset();throw Error{};}
+}
+
+namespace {
+struct Entry {
+    MSAAMENUINFO accessible{}; // Windows reads this prefix for Narrator/UI Automation.
+    const Row* row{};
+    wstring name;
+};
+struct Host {
+    UINT dpi=96;
+    int width=288;
+    bool dark=false;
+    std::unique_ptr<Canvas> canvas;
+    vector<Entry> entries;
+};
+LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
+    if(msg==WM_NCCREATE){
+        auto* cs=reinterpret_cast<CREATESTRUCTW*>(lp);
+        SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+    }
+    auto* s=reinterpret_cast<Host*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
+    if(s&&msg==WM_MEASUREITEM){
+        auto* m=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);
+        if(m->CtlType==ODT_MENU && m->itemData){
+            const auto& e=*reinterpret_cast<const Entry*>(m->itemData);
+            m->itemWidth=MulDiv(s->width,s->dpi,96);
+            m->itemHeight=MulDiv(height(*e.row),s->dpi,96);
+            return TRUE;
+        }
+    }
+    if(s&&msg==WM_DRAWITEM){
+        auto* m=reinterpret_cast<DRAWITEMSTRUCT*>(lp);
+        if(m->CtlType==ODT_MENU && m->itemData){
+            auto& e=*reinterpret_cast<const Entry*>(m->itemData);
+            const bool selected=(m->itemState&ODS_SELECTED)!=0;
+            try{draw(*s->canvas,m->hDC,m->rcItem,s->dpi,*e.row,s->dark,selected);}
+            catch(...){
+                // Device loss must not make a command invisible or exit the menu loop.
+                auto r=m->rcItem;
+                FillRect(m->hDC,&r,GetSysColorBrush(selected?COLOR_HIGHLIGHT:COLOR_MENU));
+                InflateRect(&r,-6,0);
+                int saved=SaveDC(m->hDC);
+                SetBkMode(m->hDC,TRANSPARENT);
+                SetTextColor(m->hDC,GetSysColor(selected?COLOR_HIGHLIGHTTEXT:COLOR_MENUTEXT));
+                DrawTextW(m->hDC,e.name.c_str(),-1,&r,DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+                RestoreDC(m->hDC,saved);
+            }
+            return TRUE;
+        }
+    }
+    if(s&&msg==WM_MENUCHAR){
+        const wchar_t key=wchar_t(LOWORD(wp));
+        const auto menu=reinterpret_cast<HMENU>(lp);
+        int start=0,n=int(s->entries.size());
+        for(int i=0;i<n;++i)if(GetMenuState(menu,UINT(i),MF_BYPOSITION)&MF_HILITE){start=i+1;break;}
+        for(int j=0;j<n;++j){
+            int i=(start+j)%n;const auto& row=*s->entries[i].row;
+            if(row.id&&!row.label.empty()&&std::towupper(row.label.front())==std::towupper(key))
+                return MAKELRESULT(i,MNC_SELECT); // select only; sending always requires confirmation
+        }
+    }
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+wstring nativeLabel(const Row& row) {
+    auto label=row.label;
+    if(!row.detail.empty())label+=(row.kind==Kind::Send?L"\t":L" · ")+row.detail;
+    for(size_t pos=0;(pos=label.find(L'&',pos))!=wstring::npos;pos+=2)label.insert(pos,1,L'&');
+    return label;
+}
+}
+int show(HWND owner,POINT pt,const Rows& rows){
+    if(rows.empty())return 0;
+    const HINSTANCE instance=GetModuleHandleW(nullptr);
+    static const bool registered=[&]{WNDCLASSW c{};c.lpfnWndProc=proc;c.hInstance=instance;
+        c.lpszClassName=L"TailNova.Flyout";return RegisterClassW(&c)!=0||GetLastError()==ERROR_CLASS_ALREADY_EXISTS;}();
+    if(!registered)return 0;
+    Host state;
+    // May be invoked from a hotkey, the message-only receiver, or a tray drop.
+    // Host the native menu on a real top-level window on the anchor monitor.
+    HWND host=CreateWindowExW(WS_EX_TOOLWINDOW,L"TailNova.Flyout",L"",WS_POPUP,pt.x,pt.y,0,0,
+        owner&&GetParent(owner)!=HWND_MESSAGE?owner:nullptr,nullptr,instance,&state);
+    if(!host)return 0;
+    Finally endHost{[&]{DestroyWindow(host);}};
+    state.dpi=GetDpiForWindow(host);if(!state.dpi)state.dpi=96;
+    state.dark=isDark();state.width=width(rows);
+    MONITORINFO monitor{sizeof monitor};
+    GetMonitorInfoW(MonitorFromPoint(pt,MONITOR_DEFAULTTONEAREST),&monitor);
+    int areaWidth=monitor.rcWork.right-monitor.rcWork.left;
+    if(areaWidth>0)state.width=std::min(state.width,std::max(100,MulDiv(areaWidth-16,96,state.dpi)));
+    HIGHCONTRASTW hc{sizeof hc};
+    if(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof hc,&hc,0)&&!(hc.dwFlags&HCF_HIGHCONTRASTON))
+        try{state.canvas=std::make_unique<Canvas>();}catch(...){}
+    const auto panel=state.dark?night.panel:day.panel;
+    HBRUSH bg=state.canvas?CreateSolidBrush(RGB((panel>>16)&255,(panel>>8)&255,panel&255)):nullptr;
+    Finally deleteBrush{[&]{if(bg)DeleteObject(bg);}};
+    HMENU menu=CreatePopupMenu();if(!menu)return 0;
+    Finally endMenu{[&]{DestroyMenu(menu);}};
+    MENUINFO mi{sizeof mi};mi.fMask=MIM_STYLE|MIM_MAXHEIGHT;mi.dwStyle=MNS_NOCHECK;
+    int areaHeight=monitor.rcWork.bottom-monitor.rcWork.top;
+    mi.cyMax=UINT(std::min(MulDiv(480,state.dpi,96),std::max(80,areaHeight-16)));
+    if(bg){mi.fMask|=MIM_BACKGROUND;mi.hbrBack=bg;}
+    SetMenuInfo(menu,&mi);
+    state.entries.resize(rows.size());
+    for(size_t i=0;i<rows.size();++i){
+        const auto& row=rows[i];auto& e=state.entries[i];e.row=&row;
+        e.name=row.label+(row.detail.empty()?L"":L" · "+row.detail);
+        e.accessible={MSAA_MENU_SIG,DWORD(e.name.size()),e.name.data()};
+        auto plain=nativeLabel(row);
+        MENUITEMINFOW item{sizeof item};item.fMask=MIIM_FTYPE|MIIM_ID|MIIM_STATE;
+        item.wID=row.id;item.fState=row.id?MFS_ENABLED:MFS_DISABLED;
+        if(state.canvas){
+            item.fMask|=MIIM_DATA;item.fType=MFT_OWNERDRAW;item.dwItemData=reinterpret_cast<ULONG_PTR>(&e);
+        }else if(row.kind==Kind::Divider)item.fType=MFT_SEPARATOR;
+        else{item.fMask|=MIIM_STRING;item.dwTypeData=plain.data();}
+        if(!InsertMenuItemW(menu,UINT(i),TRUE,&item))return 0;
+    }
+    HWND previous=GetForegroundWindow();
+    SetForegroundWindow(host);
+    int choice=TrackPopupMenuEx(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON|TPM_NONOTIFY,pt.x,pt.y,host,nullptr);
+    PostMessageW(host,WM_NULL,0,0);
+    if(previous&&previous!=host&&IsWindow(previous)&&GetForegroundWindow()==host)SetForegroundWindow(previous);
+    return choice;
+}
+} // namespace tn::flyout

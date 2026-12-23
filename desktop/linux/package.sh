@@ -39,12 +39,14 @@ for file in LICENSE THIRD-PARTY.md seed.json; do
     install -m 0644 "$seed/$file" "$stage/usr/lib/tailnova/core/$file"
 done
 install -m 0644 "$root/desktop/linux/tailnova-core.service" "$stage/usr/lib/systemd/system/"
-install -Dm 0644 "$root/desktop/linux/50-tailnova-exclusive.conf" "$stage/usr/lib/systemd/system/tailscaled.service.d/50-tailnova-exclusive.conf"
+install -Dm 0644 "$root/desktop/linux/50-tailnova-official-first.conf" "$stage/usr/lib/systemd/system/tailscaled.service.d/50-tailnova-official-first.conf"
+install -m 0755 "$(dirname "$binary")/tailnova-backend" "$stage/usr/lib/tailnova/tailnova-backend"
 for hook in preinst prerm; do install -m 0755 "$root/desktop/linux/package-prepare" "$stage/DEBIAN/$hook"; done
 for hook in postinst postrm; do install -m 0755 "$root/desktop/linux/$hook" "$stage/DEBIAN/$hook"; done
 updater=$(python3 "$root/tools/desktop/updater.py" linux "$arch")
 install -m 0755 "$updater" "$stage/usr/lib/tailnova/tailnova-update"
 install -m 0755 "$binary" "$stage/usr/lib/tailnova/TailNova"
+install -m 0644 "$root/desktop/linux/taildrive.py" "$stage/usr/lib/tailnova/taildrive.py"
 install -m 0755 "$root/desktop/linux/tailnova" "$stage/usr/bin/tailnova"
 install -m 0644 "$root/desktop/linux/org.aisyle.TailNova.desktop" \
     "$stage/usr/share/applications/org.aisyle.TailNova.desktop"
@@ -79,8 +81,8 @@ Architecture: $arch
 Maintainer: AISYLE5 <aisyle5@users.noreply.github.com>
 Homepage: https://github.com/AISYLE5/TailNova
 Installed-Size: $installed_kb
-Depends: zenity, pkexec | policykit-1, libglib2.0-bin, init-system-helpers, systemd, ca-certificates, iproute2, iptables, ${runtime_deps}
-Recommends: gnome-shell-extension-appindicator, nautilus, python3-nautilus
+Depends: python3, python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, zenity, pkexec | policykit-1, libglib2.0-bin, init-system-helpers, systemd (>= 249), ca-certificates, iproute2, iptables, ${runtime_deps}
+Recommends: rclone, fuse3, gnome-shell-extension-appindicator, nautilus, python3-nautilus
 Description: Tailscale clipboard and Taildrop companion for Linux desktops
  Shares clipboard text directly over Tailscale with rooted Android devices,
  receives and sends files and folders through Taildrop, and can run in the
@@ -92,7 +94,7 @@ python3 - "$stage/usr/lib/tailnova" "$arch" <<'VERIFY_ELF'
 from pathlib import Path
 import sys
 base=Path(sys.argv[1]); machine={"amd64":62,"arm64":183}[sys.argv[2]]
-for path in ("TailNova","tailnova-update","core/tailscale","core/tailscaled"):
+for path in ("TailNova","tailnova-backend","tailnova-update","core/tailscale","core/tailscaled"):
     with (base/path).open("rb") as f: header=f.read(20)
     if header[:6]!=b"\x7fELF\x02\x01" or int.from_bytes(header[18:20],"little")!=machine:
         raise SystemExit("Wrong binary architecture for "+path)

@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "core.hpp"
 #include <adwaita.h>
+#include "../common/workspace.hpp"
+#include <cstring>
 #include <cstdio>
 #include <algorithm>
 
 namespace tn {
 namespace {
+#include "drive-pane.inc"
 // This provider is installed on TailNova's display only. Do not change the
 // user's GNOME accent, shell, file portal or other applications.
 constexpr auto lightPalette = R"CSS(
-@define-color tn_bg #f5f5f5;
+@define-color tn_bg #ffffff;
 @define-color tn_panel #ffffff;
 @define-color tn_text #191919;
 @define-color tn_muted #606060;
@@ -23,8 +26,8 @@ constexpr auto lightPalette = R"CSS(
 @define-color tn_error #b3292d;
 )CSS";
 constexpr auto darkPalette = R"CSS(
-@define-color tn_bg #161616;
-@define-color tn_panel #212121;
+@define-color tn_bg #000000;
+@define-color tn_panel #101010;
 @define-color tn_text #f5f5f5;
 @define-color tn_muted #b8b8b8;
 @define-color tn_edge #494949;
@@ -37,6 +40,9 @@ constexpr auto darkPalette = R"CSS(
 @define-color tn_error #ff8689;
 )CSS";
 constexpr auto styleSheet = R"CSS(
+.tn-work-row {padding:12px 14px;border-radius:12px;}
+.tn-window stackswitcher {margin:5px;}
+
 .tn-window, .tn-window headerbar, .tn-window toolbarview { background-color: @tn_bg; color: @tn_text; }
 .tn-window .boxed-list, .tn-window popover > contents {
   background-color: @tn_panel; color: @tn_text; border-color: @tn_edge;
@@ -70,7 +76,7 @@ constexpr auto styleSheet = R"CSS(
 
 struct AccountWait { GWeakRef window; };
 void startAccount(Core& c,bool logout) {
-    if(c.accountPending || c.quitting)return;
+    if(c.accountPending || c.quitting || activeBackend()!=Backend::Private)return;
     GError* e=nullptr;
     auto p=g_subprocess_new(GSubprocessFlags(G_SUBPROCESS_FLAGS_STDOUT_SILENCE|G_SUBPROCESS_FLAGS_STDERR_SILENCE),&e,
         "/usr/lib/tailnova/core/tailscale","--tailnova-gui-account",logout?"logout":"login",nullptr);
@@ -91,23 +97,41 @@ void startAccount(Core& c,bool logout) {
 }
 void onAccount(GtkButton*,gpointer data) {
     auto& c=*static_cast<Core*>(data);
-    if(c.accountPending||!c.model.serviceReady)return;
+    if(c.accountPending||c.model.official||!c.model.serviceReady)return;
     if(!c.model.signedIn){startAccount(c,false);return;}
-    auto dlg=adw_message_dialog_new(c.window,tr("退出账号？","Sign out of this device?"),
-        tr("这台设备会断开连接，下次使用需要重新登录。","This device will disconnect and must sign in again."));
-    gtk_widget_add_css_class(dlg,"tn-window");
-    adw_message_dialog_add_responses(ADW_MESSAGE_DIALOG(dlg),"cancel",tr("取消","Cancel"),"logout",tr("退出登录","Sign out"),nullptr);
-    adw_message_dialog_set_default_response(ADW_MESSAGE_DIALOG(dlg),"cancel");
-    adw_message_dialog_set_close_response(ADW_MESSAGE_DIALOG(dlg),"cancel");
-    adw_message_dialog_set_response_appearance(ADW_MESSAGE_DIALOG(dlg),"logout",ADW_RESPONSE_DESTRUCTIVE);
-    g_signal_connect(dlg,"response",G_CALLBACK(+[](AdwMessageDialog*,const char* response,gpointer p){
-        if(g_str_equal(response,"logout"))startAccount(*static_cast<Core*>(p),true);
-    }),&c);
-    gtk_window_present(GTK_WINDOW(dlg));
+    auto stack=GTK_STACK(g_object_get_data(G_OBJECT(c.window),"tn-workspace-stack"));if(!stack)return;
+    auto pane=gtk_stack_get_child_by_name(stack,"signout");
+    if(!pane){
+        pane=gtk_box_new(GTK_ORIENTATION_VERTICAL,12);gtk_widget_set_margin_top(pane,28);
+        gtk_widget_set_margin_start(pane,24);gtk_widget_set_margin_end(pane,24);
+        DrivePane::label(GTK_BOX(pane),tr("退出账号？","Sign out of this device?"),"title-1");
+        DrivePane::label(GTK_BOX(pane),tr("这台设备会断开连接，下次使用需要重新登录。","This device will disconnect and must sign in again."),"dim-label");
+        auto actions=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,10);gtk_box_append(GTK_BOX(pane),actions);
+        for(int i=0;i<2;++i){
+            auto button=gtk_button_new_with_label(i?tr("退出登录","Sign out"):tr("取消","Cancel"));
+            if(i)g_object_set_data(G_OBJECT(button),"tn-confirm",GINT_TO_POINTER(1));
+            gtk_box_append(GTK_BOX(actions),button);
+            g_signal_connect(button,"clicked",G_CALLBACK(+[](GtkButton* b,gpointer user){
+                auto& c=*static_cast<Core*>(user);auto stack=GTK_STACK(g_object_get_data(G_OBJECT(c.window),"tn-workspace-stack"));
+                auto pane=gtk_stack_get_visible_child(stack);
+                const char* observed=(const char*)g_object_get_data(G_OBJECT(pane),"tn-account-email");
+                bool proceed=g_object_get_data(G_OBJECT(b),"tn-confirm")&&observed&&c.model.accountEmail==observed;
+                gtk_stack_set_visible_child_name(stack,"settings");
+                if(proceed&&c.model.signedIn&&!c.model.official&&!c.accountPending)startAccount(c,true);
+            }),&c);
+        }
+        gtk_stack_add_named(stack,pane,"signout");
+    }
+    g_object_set_data_full(G_OBJECT(pane),"tn-account-email",g_strdup(c.model.accountEmail.c_str()),g_free);
+    gtk_stack_set_visible_child(stack,pane);
 }
 void onVersionCheck(GtkButton* button,gpointer data) {
     auto& core=*static_cast<Core*>(data);GError* e=nullptr;
     bool app=g_object_get_data(G_OBJECT(button),"tn-app-version-check")!=nullptr;
+    if(!app && activeBackend()!=Backend::Private){
+        core.toast(tr("请通过官方 Tailscale 更新，或在服务就绪后重试。","Update through official Tailscale, or retry once the service is ready."),true);
+        return;
+    }
     const char* lang=tr("--ui-zh","--ui-en");
     const char* appArgs[]={"/usr/lib/tailnova/tailnova-update","--tailnova-gui-app-check",ui::appVersion(),lang,nullptr};
     const char* coreArgs[]={"/usr/lib/tailnova/tailnova-update","update",lang,nullptr};
@@ -268,6 +292,34 @@ GtkWidget* makeHero(Core& core) {
     core.heroSubtitle = subtitle;
     return hero;
 }
+// Keep the same native control alive across a resize: keyboard focus, open
+// popovers and pending async actions never migrate to a second widget.
+void presentAction(GtkWidget* w,const char* label,const char* icon,const char* context,bool compact){
+    if(GTK_IS_MENU_BUTTON(w)){
+        if(compact)gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(w),icon);
+        else gtk_menu_button_set_label(GTK_MENU_BUTTON(w),label);
+    }else{
+        if(compact)gtk_button_set_icon_name(GTK_BUTTON(w),icon);
+        else gtk_button_set_label(GTK_BUTTON(w),label);
+    }
+    const auto name=string(context)+" · "+label;
+    gtk_widget_set_tooltip_text(w,compact?name.c_str():nullptr);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(w),GTK_ACCESSIBLE_PROPERTY_LABEL,name.c_str(),-1);
+}
+void accountAction(Core& c){
+    if(!c.accountButton)return;
+    auto label=c.model.official?tr("由 Tailscale 管理","Managed by Tailscale"):
+        c.model.signedIn?tr("退出登录","Sign out"):tr("登录账号","Sign in");
+    presentAction(c.accountButton,label,c.model.signedIn?"system-log-out-symbolic":"system-users-symbolic",
+                  tr("账号","Account"),c.compactLayout);
+}
+void setCompact(Core& c,bool small,GtkWidget* page){
+    c.compactLayout=small;
+    gtk_widget_set_margin_start(page,small?ui::compactInset:ui::inset);
+    gtk_widget_set_margin_end(page,small?ui::compactInset:ui::inset);
+    for(const auto& a:c.adaptiveActions)presentAction(a.widget,a.label,a.icon,a.context,small);
+    accountAction(c);
+}
 struct GtkView {
     Core& core;
     GtkWidget* page;
@@ -283,11 +335,13 @@ struct GtkView {
         case ui::Control::CoreUpdate: {
             bool app=spec.control==ui::Control::AppUpdate;
             widget=adw_action_row_new();auto check=button(tr("检查更新","Check updates"),G_CALLBACK(onVersionCheck),&core);
+            core.adaptiveActions.push_back({check,tr("检查更新","Check updates"),"view-refresh-symbolic",label});
             if(app)g_object_set_data(G_OBJECT(check),"tn-app-version-check",GINT_TO_POINTER(1));
-            else core.coreVersionRow=widget;
+            else {core.coreVersionRow=widget;core.coreUpdateButton=check;}
             adw_action_row_set_subtitle(ADW_ACTION_ROW(widget),app?ui::appVersion():core.model.coreVersionLabel());
             gtk_widget_set_valign(check,GTK_ALIGN_CENTER);adw_action_row_add_suffix(ADW_ACTION_ROW(widget),check);break;
         }
+        case ui::Control::Drive:return; // Shown as a workspace page.
         case ui::Control::Account:
             core.accountRow=widget=adw_action_row_new();
             core.accountButton=button(tr("登录账号","Sign in"),G_CALLBACK(onAccount),&core);
@@ -298,6 +352,7 @@ struct GtkView {
             core.peerRow=widget=adw_action_row_new();
             auto* menu=core.deviceButton=gtk_menu_button_new();
             gtk_menu_button_set_label(GTK_MENU_BUTTON(menu),ui::select.get());
+            core.adaptiveActions.push_back({menu,ui::select.get(),"pan-down-symbolic",label});
             gtk_widget_set_valign(menu,GTK_ALIGN_CENTER);
             auto* group=g_simple_action_group_new();
             auto* choose=g_simple_action_new_stateful("choose",G_VARIANT_TYPE_STRING,g_variant_new_string(""));
@@ -314,6 +369,7 @@ struct GtkView {
             widget = adw_action_row_new();
             auto* change = button(folder?ui::change.get():ui::setKey.get(), folder ? G_CALLBACK(onChooseReceiveDir) :
                                   G_CALLBACK(onEditShortcut), &core);
+            core.adaptiveActions.push_back({change,folder?ui::change.get():ui::setKey.get(),folder?"folder-open-symbolic":"input-keyboard-symbolic",label});
             gtk_widget_set_valign(change, GTK_ALIGN_CENTER);
             adw_action_row_add_suffix(ADW_ACTION_ROW(widget), change);
             if (folder) core.receiveDirRow = widget;
@@ -328,6 +384,10 @@ struct GtkView {
             core.autostartRow = widget = adw_switch_row_new();
             g_signal_connect(widget, "notify::active", G_CALLBACK(onAutostartChanged), &core);
             break;
+        }
+        if(ADW_IS_ACTION_ROW(widget)){
+            adw_action_row_set_title_lines(ADW_ACTION_ROW(widget),1);
+            adw_action_row_set_subtitle_lines(ADW_ACTION_ROW(widget),2);
         }
         adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(widget),FALSE);
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(widget),label);
@@ -353,11 +413,24 @@ void Core::applyNetworkUi() {
     gtk_widget_add_css_class(heroDot, model.busy() ? "tn-dot-offline" :
                              model.state == ui::State::Connected ? "tn-dot-online" : "tn-dot-error");
     if(coreVersionRow)adw_action_row_set_subtitle(ADW_ACTION_ROW(coreVersionRow),model.coreVersionLabel());
+    if(coreUpdateButton)gtk_widget_set_sensitive(coreUpdateButton,!model.official);
     if(accountRow) {
-        gtk_button_set_label(GTK_BUTTON(accountButton),model.signedIn?tr("退出登录","Sign out"):tr("登录账号","Sign in"));
+        accountAction(*this);
         adw_action_row_set_subtitle(ADW_ACTION_ROW(accountRow),accountPending?tr("正在处理账号请求…","Working…"):
             model.accountLabel());
-        gtk_widget_set_sensitive(accountButton,model.serviceReady&&!accountPending);
+        gtk_widget_set_sensitive(accountButton,model.serviceReady&&!model.official&&!accountPending);
+    }
+    if(deviceOverview){
+        auto box=GTK_BOX(deviceOverview);
+        while(auto w=gtk_widget_get_first_child(deviceOverview))gtk_box_remove(box,w);
+        if(model.devices.empty())DrivePane::label(box,model.busy()?tr("正在读取…","Loading…"):model.unavailableReason(),"dim-label");
+        for(size_t i=0;i<std::min<size_t>(4,model.devices.size());++i){
+            auto &d=model.devices[i];auto row=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,12);
+            gtk_box_append(GTK_BOX(row),gtk_image_new_from_icon_name(d.mobile?"phone-symbolic":"computer-symbolic"));
+            auto name=DrivePane::label(GTK_BOX(row),(d.name.empty()?d.label:d.name).c_str());gtk_widget_set_hexpand(name,TRUE);
+            DrivePane::label(GTK_BOX(row),d.address.c_str(),"dim-label");gtk_widget_set_margin_top(row,5);gtk_widget_set_margin_bottom(row,5);
+            gtk_box_append(box,row);
+        }
     }
     gtk_widget_set_sensitive(deviceButton,!model.busy());
     adw_action_row_set_subtitle(ADW_ACTION_ROW(peerRow),model.busy()?tr("正在读取设备…","Loading devices…"):model.label(model.selected,false));
@@ -393,46 +466,68 @@ void Core::applySettingsUi() {
     updatingUi = false;
 }
 
-void buildWindow(Core& core) {
+void buildWindow(Core& core,const char* driveHelper) {
     installStyle();
     GtkWidget* window = adw_application_window_new(core.app);
     core.window = GTK_WINDOW(window);
     gtk_widget_add_css_class(window,"tn-window");
     gtk_window_set_title(core.window, title);
-    gtk_window_set_default_size(core.window, ui::defaultWidth, -1);
+    gtk_window_set_default_size(core.window,800,610);
+    gtk_widget_set_size_request(window,ui::minWidth,ui::minHeight);
     g_signal_connect(window, "close-request", G_CALLBACK(onCloseRequest), &core);
 
     GtkWidget* overlay = adw_toast_overlay_new();
     core.toastOverlay = overlay;
     GtkWidget* toolbar = adw_toolbar_view_new();
     GtkWidget* header = adw_header_bar_new();
-    adw_header_bar_set_show_title(ADW_HEADER_BAR(header), FALSE);
+    adw_header_bar_set_show_title(ADW_HEADER_BAR(header), TRUE);
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar), header);
 
-    GtkWidget* page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    gtk_widget_add_css_class(page, "tn-page");
-    gtk_widget_set_margin_start(page, ui::inset);
-    gtk_widget_set_margin_end(page, ui::inset);
-    gtk_widget_set_margin_top(page, 4);
-    gtk_widget_set_margin_bottom(page, ui::inset);
-    GtkView view{core, page};
-    ui::layout(view);
+    auto* stack=GTK_STACK(gtk_stack_new());gtk_stack_set_hhomogeneous(stack,FALSE);gtk_stack_set_vhomogeneous(stack,FALSE);
+    gtk_stack_set_transition_type(stack,GTK_STACK_TRANSITION_TYPE_CROSSFADE);
+    auto* tabs=gtk_stack_switcher_new();gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(tabs),stack);
+    adw_header_bar_set_title_widget(ADW_HEADER_BAR(header),tabs);
+    GtkWidget *page=nullptr;
+    auto mounted=[&](GtkWidget* content,const char* id,int index){
+        auto scroll=gtk_scrolled_window_new();gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),GTK_POLICY_NEVER,GTK_POLICY_AUTOMATIC);
+        auto col=ADW_CLAMP(adw_clamp_new());adw_clamp_set_unit(col,ADW_LENGTH_UNIT_PX);
+        adw_clamp_set_maximum_size(col,ui::maxPageWidth);adw_clamp_set_child(col,content);
+        gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll),GTK_WIDGET(col));
+        gtk_stack_add_titled(stack,scroll,id,ui::sections[index].get());
+    };
+    auto group=[&](ui::Page which){
+        auto box=gtk_box_new(GTK_ORIENTATION_VERTICAL,9);gtk_widget_add_css_class(box,"tn-page");
+        gtk_widget_set_margin_start(box,ui::inset);gtk_widget_set_margin_end(box,ui::inset);
+        gtk_widget_set_margin_top(box,12);gtk_widget_set_margin_bottom(box,ui::inset);
+        GtkView view{core,box};
+        if(which==ui::Page::Transfer){page=box;view.header();}
+        else {DrivePane::label(GTK_BOX(box),"TAILNOVA","caption");DrivePane::label(GTK_BOX(box),ui::sections[2].get(),"title-1");}
+        view.card(0,0);for(auto r:ui::settings)if(ui::onPage(r.control,which))view.row(r,0);
+        if(which==ui::Page::Transfer){
+            auto h=DrivePane::label(GTK_BOX(box),tr("在线设备","Online devices"),"heading");gtk_widget_set_margin_top(h,14);
+            core.deviceOverview=gtk_box_new(GTK_ORIENTATION_VERTICAL,4);gtk_box_append(GTK_BOX(box),core.deviceOverview);
+        }
+        return box;
+    };
+    mounted(group(ui::Page::Transfer),"transfer",0);
+    mounted(DrivePane::create(driveHelper),"shares",1);
+    mounted(group(ui::Page::Settings),"settings",2);
+    g_object_set_data(G_OBJECT(window),"tn-workspace-stack",stack);
     g_object_set_data(G_OBJECT(window),"tn-account-core",&core);
-    GtkWidget* scroll = gtk_scrolled_window_new();
-    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll), TRUE);
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-    gtk_widget_set_hexpand(scroll, TRUE);
-    gtk_widget_set_vexpand(scroll, TRUE);
-    gtk_widget_set_size_request(scroll, ui::minWidth, ui::minHeight);
-    auto* column = ADW_CLAMP(adw_clamp_new());
-    adw_clamp_set_unit(column, ADW_LENGTH_UNIT_PX);
-    adw_clamp_set_maximum_size(column, ui::maxPageWidth);
-    adw_clamp_set_tightening_threshold(column, ui::maxPageWidth);
-    adw_clamp_set_child(column, page);
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), GTK_WIDGET(column));
-    adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(toolbar), scroll);
+    adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(toolbar),GTK_WIDGET(stack));
     adw_toast_overlay_set_child(ADW_TOAST_OVERLAY(overlay), toolbar);
     adw_application_window_set_content(ADW_APPLICATION_WINDOW(window), overlay);
+    g_object_set_data(G_OBJECT(page),"tn-core",&core);
+    auto* compact=adw_breakpoint_new(adw_breakpoint_condition_new_length(ADW_BREAKPOINT_CONDITION_MAX_WIDTH,
+        ui::compactBelow-1,ADW_LENGTH_UNIT_PX));
+    g_signal_connect_object(compact,"apply",G_CALLBACK(+[](AdwBreakpoint*,gpointer p){
+        auto* w=GTK_WIDGET(p);setCompact(*static_cast<Core*>(g_object_get_data(G_OBJECT(w),"tn-core")),true,w);
+    }),G_OBJECT(page),G_CONNECT_DEFAULT);
+    g_signal_connect_object(compact,"unapply",G_CALLBACK(+[](AdwBreakpoint*,gpointer p){
+        auto* w=GTK_WIDGET(p);setCompact(*static_cast<Core*>(g_object_get_data(G_OBJECT(w),"tn-core")),false,w);
+    }),G_OBJECT(page),G_CONNECT_DEFAULT);
+    adw_application_window_add_breakpoint(ADW_APPLICATION_WINDOW(window),compact);
+    setCompact(core,false,page);
 
     auto* keys=gtk_event_controller_key_new();
     g_signal_connect(keys,"key-pressed",G_CALLBACK(+[](GtkEventControllerKey*,guint key,guint,GdkModifierType,gpointer data)->gboolean{
