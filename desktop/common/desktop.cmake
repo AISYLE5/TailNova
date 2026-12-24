@@ -7,8 +7,8 @@ if(NOT tn_version_line MATCHES "^version=([0-9]+[.][0-9]+[.][0-9]+)$")
 endif()
 target_compile_definitions(bridge PRIVATE TN_APP_VERSION="${CMAKE_MATCH_1}")
 
-# JSON policy resources shared with Android.
-set(tn_raw "${CMAKE_CURRENT_LIST_DIR}/../../android/app/src/main/res/raw")
+# Shared Taildrive policy resources for the desktop clients.
+set(tn_raw "${CMAKE_CURRENT_LIST_DIR}/../../docs/taildrive")
 foreach(kind IN ITEMS node grant context)
     set(src "${tn_raw}/taildrive_${kind}.txt")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${src}")

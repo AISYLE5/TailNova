@@ -63,9 +63,13 @@ def check(path, expected):
             b"com.aisyle.tailnova.RECEIVED",
             b"/data/adb/modules/tailnova/disable",
             b"TailNova-ABI-4",
+            b"tailscale.com/drive/driveimpl.(*FileSystemForLocal).HandleConn",
+            b"tailscale.com/feature/tailnova.networkDocument",
         )
         if any(token not in core for token in required_strings):
             raise ValueError("Core targets a different application or module")
+        if b"tailscale.com/feature/tailnova.(*service).taildrive" in core:
+            raise ValueError("Obsolete file management bridge in core")
         # Short string comparisons can compile to inline integer comparisons.
         bridge = b"tailscale.com/feature/tailnova."
         handlers = (

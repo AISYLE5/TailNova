@@ -2079,8 +2079,11 @@ public class MainActivity extends Activity {
 
 	private void buildTaildriveSettings() {
 		LinearLayout drive = group(pSettings, getString(R.string.taildrive_group));
-		action(drive, R.drawable.ic_folder, getString(R.string.drive_title), null,
-				v -> startActivity(new Intent(this, TaildriveActivity.class)));
+		// Quad100's WebDAV endpoint is provided by the Tailscale daemon itself.
+		// A file manager talks to it directly; the APK never accesses the files.
+		copyRow(drive, R.drawable.ic_folder, getString(R.string.drive_copy_link),
+				"http://100.100.100.100:8080/", true);
+		note(pSettings, getString(R.string.drive_material_files));
 	}
 
 	private void chooseFolderViewer() {
@@ -2520,6 +2523,10 @@ public class MainActivity extends Activity {
 	}
 
 	private void copyRow(LinearLayout g, int icon, String label, String v) {
+		copyRow(g, icon, label, v, false);
+	}
+
+	private void copyRow(LinearLayout g, int icon, String label, String v, boolean stacked) {
 		LinearLayout row = row();
 		row.setBackground(Ui.press(this, 0f));
 		row.setClickable(true);
@@ -2532,13 +2539,21 @@ public class MainActivity extends Activity {
 
 		TextView l = Ui.label(this, label, 16f, Theme.text);
 		l.setMaxLines(2);
-		row.addView(l, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
 		TextView val = Ui.label(this, v, 13.5f, Theme.text2);
-		val.setMaxWidth(getResources().getDisplayMetrics().widthPixels * 2 / 5);
-		val.setSingleLine(true);
-		val.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-		row.addView(val);
+		if (stacked) {
+			LinearLayout labels = col();
+			labels.addView(l);
+			val.setPadding(0, dp(3), 0, 0);
+			val.setTextDirection(View.TEXT_DIRECTION_LTR);
+			labels.addView(val);
+			row.addView(labels, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+		} else {
+			row.addView(l, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+			val.setMaxWidth(getResources().getDisplayMetrics().widthPixels * 2 / 5);
+			val.setSingleLine(true);
+			val.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+			row.addView(val);
+		}
 
 		ImageView cp = new ImageView(this);
 		cp.setImageResource(R.drawable.ic_copy);

@@ -65,14 +65,6 @@ func (s *service) admin(w io.Writer, args []string) {
 	args = args[2:]
 	op := args[0]
 	switch op {
-	case "taildrive":
-		reply, err := s.taildrive(args[1:])
-		if err != nil {
-			fail(err.Error())
-		} else {
-			enc.Encode(reply)
-		}
-		return
 	case "logs":
 		n := 120
 		if len(args) == 2 {

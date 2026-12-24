@@ -297,37 +297,6 @@
 	<string name="p1_rolled_back">健康检查失败，已恢复旧版</string>
 	<string name="p1_failed_update">更新失败，请检查日志</string>
     <string name="taildrive_group">Taildrive</string>
-    <string name="drive_title">查看共享目录</string>
-    <string name="drive_loading">正在读取共享文件夹…</string>
-    <string name="drive_retry">刷新</string>
-    <string name="drive_back">返回</string>
-    <string name="drive_more">下一页</string>
-    <string name="drive_prev">上一页</string>
-    <string name="drive_empty">这个文件夹中没有可见的内容。</string>
-    <string name="drive_save">保存到手机</string>
-    <string name="drive_confirm">将 %1$s 保存到 %2$s？</string>
-    <string name="drive_done">已保存到 %1$s</string>
-    <string name="drive_busy">已有下载正在进行。</string>
-    <string name="drive_download">正在下载 %1$s…</string>
-    <string name="drive_cancel">取消下载</string>
-    <string name="drive_denied">你不能访问这个位置，请联系共享者确认权限。</string>
-    <string name="drive_offline">Taildrive 不可用，请检查连接和共享电脑是否在线。</string>
-    <string name="drive_missing">文件或共享已不存在。</string>
-    <string name="drive_savefail">无法写入收件目录，请检查剩余空间和存储权限。</string>
-    <string name="drive_failed">Taildrive 请求失败：%1$s</string>
-    <string name="drive_canceled">下载已取消或中断。</string>
-    <string name="drive_large">此目录太大，无法显示。</string>
-    <string name="drive_update">当前核心不支持 TailNova 的共享浏览器，请安装匹配的完整模块。</string>
-<string name="drive_account">账号已切换。请刷新根目录后再操作。</string>
-    <string name="drive_folder_row">文件夹：%1$s</string>
-    <string name="drive_file_row">文件：%1$s，点按保存到手机</string>
-    <string name="drive_admin_unavailable">无法打开浏览器，请访问 %1$s。</string>
-    <string name="drive_setup_title">首次设置</string>
-
-    <string name="drive_json_unavailable">无法读取策略。</string>
-    <string name="drive_setup_needed">这台设备尚未开通共享文件夹访问。</string>
-    <string name="drive_root_empty">暂时没有可见的共享。请确认对方已在电脑上共享文件夹并允许你访问。</string>
-    <string name="drive_unknown">还无法确认当前连接状态。请先刷新，不必更改设置。</string>
-
-    <string name="drive_setup_link">打开配置文件，保留现有规则，合并下方的 Taildrive 配置。此规则允许同一 Tailscale 网络内的设备读取、修改或删除已共享的文件。</string>
+    <string name="drive_copy_link">复制 WebDAV 链接</string>
+    <string name="drive_material_files">连接 Tailscale 并获得 Taildrive 访问权限后，在 Material Files 中添加 WebDAV 存储，粘贴此链接即可。无需单独的用户名或密码。</string>
 </resources>

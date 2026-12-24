@@ -29,7 +29,6 @@ const home = "/data/adb/tailscale"
 const socket = home + "/run/core.sock"
 
 type service struct {
-	driveJob    driveJob
 	accountLock sync.Mutex
 	delivery    struct {
 		sync.Mutex

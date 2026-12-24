@@ -299,37 +299,6 @@
 	<string name="p1_rolled_back">Health check failed. Previous version restored.</string>
 	<string name="p1_failed_update">Update failed</string>
     <string name="taildrive_group">Taildrive</string>
-    <string name="drive_title">View shared folders</string>
-    <string name="drive_loading">Loading shared folders…</string>
-    <string name="drive_retry">Refresh</string>
-    <string name="drive_back">Back</string>
-    <string name="drive_more">Next page</string>
-    <string name="drive_prev">Previous page</string>
-    <string name="drive_empty">Nothing is visible in this folder.</string>
-    <string name="drive_save">Save to phone</string>
-    <string name="drive_confirm">Save %1$s to %2$s?</string>
-    <string name="drive_done">Saved to %1$s</string>
-    <string name="drive_busy">Another download is already running.</string>
-    <string name="drive_download">Downloading %1$s…</string>
-    <string name="drive_cancel">Cancel download</string>
-    <string name="drive_denied">You do not have access to this location. Ask the person sharing the folder.</string>
-    <string name="drive_offline">Taildrive is unavailable. Check the connection and that the sharing computer is online.</string>
-    <string name="drive_missing">This file or share no longer exists.</string>
-    <string name="drive_savefail">Cannot save to the receive folder. Check available space and storage access.</string>
-    <string name="drive_failed">Taildrive request failed: %1$s</string>
-    <string name="drive_canceled">Download canceled or interrupted.</string>
-    <string name="drive_large">This directory is too large to display.</string>
-    <string name="drive_update">This core does not support TailNova’s Taildrive browser. Install the matching full module.</string>
-<string name="drive_account">The account changed. Refresh the root folder before continuing.</string>
-    <string name="drive_folder_row">Folder: %1$s</string>
-    <string name="drive_file_row">File: %1$s. Save to this device.</string>
-    <string name="drive_admin_unavailable">Open %1$s in your browser.</string>
-    <string name="drive_setup_title">First-time setup</string>
-
-    <string name="drive_json_unavailable">Could not load the policy.</string>
-    <string name="drive_setup_needed">Shared folder access is not enabled on this device.</string>
-    <string name="drive_root_empty">No shared folders are visible yet. Check that the other computer has shared a folder with you.</string>
-    <string name="drive_unknown">Cannot verify the current connection yet. Refresh before changing any settings.</string>
-
-    <string name="drive_setup_link">Open the policy file and merge the Taildrive settings below, keeping your existing rules. Devices in this tailnet will be able to read, change, or delete files in shared folders.</string>
+    <string name="drive_copy_link">Copy WebDAV link</string>
+    <string name="drive_material_files">Connect to your tailnet with Taildrive access, then paste this link into Material Files as WebDAV storage. No separate username or password is required.</string>
 </resources>

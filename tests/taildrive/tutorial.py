@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[2]
-RES = ROOT / "android/app/src/main/res"
+RES = ROOT / "docs/taildrive"
 DEFAULT = """// Default network policy; existing rules are not tutorial material.
 {
     // "groups": {"group:example": ["alice@example.com"]},
@@ -33,9 +33,9 @@ def parse(fixture):
 
 def main():
     original = parse(DEFAULT)
-    # The two raw objects are shared by Android and the native desktop builds.
-    node = (RES / "raw/taildrive_node.txt").read_text("utf8").strip()
-    rule = (RES / "raw/taildrive_grant.txt").read_text("utf8").strip()
+    # The two policy objects are used by the native desktop builds.
+    node = (RES / "taildrive_node.txt").read_text("utf8").strip()
+    rule = (RES / "taildrive_grant.txt").read_text("utf8").strip()
     field, entry, grant = '"nodeAttrs": [\n' + node + '\n],', node + ',', rule + ','
     policy = parse(DEFAULT.replace('"grants": [',field + '\n"grants": [\n' + grant))
     attrs = {"target": ["*"], "attr": ["drive:share", "drive:access"]}
@@ -53,7 +53,7 @@ def main():
     indent=lambda s:"    "+s.replace("\n","\n    ")
     newfield='  "nodeAttrs": [\n'+indent(node)+'\n  ],'
     newrule=indent(rule)+','
-    tail=(RES/"raw/taildrive_context.txt").read_text("utf8").rstrip("\r\n")
+    tail=(RES/"taildrive_context.txt").read_text("utf8").rstrip("\r\n")
     text="\n".join(("{",newfield,'  "grants": [',newrule,tail))
     joined=json.loads(text,object_pairs_hook=unique)
     assert joined==policy and joined["grants"][1:]==original["grants"] and joined["ssh"]==original["ssh"]

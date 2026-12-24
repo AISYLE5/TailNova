@@ -66,16 +66,20 @@ class PackageCLI(unittest.TestCase):
                 apk.assert_not_called()
 
     def test_seed_and_explicit_override(self):
-        # An ABI-4 seed without the newer sharing status is still incompatible.
+        # ABI-4 alone is insufficient: use the native WebDAV service and network settings only.
         with tempfile.TemporaryDirectory() as tmp, patch.object(android, "BUILD", Path(tmp)), \
              patch.dict(android.os.environ, {"TS_ANDROID_CORE": ""}):
             seed = Path(tmp) / "seed-bin/tailscaled-arm64"
             seed.parent.mkdir()
             header = bytes.fromhex("7f454c460201") + bytes(12) + bytes.fromhex("b700")
             stale = header + b"TailNova-ABI-4"
-            valid = stale + b"drive-setup-needed"
+            valid = (stale + b"tailscale.com/drive/driveimpl.(*FileSystemForLocal).HandleConn"
+                     + b"tailscale.com/feature/tailnova.networkDocument")
             seed.write_bytes(stale)
-            with self.assertRaisesRegex(ValueError, "drive-setup-needed"):
+            with self.assertRaisesRegex(ValueError, "FileSystemForLocal"):
+                android.read_module_core()
+            seed.write_bytes(valid + b"tailscale.com/feature/tailnova.(*service).taildrive")
+            with self.assertRaises(ValueError):
                 android.read_module_core()
             seed.write_bytes(valid)
             self.assertEqual(android.read_module_core(), valid)
