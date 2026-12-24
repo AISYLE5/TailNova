@@ -11,7 +11,28 @@
 	<string name="copied">Copied %1$s</string>
 
 	<string name="nav_send">Send</string>
-	<string name="nav_bypass">Bypass</string>
+	<string name="nav_network">Network</string>
+	<string name="network_use">Use network</string>
+	<string name="network_publish">Share network</string>
+	<string name="network_choose_exit">Choose exit node</string>
+	<string name="network_no_exit">No exit node</string>
+	<string name="network_exit_lan">Allow local network access</string>
+	<string name="network_exit_lan_sub">Reach your LAN directly while using an exit node</string>
+	<string name="network_accept_dns">Accept Tailscale DNS</string>
+	<string name="network_accept_dns_sub">Use DNS settings from your tailnet</string>
+	<string name="network_advertise_routes">Advertise subnet routes</string>
+	<string name="network_no_routes">No subnet routes advertised</string>
+	<string name="network_advertise_exit">Run this device as an exit node</string>
+	<string name="network_advertise_exit_sub">Offer this device for internet access by other nodes</string>
+	<string name="network_approval">Advertised routes and exit nodes must be approved in the Tailscale admin console or by an auto-approver before use.</string>
+	<string name="network_unavailable">Network settings are unavailable. Start or reconnect the daemon first.</string>
+	<string name="network_exit_auto">Automatic (%1$s)</string>
+	<string name="network_exit_unavailable">Unavailable exit node (%1$s)</string>
+	<string name="network_routes_help">Enter IPv4 or IPv6 CIDR prefixes, separated by commas. Leave blank to stop advertising subnets. Use the separate exit node switch for default routes.</string>
+	<string name="network_pref_saved">%1$s saved</string>
+	<string name="network_routes_invalid">Enter valid subnet CIDR prefixes separated by commas; use the separate exit node switch for default routes.</string>
+	<string name="network_exit_invalid">This exit node is no longer available. Refresh and choose again.</string>
+	<string name="network_exit_conflict">Stop using an exit node before advertising this device, or stop advertising this device before using another exit node.</string>
 	<string name="nav_settings">Settings</string>
 	<string name="nav_system">System</string>
 
@@ -188,7 +209,6 @@
 	<!-- ── subnet router &amp; services ───────────────────────────── -->
 	<string name="t_webclient">Web client</string>
 	<string name="t_webclient_sub">Serve a small web interface from this device on port 5252</string>
-	<string name="routes_invalid">Use CIDR ranges, separated by commas</string>
 
 	<string name="sd_card">SD card</string>
 	<string name="backend_start">Starting</string>

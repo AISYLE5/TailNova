@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/util/cmpver"
 	"tailscale.com/version"
@@ -121,6 +122,35 @@ type dashboardPeer struct {
 	LastSeen string       `json:"lastSeen"`
 }
 
+// Build the network-page snapshot from actual daemon preferences and only
+// peers which the control plane advertises as available exit nodes.
+func networkDocument(st *ipnstate.Status, prefs ipn.PrefsView) document {
+	routes := make([]string, 0, prefs.AdvertiseRoutes().Len())
+	for _, route := range prefs.AdvertiseRoutes().All() {
+		if route.Bits() != 0 {
+			routes = append(routes, route.String())
+		}
+	}
+	nodes := make([]document, 0)
+	for _, key := range st.Peers() {
+		p := st.Peer[key]
+		if p == nil || p.ID == "" || !p.ExitNodeOption {
+			continue
+		}
+		ip := ""
+		if len(p.TailscaleIPs) > 0 {
+			ip = p.TailscaleIPs[0].String()
+		}
+		nodes = append(nodes, document{"id": p.ID, "host": p.HostName, "ip": ip, "online": p.Online})
+	}
+	ip := ""
+	if prefs.ExitNodeIP().IsValid() {
+		ip = prefs.ExitNodeIP().String()
+	}
+	return document{"exitNodeID": prefs.ExitNodeID(), "exitNodeIP": ip,
+		"autoExitNode": prefs.AutoExitNode(), "advertiseRoutes": routes, "exitNodes": nodes}
+}
+
 func (s *service) dashboard(w io.Writer, meta []string) bool {
 	st := s.lb.Status()
 	prefs := s.lb.Prefs()
@@ -131,7 +161,9 @@ func (s *service) dashboard(w io.Writer, meta []string) bool {
 	doc := map[string]any{"ok": true, "daemon": "running", "health": state, "bridge": true,
 		"supervisor": meta[0], "udpPort": meta[1], "adbPort": meta[2], "module": meta[3],
 		"backend": st.BackendState, "version": version.Short(), "exitNode": nil, "self": map[string]any{}, "tailnet": map[string]string{},
-		"prefs": map[string]bool{"accept-routes": prefs.RouteAll(), "shields-up": prefs.ShieldsUp(), "run-ssh": prefs.RunSSH(), "run-webclient": prefs.RunWebClient()}}
+		"prefs": map[string]bool{"accept-routes": prefs.RouteAll(), "shields-up": prefs.ShieldsUp(), "run-ssh": prefs.RunSSH(), "run-webclient": prefs.RunWebClient(),
+			"accept-dns": prefs.CorpDNS(), "exit-node-allow-lan-access": prefs.ExitNodeAllowLANAccess(), "advertise-exit-node": prefs.AdvertisesExitNode()},
+		"network": networkDocument(st, prefs)}
 	if latest, _ := read(home + "/run/latest.version"); latest != "" && cmpver.Compare(latest, version.Short()) > 0 {
 		doc["latest"] = latest
 	}

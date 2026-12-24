@@ -11,7 +11,28 @@
 	<string name="copied">已复制 %1$s</string>
 
 	<string name="nav_send">发送</string>
-	<string name="nav_bypass">绕行</string>
+	<string name="nav_network">网络</string>
+	<string name="network_use">网络连接</string>
+	<string name="network_publish">网络共享</string>
+	<string name="network_choose_exit">选择出口节点</string>
+	<string name="network_no_exit">不使用出口节点</string>
+	<string name="network_exit_lan">出口节点局域网访问</string>
+	<string name="network_exit_lan_sub">使用出口节点时仍可直接访问本地网络</string>
+	<string name="network_accept_dns">接受 Tailscale DNS</string>
+	<string name="network_accept_dns_sub">使用 Tailnet 中配置的 DNS 设置</string>
+	<string name="network_advertise_routes">发布子网路由</string>
+	<string name="network_no_routes">未发布子网路由</string>
+	<string name="network_advertise_exit">将本机设为出口节点</string>
+	<string name="network_advertise_exit_sub">允许其他设备使用本机访问互联网</string>
+	<string name="network_approval">发布的子网路由和出口节点需经 Tailscale 管理控制台批准或自动批准后方可使用。</string>
+	<string name="network_unavailable">网络设置暂不可用，请先启动或重新连接守护进程。</string>
+	<string name="network_exit_auto">自动（%1$s）</string>
+	<string name="network_exit_unavailable">出口节点不可用（%1$s）</string>
+	<string name="network_routes_help">输入 IPv4 或 IPv6 CIDR 网段，多个网段用逗号分隔。留空停止发布子网；默认路由请通过单独的出口节点开关设置。</string>
+	<string name="network_pref_saved">已保存%1$s</string>
+	<string name="network_routes_invalid">请输入有效的子网 CIDR 网段，多个网段用逗号分隔；默认路由请通过单独的出口节点开关设置。</string>
+	<string name="network_exit_invalid">该出口节点已不可用，请刷新后重新选择。</string>
+	<string name="network_exit_conflict">本机不能同时使用其他出口节点并作为出口节点提供服务，请先关闭另一项。</string>
 	<string name="nav_settings">设置</string>
 	<string name="nav_system">系统</string>
 
@@ -188,7 +209,6 @@
 	<!-- ── subnet router &amp; services ───────────────────────────── -->
 	<string name="t_webclient">Web 客户端</string>
 	<string name="t_webclient_sub">通过本机的 5252 端口提供 Web 界面</string>
-	<string name="routes_invalid">请输入 CIDR 网段，多个网段用英文逗号分隔</string>
 
 	<string name="sd_card">SD 卡</string>
 	<string name="backend_start">启动中</string>

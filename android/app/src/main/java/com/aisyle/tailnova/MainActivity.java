@@ -49,12 +49,12 @@ public class MainActivity extends Activity {
 	private static final String CONSOLE_URL = "https://login.tailscale.com/admin/machines";
 	private static final String DNS_CONSOLE_URL = "https://login.tailscale.com/admin/dns";
 	private static final int TAB_SEND = 0;
-	private static final int TAB_BYPASS = 1;
+	private static final int TAB_NETWORK = 1;
 	private static final int TAB_SETTINGS = 2;
 	private static final int TAB_SYSTEM = 3;
 	private static final int TAB_COUNT = 4;
 	private static final String STATE_TAB = "mainTab";
-	private static final String[] TAB_KEYS = { "send", "bypass", "settings", "system" };
+	private static final String[] TAB_KEYS = { "send", "network", "settings", "system" };
 	private static final String GITHUB_URL = "https://github.com/AISYLE5/TailNova";
 	private static final int REQ_PICK = 1001;
 	/** SAF tree picker for the Taildrop receive folder. */
@@ -90,7 +90,8 @@ public class MainActivity extends Activity {
 	private final PeerAdapter peerAdapter = new PeerAdapter();
 	private int footerCount = -1;
 	private boolean footerSignedIn;
-	private LinearLayout pBypass;
+	private LinearLayout pNetwork, networkPrefs, pBypass;
+	private boolean preferencePending;
 	private BypassScreen bypassScreen;
 	private LinearLayout pSettings;
 	private LinearLayout pSystem;
@@ -161,19 +162,25 @@ public class MainActivity extends Activity {
 		list.addHeaderView(pSend, null, false);
 		list.addFooterView(sendFooter, null, false);
 		list.setAdapter(peerAdapter);
-		pBypass = findViewById(R.id.pBypass);
+		pNetwork = findViewById(R.id.pNetwork);
+		pNetwork.addView(Ui.pageTitle(this, R.string.nav_network));
+		networkPrefs = col();
+		pNetwork.addView(networkPrefs);
+		note(networkPrefs, getString(R.string.loading));
+		pBypass = col();
+		pNetwork.addView(pBypass);
 		pSettings = findViewById(R.id.pSettings);
 		pSystem = findViewById(R.id.pSystem);
 		styleChrome();
 
 		pages[TAB_SEND] = findViewById(R.id.scrollSend);
-		pages[TAB_BYPASS] = findViewById(R.id.scrollBypass);
+		pages[TAB_NETWORK] = findViewById(R.id.scrollNetwork);
 		pages[TAB_SETTINGS] = findViewById(R.id.scrollSettings);
 		pages[TAB_SYSTEM] = findViewById(R.id.scrollSystem);
 		pageHost = findViewById(R.id.pageHost);
 		navBar = findViewById(R.id.navBar);
 		navs[TAB_SEND] = findViewById(R.id.navSend);
-		navs[TAB_BYPASS] = findViewById(R.id.navBypass);
+		navs[TAB_NETWORK] = findViewById(R.id.navNetwork);
 		navs[TAB_SETTINGS] = findViewById(R.id.navSettings);
 		navs[TAB_SYSTEM] = findViewById(R.id.navSystem);
 		for (int i = 0; i < navs.length; i++) {
@@ -399,7 +406,7 @@ public class MainActivity extends Activity {
 		navBar.select(n, motion);
 		pageHost.showPage(this, pages, n, motion ? Integer.compare(n, prev) : 0);
 
-		if (n == TAB_BYPASS && (moved || bypassScreen == null)) refreshVisibleBypass();
+		if (n == TAB_NETWORK && (moved || bypassScreen == null)) refreshVisibleBypass();
 		buildVisible();
 	}
 
@@ -739,7 +746,7 @@ public class MainActivity extends Activity {
 	// Give the last row of every page enough scroll range to clear the overlay.
 	private void reserveNavSpace(View bar) {
 		int gap = bar.getHeight() + ((ViewGroup.MarginLayoutParams) bar.getLayoutParams()).bottomMargin + dp(16);
-		for (View page : new View[]{sendFooter, pBypass, pSettings, pSystem}) {
+		for (View page : new View[]{sendFooter, pNetwork, pSettings, pSystem}) {
 			if (page.getPaddingBottom() != gap) {
 				page.setPadding(page.getPaddingLeft(), page.getPaddingTop(), page.getPaddingRight(), gap);
 			}
@@ -747,14 +754,13 @@ public class MainActivity extends Activity {
 	}
 
 	/**
-	 * Send is the recovery screen. Bypass reads local rules, so it stays
-	 * available while root works but the daemon status is slow or broken;
-	 * without root there is nothing it could read, so it is disabled like
-	 * Settings and System.
+	 * Send is the recovery screen. Network keeps local bypass rules available
+	 * while root works even if the daemon status is slow or broken.
+	 * Without root it is disabled like Settings and System.
 	 */
 	private boolean tabAvailable(int index) {
 		return !statusRecovery || index == TAB_SEND
-				|| (index == TAB_BYPASS && !rootDenied);
+				|| (index == TAB_NETWORK && !rootDenied);
 	}
 
 	private void setStatusRecovery(boolean recovery, boolean noRoot) {
@@ -768,7 +774,7 @@ public class MainActivity extends Activity {
 	}
 
 	private void refreshVisibleBypass() {
-		if (currentTab != TAB_BYPASS) return;
+		if (currentTab != TAB_NETWORK) return;
 		// These rules are local. They do not depend on the Tailscale status snapshot.
 		if (bypassScreen == null) bypassScreen = BypassScreen.mountList(this, pBypass);
 		bypassScreen.load();
@@ -797,7 +803,8 @@ public class MainActivity extends Activity {
 		boolean changed = old == null || accountChanged || !old.optString("peers").equals(st.optString("peers"));
 		if (changed) indexPeers(st);
 		dirty[TAB_SEND] |= changed || daemonUp(old) != daemonUp(st) || signedIn(old) != signedIn(st);
-		dirty[TAB_SETTINGS] |= different(old, st, "prefs", "backend", "daemon", "adbPort", "self", "exitNode", "account");
+		dirty[TAB_NETWORK] |= different(old, st, "prefs", "backend", "daemon", "network", "exitNode");
+		dirty[TAB_SETTINGS] |= different(old, st, "prefs", "backend", "daemon", "adbPort", "self", "account");
 		dirty[TAB_SYSTEM] |= different(old, st, "backend", "daemon", "health", "supervisor", "module",
 				"version", "latest", "udpPort", "self", "tailnet", "exitNode", "adbPort", "prefs");
 		buildVisible();
@@ -835,6 +842,7 @@ public class MainActivity extends Activity {
 		if (status == null || !dirty[tab]) return false;
 		switch (tab) {
 			case TAB_SEND: buildSend(); break;
+			case TAB_NETWORK: buildNetwork(status); break;
 			case TAB_SETTINGS: buildSettings(status); break;
 			case TAB_SYSTEM: buildSystem(status); break;
 			default: return false;
@@ -847,7 +855,7 @@ public class MainActivity extends Activity {
 	private void schedulePagePreparation() {
 		ui.removeCallbacks(preparePage);
 		if (!resumed || status == null) return;
-		boolean visibleDirty = currentTab != TAB_BYPASS && dirty[currentTab];
+		boolean visibleDirty = dirty[currentTab];
 		if (visibleDirty) {
 			long remaining = pageMotionUntil - SystemClock.uptimeMillis();
 			ui.postDelayed(preparePage, Math.max(96, remaining + 32));
@@ -899,9 +907,7 @@ public class MainActivity extends Activity {
 				: noRoot ? R.string.need_root_short : R.string.module_broken_short,
 				slow || noRoot ? Theme.warn : Theme.err);
 
-		// Send hosts the recovery action. Bypass stays available while root
-		// works even when the daemon status cannot be read, but without root
-		// it is disabled together with Settings and System.
+		// Send hosts recovery. Network still allows local bypass rules when root works.
 		status = null;
 		ui.removeCallbacks(preparePage);
 		Arrays.fill(built, false);
@@ -911,6 +917,8 @@ public class MainActivity extends Activity {
 		sendFooter.removeAllViews();
 		footerCount = -1;
 		peerAdapter.submit(java.util.Collections.emptyList());
+		networkPrefs.removeAllViews();
+		note(networkPrefs, getString(R.string.network_unavailable));
 		pSettings.removeAllViews();
 		pSystem.removeAllViews();
 		sendBtn = null;
@@ -1700,17 +1708,134 @@ public class MainActivity extends Activity {
 		}).start();
 	}
 
+	private void buildNetwork(JSONObject st) {
+		networkPrefs.removeAllViews();
+		JSONObject flags = st.optJSONObject("prefs");
+		JSONObject network = st.optJSONObject("network");
+		boolean online = daemonUp(st) && network != null;
+		boolean available = online && !preferencePending;
+		LinearLayout use = group(networkPrefs, getString(R.string.network_use));
+		View exit = action(use, R.drawable.ic_globe, getString(R.string.network_choose_exit),
+				exitNodeLabel(network), available ? v -> chooseExitNode() : null);
+		exit.setAlpha(available ? 1f : 0.52f);
+		addToggle(use, R.drawable.ic_wifi, "exit-node-allow-lan-access", getString(R.string.network_exit_lan),
+				getString(R.string.network_exit_lan_sub), flags, online);
+		addToggle(use, R.drawable.ic_globe, "accept-dns", getString(R.string.network_accept_dns),
+				getString(R.string.network_accept_dns_sub), flags, online);
+		addToggle(use, R.drawable.ic_route, "accept-routes", getString(R.string.t_accept_routes),
+				getString(R.string.t_accept_routes_sub), flags, online);
+		addToggle(use, R.drawable.ic_shield, "shields-up", getString(R.string.t_shields_up),
+				getString(R.string.t_shields_up_sub), flags, online);
+
+		LinearLayout publish = group(networkPrefs, getString(R.string.network_publish));
+		String routes = advertisedRoutes(network);
+		View subnets = action(publish, R.drawable.ic_route, getString(R.string.network_advertise_routes),
+				routes.isEmpty() ? getString(R.string.network_no_routes) : routes,
+				available ? v -> editSubnetRoutes() : null);
+		subnets.setAlpha(available ? 1f : 0.52f);
+		addToggle(publish, R.drawable.ic_globe, "advertise-exit-node", getString(R.string.network_advertise_exit),
+				getString(R.string.network_advertise_exit_sub), flags, online);
+		note(networkPrefs, getString(online ? R.string.network_approval : R.string.network_unavailable));
+	}
+
+	private static String advertisedRoutes(JSONObject network) {
+		JSONArray routes = network == null ? null : network.optJSONArray("advertiseRoutes");
+		List<String> values = new ArrayList<>();
+		if (routes != null) {
+			for (int i = 0; i < routes.length(); i++) {
+				String route = routes.optString(i, "");
+				if (!route.isEmpty()) values.add(route);
+			}
+		}
+		return android.text.TextUtils.join(", ", values);
+	}
+
+	private String exitPeerLabel(JSONObject peer) {
+		String id = peer.optString("id");
+		String host = peer.optString("host", id);
+		String ip = peer.optString("ip");
+		return (host.isEmpty() ? id : host) + (ip.isEmpty() ? "" : " · " + ip)
+				+ (peer.optBoolean("online") ? "" : " · " + getString(R.string.peer_offline));
+	}
+
+	private String exitNodeLabel(JSONObject network) {
+		if (network == null) return getString(R.string.network_unavailable);
+		String id = network.optString("exitNodeID");
+		String ip = network.optString("exitNodeIP");
+		String automatic = network.optString("autoExitNode");
+		if (!automatic.isEmpty()) return getString(R.string.network_exit_auto, automatic);
+		JSONArray nodes = network.optJSONArray("exitNodes");
+		if (nodes != null) {
+			for (int i = 0; i < nodes.length(); i++) {
+				JSONObject p = nodes.optJSONObject(i);
+				if (p != null && ((!id.isEmpty() && id.equals(p.optString("id")))
+						|| (!ip.isEmpty() && ip.equals(p.optString("ip"))))) return exitPeerLabel(p);
+			}
+		}
+		String configured = id.isEmpty() ? ip : id;
+		return configured.isEmpty() ? getString(R.string.network_no_exit)
+				: getString(R.string.network_exit_unavailable, configured);
+	}
+
+	private void chooseExitNode() {
+		if (preferencePending || status == null) return;
+		JSONObject network = status.optJSONObject("network");
+		if (network == null) return;
+		String id = network.optString("exitNodeID");
+		String ip = network.optString("exitNodeIP");
+		boolean automatic = !network.optString("autoExitNode").isEmpty();
+		List<String> ids = new ArrayList<>();
+		List<String> labels = new ArrayList<>();
+		ids.add("");
+		labels.add(getString(R.string.network_no_exit));
+		int selected = id.isEmpty() && ip.isEmpty() && !automatic ? 0 : -1;
+		JSONArray nodes = network.optJSONArray("exitNodes");
+		if (nodes != null) {
+			for (int i = 0; i < nodes.length(); i++) {
+				JSONObject p = nodes.optJSONObject(i);
+				if (p == null || p.optString("id").isEmpty()) continue;
+				if (!automatic && (id.equals(p.optString("id"))
+						|| (!ip.isEmpty() && ip.equals(p.optString("ip"))))) selected = ids.size();
+				ids.add(p.optString("id"));
+				labels.add(exitPeerLabel(p));
+			}
+		}
+		final int current = selected;
+		Sheet.choice(this, getString(R.string.network_choose_exit), labels.toArray(new String[0]), selected, which -> {
+			if (which != current && !isFinishing() && !isDestroyed())
+				applyPref("exit-node", ids.get(which), getString(R.string.network_choose_exit));
+		});
+	}
+
+	private void editSubnetRoutes() {
+		if (preferencePending || status == null) return;
+		JSONObject network = status.optJSONObject("network");
+		if (network == null) return;
+		android.widget.EditText input = new android.widget.EditText(this);
+		input.setTextColor(Theme.text);
+		input.setHintTextColor(Theme.hint);
+		input.setTextSize(15f);
+		input.setPadding(dp(14), dp(9), dp(14), dp(9));
+		input.setBackground(Ui.fieldBg(this));
+		input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+				| android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+		input.setSingleLine(true);
+		input.setHint("192.168.1.0/24, 10.0.0.0/8");
+		input.setContentDescription(getString(R.string.network_advertise_routes));
+		input.setText(advertisedRoutes(network));
+		Sheet.bottom(this).title(getString(R.string.network_advertise_routes))
+				.subtitle(getString(R.string.network_routes_help))
+				.add(input).primary(getString(R.string.bypass_save), () ->
+						applyPref("advertise-routes", input.getText().toString().trim(),
+								getString(R.string.network_advertise_routes)))
+				.secondary(getString(android.R.string.cancel)).show();
+	}
+
 	private void buildSettings(JSONObject st) {
 		pSettings.removeAllViews();
 		pSettings.addView(Ui.pageTitle(this, R.string.nav_settings));
 		JSONObject flags = st.optJSONObject("prefs");
 		boolean online = daemonUp(st);
-
-		LinearLayout c1 = group(pSettings, getString(R.string.connectivity));
-		addToggle(c1, R.drawable.ic_route, "accept-routes", getString(R.string.t_accept_routes),
-				getString(R.string.t_accept_routes_sub), flags, online);
-		addToggle(c1, R.drawable.ic_shield, "shields-up", getString(R.string.t_shields_up),
-				getString(R.string.t_shields_up_sub), flags, online);
 
 		LinearLayout c2 = group(pSettings, getString(R.string.services));
 		addToggle(c2, R.drawable.ic_terminal, "run-ssh", getString(R.string.t_ssh),
@@ -1788,7 +1913,7 @@ public class MainActivity extends Activity {
 				online ? desc : desc + "  ·  " + getString(R.string.needs_daemon),
 				flags != null && flags.optBoolean(key),
 				checked -> applyPref(key, String.valueOf(checked), label));
-		setRowEnabled(sw, online);
+		setRowEnabled(sw, online && !preferencePending);
 	}
 
 	/** Dim the whole row, not just the 52dp switch, when a control is unavailable. */
@@ -1801,31 +1926,40 @@ public class MainActivity extends Activity {
 		}
 	}
 
+	private void dirtyPreferencePages() {
+		dirty[TAB_NETWORK] = dirty[TAB_SETTINGS] = true;
+	}
+
 	private void applyPref(String key, String value, String label) {
+		if (preferencePending || status == null || !daemonUp(status)) return;
+		preferencePending = true;
+		dirtyPreferencePages();
+		buildVisible();
 		new Thread(() -> {
 			try {
 				final JSONObject st = Api.set(key, value);
 				ui.post(() -> {
-					toast(getString(Boolean.parseBoolean(value) ? R.string.turned_on
-							: R.string.turned_off, label));
+					if (isDestroyed() || isFinishing()) return;
+					preferencePending = false;
+					dirtyPreferencePages();
+					int message = "exit-node".equals(key) || "advertise-routes".equals(key)
+							? R.string.network_pref_saved : Boolean.parseBoolean(value)
+							? R.string.turned_on : R.string.turned_off;
+					toast(getString(message, label));
 					render(st);
 				});
-			} catch (Root.Denied e) {
-				ui.post(() -> toast(getString(R.string.need_root_short)));
 			} catch (Exception e) {
 				ui.post(() -> {
-					toast(getString(R.string.failed, errorText(e)));
-					// Rebuild from the last state the daemon confirmed. The
-					// old path detached the listener and flipped the switch by
-					// hand, which left that row dead for the rest of the
-					// session.
-					if (status != null) {
-						dirty[TAB_SETTINGS] = true;
-						buildVisible();
-					}
+					if (isDestroyed() || isFinishing()) return;
+					preferencePending = false;
+					toast(e instanceof Root.Denied ? getString(R.string.need_root_short)
+							: getString(R.string.failed, errorText(e)));
+					dirtyPreferencePages();
+					buildVisible();
+					refresh();
 				});
 			}
-		}).start();
+		}, "tailnova-preference").start();
 	}
 
 	private String backendLabel(String state) {
@@ -1852,7 +1986,9 @@ public class MainActivity extends Activity {
 		else if (m.startsWith("rate limited by GitHub")) id = R.string.err_limit;
 		else if (m.startsWith("no auth URL")) id = R.string.no_login_url;
 		else if (m.startsWith("set: invalid hostname")) id = R.string.err_name;
-		else if (m.startsWith("set: invalid routes")) id = R.string.routes_invalid;
+		else if (m.startsWith("set: invalid routes")) id = R.string.network_routes_invalid;
+		else if (m.equals("set: invalid exit node")) id = R.string.network_exit_invalid;
+		else if (m.equals("set: exit node conflict")) id = R.string.network_exit_conflict;
 		else if (m.startsWith("invalid peer:")) id = R.string.err_peer;
 		else if (m.startsWith("send: no such file:")) id = R.string.err_file;
 		else if (m.equals("logout failed")) id = R.string.err_logout;

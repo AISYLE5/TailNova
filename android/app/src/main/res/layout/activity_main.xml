@@ -75,7 +75,7 @@
 				android:scrollbars="none" />
 
 			<ScrollView
-				android:id="@+id/scrollBypass"
+				android:id="@+id/scrollNetwork"
 				android:layout_width="match_parent"
 				android:layout_height="match_parent"
 				android:clipToPadding="false"
@@ -83,7 +83,7 @@
 				android:visibility="gone">
 
 				<LinearLayout
-					android:id="@+id/pBypass"
+					android:id="@+id/pNetwork"
 					android:layout_width="match_parent"
 					android:layout_height="wrap_content"
 					android:orientation="vertical"
@@ -181,7 +181,7 @@
 				</LinearLayout>
 
 				<LinearLayout
-					android:id="@+id/navBypass"
+					android:id="@+id/navNetwork"
 					style="@style/Nav">
 
 					<FrameLayout style="@style/NavPill">
@@ -190,13 +190,13 @@
 							android:id="@+id/navIcon"
 							style="@style/NavIcon"
 							android:layout_gravity="center"
-							android:src="@drawable/ic_route" />
+							android:src="@drawable/ic_wifi" />
 					</FrameLayout>
 
 					<TextView
 						android:id="@+id/navLabel"
 						style="@style/NavLabel"
-						android:text="@string/nav_bypass" />
+						android:text="@string/nav_network" />
 				</LinearLayout>
 
 				<LinearLayout
