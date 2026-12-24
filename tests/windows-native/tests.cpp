@@ -9,6 +9,7 @@ namespace tn {
 void preview(HDC, RECT, UINT, bool);
 void verifyWindowResize();
 void verifyDesktopQuit();
+void verifyProgressWindow();
 void testTaildriveManager(const wstring&);
 }
 
@@ -178,6 +179,7 @@ int wmain(int argc, wchar_t** argv)
         testPeerStatus();
         testNetworkPreferences();
         testDesktopUi();
+        testSendProgress();
         testKeys();
         testQueue();
         puts("ok: network, hotkeys, queue");
@@ -193,6 +195,7 @@ int wmain(int argc, wchar_t** argv)
         testTaildriveManager(outputDir);
         verifyDesktopQuit();
         verifyWindowResize();
+        verifyProgressWindow();
         const bool originalChinese = chinese;
         for (bool zh : {true, false})
             for (bool dark : {true, false})

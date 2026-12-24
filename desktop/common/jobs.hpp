@@ -1,20 +1,32 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 #include "native.hpp"
+#include "progress.hpp"
 #include <deque>
 
 namespace tn {
 struct Job {
     Payload item;
     string destination;
+    std::shared_ptr<SendProgress> progress;
 
     void deliver() const {
-        require(!destination.empty(), tr(TN_TEXT("请先选择默认发送设备。"),
-                                         TN_TEXT("Choose a default send device first.")));
-        bool sent = !item.text.empty() && item.paths.empty() && item.png.empty()
-                  ? sendText(destination, item.text) : sendFiles(item, destination);
-        require(sent, tr(TN_TEXT("默认发送设备不在线或不可用。请检查连接或更改默认设备。"),
-                         TN_TEXT("The default device is unavailable. Check the connection or select another device.")));
+        if(progress)progress->preparing();
+        try{
+            require(!destination.empty(), tr(TN_TEXT("请先选择默认发送设备。"),
+                                             TN_TEXT("Choose a default send device first.")));
+            bool sent = !item.text.empty() && item.paths.empty() && item.png.empty()
+                      ? sendText(destination, item.text,progress.get()) : sendFiles(item, destination,progress);
+            require(sent, tr(TN_TEXT("默认发送设备不在线或不可用。请检查连接或更改默认设备。"),
+                             TN_TEXT("The default device is unavailable. Check the connection or select another device.")));
+            if(progress)progress->complete();
+        }catch(const Error& e){
+            if(progress)progress->fail(e.hasMessage()?NativeString(e.why):NativeString(tr(TN_TEXT("未完成发送，请检查连接。"),TN_TEXT("Send not completed. Check connectivity."))));
+            throw;
+        }catch(...){
+            if(progress)progress->fail(tr(TN_TEXT("未完成发送。"),TN_TEXT("Send not completed.")));
+            throw;
+        }
     }
 };
 

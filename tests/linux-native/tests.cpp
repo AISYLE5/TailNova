@@ -130,6 +130,7 @@ int main(int argc, char** argv) {
         testPeerStatus();
         testNetworkPreferences();
         testDesktopUi();
+        testSendProgress();
         testAccelerators();
         puts("ok: status and accelerators");
         testQueue();

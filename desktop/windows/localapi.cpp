@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "../common/protocol.hpp"
 #include "process.hpp"
+#include "../common/progress.hpp"
 
 namespace tn {
 namespace {
@@ -83,6 +84,14 @@ string localRequest(bool official,string_view request,Deadline until) {
     });
     require(source==activeBackend());
     return body;
+}
+void watchOutgoing(bool official,WatchCancel cancel,const OutgoingConsumer& consume){
+    auto pipe=openLocal(official);
+    Handle event(CreateEventW(nullptr,TRUE,FALSE,nullptr));require(event);
+    string request(outgoingWatchRequest);
+    require(transfer(pipe,event,request.data(),DWORD(request.size()),true,nowMs()+2000,cancel)==request.size());
+    auto until=nowMs()+3600000;
+    readOutgoingWatch([&](char* data,DWORD size){return transfer(pipe,event,data,size,false,until,cancel);},consume);
 }
 // Windows IPN keeps the foreground user's profile only while at least one
 // LocalAPI request is active. Status and transfer requests alone would repeatedly

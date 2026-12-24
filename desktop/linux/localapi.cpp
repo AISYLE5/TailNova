@@ -2,6 +2,7 @@
 #include "../common/protocol.hpp"
 #include <sys/un.h>
 #include "process.hpp"
+#include "../common/progress.hpp"
 
 namespace tn {
 
@@ -30,6 +31,24 @@ string localRequest(bool official,string_view request,Deadline until) {
     auto body=readLocalBody([&](char* buffer, int size) { return io.read(buffer, size); });
     require(activeBackend() == mode);
     return body;
+}
+void watchOutgoing(bool official,WatchCancel cancel,const OutgoingConsumer& consume){
+    auto until=nowMs()+2000;
+    auto fd=openLocal(official,until);
+    Stream io(fd.get(),until);io.sendAll(outgoingWatchRequest);
+    readOutgoingWatch([&](char* data,int size)->size_t{
+        for(;;){
+            pollfd fds[]={{fd.get(),POLLIN,0},{cancel,POLLIN,0},{stopFd(),POLLIN,0}};
+            int n=::poll(fds,3,-1);
+            if(n<0&&errno==EINTR)continue;
+            require(n>0);
+            if(fds[1].revents||fds[2].revents)return 0;
+            require(fds[0].revents&(POLLIN|POLLHUP));
+            auto count=::recv(fd.get(),data,size,0);
+            if(count<0&&wouldBlock())continue;
+            require(count>=0);return size_t(count);
+        }
+    },consume);
 }
 Network localStatus(int64_t until) {
     const auto mode=activeBackend();require(mode!=Backend::Unavailable);

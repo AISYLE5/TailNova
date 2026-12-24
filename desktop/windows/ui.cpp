@@ -971,7 +971,7 @@ void verifyDesktopQuit() {
     Handle signal(CreateEventW(nullptr,TRUE,FALSE,nullptr));require(signal);
     auto previous=stopping;stopping=signal;
     Finally reset{[&]{stopping=previous;}};
-    ui::activate(ui::Quit,[]{},[]{},quitDesktop);
+    ui::activate(ui::Quit,[]{},[]{},[]{},quitDesktop);
     require(WaitForSingleObject(signal,0)==WAIT_OBJECT_0);
     auto deadline=GetTickCount64()+3500;
     while(IsWindow(owner) && GetTickCount64()<deadline){

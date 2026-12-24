@@ -187,7 +187,9 @@ void testClipboardAndRouting()
     auto file = capture();
     require(file.item.paths == PathList{apk} && file.item.text.empty());
     writeFixture(L"test & 安装包.apk", "fake apk");
-    require(sendFiles(file.item, "123:desktop"));
+    ProgressBook progressBook;auto progress=progressBook.add(file.item);
+    file.progress=progress;file.destination="123:desktop";file.deliver();
+    require(progress->snapshot().phase==SendPhase::Complete&&progress->snapshot().confirmed==1);
     require(readFixture(L"apk-ok") == "ok" && readFixture(L"test & 安装包.apk") == "fake apk");
 
     // Multiple dropped paths are preserved in order.
@@ -361,6 +363,7 @@ Backend activeBackend() {return Backend::Private;}
 
 // These fixtures must never read or change a real daemon's network preferences.
 string localRequest(bool,string_view,Deadline){throw Error{};}
+void watchOutgoing(bool,WatchCancel,const OutgoingConsumer&){throw Error{};}
 void runNetworkSet(bool,const string&,const string&){throw Error{};}
 Network localStatus(ULONGLONG until)
 {

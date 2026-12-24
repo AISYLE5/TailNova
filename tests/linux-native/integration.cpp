@@ -3,6 +3,7 @@
 // a mock Tailscale CLI implemented by this executable itself.
 #include "receiver.hpp"
 #include "transport.hpp"
+#include "../../desktop/common/jobs.hpp"
 #include <arpa/inet.h>
 #include <csignal>
 #include <cstdio>
@@ -275,7 +276,9 @@ void testTransfers() {
     Payload item;
     item.paths = {fixture + "/test & 文本.txt", fixture + "/测试目录"};
     item.png = string("\x89PNG\r\n\x1a\n", 8) + string(64, 'p');
-    require(sendFiles(item, phoneKey));
+    ProgressBook progressBook;auto progress=progressBook.add(item);
+    Job job{item,phoneKey,progress};job.deliver();
+    require(progress->snapshot().phase==SendPhase::Complete&&progress->snapshot().confirmed==progress->snapshot().items);
     require(sendFiles(item, "123:desktop"));
     require(!sendFiles(item, "123:missing"));
     string log = readFile(fixture + "/cli.log");
@@ -313,6 +316,7 @@ void testTransfers() {
 namespace tn {
 // These fixtures must never read or change a real daemon's network preferences.
 string localRequest(bool,string_view,Deadline){throw Error{};}
+void watchOutgoing(bool,WatchCancel,const OutgoingConsumer&){throw Error{};}
 void runNetworkSet(bool,const string&,const string&){throw Error{};}
 Network localStatus(int64_t until) {
     require(until > nowMs());

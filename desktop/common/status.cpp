@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "native.hpp"
+#include "progress.hpp"
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <array>
 #include <set>
 
@@ -203,6 +205,75 @@ struct Node {
     }
 };
 } // namespace
+
+namespace {
+// Go serializes OutgoingFile.Started as RFC3339Nano. Both processes use the
+// same host clock; a transfer started before our CLI request is not ours.
+std::optional<int64_t> outgoingStarted(string_view s){
+    using namespace std::chrono;
+    if(s.size()<20||s[4]!='-'||s[7]!='-'||s[10]!='T'||s[13]!=':'||s[16]!=':')return {};
+    auto digits=[&](size_t from,size_t n)->int{
+        if(from+n>s.size())return -1;
+        int v=0;for(size_t i=from;i<from+n;++i){if(s[i]<'0'||s[i]>'9')return -1;v=v*10+s[i]-'0';}return v;
+    };
+    int y=digits(0,4),m=digits(5,2),d=digits(8,2),h=digits(11,2),min=digits(14,2),sec=digits(17,2);
+    if(y<1||m<1||d<1||h<0||h>23||min<0||min>59||sec<0||sec>59)return {};
+    year_month_day date{year{y},month{unsigned(m)},day{unsigned(d)}};if(!date.ok())return {};
+    size_t at=19;int ms=0,count=0;
+    if(at<s.size()&&s[at]=='.'){
+        ++at;
+        while(at<s.size()&&s[at]>='0'&&s[at]<='9'){
+            if(count<3)ms=ms*10+s[at]-'0';
+            ++count;++at;
+        }
+        if(count==0||count>9)return {};
+        while(count<3){ms*=10;++count;}
+    }
+    int offset=0;
+    if(at+1==s.size()&&s[at]=='Z'){}
+    else if(at+6==s.size()&&(s[at]=='+'||s[at]=='-')&&s[at+3]==':'){
+        int oh=digits(at+1,2),om=digits(at+4,2);if(oh<0||oh>23||om<0||om>59)return {};
+        offset=(oh*60+om)*(s[at]=='+'?1:-1);
+    }else return {};
+    return duration_cast<milliseconds>(sys_days(date).time_since_epoch()+hours(h)+minutes(min-offset)+seconds(sec)).count()+ms;
+}
+}
+std::optional<vector<OutgoingTransfer>> parseOutgoingFiles(string_view json){
+    require(!json.empty()&&json.size()<=bodyLimit&&validUtf8(json));
+    Reader r{json};std::optional<vector<OutgoingTransfer>> result;
+    auto integer=[&]()->int64_t{
+        auto p=r.primitive();int64_t value=0;
+        auto parsed=std::from_chars(p.data(),p.data()+p.size(),value);
+        require(parsed.ec==std::errc{}&&parsed.ptr==p.data()+p.size());
+        return value;
+    };
+    r.object([&](const string& key){
+        if(key!="OutgoingFiles"){r.skip();return;}
+        if(r.peek()!='['){r.skip();result=vector<OutgoingTransfer>{};return;}
+        result=vector<OutgoingTransfer>{};r.take('[');
+        if(r.take(']'))return;
+        do{
+            if(r.peek()!='{'){r.skip();continue;}
+            OutgoingTransfer file;bool hasSent=false;
+            r.object([&](const string& field){
+                if(field=="ID"&&r.peek()=='"')file.id=r.str();
+                else if(field=="PeerID"&&r.peek()=='"')file.peer=r.str();
+                else if(field=="Name"&&r.peek()=='"')file.name=r.str();
+                else if(field=="Started"&&r.peek()=='"')file.started=outgoingStarted(r.str());
+                else if(field=="Sent"){
+                    auto n=integer();if(n>=0){file.sent=uint64_t(n);hasSent=true;}
+                }else if(field=="DeclaredSize"){auto n=integer();if(n>=0)file.total=uint64_t(n);}
+                else if(field=="Finished")file.finished=r.primitive()=="true";
+                else r.skip();
+            });
+            if(hasSent&&validNodeId(file.id)&&validNodeId(file.peer)&&!file.name.empty()&&
+                file.name.size()<=65535&&file.name.find('\0')==string::npos)result->push_back(std::move(file));
+        }while(r.take(','));
+        require(r.take(']'));
+    });
+    require(json.find_first_not_of(" \t\r\n",r.p)==string_view::npos);
+    return result;
+}
 
 bool validPeerKey(string_view key) {
     auto colon = key.find(':');

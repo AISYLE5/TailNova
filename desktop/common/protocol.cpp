@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "protocol.hpp"
+#include "progress.hpp"
 #include "clipboard.hpp"
 #include <charconv>
 
@@ -107,7 +108,7 @@ void Stream::sendClipboard(const Peer& peer, const string& text) {
     require(header() == (peer.android ? acceptedReply : writtenReply));
 }
 
-bool sendText(const string& key, const string& text) {
+bool sendText(const string& key, const string& text,SendProgress* progress) {
     require(validText(text), invalidText());
     if (key.empty()) return false;
     auto until = nowMs() + clipTimeoutMs;
@@ -115,6 +116,7 @@ bool sendText(const string& key, const string& text) {
     auto peer = net.find(key);
     if (!peer) return false;
     auto local = checkedAdapter(net, *peer);
+    if(progress){progress->target(peer->name);progress->file(1,tr(TN_TEXT("剪贴板文字"),TN_TEXT("Clipboard text")),text.size());}
     try {
         sendConnected(local, *peer, text, until);
         return true;

@@ -5,6 +5,7 @@
 #include "send-picker.hpp"
 #include "receiver.hpp"
 #include "transport.hpp"
+#include "progress-window.hpp"
 #include <gtk/gtk.h>
 #include <future>
 #include <memory>
@@ -43,6 +44,7 @@ public:
 
     GtkApplication* app = nullptr;
     SendPicker picker{*this};
+    ProgressWindow progress;
     Settings settings;
     ui::Devices model;
     bool refreshing = false;

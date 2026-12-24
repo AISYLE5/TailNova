@@ -154,6 +154,9 @@ void sendClipboardFromUi() {
     instance->core->requestSend();
 }
 
+void showSendProgress(){
+    if(instance&&instance->core&&!instance->core->quitting)instance->core->progress.show();
+}
 void showMessage(const string& body, const string& heading, bool error) {
     if (instance && instance->core) instance->core->notify(body, heading, error);
 }

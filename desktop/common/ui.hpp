@@ -112,19 +112,21 @@ template<class View> void layout(View& view, bool compact=false) {
     card(settings);
 }
 
-enum TrayAction { Open = 1, Send, Separator, Quit };
+enum TrayAction { Open = 1, Send, Separator, Quit, Progress };
 struct MenuItem { TrayAction action; Label label; };
 constexpr MenuItem tray[] = {
     {Open, {TN_TEXT("打开 TailNova"), TN_TEXT("Open TailNova")}},
     {Send, send},
+    {Progress, {TN_TEXT("发送进度"), TN_TEXT("Send progress")}},
     {Separator, {TN_TEXT(""), TN_TEXT("")}},
     {Quit, {TN_TEXT("退出 TailNova"), TN_TEXT("Quit TailNova")}},
 };
-template<class Show, class Capture, class Exit>
-void activate(int id, Show show, Capture capture, Exit quit) {
+template<class Show, class Capture, class ShowProgress, class Exit>
+void activate(int id, Show show, Capture capture, ShowProgress progress, Exit quit) {
     switch (id) {
     case Open: show(); break;
     case Send: capture(); break;
+    case Progress: progress(); break;
     case Quit: quit(); break;
     }
 }

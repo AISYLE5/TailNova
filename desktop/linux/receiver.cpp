@@ -30,6 +30,7 @@ void ClipboardListener::closeServer() {
 }
 
 void ClipboardListener::start() { rebind(); }
+void ClipboardListener::pause() { cancelRetry();closeServer(); }
 
 void ClipboardListener::rebind() {
     cancelRetry();

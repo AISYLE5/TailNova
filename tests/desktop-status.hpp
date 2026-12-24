@@ -162,6 +162,46 @@ void testDesktopUi() {
 
     string actions;
     for (auto& item : ui::tray)
-        ui::activate(item.action, [&]{ actions += 'o'; }, [&]{ actions += 's'; }, [&]{ actions += 'q'; });
-    require(actions == "osq");
+        ui::activate(item.action, [&]{ actions += 'o'; }, [&]{ actions += 's'; }, [&]{ actions += 'p'; }, [&]{ actions += 'q'; });
+    require(actions == "ospq");
+}
+
+void testSendProgress(){
+    Payload p;p.paths={TN_TEXT("a b.txt"),TN_TEXT("folder.zip")};
+    ProgressBook book;int wakes=0;book.onChange([&](bool){++wakes;});
+    auto task=book.add(p);require(book.listing().queued==1&&task->snapshot().items==2);
+    task->preparing();task->target(TN_TEXT("Fixture device"));
+    OutgoingMatch observer("peer",task);
+    auto initial=parseOutgoingFiles(R"({"OutgoingFiles":[{"ID":"old","PeerID":"peer","Name":"a%20b.txt","DeclaredSize":1000,"Sent":1000,"Finished":true}]})");
+    require(initial&&initial->size()==1);observer.observe(initial);
+    auto stamp=parseOutgoingFiles(R"({"OutgoingFiles":[{"ID":"clock","PeerID":"peer","Name":"file","DeclaredSize":1,"Sent":0,"Started":"2026-12-24T10:00:00.000+08:00"}]})");
+    require(stamp&&stamp->front().started);
+    auto since=*stamp->front().started;
+    observer.start(1,{{TN_TEXT("a b.txt"),{}},{TN_TEXT("folder.zip"),{}}},since);
+    observer.observe(parseOutgoingFiles(R"({"OutgoingFiles":[{"ID":"not-in-baseline","PeerID":"peer","Name":"a%20b.txt","DeclaredSize":1000,"Sent":700,"Started":"2026-12-24T01:59:59.999Z"}]})"));
+    require(!task->snapshot().measured);
+    observer.observe(parseOutgoingFiles(R"({"OutgoingFiles":[{"ID":"old","PeerID":"peer","Name":"a%20b.txt","DeclaredSize":1000,"Sent":1000,"Finished":true},{"ID":"other","PeerID":"wrong","Name":"a%20b.txt","DeclaredSize":1000,"Sent":999}]})"));
+    require(!task->snapshot().measured);
+    observer.observe(parseOutgoingFiles(R"({"OutgoingFiles":[{"ID":"new","PeerID":"peer","Name":"a%20b.txt","Started":"2026-12-24T10:00:01.001+08:00","DeclaredSize":1000,"Sent":500}]})"));
+    auto v=task->snapshot();require(v.measured&&v.sent==500&&v.total==1000&&v.fraction()==0.5&&v.confirmed==0);
+    observer.observe(parseOutgoingFiles(R"({"OutgoingFiles":[{"ID":"new","PeerID":"peer","Name":"a%20b.txt","Started":"2026-12-24T10:00:01.001+08:00","DeclaredSize":1000,"Sent":400}]})"));
+    require(task->snapshot().sent==500);
+    observer.observe(parseOutgoingFiles(R"({"OutgoingFiles":[{"ID":"new","PeerID":"peer","Name":"a%20b.txt","Started":"2026-12-24T10:00:01.001+08:00","DeclaredSize":1000,"Sent":1000,"Finished":true}]})"));
+    require(task->snapshot().phase==SendPhase::Confirming&&!task->snapshot().terminal());
+    observer.observe(parseOutgoingFiles(R"({"OutgoingFiles":[{"ID":"new","PeerID":"peer","Name":"a%20b.txt","Started":"2026-12-24T10:00:01.001+08:00","DeclaredSize":1000,"Sent":1000,"Finished":true},{"ID":"folder","PeerID":"peer","Name":"folder.zip","Started":"2026-12-24T02:00:03Z","DeclaredSize":-1,"Sent":4096}]})"));
+    v=task->snapshot();require(v.current==2&&v.sent==4096&&!v.total&&!v.fraction()&&v.file==TN_TEXT("folder.zip"));
+    observer.finish(2);require(task->snapshot().confirmed==2&&!task->snapshot().terminal());
+    task->complete();require(task->snapshot().terminal()&&task->snapshot().fraction()==1.&&wakes>4);
+    auto other=book.add(p);OutgoingMatch ambiguous("peer",other);ambiguous.observe(std::nullopt);
+    ambiguous.start(1,{{TN_TEXT("a b.txt"),{}}},since);
+    ambiguous.observe(parseOutgoingFiles(R"({"OutgoingFiles":[{"ID":"first","PeerID":"peer","Name":"a%20b.txt","Started":"2026-12-24T02:00:01Z","DeclaredSize":1000,"Sent":100},{"ID":"second","PeerID":"peer","Name":"a%20b.txt","Started":"2026-12-24T02:00:01Z","DeclaredSize":1000,"Sent":800}]})"));
+    require(!other->snapshot().measured);other->fail(TN_TEXT("fixture failure"));
+    require(other->snapshot().phase==SendPhase::Failed&&book.listing().failed);
+    // HTTP headers and JSON notifications fragmented over the native pipe.
+    string wire="HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{\"Version\":\"fixture\"}\n{\"OutgoingFiles\":[]}\n";
+    size_t offset=0,events=0;
+    readOutgoingWatch([&](char* data,size_t size){
+        auto n=std::min({size_t(7),size,wire.size()-offset});memcpy(data,wire.data()+offset,n);offset+=n;return n;
+    },[&](auto records){++events;if(events==1)require(!records);else require(records&&records->empty());});
+    require(events==2);
 }

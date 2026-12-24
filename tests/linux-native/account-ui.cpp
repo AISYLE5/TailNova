@@ -191,6 +191,31 @@ int main(int argc,char** argv){
         preview.shutdown();gtk_window_destroy(preview.window);g_object_unref(app);return 0;
     }
     tn::Core core(app);tn::buildWindow(core,g_getenv("TN_TEST_DRIVE_HELPER")?g_getenv("TN_TEST_DRIVE_HELPER"):"/usr/lib/tailnova/taildrive.py");assert(updateButton(GTK_WIDGET(core.window)));
+    { // Real progress UI with synthetic transfer bytes, no Tailnet access.
+        tn::ProgressWindow progress(app);tn::Payload item;item.paths={"安装包.apk","照片.zip"};
+        auto task=progress.add(item);task->preparing();task->target("Pixel 9 Pro");
+        task->file(1,"安装包.apk",128*1024*1024);task->bytes(1,48*1024*1024,128*1024*1024,false);
+        progress.show();GtkWindow* window=nullptr;
+        auto getWindow=[&]{
+            for(auto w=gtk_application_get_windows(app);w;w=w->next){
+                auto candidate=GTK_WINDOW(w->data);const char* caption=gtk_window_get_title(candidate);
+                if(caption&&std::string(caption)=="Send progress")return candidate;
+            }
+            return static_cast<GtkWindow*>(nullptr);
+        };
+        window=getWindow();assert(window&&gtk_widget_get_visible(GTK_WIDGET(window)));
+        auto findBar=[&](auto&& self,GtkWidget* w)->GtkProgressBar*{
+            if(GTK_IS_PROGRESS_BAR(w))return GTK_PROGRESS_BAR(w);
+            for(auto child=gtk_widget_get_first_child(w);child;child=gtk_widget_get_next_sibling(child))
+                if(auto bar=self(self,child))return bar;
+            return nullptr;
+        };
+        assert(findBar(findBar,GTK_WIDGET(window))&&gtk_progress_bar_get_fraction(findBar(findBar,GTK_WIDGET(window)))==0.375);
+        savePage(window,"send-progress");
+        gtk_window_close(window);assert(!gtk_widget_get_visible(GTK_WIDGET(window))&&task->snapshot().phase==tn::SendPhase::Sending);
+        progress.show();assert(gtk_widget_get_visible(GTK_WIDGET(window)));
+        task->complete();
+    }
     auto* settings=gtk_widget_get_parent(core.accountRow);
     std::vector<std::string> titles;
     for(auto* row=gtk_widget_get_first_child(settings);row;row=gtk_widget_get_next_sibling(row)){

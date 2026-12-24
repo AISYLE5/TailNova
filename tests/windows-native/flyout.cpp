@@ -106,7 +106,7 @@ int wmain(int argc,wchar_t** argv){
     auto model=fixture();auto devices=flyout::devices(model);auto actions=flyout::tray(defaultKey);
     expect(devices.size()==4&&devices[2].kind==flyout::Kind::Mobile,"mobile row");
     expect(devices[2].detail==L"100.64.0.11"&&*model.choice(devices[2].id-1,true)=="b","choice maps to stable peer key");
-    expect(actions.size()==5 && actions[1].id==ui::Open && actions[2].id==ui::Send && actions.back().id==ui::Quit,"tray commands");
+    expect(actions.size()==6 && actions[1].id==ui::Open && actions[2].id==ui::Send && actions[3].id==ui::Progress && actions.back().id==ui::Quit,"tray commands");
     expect(!actions[2].detail.empty()&&flyout::tray(0)[2].detail.empty(),"actual shortcut only");
     preview(devices,actions,96,nullptr);
     preview(devices,actions,144,argc==2?argv[1]:nullptr);

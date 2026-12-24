@@ -102,7 +102,8 @@ Network editNetwork(bool official,const string& identity,NetworkSetting setting,
 void runNetworkSet(bool official,const string& identity,const string& flag);
 Network status(Deadline until = 0);
 Adapter tailAdapter();
-bool sendText(const string& key, const string& text);
+class SendProgress;
+bool sendText(const string& key, const string& text,SendProgress* progress=nullptr);
 struct Payload {
     PathList paths;
     string text, png;
@@ -120,5 +121,5 @@ struct Payload {
         return total;
     }
 };
-bool sendFiles(const Payload&, const string& key);
+bool sendFiles(const Payload&, const string& key,std::shared_ptr<SendProgress> progress={});
 } // namespace tn

@@ -16,6 +16,7 @@ GtkWidget* addCard(GtkWidget* page);
 constexpr auto lightPalette = R"CSS(
 @define-color tn_bg #ffffff;
 @define-color tn_panel #ffffff;
+@define-color tn_progress_panel #f6f6f6;
 @define-color tn_text #191919;
 @define-color tn_muted #606060;
 @define-color tn_edge #d6d6d6;
@@ -30,6 +31,7 @@ constexpr auto lightPalette = R"CSS(
 constexpr auto darkPalette = R"CSS(
 @define-color tn_bg #000000;
 @define-color tn_panel #101010;
+@define-color tn_progress_panel #181818;
 @define-color tn_text #f5f5f5;
 @define-color tn_muted #b8b8b8;
 @define-color tn_edge #494949;
@@ -47,6 +49,10 @@ constexpr auto styleSheet = R"CSS(
 .tn-window stackswitcher {margin:5px;}
 .tn-window stackswitcher button {min-width:72px;padding:3px 8px;}
 .tn-window .tn-narrow-tabs {margin:0 8px 4px;}
+.tn-window .tn-progress-card {background-color:@tn_progress_panel;border-radius:12px;border:none;box-shadow:none;}
+.tn-window progressbar trough {background-color:@tn_edge;border:none;box-shadow:none;min-height:6px;}
+.tn-window progressbar progress {background-image:none;background-color:@tn_accent;border:none;box-shadow:none;min-height:6px;}
+.tn-window progressbar.tn-progress-success progress {background-color:@tn_online;}
 .tn-window .tn-narrow-tabs button {min-width:0;padding:3px 8px;}
 .tn-window label.tn-policy-address link { color: @tn_text; text-decoration-line: underline; }
 .tn-window .tn-empty {padding:16px 14px; background:@tn_panel; border-radius:10px; border:1px solid @tn_edge;}

@@ -7,6 +7,7 @@
 #include "shortcuts.hpp"
 #include "tray.hpp"
 #include "tray-registration.hpp"
+#include "progress-window.hpp"
 #include "transport.hpp"
 #include "../common/ui.hpp"
 #include <wtsapi32.h>
@@ -18,11 +19,21 @@ SendQueue& queue(bool text) { static SendQueue files, texts; return text?texts:f
 Handle reading;
 std::optional<Payload> captured;
 HWND readingOwner=nullptr;
+ProgressWindow* receiverProgress=nullptr;
 void send(Job& job) {
-    auto& item=job.item;
-    require(unlocked());
-    if (!item.png.empty() || item.bitmap) encodeImage(item);
-    job.deliver();
+    try{
+        if(job.progress)job.progress->preparing();
+        auto& item=job.item;
+        require(unlocked());
+        if(!item.png.empty()||item.bitmap)encodeImage(item);
+        job.deliver();
+    }catch(const Error& e){
+        if(job.progress)job.progress->fail(e.hasMessage()?e.why:ui::transferFailed.get());
+        throw;
+    }catch(...){
+        if(job.progress)job.progress->fail(ui::transferFailed.get());
+        throw;
+    }
 }
 void sender(bool text) {
     check(OleInitialize(nullptr));
@@ -91,7 +102,8 @@ void trayMenu(HWND hwnd) {
     POINT pt{};
     GetCursorPos(&pt);
     int choice=flyout::show(hwnd,pt,flyout::tray(hotkey()));
-    ui::activate(choice,launchGui,[&]{sendClipboardInteractive(hwnd);},quitDesktop);
+    ui::activate(choice,launchGui,[&]{sendClipboardInteractive(hwnd);},
+        []{if(receiverProgress)receiverProgress->show();},quitDesktop);
 }
 LRESULT CALLBACK messages(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     static Shortcuts binding;
@@ -153,14 +165,35 @@ int sendFiles(wchar_t** first,wchar_t** last) {
     job.destination=chooseDestination(nullptr);
     if (job.destination.empty()) return 1;
     job.item.paths.assign(first,last);
-    send(job);
-    return 0;
+    ProgressWindow progress(true);
+    job.progress=progress.add(job.item);
+    Handle sending=worker([job=std::move(job)]() mutable {
+        try{check(OleInitialize(nullptr));Finally ole{[]{OleUninitialize();}};send(job);}
+        catch(...){if(job.progress)job.progress->fail(ui::transferFailed.get());throw;}
+    });
+    DWORD code=1;bool done=false;
+    do {
+        HANDLE wait[]={sending.h};
+        DWORD result=MsgWaitForMultipleObjectsEx(done?0:1,done?nullptr:wait,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+        require(result!=WAIT_FAILED);
+        if(!done&&result==WAIT_OBJECT_0){
+            require(GetExitCodeThread(sending,&code));done=true;sending.close();
+        }
+        MSG msg{};
+        while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}
+    }while(!done||progress.visible());
+    return code?1:0;
 }
 
 void enqueue(Payload item,HWND owner) {
     require(unlocked());
     routeSnapshot(std::move(item),[&]{return chooseDestination(owner);},[](Job job){
-        if (unlocked()) queue(!job.item.text.empty()).push(std::move(job));
+        if(!unlocked())return;
+        auto progress=receiverProgress?receiverProgress->add(job.item):std::shared_ptr<SendProgress>{};
+        job.progress=progress;
+        try{queue(!job.item.text.empty()).push(std::move(job));}
+        catch(const Error& e){if(progress)progress->fail(e.hasMessage()?e.why:ui::transferFailed.get());throw;}
+        catch(...){if(progress)progress->fail(ui::transferFailed.get());throw;}
     });
 }
 void notify(const wchar_t* details) {
@@ -179,6 +212,7 @@ int receive() {
     RegisterClassW(&cls);
     HWND hwnd=CreateWindowExW(0,cls.lpszClassName,shortcutName,0,0,0,0,0,HWND_MESSAGE,nullptr,cls.hInstance,nullptr);
     require(hwnd);
+    ProgressWindow progress;receiverProgress=&progress;
     TrayRegistration icon;
     require(icon.open(hwnd,LoadIconW(cls.hInstance,MAKEINTRESOURCEW(101)),trayMessage,title));
     SetTimer(hwnd,policyTimer,2500,nullptr);
@@ -235,7 +269,7 @@ int receive() {
     DWORD count=0;
     for (HANDLE h:{lease.h,drop.h,listener.client.h,outgoing.h,texts.h,reading.h,files.h}) if (h) workers[count++]=h;
     if (count && WaitForMultipleObjects(count,workers,TRUE,2500)!=WAIT_OBJECT_0) ExitProcess(0);
-    reading.close();coreRebind=nullptr;
+    reading.close();receiverProgress=nullptr;coreRebind=nullptr;
     stopping=nullptr;
     return 0;
 }

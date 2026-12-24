@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Real desktop sockets and protocol, with loopback peers and an in-memory clipboard.
 #include "../desktop/common/protocol.hpp"
+#include "../desktop/common/progress.hpp"
 #include <cstdio>
 #include <future>
 #ifdef _WIN32
@@ -33,6 +34,7 @@ Backend activeBackend() {return Backend::Private;}
 
 // These fixtures must never read or change a real daemon's network preferences.
 string localRequest(bool,string_view,Deadline){throw Error{};}
+void watchOutgoing(bool,WatchCancel,const OutgoingConsumer&){throw Error{};}
 void runNetworkSet(bool,const string&,const string&){throw Error{};}
 Network localStatus(Deadline until) {
     require(nowMs() < until);

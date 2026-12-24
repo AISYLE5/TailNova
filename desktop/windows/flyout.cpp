@@ -18,6 +18,7 @@ Rows tray(DWORD shortcut) {
     return {{0,Kind::Heading,L"TailNova",L""},
             {ui::Open,Kind::Open,tr(L"打开主窗口",L"Open TailNova"),L""},
             {ui::Send,Kind::Send,ui::send.get(),shortcut?keyLabel(shortcut):L""},
+            {ui::Progress,Kind::Progress,tr(L"发送进度",L"Send progress"),L""},
             {0,Kind::Divider,L"",L""},
             {ui::Quit,Kind::Quit,tr(L"退出",L"Quit TailNova"),L""}};
 }
@@ -49,6 +50,7 @@ void glyph(Canvas& cv,Kind k,float x,float y,unsigned ink){
     case Kind::Open:box(1.5f,2,16.5f,15.5f,2);line(2,6,16,6);break;
     case Kind::Send:line(1,8,16.5f,1.5f);line(16.5f,1.5f,11.5f,16.5f);
         line(11.5f,16.5f,7.5f,11);line(7.5f,11,1,8);line(7.5f,11,16.5f,1.5f);break;
+    case Kind::Progress:box(1,3,17,15,2);line(4,9,12,9);break;
     case Kind::Quit:line(8,2,2,2);line(2,2,2,16);line(2,16,8,16);line(7,9,17,9);
         line(13,5,17,9);line(13,13,17,9);break;
     case Kind::Edit:line(3,13,13,3);line(13,3,16,6);line(16,6,6,16);line(6,16,2,17);line(2,17,3,13);break;

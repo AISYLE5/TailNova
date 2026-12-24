@@ -8,7 +8,7 @@
 
 namespace tn {
 Core::Core(GtkApplication* app)
-    : app(app),
+    : app(app),progress(app),
       settings(loadSettings()),
       queue([](const Job& job) { if (!stopped()) job.deliver(); },
             [this](const string& why) { sendFailed(why); }),
@@ -146,12 +146,12 @@ void Core::setDefaultPeer(const string& key) {
 
 void Core::queuePayload(Payload payload, const string& destination) {
     if(switchPending){toast(tr("正在切换内核，请完成后再发送。","Switching core. Wait before sending."),true);return;}
+    auto task=progress.add(payload);
     try {
-        queue.push(Job{std::move(payload), destination});
-        toast(tr("已加入发送队列。", "Added to the send queue."));
-    } catch (const std::exception& exc) {
-        sendFailed(exc.what());
-    }
+        queue.push(Job{std::move(payload),destination,task});
+    }catch(const std::exception& exc){
+        task->fail(exc.what());sendFailed(exc.what());
+    }catch(...){task->fail(ui::transferFailed.get());sendFailed({});}
 }
 
 void Core::requestSend(PathList paths, const string& token) {

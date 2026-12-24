@@ -95,6 +95,7 @@ string acceleratorLabel(const string& accelerator);
 // Application hooks shared by UI and background services (app.cpp).
 void showWindow();
 void sendClipboardFromUi();
+void showSendProgress();
 void showMessage(const string& body, const string& heading = title, bool error = false);
 void quitApplication();
 
