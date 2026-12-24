@@ -18,7 +18,8 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * One app choice for both choosing and opening the receive folder.
+ * Open the receive folder in the chosen file manager, using the system picker
+ * when the chosen app does not expose a supported folder selection activity.
  *
  * <p>The system file manager is the default. Other apps come from the
  * document-picker intent and are only started explicitly after the user
@@ -28,6 +29,8 @@ final class ReceiveFolderOpener {
 	private ReceiveFolderOpener() {}
 
 	private static final String PICKER = "picker:";
+	private static final String MATERIAL_FILES = "me.zhanghai.android.files";
+	private static final String ABSOLUTE_PATH = "org.openintents.extra.ABSOLUTE_PATH";
 
 	static String label(Context context) {
 		String name = Store.folderViewer(context);
@@ -113,6 +116,16 @@ final class ReceiveFolderOpener {
 		if (!selected.isEmpty()) {
 			ComponentName target = target(selected);
 			if (!available(context, target)) return null;
+			if (MATERIAL_FILES.equals(target.getPackageName())) {
+				// Its file-list activity supports an absolute filesystem path. A SAF
+				// content URI used as INITIAL_URI instead enters an unsupported directory
+				// filesystem, and OPEN_DOCUMENT would show the file picker, not the browser.
+				return new Intent(Intent.ACTION_VIEW)
+						.setType(DocumentsContract.Document.MIME_TYPE_DIR)
+						.setComponent(target)
+						.putExtra(ABSOLUTE_PATH, Store.receiveDir(context).getAbsolutePath())
+						.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+			}
 			if (MT_MANAGER.equals(target.getPackageName())) {
 				Intent browser = mtManagerIntent(context, target.getPackageName());
 				if (browser != null) return browser;
@@ -180,7 +193,7 @@ final class ReceiveFolderOpener {
 		return view;
 	}
 
-	/** Choosing a receive folder follows the same app choice as opening it. */
+	/** Choose a real local directory; Material Files is a viewer, not a SAF tree picker. */
 	static Intent pickIntent(Context context) {
 		Intent tree = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
 				.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -191,6 +204,11 @@ final class ReceiveFolderOpener {
 		if (selected.isEmpty()) return tree;
 		if (!selected.startsWith(PICKER)) return null;
 		ComponentName target = target(selected);
+		if (target != null && MATERIAL_FILES.equals(target.getPackageName())) {
+			// Material Files does not declare ACTION_OPEN_DOCUMENT_TREE. Android 13+
+			// rejects that external intent; use the normal system directory picker.
+			return tree.putExtra(Intent.EXTRA_LOCAL_ONLY, true);
+		}
 		return available(context, target) ? tree.setComponent(target) : null;
 	}
 
