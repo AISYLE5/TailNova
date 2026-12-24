@@ -12,6 +12,7 @@ public:
     ~ClipboardListener();
     void start();
     void rebind();
+    void rebind(const Adapter& current);
     void pause();
     void stop();
 

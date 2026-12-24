@@ -10,11 +10,15 @@ final class ClipRefresh {
 		boolean owner() throws Exception;
 		boolean locked() throws Exception;
 		boolean put(String text, String token, String expected, long deadline) throws Exception;
-		void schedule(Runnable task, long delay);
+		Runnable schedule(Runnable task, long delay);
+		default AutoCloseable onLockChange(Runnable wake) throws Exception { return null; }
 	}
 
 	private final Platform platform;
-	private long generation;
+	private long generation, scheduled;
+	private Runnable cancelTimer;
+	private AutoCloseable observer;
+	private boolean authorizing;
 	private String text, token;
 	private long expires, delay;
 	private Callable<Boolean> authorized;
@@ -23,6 +27,12 @@ final class ClipRefresh {
 
 	private void clear() {
 		generation++;
+		authorizing = false;
+		cancelScheduled();
+		if (observer != null) {
+			try { observer.close(); } catch (Exception ignored) {}
+			observer = null;
+		}
 		text = token = null;
 		authorized = null;
 	}
@@ -40,27 +50,48 @@ final class ClipRefresh {
 		expires = deadline;
 		delay = 750;
 		authorized = check;
-		schedule(generation);
+		long id = generation;
+		try { observer = platform.onLockChange(() -> wake(id)); }
+		catch (Exception | LinkageError unavailable) { observer = null; }
+		schedule(id, delay);
 		return true;
 	}
 
-	private void schedule(long id) {
-		// Only the generation is captured. Replacing the clip drops the old text immediately.
-		try { platform.schedule(() -> poll(id), Math.min(delay, Math.max(0, expires - platform.now()))); }
-		catch (RuntimeException unavailable) { clear(); }
+	private void cancelScheduled() {
+		scheduled++;
+		if (cancelTimer != null) { cancelTimer.run(); cancelTimer = null; }
 	}
 
-	private void poll(long id) {
+	private synchronized void wake(long id) {
+		if (id == generation && !authorizing) schedule(id, 0);
+	}
+
+	private void schedule(long id, long wait) {
+		// Only generation/sequence are captured; replacement cancels the old
+		// timer and detaches the temporary lock observer.
+		cancelScheduled();
+		long sequence = scheduled;
+		try {
+			cancelTimer = platform.schedule(() -> poll(id, sequence),
+					Math.min(wait, Math.max(0, expires - platform.now())));
+		} catch (RuntimeException unavailable) { clear(); }
+	}
+
+	private void poll(long id, long sequence) {
 		Callable<Boolean> check;
 		try {
 			synchronized (this) {
-				if (id != generation) return;
+				if (id != generation || sequence != scheduled || authorizing) return;
+				cancelTimer = null;
 				if (platform.now() >= expires || !platform.owner()) { clear(); return; }
 				if (platform.locked()) {
-					delay = Math.min(3000, delay * 2);
-					schedule(id);
+					// Successful event registration avoids frequent polling.
+					// Still check periodically in case an OEM misses a callback.
+					delay = observer != null ? 10000 : Math.min(3000, delay * 2);
+					schedule(id, delay);
 					return;
 				}
+				authorizing = true;
 				check = authorized;
 			}
 			// Fresh network status can take seconds. A newer message must not wait for it.

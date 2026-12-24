@@ -56,6 +56,11 @@ install -m 0644 "$root/desktop/linux/tailnova.png" \
 install -m 0644 "$root/desktop/linux/nautilus-taildrop.py" \
     "$stage/usr/share/nautilus-python/extensions/tailnova-nautilus.py"
 install -m 0644 "$root/LICENSE" "$stage/usr/share/doc/tailnova/copyright"
+# Keep RelWithDebInfo in build/ for diagnostics; only release copies are
+# stripped. Use the target toolchain even during cross packaging.
+triplet=$(dpkg-architecture -a"$arch" -qDEB_HOST_GNU_TYPE)
+strip_tool=$(command -v "$triplet-strip") || { echo "install binutils-$triplet" >&2; exit 1; }
+"$strip_tool" --strip-debug "$stage/usr/lib/tailnova/TailNova" "$stage/usr/lib/tailnova/tailnova-backend"
 # Compute the versioned runtime dependencies from the actual ELF, not from the
 # minimum source build target (GTK/GIO/libstdc++ ABIs differ by distribution).
 cat > "$scratch/debian/control" <<'BUILD_CONTROL'

@@ -1,16 +1,38 @@
 // SPDX-License-Identifier: BSD-3-Clause
-void testLocalStatus() {
+#pragma once
+#include "fixture.hpp"
+#include "desktop-localapi.hpp"
+#include "../desktop/common/workspace.hpp"
+#include "../desktop/common/clipboard.hpp"
+#include "../desktop/common/status-events.hpp"
+#include "../desktop/common/jobs.hpp"
+#include <cstring>
+
+namespace tn::test {
+inline void testLocalStatus() {
     auto caps=[](const string& attrs){return parseStatus(R"({"BackendState":"Running","Self":{"ID":"pc","UserID":1,"Online":true,"TailscaleIPs":["100.64.0.1"],"CapMap":)"+attrs+R"(},"Peer":{"p":{"CapMap":{"drive:share":null}}}})");};
     auto emptyCaps=caps("{}"); require(emptyCaps.driveCapsKnown && !emptyCaps.driveAccess && !emptyCaps.driveShare);
     auto accessOnly=caps(R"({"drive:access":null})"); require(accessOnly.driveAccess && !accessOnly.driveShare);
     auto shareOnly=caps(R"({"drive:share":[]})"); require(!shareOnly.driveAccess && shareOnly.driveShare);
     auto missing=caps("null"); require(!missing.driveCapsKnown && !missing.driveShare && !missing.driveAccess);
 
-    TransferOutput output;
-    output.consume("no failure FA");
-    require(!output.failed);
-    output.consume("iLeD");
-    require(output.failed);
+    auto waiting=parseWaitingFiles(R"([{"Name":"test% 文.txt","Size":4},{"Name":"zero","Size":0}])");
+    require(waiting.size()==2&&waiting[0].size==4&&waiting[1].size==0);
+    require(parseWaitingFiles("null").empty()&&parseWaitingFiles("[]").empty());
+    rejects([]{parseWaitingFiles(R"([{"Name":"bad","Size":-1}])");});
+    rejects([]{parseWaitingFiles(R"([{"Name":"same","Size":1},{"Name":"same","Size":1}])");});
+    require(!validTaildropName("../bad")&&!validTaildropName("a/b")&&!validTaildropName("a\\b"));
+    auto decode=[](string wire,unsigned code,std::optional<uint64_t> size={}){
+        string output;
+        localFixture::response(wire,code,[&](string_view b){output+=b;},size);
+        return output;
+    };
+    require(decode("HTTP/1.0 200 OK\r\nContent-Length: 4\r\n\r\ndata",200,4)=="data");
+    require(decode("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\ndata\r\n0\r\n\r\n",200)=="data");
+    require(decode("HTTP/1.0 204 No Content\r\n\r\n",204).empty());
+    rejects([&]{decode("HTTP/1.0 200 OK\r\nContent-Length: 4\r\n\r\ndat",200,4);});
+    rejects([&]{decode("HTTP/1.1 200 OK\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\n",200);});
+    rejects([&]{decode("HTTP/1.0 200 OK\r\n\r\ndata",200,4);});
     const string body =
         R"({"BackendState":"Running","Self":{"ID":"pc","UserID":123,"Online":true,"TailscaleIPs":["100.64.0.1"]}})";
     const string header = "HTTP/1.0 200 OK\r\n";
@@ -28,7 +50,7 @@ void testLocalStatus() {
     rejects([] { status(nowMs() - 1); });
 }
 
-void testPeerStatus() {
+inline void testPeerStatus() {
     const string json = R"({
         "BackendState":"Running",
         "Self":{"ID":"pc","Online":true,"UserID":9007199254740993,"TailscaleIPs":["100.64.0.1"]},
@@ -72,7 +94,7 @@ void testPeerStatus() {
     rejects([] { parseStatus(R"({"BackendState":"Running","Self":{"ID":"pc","UserID":"123","Online":true,"TailscaleIPs":["100.64.0.1"]}})"); });
 }
 
-void testNetworkPreferences() {
+inline void testNetworkPreferences() {
     auto net=parseStatus(R"({"BackendState":"Running","Self":{"ID":"pc","UserID":42,"Online":true,"TailscaleIPs":["fd7a:115c:a1e0::1","100.64.0.1"]},"Peer":{
         "exit":{"ID":"exit","UserID":99,"HostName":"router","OS":"darwin","Tags":["tag:server"],"Online":false,"ExitNodeOption":true,"TailscaleIPs":["100.64.0.2","fd7a:115c:a1e0::2"]},
         "plain":{"ID":"normal","UserID":42,"Online":true,"OS":"linux","TailscaleIPs":["100.64.0.3"]},
@@ -110,7 +132,7 @@ void testNetworkPreferences() {
     require(onlyV6.hasAccount&&!onlyV6.online&&onlyV6.pc.empty()&&onlyV6.ipv6=="fd7a:115c:a1e0::6");
 }
 
-void testDesktopUi() {
+inline void testDesktopUi() {
     constexpr ui::Control order[]={ui::Control::Account,ui::Control::Backend,ui::Control::Device,ui::Control::Folder,
         ui::Control::Drive,ui::Control::Autostart,ui::Control::AppUpdate,ui::Control::CoreUpdate,ui::Control::Shortcut};
     static_assert(std::size(ui::settings)==std::size(order));
@@ -179,9 +201,9 @@ void testDesktopUi() {
     require(actions == "ospq");
 }
 
-void testSendProgress(){
+inline void testSendProgress(){
     Payload p;p.paths={TN_TEXT("a b.txt"),TN_TEXT("folder.zip")};
-    ProgressBook book;int wakes=0;book.onChange([&](bool){++wakes;});
+    ProgressBook book;int wakes=0;book.onChange([&](bool,bool){++wakes;});
     auto task=book.add(p);require(book.listing().queued==1&&task->snapshot().items==2);
     task->preparing();task->target(TN_TEXT("Fixture device"));
     OutgoingMatch observer("peer",task);
@@ -252,3 +274,5 @@ void testSendProgress(){
     next->complete();book.cancel(next->snapshot().id);
     require(next->snapshot().phase==SendPhase::Complete&&!next->cancelRequested());
 }
+
+} // namespace tn::test

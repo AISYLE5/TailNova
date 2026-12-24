@@ -174,7 +174,7 @@ func (s *service) admin(w io.Writer, args []string) {
 		supervisor = "stopped"
 	}
 	meta := []string{supervisor, os.Getenv("TS_PORT"), adb, field(moduleDir+"/module.prop", "version")}
-	if s != nil && s.dashboard(w, meta) {
+	if s != nil && s.dashboard(w, meta, true) {
 		return
 	}
 	daemon, health, backend := "stopped", "stopped", "Stopped"

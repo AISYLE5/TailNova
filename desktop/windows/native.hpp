@@ -11,14 +11,17 @@
 #include <process.h>
 #include <algorithm>
 #include <atomic>
+#include <functional>
 #include <utility>
 
 #include "../common/network.hpp"
+#include "../common/status-events.hpp"
 
 namespace tn {
 enum class Backend { Private, Official, Unavailable };
 Backend activeBackend();
-void maintainCoreSession(HANDLE rebind,std::atomic_bool& attached);
+void maintainCoreSession(HANDLE rebind,std::atomic_bool& attached,HANDLE fileChanged);
+void watchStatusEvents(HANDLE cancel,const std::function<void(StatusEvent,bool)>& notify);
 using std::wstring;
 using Microsoft::WRL::ComPtr;
 constexpr auto guardName = L"Local\\TailNova.Clipboard";
@@ -116,6 +119,8 @@ bool sessionAvailable();
 wstring executablePath();
 bool activateGui();
 constexpr UINT setupQuitMessage=WM_APP+93;
+constexpr UINT backendChangedMessage=WM_APP+94;
+constexpr UINT receiveDirChangedMessage=WM_APP+95;
 void requestSettingsExit();
 void quitDesktop();
 void stopReceiver();

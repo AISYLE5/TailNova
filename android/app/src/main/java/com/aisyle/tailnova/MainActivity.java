@@ -800,7 +800,7 @@ public class MainActivity extends Activity {
 		if (old == null || accountChanged) {
 			defaultTargets = getPreferences(0).getString(targetKey(), "");
 		}
-		boolean changed = old == null || accountChanged || !old.optString("peers").equals(st.optString("peers"));
+		boolean changed = old == null || accountChanged || !sameJson(old.opt("peers"), st.opt("peers"));
 		if (changed) indexPeers(st);
 		dirty[TAB_SEND] |= changed || daemonUp(old) != daemonUp(st) || signedIn(old) != signedIn(st);
 		dirty[TAB_NETWORK] |= different(old, st, "prefs", "backend", "daemon", "network", "exitNode");
@@ -1497,9 +1497,33 @@ public class MainActivity extends Activity {
 		launchPicker(to);
 	}
 
+	// JSONObject.optString serializes nested arrays/objects, constructing a
+	// new JSON string on each comparison. Compare their structured values
+	// directly; this is especially important for a large peer list.
+	private static boolean sameJson(Object a, Object b) {
+		if (a == b) return true;
+		if (a instanceof JSONObject && b instanceof JSONObject) {
+			JSONObject left = (JSONObject) a, right = (JSONObject) b;
+			if (left.length() != right.length()) return false;
+			java.util.Iterator<String> keys = left.keys();
+			while (keys.hasNext()) {
+				String key = keys.next();
+				if (!right.has(key) || !sameJson(left.opt(key), right.opt(key))) return false;
+			}
+			return true;
+		}
+		if (a instanceof org.json.JSONArray && b instanceof org.json.JSONArray) {
+			org.json.JSONArray left = (org.json.JSONArray) a, right = (org.json.JSONArray) b;
+			if (left.length() != right.length()) return false;
+			for (int i = 0; i < left.length(); i++) if (!sameJson(left.opt(i), right.opt(i))) return false;
+			return true;
+		}
+		return java.util.Objects.equals(a, b);
+	}
+
 	private static boolean different(JSONObject a, JSONObject b, String... keys) {
 		if (a == null || a == b) return true;
-		for (String key : keys) if (!a.optString(key).equals(b.optString(key))) return true;
+		for (String key : keys) if (!sameJson(a.opt(key), b.opt(key))) return true;
 		return false;
 	}
 

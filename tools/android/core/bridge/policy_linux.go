@@ -5,6 +5,7 @@ package bridge
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,10 +23,43 @@ type result struct {
 	Total  int    `json:"total"`
 }
 
-func reconcile(want map[rule]string) error {
+// Used only by the running core's background reconciliation, never an
+// explicit edit/clear or the guard's periodic full verification. The kernel
+// rule set is still read for every network notification; the expensive
+// firewall subprocess is skipped only if both desired and actual owned rules
+// agree with the last fully verified plan.
+type policyCache struct {
+	valid bool
+	want  map[rule]string
+}
+
+func (c *policyCache) unchanged(want map[rule]string, have map[rule]bool) bool {
+	if c == nil || !c.valid || !maps.Equal(c.want, want) || len(want) != len(have) {
+		return false
+	}
+	for r := range want {
+		if !have[r] {
+			return false
+		}
+	}
+	return true
+}
+
+func reconcile(want map[rule]string) error { return reconcileCached(want, nil) }
+
+func reconcileCached(want map[rule]string, cache *policyCache) error {
 	have, err := owned()
 	if err != nil {
+		if cache != nil {
+			cache.valid = false
+		}
 		return err
+	}
+	if cache.unchanged(want, have) {
+		return nil
+	}
+	if cache != nil {
+		cache.valid = false
 	}
 	for r := range have {
 		if want[r] == "" {
@@ -51,6 +85,10 @@ func reconcile(want map[rule]string) error {
 			return errors.Join(errors.New("kernel did not confirm port rule"), err, r.change(false))
 		}
 	}
+	if cache != nil {
+		cache.valid = true
+		cache.want = maps.Clone(want)
+	}
 	return nil
 }
 
@@ -63,6 +101,10 @@ func read(path string) (string, error) {
 }
 
 func run(dir, names string, args []string) (result, error) {
+	return runCached(dir, names, args, nil)
+}
+
+func runCached(dir, names string, args []string, cache *policyCache) (result, error) {
 	var res result
 	if len(args) == 0 || len(args) > 3 || (args[0] == "set") != (len(args) >= 2) {
 		return res, errors.New("invalid policy arguments")
@@ -107,7 +149,7 @@ func run(dir, names string, args []string) (result, error) {
 		return res, readErr
 	}
 	if err != nil && args[0] == "sync" {
-		return res, errors.Join(err, reconcile(nil))
+		return res, errors.Join(err, reconcileCached(nil, cache))
 	}
 	if err != nil {
 		return res, err
@@ -127,7 +169,7 @@ func run(dir, names string, args []string) (result, error) {
 	}
 	want, err := plan(entries, names)
 	if err == nil {
-		err = reconcile(want)
+		err = reconcileCached(want, cache)
 	}
 	if err == nil && args[0] == "set" && res.Config != old {
 		// Same filesystem rename, after both kernel operations succeeded.
@@ -136,6 +178,9 @@ func run(dir, names string, args []string) (result, error) {
 		}
 	}
 	if err != nil {
+		if cache != nil {
+			cache.valid = false
+		}
 		// Rebuild the last saved policy on a failed edit. A failed refresh
 		// must not leave rules pointing to a disconnected/reassigned network.
 		var restore map[rule]string

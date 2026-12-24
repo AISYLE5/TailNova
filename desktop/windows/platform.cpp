@@ -123,16 +123,14 @@ static void startReceiver() {
     }
     throw Error{tr(L"后台接收器未能启动。",L"Background receiver did not start.")};
 }
-static void restartIfRunning() {
-    if (receiverRunning()) {stopReceiver(); startReceiver();}
-}
 void ensureReceiver() {
     if (!receiverRunning()) startReceiver();
 }
 void setReceiveDir(const string& dir) {
     require(!dir.empty() && dir.size()<30000,tr(L"收件文件夹无效。",L"Invalid receive folder."));
     writeString(settings,L"receiveDir",wide(dir));
-    restartIfRunning();
+    if(auto receiver=FindWindowExW(HWND_MESSAGE,nullptr,L"TailNova.Receiver",shortcutName))
+        require(PostMessageW(receiver,receiveDirChangedMessage,0,0),ui::transferFailed.get());
 }
 void setAutostart(bool enabled) {
     if (enabled) {

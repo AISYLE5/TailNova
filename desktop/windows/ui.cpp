@@ -27,6 +27,24 @@ enum {
     peerId=2,receiveDirId=4,autostartId=5,
     recordId=6,accountId=9,coreUpdateId=10,appUpdateId=11,driveId=12,backendId=13,networkId=20,firstId=100
 };
+constexpr UINT statusFeedMessage=WM_APP+96;
+constexpr UINT_PTR legacyStatusTimer=45,statusDebounceTimer=47;
+struct StatusFeed{
+    Handle cancel{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
+    std::atomic<HWND> target=nullptr;
+    std::atomic_bool pending=false,sharesDirty=false;
+    std::atomic<StatusEvent> connection=StatusEvent::Disconnected;
+    UINT_PTR token=0;
+    void publish(StatusEvent event,bool shares){
+        if(event!=StatusEvent::Changed)connection=event;
+        if(shares)sharesDirty=true;
+        if(!pending.exchange(true)){
+            auto w=target.load();
+            if(!w||!PostMessageW(w,statusFeedMessage,token,0))pending=false;
+        }
+    }
+    void stop(){target=nullptr;if(cancel)SetEvent(cancel);}
+};
 struct Result { ui::Devices model; bool withPrefs=false; std::atomic_bool ready=false; };
 struct EditResult { ui::Devices model; wstring error; std::atomic_bool ready=false; };
 struct SwitchResult { DWORD code=5; std::atomic_bool ready=false; };
@@ -67,6 +85,8 @@ struct Window:Canvas {
     vector<Area> hits;
     ui::Devices model;
     std::shared_ptr<Result> query;
+    std::shared_ptr<StatusFeed> statusFeed;
+    bool statusDirty=false,statusScheduled=false,legacyStatus=false,driveDirty=false;
     std::shared_ptr<EditResult> netEdit;
     bool networkMenu=false;
     Rect exitBounds{};
@@ -80,7 +100,7 @@ struct Window:Canvas {
 #endif
     HINSTANCE fixtureResources{};bool fixture=false;
     HICON brandIcon=nullptr;int brandPixels=0;
-    ~Window(){if(brandIcon)DestroyIcon(brandIcon);}
+    ~Window(){stopStatusFeed();if(brandIcon)DestroyIcon(brandIcon);}
     int bar=0,driveHeight=660,returnScroll=0,driveViewHeight=-1;bool formLayout=false,guideOnly=false;
 #include "scroll-rail.inc"
     static constexpr int refreshId=90;
@@ -166,12 +186,12 @@ struct Window:Canvas {
             ShowWindow(drive,SW_SHOWNOACTIVATE);
         }
         confirmCore=false;confirmLogout=false;closePicker();cancelEdit();focus=hover=pressed=0;scroll=0;page=next;
-        if(page!=ui::Page::Shares)ShowWindow(clip,SW_HIDE);
+        if(page!=ui::Page::Shares){if(drive)SendMessageW(drive,TN_DRIVE_VISIBILITY,FALSE,0);ShowWindow(clip,SW_HIDE);}
         if(page==ui::Page::Network&&!fixture)reload(true);
         RECT r{};GetClientRect(hwnd,&r);
         SendMessageW(hwnd,WM_SIZE,0,MAKELPARAM(r.right,r.bottom));
         // Complete the page's layout before exposing child controls.
-        if(page==ui::Page::Shares){ShowWindow(clip,SW_SHOWNOACTIVATE);if(!fixture)PostMessageW(drive,TN_DRIVE_CHECK,0,0);}
+        if(page==ui::Page::Shares){ShowWindow(clip,SW_SHOWNOACTIVATE);SendMessageW(drive,TN_DRIVE_VISIBILITY,TRUE,0);if(!fixture)PostMessageW(drive,TN_DRIVE_CHECK,0,0);}
         SetFocus(hwnd);
         for(auto t:tabs)InvalidateRect(t,nullptr,TRUE);
         repaint();
@@ -239,7 +259,43 @@ struct Window:Canvas {
         recvPath=wide(receiveDir());
         code=hotkey();
     }
-    void repaint() { syncRefreshControl();InvalidateRect(hwnd,nullptr,FALSE); }
+    bool visibleStatus()const{return !fixture&&hwnd&&IsWindowVisible(hwnd)&&!IsIconic(hwnd);}
+    bool canStatusRefresh()const{return visibleStatus()&&!coreSwitch&&!query&&!netEdit&&!editing&&!open&&!accountProcess&&!updateProcess&&!networkMenu;}
+    void scheduleStatus(){
+        if(statusDirty&&!statusScheduled&&canStatusRefresh()){
+            statusScheduled=SetTimer(hwnd,statusDebounceTimer,500,nullptr)!=0;
+        }
+    }
+    void invalidateStatus(bool shares=false){
+        if(!visibleStatus())return;
+        statusDirty=true;driveDirty|=shares;scheduleStatus();
+    }
+    void stopStatusFeed(){
+        if(statusFeed){statusFeed->stop();statusFeed.reset();}
+        if(hwnd&&IsWindow(hwnd)){KillTimer(hwnd,legacyStatusTimer);KillTimer(hwnd,statusDebounceTimer);}
+        statusDirty=statusScheduled=legacyStatus=driveDirty=false;
+    }
+    void startStatusFeed(){
+        if(!visibleStatus()||statusFeed)return;
+        static std::atomic<UINT_PTR> next=0;
+        auto feed=std::make_shared<StatusFeed>();require(bool(feed->cancel));
+        feed->token=++next;feed->target=hwnd;statusFeed=feed;
+        try{worker([feed]{watchStatusEvents(feed->cancel,[feed](StatusEvent event,bool shares){feed->publish(event,shares);});});}
+        catch(...){feed->stop();statusFeed.reset();SetTimer(hwnd,legacyStatusTimer,60000,nullptr);}
+    }
+    void statusNotified(UINT_PTR token){
+        if(!statusFeed||statusFeed->token!=token)return;
+        statusFeed->pending=false;
+        if(!visibleStatus())return;
+        // The legacy watch has no peer deltas. Poll only the visible settings
+        // as a bounded fallback for older official cores.
+        bool legacy=statusFeed->connection==StatusEvent::Legacy;
+        if(legacy!=legacyStatus){legacyStatus=legacy;
+            if(legacy)SetTimer(hwnd,legacyStatusTimer,60000,nullptr);else KillTimer(hwnd,legacyStatusTimer);}
+
+        invalidateStatus(statusFeed->sharesDirty.exchange(false));
+    }
+    void repaint() { syncRefreshControl();scheduleStatus();InvalidateRect(hwnd,nullptr,FALSE); }
     void theme() {
         dark=isDark();
         BOOL d=dark;
@@ -284,7 +340,7 @@ struct Window:Canvas {
         repaint();
     }
     void switching(bool target){
-        query.reset();closePicker();confirmLogout=false;model=ui::Devices::switching(target);
+        query.reset();closePicker();confirmLogout=false;stopStatusFeed();model=ui::Devices::switching(target);
         if(drive){DestroyWindow(drive);drive=nullptr;driveState.reset();}
         EnableWindow(tabs[(int)ui::Page::Shares],FALSE);
         repaint();
@@ -294,7 +350,7 @@ struct Window:Canvas {
         DWORD code=coreSwitch->code;coreSwitch.reset();
         EnableWindow(tabs[(int)ui::Page::Shares],TRUE);
         coreNotice=code?ui::backendResult(code):L"";
-        if(!fixture)reload();
+        if(!fixture){reload();startStatusFeed();}
         repaint();
     }
     void beginSwitch(){
@@ -802,7 +858,9 @@ struct Window:Canvas {
             return 0;
         }
         case WM_SIZE: {
-            if (wp==SIZE_MINIMIZED) return 0;
+            if(wp==SIZE_MINIMIZED){if(drive)SendMessageW(drive,TN_DRIVE_VISIBILITY,FALSE,0);stopStatusFeed();return 0;}
+            if(!coreSwitch)startStatusFeed();
+            if(drive&&page==ui::Page::Shares&&visibleStatus())SendMessageW(drive,TN_DRIVE_VISIBILITY,TRUE,0);
             hits.clear();
             hover=pressed=0;
             RECT client{};GetClientRect(hwnd,&client);
@@ -888,7 +946,16 @@ struct Window:Canvas {
                 },(LPARAM)hwnd);
                 return 0;
             }
-            if(wp==45 && IsWindowVisible(hwnd) && !IsIconic(hwnd))reload(true);
+            if(wp==legacyStatusTimer){invalidateStatus(true);return 0;}
+            if(wp==statusDebounceTimer){
+                KillTimer(hwnd,statusDebounceTimer);statusScheduled=false;
+                if(statusDirty&&canStatusRefresh()){
+                    statusDirty=false;reload(true);
+                    if(driveDirty&&page==ui::Page::Shares&&drive)PostMessageW(drive,TN_DRIVE_CHECK,0,0);
+                    driveDirty=false;
+                }
+                return 0;
+            }
             if (wp==44 && appCheckProcess && WaitForSingleObject(appCheckProcess,0)==WAIT_OBJECT_0) {
                 appCheckProcess.close();KillTimer(hwnd,44);repaint();
             }
@@ -902,9 +969,21 @@ struct Window:Canvas {
                 reload(); repaint();
             }
             return 0;
-        case WM_ACTIVATE:
-            if(LOWORD(wp)!=WA_INACTIVE&&page==ui::Page::Shares&&drive&&!fixture)PostMessageW(drive,TN_DRIVE_CHECK,0,0);
+        case WM_SHOWWINDOW:
+            if(!wp){if(drive)SendMessageW(drive,TN_DRIVE_VISIBILITY,FALSE,0);stopStatusFeed();}
+            else if(!coreSwitch){startStatusFeed();if(drive&&page==ui::Page::Shares)SendMessageW(drive,TN_DRIVE_VISIBILITY,TRUE,0);}
             break;
+        case WM_ACTIVATE:
+            if(LOWORD(wp)!=WA_INACTIVE&&!fixture&&!coreSwitch){
+                startStatusFeed();invalidateStatus();
+                if(page==ui::Page::Shares&&drive)PostMessageW(drive,TN_DRIVE_CHECK,0,0);
+            }
+            break;
+        case statusFeedMessage:statusNotified(wp);return 0;
+        case backendChangedMessage:
+            stopStatusFeed();
+            if(!coreSwitch){query.reset();closePicker();confirmLogout=false;model={};startStatusFeed();invalidateStatus(true);repaint();}
+            return 0;
         case TN_DRIVE_REMEASURE:
             if(page==ui::Page::Shares){RECT r{};GetClientRect(hwnd,&r);SendMessageW(hwnd,WM_SIZE,0,MAKELPARAM(r.right,r.bottom));}
             return 0;
@@ -979,8 +1058,8 @@ void dialog() {
     auto size=windowSize(840,635,state.dpi);
     int w=std::min(size.cx,r.right-r.left),h=std::min(size.cy,r.bottom-r.top);
     SetWindowPos(hwnd,HWND_TOP,(r.left+r.right-w)/2,(r.top+r.bottom-h)/2,w,h,SWP_NOACTIVATE);
-    state.theme(); state.reload(); SetTimer(hwnd,45,15000,nullptr);
-    ShowWindow(hwnd,SW_SHOWNORMAL);
+    state.theme();state.reload();
+    ShowWindow(hwnd,SW_SHOWNORMAL);state.startStatusFeed();
     DWORD foreground=GetWindowThreadProcessId(GetForegroundWindow(),nullptr);
     DWORD self=GetCurrentThreadId();
     bool attached=foreground && foreground!=self && AttachThreadInput(self,foreground,TRUE);

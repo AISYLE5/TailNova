@@ -16,7 +16,18 @@ public class ClipRefreshTest implements ClipRefresh.Platform {
 	public long now() { return now; }
 	public boolean owner() { return owner; }
 	public boolean locked() { now += lockDelay; return locked; }
-	public void schedule(Runnable task, long delay) { scheduled = delay; tasks.add(task); }
+	public Runnable schedule(Runnable task, long delay) {
+		scheduled = delay;
+		tasks.add(task);
+		return () -> tasks.remove(task);
+	}
+	private Runnable event;
+	private boolean events;
+	public AutoCloseable onLockChange(Runnable wake) {
+		if (!events) return null;
+		event = wake;
+		return () -> event = null;
+	}
 	public boolean put(String text, String token, String expected, long deadline) {
 		if (expected != null && !expected.equals(marker)) return false;
 		writes++;
@@ -53,6 +64,25 @@ public class ClipRefreshTest implements ClipRefresh.Platform {
 		}
 		check(idle.now == 120000, "refresh deadline");
 		idle.expect(1, "a");
+		ClipRefreshTest eventful = new ClipRefreshTest();
+		eventful.events = true;
+		eventful.initial();
+		eventful.now += eventful.scheduled;
+		eventful.tasks.remove().run();
+		check(eventful.scheduled == 10000, "registered observer must reduce polling");
+		eventful.locked = false;
+		eventful.event.run();
+		check(eventful.scheduled == 0 && eventful.tasks.size() == 1, "event must replace fallback");
+		eventful.tasks.remove().run();
+		eventful.expect(2, "a");
+		check(eventful.event == null && eventful.tasks.isEmpty(), "observer/timer leaked");
+		ClipRefreshTest lostEvent = new ClipRefreshTest();
+		lostEvent.events = true;
+		lostEvent.initial();
+		lostEvent.tasks.remove().run();
+		lostEvent.unlock();
+		lostEvent.expect(2,"a");
+		check(lostEvent.event == null, "fallback did not detach observer");
 		ClipRefreshTest normal = new ClipRefreshTest();
 		normal.initial();
 		normal.expect(1, "a");

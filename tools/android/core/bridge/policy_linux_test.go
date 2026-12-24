@@ -3,6 +3,7 @@ package bridge
 
 import (
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,29 @@ import (
 	"syscall"
 	"testing"
 )
+
+func TestPolicyCacheRequiresMatchingOwnedState(t *testing.T) {
+	r := rule{selector{netip.MustParsePrefix("100.64.0.0/10"), 6, 443}, 2024}
+	want := map[rule]string{r: "wlan0"}
+	have := map[rule]bool{r: true}
+	cache := policyCache{valid: true, want: map[rule]string{r: "wlan0"}}
+	if !cache.unchanged(want, have) {
+		t.Fatal("identical policy did not reuse firewall result")
+	}
+	if cache.unchanged(want, nil) {
+		t.Fatal("missing kernel rule was ignored")
+	}
+	if cache.unchanged(map[rule]string{r: "rmnet0"}, have) {
+		t.Fatal("interface changed but was ignored")
+	}
+	if cache.unchanged(nil, have) {
+		t.Fatal("stale kernel rule was ignored")
+	}
+	cache.valid = false
+	if cache.unchanged(want, have) {
+		t.Fatal("guard verification was skipped")
+	}
+}
 
 // Run the cross-compiled test with TN_NETNS=1 under busybox unshare -n.
 // All device and rule mutations are confined to a fresh network namespace.

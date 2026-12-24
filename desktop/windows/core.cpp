@@ -6,6 +6,7 @@
 #include "receiver.hpp"
 #include "shortcuts.hpp"
 #include "tray-registration.hpp"
+#include "backend-events.hpp"
 #include "progress-window.hpp"
 #include "transport.hpp"
 #include "../common/ui.hpp"
@@ -14,7 +15,7 @@
 
 namespace tn {
 namespace {
-SendQueue& queue(bool text) { static SendQueue files, texts; return text?texts:files; }
+SendQueue& queue() {static SendQueue pending;return pending;}
 Handle reading;
 std::optional<Payload> captured;
 HWND readingOwner=nullptr;
@@ -40,12 +41,12 @@ void sender(bool text) {
     check(OleInitialize(nullptr));
     Finally done{[]{OleUninitialize();}};
     Job job;
-    while (!stopped() && queue(text).pop(job)) {
+    while (!stopped() && queue().pop(job,text)) {
         try { send(job); }
         catch (Error& e) { if (!stopped()) notify(e.why); }
         catch (...) { if (!stopped()) notify(nullptr); }
         job={};
-        queue(text).finish();
+        queue().finish(text);
     }
 }
 // Start reading on the hotkey, not after the device picker closes. Only the
@@ -84,10 +85,30 @@ string chooseDestination(HWND owner) {
     return {};
 }
 constexpr UINT trayMessage=WM_APP+6;
-constexpr UINT_PTR policyTimer=72;
+constexpr UINT_PTR sessionRetryTimer=72;
 bool sessionNotifications=false;
-HANDLE coreRebind=nullptr;
+HANDLE coreRebind=nullptr,fileRebind=nullptr;
 std::atomic_bool coreAttached=false;
+Backend lastBackend=Backend::Unavailable;
+void backendChanged(HWND hwnd){
+    Backend current=Backend::Unavailable;
+    try{current=activeBackend();}catch(...){}
+    if(lastBackend!=current){
+        lastBackend=current;
+        if(coreRebind)SetEvent(coreRebind);
+        if(fileRebind)SetEvent(fileRebind);
+        auto changed=reinterpret_cast<HANDLE>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
+        if(changed)SetEvent(changed);
+        if(auto gui=FindWindowW(L"TailNova.UI",nullptr))PostMessageW(gui,backendChangedMessage,0,0);
+    }else if(current!=Backend::Unavailable&&!coreAttached.load()&&coreRebind)SetEvent(coreRebind);
+}
+void registerSession(HWND hwnd){
+    if(WTSRegisterSessionNotification(hwnd,NOTIFY_FOR_THIS_SESSION)){
+        sessionNotifications=true;locked=!sessionAvailable();KillTimer(hwnd,sessionRetryTimer);
+        auto changed=reinterpret_cast<HANDLE>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
+        if(changed)SetEvent(changed);
+    }else {locked=true;SetTimer(hwnd,sessionRetryTimer,10000,nullptr);}
+}
 
 void launchGui() {
     if (activateGui()) return;
@@ -108,25 +129,9 @@ void trayMenu(HWND hwnd) {
 }
 LRESULT CALLBACK messages(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     static Shortcuts binding;
-    static Backend last=Backend::Unavailable;
     switch (msg) {
     case WM_TIMER:
-        if (wp==policyTimer) {
-            bool rebind=false;
-            if (!sessionNotifications && WTSRegisterSessionNotification(hwnd,NOTIFY_FOR_THIS_SESSION)) {
-                sessionNotifications=true;
-                locked=!sessionAvailable();
-                rebind=true;
-            }
-            auto current=activeBackend();
-            if(coreRebind&&(last!=current||(current!=Backend::Unavailable&&!coreAttached.load())))SetEvent(coreRebind);
-            if (last!=current) {
-                last=current;
-                rebind=true;
-            }
-            auto changed=reinterpret_cast<HANDLE>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
-            if (rebind && changed) SetEvent(changed);
-        }
+        if(wp==sessionRetryTimer&&!sessionNotifications)registerSession(hwnd);
         return 0;
     case setupQuitMessage: if(stopping)SetEvent(stopping); return 1;
     case WM_WTSSESSION_CHANGE:
@@ -137,6 +142,8 @@ LRESULT CALLBACK messages(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         else return 0;
         SetEvent(reinterpret_cast<HANDLE>(GetWindowLongPtrW(hwnd,GWLP_USERDATA)));
         return 0;
+    case backendChangedMessage: backendChanged(hwnd);return 0;
+    case receiveDirChangedMessage: if(fileRebind)SetEvent(fileRebind);return 0;
     case WM_APP+1: return binding.apply(hwnd,hotkey());
     case trayMessage: {
         int event=int(lp);
@@ -192,7 +199,7 @@ static void enqueue(Payload item,HWND owner) {
         if(!unlocked())return;
         auto progress=receiverProgress?receiverProgress->add(job.item):std::shared_ptr<SendProgress>{};
         job.progress=progress;
-        try{queue(!job.item.text.empty()).push(std::move(job));}
+        try{queue().push(std::move(job));}
         catch(const Error& e){if(progress)progress->fail(e.hasMessage()?e.why:ui::transferFailed.get());throw;}
         catch(...){if(progress)progress->fail(ui::transferFailed.get());throw;}
     });
@@ -216,23 +223,26 @@ int receive() {
     ProgressWindow progress;receiverProgress=&progress;
     TrayRegistration icon;
     require(icon.open(hwnd,LoadIconW(cls.hInstance,MAKEINTRESOURCEW(101)),trayMessage,title));
-    SetTimer(hwnd,policyTimer,2500,nullptr);
     ClipboardListener listener;
+    BackendEvents serviceEvents;
     SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(listener.changes.h));
     // WTS can be unavailable early at sign-in. Keep the tray alive, but treat
     // the session as locked until notifications are registered successfully.
-    sessionNotifications=WTSRegisterSessionNotification(hwnd,NOTIFY_FOR_THIS_SESSION);
-    locked=!sessionNotifications || !sessionAvailable();
+    registerSession(hwnd);
     SendMessageW(hwnd,WM_APP+1,0,0);
-    Handle rebind(CreateEventW(nullptr,TRUE,FALSE,nullptr));require(rebind);
-    coreRebind=rebind;
-    Handle lease=worker([h=rebind.h]{maintainCoreSession(h,coreAttached);});
-    Handle texts,outgoing,files=worker([]{collectFiles();});
+    Handle rebind(CreateEventW(nullptr,TRUE,FALSE,nullptr)),inbox(CreateEventW(nullptr,TRUE,FALSE,nullptr));
+    require(rebind&&inbox);
+    coreRebind=rebind;fileRebind=inbox;
+    // Subscribe before the first read; an initial signal also handles races.
+    serviceEvents.arm();backendChanged(hwnd);
+    Handle lease=worker([h=rebind.h,f=inbox.h]{maintainCoreSession(h,coreAttached,f);});
+    Handle texts,outgoing,files=worker([h=inbox.h]{collectFiles(h);});
     while (!stopped()) {
         // Each lane waits for work or its existing sender, never both.
-        HANDLE events[]={stopping,listener.changes,outgoing?outgoing.h:queue(false).ready.h,
-            texts?texts.h:queue(true).ready.h,listener.ready(),reading.h};
-        DWORD result=MsgWaitForMultipleObjectsEx(reading?6:5,events,listener.timeout(),QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+        HANDLE events[]={stopping,listener.changes,outgoing?outgoing.h:queue().ready(false),
+            texts?texts.h:queue().ready(true),listener.ready(),serviceEvents.signal,reading.h};
+        DWORD result=MsgWaitForMultipleObjectsEx(reading?7:6,events,std::min(listener.timeout(),serviceEvents.timeout()),
+            QS_ALLINPUT,MWMO_INPUTAVAILABLE);
         if (result==WAIT_OBJECT_0 || result==WAIT_FAILED) break;
         if (result==2 || result==3) {
             bool text=result==3;
@@ -245,9 +255,11 @@ int receive() {
                 }
                 active.close();
             }
-        } else if (result==1 || result==4 || result==WAIT_TIMEOUT) {
+        } else if(result==5 || (result==WAIT_TIMEOUT&&serviceEvents.timeout()==0)){
+            serviceEvents.refresh();backendChanged(hwnd);
+        } else if (result==1 || result==4 || (result==WAIT_TIMEOUT&&listener.timeout()==0)) {
             listener.dispatch(result!=4,hwnd,putClipboard);
-        } else if (result==5 && reading) {
+        } else if (result==6 && reading) {
             // Keep reading set during the modal picker to guard against reentry.
             Finally clear{[&]{captured.reset();reading.close();}};
             try { if (captured && unlocked()) enqueue(std::move(*captured),readingOwner); }
@@ -267,7 +279,7 @@ int receive() {
     DWORD count=0;
     for (HANDLE h:{lease.h,listener.client.h,outgoing.h,texts.h,reading.h,files.h}) if (h) workers[count++]=h;
     if (count && WaitForMultipleObjects(count,workers,TRUE,2500)!=WAIT_OBJECT_0) ExitProcess(0);
-    reading.close();receiverProgress=nullptr;coreRebind=nullptr;
+    reading.close();receiverProgress=nullptr;coreRebind=fileRebind=nullptr;
     stopping=nullptr;
     return 0;
 }

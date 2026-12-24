@@ -11,8 +11,14 @@ import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import android.content.Context;
 import android.os.IBinder;
+import android.os.Binder;
+import android.os.IInterface;
+import android.os.Parcel;
+import android.os.RemoteException;
 import android.os.PersistableBundle;
 import java.lang.reflect.Method;
+import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
 
 /** ClipboardService bridge for the root module; only reads description metadata for our own refresh. */
 final class SystemClipboard {
@@ -37,6 +43,7 @@ final class SystemClipboard {
 	private static final String TOKEN = "com.aisyle.tailnova.writeId";
 	private static final ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1);
 	static {
+		timer.setRemoveOnCancelPolicy(true);
 		timer.setKeepAliveTime(1, TimeUnit.SECONDS);
 		timer.allowCoreThreadTimeOut(true);
 	}
@@ -56,10 +63,61 @@ final class SystemClipboard {
 		public boolean put(String text, String token, String expected, long deadline) throws Exception {
 			return writeClip(text, token, expected, deadline);
 		}
-		public void schedule(Runnable task, long delay) {
-			timer.schedule(task, delay, TimeUnit.MILLISECONDS);
+		public Runnable schedule(Runnable task, long delay) {
+			var future = timer.schedule(task, delay, TimeUnit.MILLISECONDS);
+			return () -> future.cancel(false);
+		}
+		public AutoCloseable onLockChange(Runnable wake) throws Exception {
+			return observeKeyguard(wake);
 		}
 	});
+
+	// app_process has no application Context. On systems that expose the
+	// window manager's Binder listener, register a temporary callback for
+	// keyguard changes. Resolve both the signature and transaction constant
+	// from the installed framework rather than guessing vendor/AIDL versions.
+	// A missing/denied listener is normal and leaves the bounded fallback.
+	private static AutoCloseable observeKeyguard(Runnable wake) throws Exception {
+		Class<?> wm = Class.forName("android.view.IWindowManager");
+		Class<?> type = Class.forName("android.view.IKeyguardLockedStateListener");
+		Object manager = service(Context.WINDOW_SERVICE, wm);
+		Method add = wm.getMethod("addKeyguardLockedStateListener", type);
+		Method remove = wm.getMethod("removeKeyguardLockedStateListener", type);
+		Class<?> stub = Class.forName(type.getName() + "$Stub");
+		Field transaction = stub.getDeclaredField("TRANSACTION_onKeyguardLockedStateChanged");
+		transaction.setAccessible(true);
+		int code = transaction.getInt(null);
+		String descriptor = type.getName();
+		Binder callback = new Binder() {
+			@Override protected boolean onTransact(int what, Parcel data, Parcel reply, int flags)
+					throws RemoteException {
+				if (what != code) return super.onTransact(what, data, reply, flags);
+				data.enforceInterface(descriptor);
+				// Ignore the supplied lock state: a callback is only a wakeup.
+				// Never perform authorization or clipboard IPC on a Binder thread.
+				timer.execute(wake);
+				if (reply != null) reply.writeNoException();
+				return true;
+			}
+		};
+		Object listener = Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
+				(proxy, method, args) -> {
+					switch (method.getName()) {
+						case "asBinder": return callback;
+						case "hashCode": return System.identityHashCode(proxy);
+						case "equals": return proxy == args[0];
+						case "toString": return "TailNova keyguard listener";
+						default: return null;
+					}
+				});
+		callback.attachInterface((IInterface) listener, descriptor);
+		try { add.invoke(manager, listener); }
+		catch (Exception failed) {
+			try { remove.invoke(manager, listener); } catch (Exception ignored) {}
+			throw failed;
+		}
+		return () -> remove.invoke(manager, listener);
+	}
 
 	static boolean write(String text, Callable<Boolean> authorized) throws Exception {
 		return refresh.write(text, UUID.randomUUID().toString(), 120000L, authorized);

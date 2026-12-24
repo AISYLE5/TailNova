@@ -4,6 +4,7 @@
 #include <cstring>
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
+#include <net/if.h>
 #include <sys/socket.h>
 
 namespace tn {
@@ -33,10 +34,14 @@ void ClipboardListener::start() { rebind(); }
 void ClipboardListener::pause() { cancelRetry();closeServer(); }
 
 void ClipboardListener::rebind() {
+    if(stopped_flag||stopped()||locked.load()){rebind({});return;}
+    rebind(tailAdapter());
+}
+
+void ClipboardListener::rebind(const Adapter& current) {
     cancelRetry();
     closeServer();
     if (stopped_flag || stopped() || locked.load()) return;
-    auto current = tailAdapter();
     if (!current.index) return;
     Fd socket(::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, IPPROTO_TCP));
     try {
@@ -158,7 +163,7 @@ NetlinkWatcher::NetlinkWatcher(std::function<void()> onChanged) : onChanged(std:
     }
     sockaddr_nl address{};
     address.nl_family = AF_NETLINK;
-    address.nl_groups = RTMGRP_LINK | RTMGRP_IPV4_IFADDR;
+    address.nl_groups = RTMGRP_LINK | RTMGRP_IPV4_IFADDR | RTMGRP_IPV6_IFADDR;
     if (::bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof address) != 0) {
         g_warning("TailNova: netlink bind failed: %s", strerror(errno));
         ::close(fd);
@@ -175,17 +180,40 @@ NetlinkWatcher::~NetlinkWatcher() { stop(); }
 
 gboolean NetlinkWatcher::readable(gint, GIOCondition) {
     if (sock.get() < 0) return G_SOURCE_REMOVE;
-    char buffer[16384];
-    for (;;) {
-        ssize_t n = ::recv(sock.get(), buffer, sizeof buffer, 0);
-        if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) break;
-        if (n < 0) {
-            source = 0;
-            return G_SOURCE_REMOVE;
+    alignas(nlmsghdr) char buffer[16384];
+    bool relevant=false;
+    auto tailName=[](const char* name){return !strcmp(name,"tailscale0")||!strcmp(name,"tailnova0");};
+    auto tailIndex=[&](unsigned index){
+        char name[IF_NAMESIZE]{};
+        // A removed or unresolvable interface can race its final address event.
+        return !if_indextoname(index,name)||tailName(name);
+    };
+    for(;;){
+        ssize_t n=::recv(sock.get(),buffer,sizeof buffer,MSG_TRUNC);
+        if(n<0&&errno==EINTR)continue;
+        if(n<0&&(errno==EAGAIN||errno==EWOULDBLOCK))break;
+        if(n<0&&errno==ENOBUFS){relevant=true;break;}
+        if(n<0){source=0;if(onChanged)onChanged();return G_SOURCE_REMOVE;}
+        if(!n)break;
+        if(size_t(n)>sizeof buffer){relevant=true;continue;}
+        int left=int(n);
+        for(auto* msg=reinterpret_cast<nlmsghdr*>(buffer);NLMSG_OK(msg,left);msg=NLMSG_NEXT(msg,left)){
+            if(msg->nlmsg_type==NLMSG_OVERRUN||msg->nlmsg_type==NLMSG_ERROR){relevant=true;continue;}
+            if((msg->nlmsg_type==RTM_NEWLINK||msg->nlmsg_type==RTM_DELLINK)&&msg->nlmsg_len>=NLMSG_LENGTH(sizeof(ifinfomsg))){
+                auto* info=static_cast<ifinfomsg*>(NLMSG_DATA(msg));int len=IFLA_PAYLOAD(msg);bool found=false;
+                for(auto* attr=IFLA_RTA(info);RTA_OK(attr,len);attr=RTA_NEXT(attr,len)){
+                    if(attr->rta_type!=IFLA_IFNAME)continue;
+                    auto* name=static_cast<const char*>(RTA_DATA(attr));
+                    if(RTA_PAYLOAD(attr)&&memchr(name,0,RTA_PAYLOAD(attr))){found=true;relevant|=tailName(name);}
+                }
+                if(!found)relevant|=tailIndex(info->ifi_index);
+            }else if((msg->nlmsg_type==RTM_NEWADDR||msg->nlmsg_type==RTM_DELADDR)&&msg->nlmsg_len>=NLMSG_LENGTH(sizeof(ifaddrmsg))){
+                auto* info=static_cast<ifaddrmsg*>(NLMSG_DATA(msg));relevant|=tailIndex(info->ifa_index);
+            }
         }
-        if (n == 0) break;
+        if(left)relevant=true; // lost/truncated event: refresh rather than miss a rebind
     }
-    if (!timer) timer = g_timeout_add(120, fired, this);
+    if(relevant&&!timer)timer=g_timeout_add(120,fired,this);
     return G_SOURCE_CONTINUE;
 }
 

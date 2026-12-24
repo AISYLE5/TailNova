@@ -10,11 +10,12 @@ namespace tn {
 struct ProgressWindow::View {
     struct Dispatch {
         View* owner;
-        std::atomic_bool pending=false,show=false;
+        std::atomic_bool pending=false,show=false,urgent=false,dirty=false,deferred=false,visible=false;
         explicit Dispatch(View* owner):owner(owner){}
     };
     struct Row {
         GtkWidget *card=nullptr,*name=nullptr,*status=nullptr,*bar=nullptr,*detail=nullptr,*speed=nullptr,*cancel=nullptr;
+        std::optional<SendPhase> phase;
     };
     ProgressBook& book;
     GtkApplication* app;
@@ -22,7 +23,9 @@ struct ProgressWindow::View {
     GtkWindow* win=nullptr;
     GtkWidget *summary=nullptr,*list=nullptr;
     std::map<uint64_t,Row> rows;
-    guint hide=0,speedTimer=0;
+    guint hide=0,speedTimer=0,updateTimer=0;
+    int64_t lastRender=0;
+    static constexpr int updateInterval=100;
     bool manual=false;
 #if defined(TN_PROGRESS_X11) && defined(GDK_WINDOWING_X11)
     std::optional<std::pair<int,int>> position;
@@ -70,15 +73,17 @@ struct ProgressWindow::View {
 #endif
     explicit View(ProgressBook& b,GtkApplication* a):book(b),app(a){
         std::weak_ptr<Dispatch> weak=dispatch;
-        book.onChange([weak](bool show){
+        book.onChange([weak](bool show,bool urgent){
             auto d=weak.lock();if(!d)return;
+            d->dirty=true;
             if(show)d->show=true;
-            if(!d->pending.exchange(true)){
+            if(urgent)d->urgent=true;
+            if((urgent||(d->visible&&!d->deferred))&&!d->pending.exchange(true)){
                 auto* keep=new std::shared_ptr<Dispatch>(std::move(d));
                 g_idle_add_full(G_PRIORITY_DEFAULT,+[](gpointer ptr)->gboolean{
                     auto d=*static_cast<std::shared_ptr<Dispatch>*>(ptr);
                     d->pending=false;
-                    if(d->owner)d->owner->update(d->show.exchange(false));
+                    if(d->owner)d->owner->drain();
                     return G_SOURCE_REMOVE;
                 },keep,+[](gpointer ptr){delete static_cast<std::shared_ptr<Dispatch>*>(ptr);});
             }
@@ -96,8 +101,26 @@ struct ProgressWindow::View {
     void stopTimers(){
         if(hide){g_source_remove(hide);hide=0;}
         if(speedTimer){g_source_remove(speedTimer);speedTimer=0;}
+        if(updateTimer){g_source_remove(updateTimer);updateTimer=0;}
+        dispatch->deferred=false;
     }
-    void dismiss(){stopTimers();gtk_widget_set_visible(GTK_WIDGET(win),FALSE);}
+    void dismiss(){stopTimers();dispatch->visible=false;gtk_widget_set_visible(GTK_WIDGET(win),FALSE);}
+    void drain(){
+        if(!dispatch->dirty.load()&&!dispatch->urgent.load()&&!dispatch->show.load())return;
+        auto elapsed=g_get_monotonic_time()/1000-lastRender;
+        if(!dispatch->urgent.load()&&!dispatch->show.load()&&elapsed<updateInterval){
+            if(!dispatch->deferred.exchange(true)){
+                updateTimer=g_timeout_add(guint(updateInterval-elapsed),+[](gpointer ptr)->gboolean{
+                    auto self=static_cast<View*>(ptr);self->updateTimer=0;self->dispatch->deferred=false;self->drain();return G_SOURCE_REMOVE;
+                },this);
+                if(!updateTimer)dispatch->deferred=false;
+            }
+            if(dispatch->deferred)return;
+        }
+        if(updateTimer){g_source_remove(updateTimer);updateTimer=0;}
+        dispatch->deferred=false;dispatch->dirty=false;dispatch->urgent=false;
+        update(dispatch->show.exchange(false));
+    }
     static GtkWidget* label(GtkWidget* box,const string& text,const char* style=nullptr,bool expand=true){
         auto w=gtk_label_new(text.c_str());gtk_label_set_xalign(GTK_LABEL(w),expand?0:1);
         gtk_label_set_ellipsize(GTK_LABEL(w),PANGO_ELLIPSIZE_END);
@@ -105,7 +128,10 @@ struct ProgressWindow::View {
         if(style)gtk_widget_add_css_class(w,style);
         gtk_box_append(GTK_BOX(box),w);return w;
     }
-    static void set(GtkWidget* w,const string& text){gtk_label_set_text(GTK_LABEL(w),text.c_str());}
+    static bool set(GtkWidget* w,const string& text){
+        if(text==gtk_label_get_text(GTK_LABEL(w)))return false;
+        gtk_label_set_text(GTK_LABEL(w),text.c_str());return true;
+    }
     void create(){
         if(win)return;
         win=GTK_WINDOW(gtk_application_window_new(app));
@@ -155,27 +181,33 @@ struct ProgressWindow::View {
         return row;
     }
     void updateRow(Row& ui,const SendInfo& data){
-        set(ui.name,data.file.empty()?data.label:data.file);
-        gtk_widget_set_tooltip_text(ui.name,(data.file.empty()?data.label:data.file).c_str());
+        auto name=data.file.empty()?data.label:data.file;
+        if(set(ui.name,name))gtk_widget_set_tooltip_text(ui.name,name.c_str());
         auto phase=sendPhaseLabel(data),status=data.target.empty()?phase:data.target+" · "+phase;
         set(ui.status,status);
-        if(data.phase==SendPhase::Failed)gtk_widget_add_css_class(ui.status,"error");
-        else gtk_widget_remove_css_class(ui.status,"error");
-        gtk_widget_set_visible(ui.cancel,data.cancellable());
-        gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(ui.bar),data.fraction().value_or(0));
-        if(data.phase==SendPhase::Complete)gtk_widget_add_css_class(ui.bar,"tn-progress-success");
-        else gtk_widget_remove_css_class(ui.bar,"tn-progress-success");
-        gtk_accessible_update_property(GTK_ACCESSIBLE(ui.bar),GTK_ACCESSIBLE_PROPERTY_LABEL,phase.c_str(),-1);
+        if(ui.phase!=data.phase){
+            if(data.phase==SendPhase::Failed)gtk_widget_add_css_class(ui.status,"error");
+            else gtk_widget_remove_css_class(ui.status,"error");
+            if(data.phase==SendPhase::Complete)gtk_widget_add_css_class(ui.bar,"tn-progress-success");
+            else gtk_widget_remove_css_class(ui.bar,"tn-progress-success");
+            gtk_accessible_update_property(GTK_ACCESSIBLE(ui.bar),GTK_ACCESSIBLE_PROPERTY_LABEL,phase.c_str(),-1);
+            gtk_widget_set_visible(ui.cancel,data.cancellable());
+            ui.phase=data.phase;
+        }
+        auto fraction=data.fraction().value_or(0);
+        if(gtk_progress_bar_get_fraction(GTK_PROGRESS_BAR(ui.bar))!=fraction)
+            gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(ui.bar),fraction);
         auto detail=sendDetail(data),speed=sendSpeed(data);
-        set(ui.detail,detail);gtk_widget_set_tooltip_text(ui.detail,detail.c_str());
-        set(ui.speed,speed);gtk_widget_set_visible(ui.speed,!speed.empty());
+        if(set(ui.detail,detail))gtk_widget_set_tooltip_text(ui.detail,detail.c_str());
+        if(set(ui.speed,speed)||gtk_widget_get_visible(ui.speed)!=!speed.empty())
+            gtk_widget_set_visible(ui.speed,!speed.empty());
     }
     void update(bool reveal,bool requested=false){
+        lastRender=g_get_monotonic_time()/1000;
         if(requested)manual=true;
         else if(reveal)manual=false;
-        stopTimers();
         if((reveal||requested)&&!locked)create();
-        if(!win||(!gtk_widget_get_visible(GTK_WIDGET(win))&&!(reveal||requested)))return;
+        if(!win||(!gtk_widget_get_visible(GTK_WIDGET(win))&&!(reveal||requested))){dispatch->visible=false;return;}
         size_t limit=4;
         if(auto surface=gtk_native_get_surface(GTK_NATIVE(win))){
             if(auto monitor=gdk_display_get_monitor_at_surface(gdk_surface_get_display(surface),surface)){
@@ -199,7 +231,9 @@ struct ProgressWindow::View {
             auto it=rows.find(data.id);
             if(it==rows.end())it=rows.emplace(data.id,createRow(data.id)).first;
             auto& row=it->second;updateRow(row,data);
-            gtk_box_reorder_child_after(GTK_BOX(list),row.card,previous);previous=row.card;
+            if(gtk_widget_get_prev_sibling(row.card)!=previous)
+                gtk_box_reorder_child_after(GTK_BOX(list),row.card,previous);
+            previous=row.card;
         }
         if((reveal||requested)&&!locked){
 #if defined(TN_PROGRESS_X11) && defined(GDK_WINDOWING_X11)
@@ -209,16 +243,19 @@ struct ProgressWindow::View {
             gtk_widget_set_visible(GTK_WIDGET(win),TRUE);
         }
         if(requested&&!locked)gtk_window_present(win);
-        if(!manual&&!listing.active&&!listing.queued&&!listing.failed&&!listing.rows.empty()){
+        dispatch->visible=gtk_widget_get_visible(GTK_WIDGET(win));
+        bool autoHide=!manual&&!listing.active&&!listing.queued&&!listing.failed&&!listing.rows.empty();
+        if(autoHide&&!hide){
             hide=g_timeout_add(2600,+[](gpointer ptr)->gboolean{
                 auto self=static_cast<View*>(ptr);self->hide=0;self->dismiss();return G_SOURCE_REMOVE;
             },this);
-        }
-        if(std::any_of(listing.rows.begin(),listing.rows.end(),[](const SendInfo& row){return row.speed.has_value();})){
+        }else if(!autoHide&&hide){g_source_remove(hide);hide=0;}
+        bool speed=dispatch->visible&&std::any_of(listing.rows.begin(),listing.rows.end(),[](const SendInfo& row){return row.speed.has_value();});
+        if(speed&&!speedTimer){
             speedTimer=g_timeout_add(1000,+[](gpointer ptr)->gboolean{
                 auto self=static_cast<View*>(ptr);self->speedTimer=0;self->update(false);return G_SOURCE_REMOVE;
             },this);
-        }
+        }else if(!speed&&speedTimer){g_source_remove(speedTimer);speedTimer=0;}
     }
 };
 ProgressWindow::ProgressWindow(GtkApplication* app):view(std::make_unique<View>(book,app)){}

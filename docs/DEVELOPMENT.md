@@ -13,14 +13,16 @@
 | 仅 APK | `python tools/package.py apk` | APK 和校验清单 |
 | 仅 Windows 桌面端 | `python tools/package.py windows` | amd64 和 arm64 两份 EXE 及校验清单（仅 Windows） |
 | 仅 Linux 桌面端 | `python tools/package.py linux` | amd64 和 arm64 两份 DEB 及校验清单（仅 Linux） |
-| ARM64 核心（Linux 或 WSL） | `./tools/android/core/build-binaries.sh v1.106.6` | `dist/tailscale_1.106.6_arm64.tgz`、`SHA256SUMS` 和 `latest.json` |
+| ARM64 核心（Linux 或 WSL） | `./tools/android/core/build-binaries.sh v1.106.7` | `dist/tailscale_1.106.7_arm64.tgz`、`SHA256SUMS` 和 `latest.json` |
+
+Linux 桌面打包仅去除包内 GUI 和挂载助手副本的调试段，保留本地调试构建。各平台和聚合校验清单在成功出包后同步更新。`python tools/clean_build_cache.py` 预览过期的桌面核心、更新器缓存；确认没有其他构建正在运行后可添加 `--apply` 清理，保留当前和每目标上一版本以及不完整缓存，不触及 `dist` 或 `_history`。
 
 Linux 桌面打包会检查归档本身：安装树中的公共目录须为 root 所有、权限为 0755，普通用户才能加载 Nautilus 扩展。安装验证应使用普通桌面用户检查右键菜单。若旧测试包已留下不可读的目录，覆盖安装同一版本可能保留旧权限；请在干净系统或快照上验证新包，不要递归修改系统目录权限。
 
 ### 环境与输入
 
 - 本机打包依赖 Python 3.9+、JDK 17+、Git，以及 Android SDK Platform 34、Build Tools 34.0.0、Android NDK r27d；用 `ANDROID_SDK_ROOT`（或 `ANDROID_HOME`）和 `ANDROID_NDK_HOME` 指定 SDK/NDK 位置。Windows 构建桌面端还需 PowerShell 7、CMake 3.25+、Ninja、NSIS 和适配目标架构的 MinGW-w64（ARM64 使用 LLVM-MinGW）。Linux 桌面端需 CMake 3.20+、Ninja、pkg-config、GTK4 4.10+、libadwaita 1.4+、GLib/GIO 和 zlib 的开发包，以及 `dpkg-dev`（含 `dpkg-shlibdeps`）。详见[打包说明](../tools/README.md#本机依赖)和 [桌面端构建与测试](../desktop/README.md#构建与测试)。
-- [核心构建脚本](../tools/android/core/build-binaries.sh)以指定上游标签为输入。示例使用 1.106.6。脚本面向 Linux（或 WSL），需要 Git、Python 3、上游标签要求的 Go 工具链及常用 Linux 构建工具。修改 [Go 桥接](../tools/android/core/bridge/)、[移植补丁](../tools/android/core/patches/android-core.patch)或核心内的绕行逻辑后，应重新构建核心。
+- [核心构建脚本](../tools/android/core/build-binaries.sh)以指定上游标签为输入。示例使用 1.106.7（Android 当前更新清单版本，独立于桌面核心锁定版本）。脚本面向 Linux（或 WSL），需要 Git、Python 3、上游标签要求的 Go 工具链及常用 Linux 构建工具。修改 [Go 桥接](../tools/android/core/bridge/)、[移植补丁](../tools/android/core/patches/android-core.patch)或核心内的绕行逻辑后，应重新构建核心。
 - 打包工具从 [module-files.txt](../tools/android/module-files.txt) 收集模块文件。同仓库的核心构建脚本会自动更新 `build/seed-bin/tailscaled-arm64`。若使用已核验的外部 Android 核心包，可解出 `tailscaled`，放到 `build/seed-bin/tailscaled-arm64`；也可用 `TS_ANDROID_CORE` 指定单个 ARM64 核心文件。精简包在安装时下载核心，更新源未发布时使用完整包。
 
 ### APK 与模块接口
@@ -84,7 +86,7 @@ Android 锁屏写入后，[解锁刷新](../android/app/src/module/java/com/aisy
 
 ## 运行测试
 
-两端原生测试脚本都会运行 [desktop-transfer](../tests/desktop-transfer.cpp)。它使用两个回环地址、模拟的 LocalAPI 状态和内存剪贴板，验证 256 KiB UTF-8 正文与桌面写入回执。单独运行时可分别使用 `--receive` 和 `--send`，在两台测试机之间转发回环地址 `127.0.0.2:43821`。文件测试使用模拟 CLI，真实 Taildrop 收发需在已登录的设备上验证。
+两端原生测试脚本都会运行 [desktop-transfer](../tests/desktop-transfer.cpp)。它使用两个回环地址、模拟的 LocalAPI 状态和内存剪贴板，验证 256 KiB UTF-8 正文与桌面写入回执。单独运行时可分别使用 `--receive` 和 `--send`，在两台测试机之间转发回环地址 `127.0.0.2:43821`。文件测试使用模拟 LocalAPI（含长等待、流式上传、接收、取消和身份校验），并由独立 ZIP 解码器检查内容与压缩方式；真实 Taildrop 收发仍需在已登录的设备上验证。
 
 | 范围 | 命令 |
 | --- | --- |

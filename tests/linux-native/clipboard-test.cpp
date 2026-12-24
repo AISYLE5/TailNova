@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "native.hpp"
+#include "../../desktop/common/clipboard.hpp"
+#include "gtk-fixture.hpp"
 #include <cstdio>
+#include <memory>
 #include <gtk/gtk.h>
 
 using namespace tn;
@@ -12,13 +15,7 @@ GdkClipboard* clipboard() {
     return gdk_display_get_clipboard(display);
 }
 
-void pump(int milliseconds) {
-    int64_t until = nowMs() + milliseconds;
-    while (nowMs() < until) {
-        while (g_main_context_iteration(nullptr, FALSE)) {}
-        ::usleep(10000);
-    }
-}
+using gtkFixture::pump;
 
 struct Captured {
     Payload payload;
@@ -27,19 +24,14 @@ struct Captured {
 };
 
 Captured capture() {
-    Captured result;
-    captureClipboard([&](Payload payload, string error) {
-        result.payload = std::move(payload);
-        result.error = std::move(error);
-        result.done = true;
+    auto result=std::make_shared<Captured>();
+    captureClipboard([result](Payload payload, string error) {
+        result->payload = std::move(payload);
+        result->error = std::move(error);
+        result->done = true;
     });
-    int64_t until = nowMs() + 6000;
-    while (!result.done && nowMs() < until) {
-        while (g_main_context_iteration(nullptr, FALSE)) {}
-        ::usleep(10000);
-    }
-    require(result.done, "clipboard capture timed out");
-    return result;
+    require(gtkFixture::wait([&]{return result->done;},6000), "clipboard capture timed out");
+    return std::move(*result);
 }
 
 void testText() {
@@ -99,6 +91,22 @@ void offerWithText(const char* mime, const string& raw, const string& plain) {
     pump(30);
 }
 
+void testRawPng(const string& path) {
+    gchar* bytes=nullptr;gsize count=0;require(g_file_get_contents(path.c_str(),&bytes,&count,nullptr));
+    string exact(bytes,count);g_free(bytes);
+    require(checkedPngEnvelope(exact));
+    offerWithText("image/png",exact,"not the image");
+    auto result=capture();
+    require(result.error.empty()&&result.payload.png==exact&&result.payload.text.empty());
+    string corrupt=exact;corrupt.back()^=1;
+    offerWithText("image/png",corrupt,"not an image");
+    result=capture();
+    require(!result.error.empty()&&result.payload.png.empty()&&result.payload.text.empty());
+    string oversized=exact;oversized[16]=char(0x7f); // reject dimensions before decoding
+    offerWithText("image/png",oversized,"not an image");
+    result=capture();require(!result.error.empty()&&result.payload.text.empty());
+}
+
 void testDesktopFileFormats(const string& first, const string& second) {
     char* a = g_filename_to_uri(first.c_str(), nullptr, nullptr);
     char* b = g_filename_to_uri(second.c_str(), nullptr, nullptr);
@@ -134,11 +142,13 @@ int main(int argc, char** argv) {
         std::fputs("usage: clipboard-test IMAGE_PNG FIRST_FILE SECOND_FILE\n", stderr);
         return 2;
     }
+    if(!gtkFixture::isolated())return 2;
     gtk_init();
     try {
         testText();
         puts("ok: clipboard text");
         testImage(argv[1]);
+        testRawPng(argv[1]);
         puts("ok: clipboard image");
         testFiles(argv[2], argv[3]);
         testDesktopFileFormats(argv[2], argv[3]);

@@ -34,44 +34,53 @@ struct Job {
     }
 };
 
-// The platform queue holds its lock while updating jobs and its wakeup signal.
+// The platform queue holds its lock while updating jobs and wake signals.
+// File and text lanes share a single memory/count admission budget.
 class Jobs {
-    struct Pending {
-        Job job;
-        size_t bytes;
-    };
-    std::deque<Pending> pending;
-    std::optional<size_t> active;
-    size_t bytes = 0;
+    struct Pending { Job job;size_t bytes; };
+    struct Lane { std::deque<Pending> pending;std::optional<size_t> active; };
+    Lane lanes[2];
+    size_t bytes=0,count=0;
+    static constexpr size_t byteLimit=128*1024*1024;
     void discardCancelled(){
-        for(auto it=pending.begin();it!=pending.end();){
+        for(auto& lane:lanes)for(auto it=lane.pending.begin();it!=lane.pending.end();){
             if(it->job.progress&&it->job.progress->cancelRequested()){
-                bytes-=it->bytes;it=pending.erase(it);
+                bytes-=it->bytes;--count;it=lane.pending.erase(it);
             }else ++it;
         }
     }
 public:
-    bool empty() const { return pending.empty(); }
-    void push(Job job) {
-        discardCancelled();
-        size_t size = job.item.bytes();
-        require(pending.size() + active.has_value() < 32 && size <= 128 * 1024 * 1024 - bytes,
-                tr(TN_TEXT("发送队列已满，请稍后再试。"), TN_TEXT("Send queue full. Try again later.")));
-        pending.push_back({std::move(job), size});
-        bytes += size;
+    static size_t laneFor(const Job& job){
+        const auto& p=job.item;
+        bool text=!p.text.empty()&&p.paths.empty()&&p.png.empty();
+#ifdef _WIN32
+        text=text&&!p.bitmap;
+#endif
+        return text?1:0;
     }
-    bool pop(Job& job) {
-        require(!active);
+    bool empty(size_t lane=0) const {return lanes[lane].pending.empty();}
+    void push(Job job,size_t lane=0){
         discardCancelled();
-        if (empty()) return false;
-        job = std::move(pending.front().job);
-        active = pending.front().bytes;
-        pending.pop_front();
-        return true;
+        auto size=job.item.bytes();
+        require(count<32&&size<=byteLimit-bytes,
+                tr(TN_TEXT("发送队列已满，请稍后再试。"),TN_TEXT("Send queue full. Try again later.")));
+        lanes[lane].pending.push_back({std::move(job),size});
+        bytes+=size;++count;
     }
-    void finish() {
-        bytes -= active.value_or(0);
-        active.reset();
+    bool pop(Job& job,size_t index=0){
+        auto& lane=lanes[index];require(!lane.active);
+        discardCancelled();
+        if(lane.pending.empty())return false;
+        job=std::move(lane.pending.front().job);
+        lane.active=lane.pending.front().bytes;lane.pending.pop_front();return true;
+    }
+    void finish(size_t index=0){
+        auto& lane=lanes[index];require(lane.active.has_value());
+        bytes-=*lane.active;--count;lane.active.reset();
+    }
+    void clear(){
+        for(auto& lane:lanes){lane.pending.clear();lane.active.reset();}
+        bytes=count=0;
     }
 };
 } // namespace tn

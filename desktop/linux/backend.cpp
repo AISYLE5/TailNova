@@ -8,19 +8,26 @@
 
 namespace tn {
 namespace {
-CoreUnit queryUnit(GDBusConnection* bus,const char* name){
-    // LoadUnit reads the unit metadata even when a disabled unit is not
-    // already cached by systemd. GetUnit alone can confuse a stopped official
-    // installation with an absent one.
-    auto* unit=g_dbus_connection_call_sync(bus,"org.freedesktop.systemd1",
-        "/org/freedesktop/systemd1","org.freedesktop.systemd1.Manager","LoadUnit",
-        g_variant_new("(s)",name),G_VARIANT_TYPE("(o)"),G_DBUS_CALL_FLAGS_NONE,1500,nullptr,nullptr);
-    if(!unit)return CoreUnit::Unknown;
-    const char* path;
-    g_variant_get(unit,"(&o)",&path);
-    auto* values=g_dbus_connection_call_sync(bus,"org.freedesktop.systemd1",path,
-        "org.freedesktop.DBus.Properties","GetAll",g_variant_new("(s)","org.freedesktop.systemd1.Unit"),
-        G_VARIANT_TYPE("(a{sv})"),G_DBUS_CALL_FLAGS_NONE,1500,nullptr,nullptr);
+CoreUnit queryUnit(GDBusConnection* bus,const char* name,const char* path){
+    auto properties=[&](const char* unitPath){
+        return g_dbus_connection_call_sync(bus,"org.freedesktop.systemd1",unitPath,
+            "org.freedesktop.DBus.Properties","GetAll",g_variant_new("(s)","org.freedesktop.systemd1.Unit"),
+            G_VARIANT_TYPE("(a{sv})"),G_DBUS_CALL_FLAGS_NONE,1500,nullptr,nullptr);
+    };
+    // The canonical systemd object path is stable. On the hot path a loaded
+    // unit needs only one real properties query, not LoadUnit + GetAll.
+    auto* values=properties(path);
+    if(!values){
+        // An uninstantiated unit may still be installed/disabled. Load it
+        // before classifying; never infer absence from a missing object.
+        auto* unit=g_dbus_connection_call_sync(bus,"org.freedesktop.systemd1",
+            "/org/freedesktop/systemd1","org.freedesktop.systemd1.Manager","LoadUnit",
+            g_variant_new("(s)",name),G_VARIANT_TYPE("(o)"),G_DBUS_CALL_FLAGS_NONE,1500,nullptr,nullptr);
+        if(!unit)return CoreUnit::Unknown;
+        const char* loadedPath;g_variant_get(unit,"(&o)",&loadedPath);
+        values=properties(loadedPath);
+        g_variant_unref(unit);
+    }
     CoreUnit result=CoreUnit::Unknown;
     if(values){
         auto* dict=g_variant_get_child_value(values,0);
@@ -32,13 +39,13 @@ CoreUnit queryUnit(GDBusConnection* bus,const char* name){
             result=classifyUnit(load,active,policy);
         g_variant_unref(dict);g_variant_unref(values);
     }
-    g_variant_unref(unit);return result;
+    return result;
 }
 struct Units{CoreUnit off=CoreUnit::Unknown,priv=CoreUnit::Unknown;};
 Units units(){
     auto* bus=g_bus_get_sync(G_BUS_TYPE_SYSTEM,nullptr,nullptr);
     if(!bus)return {};
-    Units result{queryUnit(bus,"tailscaled.service"),queryUnit(bus,"tailnova-core.service")};
+    Units result{queryUnit(bus,"tailscaled.service",officialUnitPath),queryUnit(bus,"tailnova-core.service",privateUnitPath)};
     g_object_unref(bus);return result;
 }
 }

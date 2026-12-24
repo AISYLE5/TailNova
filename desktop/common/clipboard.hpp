@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 #include "native.hpp"
+#include <zlib.h>
 
 namespace tn {
 constexpr size_t pixelLimit = 32 * 1024 * 1024;
@@ -8,6 +9,35 @@ constexpr size_t pathCountLimit = 100000;
 constexpr size_t pathBytesLimit = 8 * 1024 * 1024;
 inline bool validPng(string_view data) {
     return data.size() >= 45 && data.size() <= imageLimit && data.starts_with("\x89PNG\r\n\x1a\n");
+}
+// Header and CRC validation before giving a PNG to the platform decoder.
+// Decoding itself is delegated to WIC / GdkPixbuf (including every scanline).
+inline uint32_t pngU32(const char* p) {
+    auto b=reinterpret_cast<const unsigned char*>(p);
+    return uint32_t(b[0])<<24|uint32_t(b[1])<<16|uint32_t(b[2])<<8|b[3];
+}
+inline bool pngDimensions(string_view data) {
+    if(data.size()<33||!data.starts_with("\x89PNG\r\n\x1a\n")||
+        pngU32(data.data()+8)!=13||data.substr(12,4)!="IHDR")return false;
+    uint32_t width=pngU32(data.data()+16),height=pngU32(data.data()+20);
+    return width&&height&&uint64_t(width)*height<=pixelLimit;
+}
+inline bool checkedPngEnvelope(string_view data) {
+    if(!validPng(data)||!pngDimensions(data))return false;
+    size_t pos=8;
+    bool idat=false;
+    while(data.size()-pos>=12){
+        auto p=data.data()+pos;
+        const size_t length=pngU32(p);
+        if(length>data.size()-pos-12)return false;
+        auto type=data.substr(pos+4,4);
+        const auto crc=crc32(0,reinterpret_cast<const Bytef*>(p+4),uInt(length+4));
+        if(uint32_t(crc)!=pngU32(p+8+length))return false;
+        if(type=="IDAT")idat=true;
+        pos+=length+12;
+        if(type=="IEND")return idat&&length==0&&pos==data.size();
+    }
+    return false;
 }
 inline bool validText(string_view text) {
     return !text.empty() && text.size() <= textLimit && text.find('\0') == string_view::npos && validUtf8(text);

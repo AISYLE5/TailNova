@@ -1,63 +1,88 @@
+# Safe suite. Run in PowerShell 7; the installer script fixtures run in the
+# same Windows PowerShell host as setup. No installation or live account changes.
+[CmdletBinding()]
+param([switch]$SkipBuild, [switch]$FixturesOnly)
+
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
+$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') {'arm64'} else {'amd64'}
+$native = Join-Path $root $(if ($arch -eq 'arm64') {'build/native-arm64'} else {'build/native'})
+$go = if ($env:GO) {$env:GO} elseif (Get-Command go -ErrorAction SilentlyContinue) {'go'}
+      else {Join-Path $root 'build/toolchain/go/bin/go.exe'}
+$winPS = Join-Path $env:WINDIR 'System32/WindowsPowerShell/v1.0/powershell.exe'
+$common = Join-Path $PSScriptRoot '../fixture.py'
+. "$PSScriptRoot/paths.ps1"
 
-$arch=if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {'arm64'} else {'amd64'}
-& "$root/desktop/windows/build.ps1" -Tests -Arch $arch
-$native=Join-Path $root $(if ($arch -eq 'arm64') {'build/native-arm64'} else {'build/native'})
-$fixture = Join-Path $root ("build/work/tests/native-tests-" + [guid]::NewGuid().ToString('N'))
-$keepFixture = $true
+# External commands, including child Windows PowerShell, must not silently fail.
+function Run([string]$Exe, [string[]]$Arguments) {
+    & $Exe @Arguments
+    if ($LASTEXITCODE -ne 0) {throw "$Exe exited $LASTEXITCODE"}
+}
 
+# Never inherit opt-ins that address a real installation, daemon, unit or
+# external fixture. Reintroduce only our own paths for the interop process.
+$optIns = @('TN_TEST_INSTALLED_SCM','TAILNOVA_TEST_ARCHIVE','TN_NETNS','TN_TEST_DIR',
+    'TN_TEST_SWITCH_USER_UNITS','TN_NATIVE_TEST','TN_NATIVE_DIR','TN_NATIVE_FIXTURE')
+$goEnvironment = @{ GOOS='windows'; GOARCH=$arch; GOWORK='off'; GOTOOLCHAIN='local'; GOFLAGS=''; CGO_ENABLED=$(if ($arch -eq 'amd64') {'1'} else {'0'}) }
+$savedEnvironment = @{}
 try {
-    # Test the same Windows PowerShell host used by setup. The process, file and
-    # registry tests use disposable paths; no network services or accounts change.
-    foreach($test in 'installer-service','install-transaction','registry-cleanup','install-locks','cli-path','start-shortcuts') {
-        & "$env:WINDIR/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PSScriptRoot/$test.ps1"
+    foreach ($name in $optIns) {
+        $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name,'Process')
+        [Environment]::SetEnvironmentVariable($name,$null,'Process')
     }
-    python "$PSScriptRoot/core-handoff.py"
-    $go = if ($env:GO) { $env:GO } else { 'go' }
-    & $go -C "$root/desktop/updater" test -count=1 ./...
-    # Build a small Unicode fixture with an empty folder, a hidden file and data
-    # that must survive the ZIP round trip byte for byte.
-    New-Item -ItemType Directory -Force -Path "$fixture/测试目录/空文件夹" | Out-Null
-    [IO.File]::WriteAllText("$fixture/测试目录/中文.txt", "hello🌐")
-    [IO.File]::WriteAllBytes("$fixture/测试目录/随机.bin", [Security.Cryptography.RandomNumberGenerator]::GetBytes(400000))
-    [IO.File]::WriteAllText("$fixture/测试目录/hidden", "")
-    [IO.File]::SetAttributes("$fixture/测试目录/hidden", [IO.FileAttributes]::Hidden)
+    foreach ($name in $goEnvironment.Keys) {
+        $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name,'Process')
+        [Environment]::SetEnvironmentVariable($name,$goEnvironment[$name],'Process')
+    }
+    foreach ($test in 'installer-service','install-transaction','registry-cleanup','install-locks','cli-path','start-shortcuts') {
+        Run $winPS @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',"$PSScriptRoot/$test.ps1")
+    }
+    Run python @("$PSScriptRoot/core-handoff.py")
+    if ($FixturesOnly) {
+        Write-Host 'PASS Windows isolated fixtures'
+        return
+    }
 
-    & "$native/flyout-test.exe"
-    & "$native/tray-registration-test.exe"
-    & "$native/native-tests.exe" $fixture
-    & "$native/desktop-transfer.exe"
+    if (!$SkipBuild) { & "$root/desktop/windows/build.ps1" -Tests -Arch $arch }
+    foreach ($image in 'flyout-test','tray-registration-test','native-tests','native-integration','desktop-transfer') {
+        if (!(Test-Path -LiteralPath "$native/$image.exe" -PathType Leaf)) {throw "Missing $image.exe; rebuild with -Tests"}
+    }
+    Run $go @('-C',"$root/desktop/updater",'test','-count=1','./...')
 
-    # The integration program is also the mock peer process used by the Go bridge
-    # interop tests; point both at the same fixture directory.
-    $env:TN_NATIVE_DIR = $fixture
-    $env:TN_NATIVE_TEST = Join-Path $native 'native-integration.exe'
-    $race=@()
-    if ($arch -eq "amd64") {$race=@("-race")}
-    & $go -C "$root/tools/android/core" test @race -count=1 -timeout 45s ./bridge
+    # Only this run owns the newly generated fixture. Preserve it when any test
+    # fails, and restore caller environment even if interop raises an exception.
+    $base = Join-Path $root 'build/work/tests'
+    [IO.Directory]::CreateDirectory($base) | Out-Null
+    $base = (Resolve-Path -LiteralPath $base).Path
+    $fixture = New-TestDirectory $base 'native-tests-'
+    $passed = $false
+    try {
+        Run python @($common,'create',$fixture)
+        Run "$native/flyout-test.exe" @()
+        Run "$native/tray-registration-test.exe" @()
+        Run "$native/native-tests.exe" @($fixture)
+        Run "$native/desktop-transfer.exe" @()
 
-    # Check the archive with an independent decoder from the one that wrote it.
-    [IO.Compression.ZipFile]::ExtractToDirectory("$fixture/sample.zip", "$fixture/extracted")
-    foreach ($file in @('中文.txt', '随机.bin', 'hidden')) {
-        $original = (Get-FileHash "$fixture/测试目录/$file").Hash
-        $extracted = (Get-FileHash "$fixture/extracted/测试目录/$file").Hash
-        if ($original -ne $extracted) {
-            throw "Archive mismatch for $file"
+        $env:TN_NATIVE_DIR = $fixture
+        $env:TN_NATIVE_TEST = Join-Path $native 'native-integration.exe'
+        $race = @()
+        if ($arch -eq 'amd64') {$race = @('-race')}
+        Run $go (@('-C',"$root/tools/android/core",'test') + $race + @('-count=1','-timeout','45s','./bridge'))
+        Run python @($common,'verify',$fixture)
+        $passed = $true
+    } finally {
+        if (Test-Path -LiteralPath $fixture) {
+            if ($passed) {
+                Remove-TestDirectory $base $fixture 'native-tests-'
+            } else {
+                Write-Host "Fixture kept at $fixture"
+            }
         }
     }
-    if (!(Test-Path "$fixture/extracted/测试目录/空文件夹")) {
-        throw 'Missing empty folder'
-    }
-
-    Remove-Item -LiteralPath $fixture -Recurse -Force
-    $keepFixture = $false
-    Write-Host 'PASS windows-native'
+    Write-Host 'PASS Windows desktop'
 } finally {
-    $env:TN_NATIVE_TEST = $null
-    $env:TN_NATIVE_DIR = $null
-    if ($keepFixture -and (Test-Path -LiteralPath $fixture)) {
-        Write-Host "Fixture kept at $fixture"
+    foreach ($name in $savedEnvironment.Keys) {
+        [Environment]::SetEnvironmentVariable($name,$savedEnvironment[$name],'Process')
     }
 }

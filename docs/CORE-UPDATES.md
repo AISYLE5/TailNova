@@ -28,7 +28,7 @@ Android 更新器只接受比当前版本新的核心，并等待清单中的发
 
 ### 构建与发布
 
-[Android 核心工作流](../.github/workflows/android-core-update.yml)每天 06:17 UTC 检查上游，定时任务只为比已发布清单更新的版本构建。推送 `v<版本>-android` 标签或手动触发也可构建；手动触发时 `publish` 默认是 `true`，**只验证构建时应选 `false`**。例如，在仓库根目录运行 `bash tools/android/core/build-binaries.sh v1.106.6` 可为指定的上游标签构建 Android 核心。这个脚本自身不公开发布。
+[Android 核心工作流](../.github/workflows/android-core-update.yml)每天 06:17 UTC 检查上游，定时任务只为比已发布清单更新的版本构建。推送 `v<版本>-android` 标签或手动触发也可构建；手动触发时 `publish` 默认是 `true`，**只验证构建时应选 `false`**。例如，在仓库根目录运行 `bash tools/android/core/build-binaries.sh v1.106.7` 可为指定的上游标签构建 Android 核心。这个脚本自身不公开发布。
 
 发布时先创建标签为 `v<版本>-android` 的 GitHub **预发行版**（不设为 Latest），上传 `tailscale_<版本>_arm64.tgz`、`SHA256SUMS`、`latest.json` 和 `LICENSE`。成功后才将 `latest.json` 补上 `repo` 和 `publishedAtEpoch`，写入 `main` 分支的 `feeds/tailscaled-update.json`。`status: unpublished` 表示该清单未发布，不应把它当成可下载版本。
 

@@ -2,6 +2,7 @@
 // Test fixture uses only synthetic peers and a private, never-displayed desktop.
 #include "../../desktop/windows/flyout.hpp"
 #include <cstdio>
+#include <cstdlib>
 #include <oleacc.h>
 
 using namespace tn;

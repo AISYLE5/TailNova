@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "../common/files.hpp"
-#include "process.hpp"
 #include "transport.hpp"
 #include <bcrypt.h>
 #include <tlhelp32.h>
 namespace tn {
 namespace {
-// Let the official interactive client collect its own inbox. If only its
-// service is running, do a single authorized get into the same Downloads
-// folder; never run a second long-lived collector against the shared daemon.
 bool officialTrayInSession() {
     DWORD session=0;
     if (!ProcessIdToSessionId(GetCurrentProcessId(),&session)) return true;
@@ -22,87 +18,80 @@ bool officialTrayInSession() {
     } while (Process32NextW(snap,&item));
     return false;
 }
-wstring commandLine(const PathList& args) {
-    wstring command;
-    for (const auto& arg : args) {
-        if (!command.empty()) command += L' ';
-        command += L"\"" + arg + L"\"";
-    }
-    return command;
-}
-void call(wstring args,DWORD timeout,TransferInput input={},bool discard=false) {
-    if(input.progress)input.progress->checkCancelled();
-    auto path=input.official?known(FOLDERID_ProgramFilesX64)+L"\\Tailscale\\tailscale.exe":cli();
-    auto [inputPipe,outputPipe,process,job]=launch(path,std::move(args),discard,true);
-    TransferOutput output;
-    Handle reader,writer;
-    Finally join{[&] {
-        job.close(); // end the wrapper and private CLI before draining inherited pipes
-        if (writer){
-            if(input.progress&&input.progress->cancelRequested())CancelSynchronousIo(writer);
-            WaitForSingleObject(writer,INFINITE);
-        }
-        if (reader) WaitForSingleObject(reader,INFINITE);
-    }};
-    if (!discard) reader=worker([&] {
-        char buffer[8192];
-        DWORD n;
-        while (ReadFile(outputPipe,buffer,sizeof buffer,&n,nullptr) && n)
-            output.consume({buffer,n});
-    });
-    if (input) {
-        writer=worker([&] {
-            try {
-                input.writeTo(inputPipe);
-            } catch (...) {
-                // Never signal successful EOF after a partial stream.
-                TerminateProcess(process,1);
-                throw;
-            }
-            inputPipe.close();
-        });
-    } else inputPipe.close();
-    HANDLE wait[]={process,nullptr,nullptr};
-    DWORD count=1;
-    if(input.progress)wait[count++]=input.progress->cancelEvent();
-    if(stopping)wait[count++]=stopping;
-    require(WaitForMultipleObjects(count,wait,FALSE,timeout)==WAIT_OBJECT_0);
-    DWORD code=1;
-    require(GetExitCodeProcess(process,&code) && code==0);
-    for (HANDLE h:{writer.h,reader.h})
-        if (h) require(WaitForSingleObject(h,INFINITE)==WAIT_OBJECT_0 && GetExitCodeThread(h,&code) && !code);
-    require(!output.failed);
+namespace file {
+wstring directory(const wstring& path){
+    wstring absolute(32768,0);auto n=GetFullPathNameW(path.c_str(),DWORD(absolute.size()),absolute.data(),nullptr);
+    require(n>0&&n<absolute.size());absolute.resize(n);
+    int ec=SHCreateDirectoryExW(nullptr,absolute.c_str(),nullptr);
+    require(ec==ERROR_SUCCESS||ec==ERROR_ALREADY_EXISTS||ec==ERROR_FILE_EXISTS);
+    auto attrs=GetFileAttributesW(absolute.c_str());require(attrs!=INVALID_FILE_ATTRIBUTES&&(attrs&FILE_ATTRIBUTE_DIRECTORY));
+    if(absolute.back()!=L'\\'&&absolute.back()!=L'/')absolute+=L'\\';
+    return absolute;
 }
 }
-// File collection always runs in the background. It shares the receiver's
-// stop event and the same restricted process handles as sends.
-void collectFiles() {
-    for (;;) {
-        try {
-            auto source=activeBackend();
-            if (source==Backend::Official && !officialTrayInSession()) {
-                auto dir=known(FOLDERID_Downloads);
-                TransferInput official{};official.official=true;
-                call(commandLine({L"file",L"get",L"--conflict=rename",dir}),transferTimeoutMs,official,true);
+}
+void collectFiles(HANDLE rebind) {
+    DWORD backoff=collectorRetryMs;
+    while(!stopped()){
+        if(rebind)ResetEvent(rebind);
+        auto source=Backend::Unavailable;bool retry=true;
+        try{
+            source=activeBackend();
+            if(source!=Backend::Unavailable){
+                const bool official=source==Backend::Official;
+                auto dir=official?known(FOLDERID_Downloads):wide(receiveDir());
+                retry=!collectInbox(dir,official,rebind,official?std::function<bool()>([]{return !officialTrayInSession();}):std::function<bool()>{});
+                backoff=collectorRetryMs;
+                if(!retry)continue;
             }
-            if (source!=Backend::Private) {
-                if (WaitForSingleObject(stopping,collectorRetryMs)==WAIT_OBJECT_0) break;
-                continue;
-            }
-            auto dir=wide(receiveDir());
-            int result=SHCreateDirectoryExW(nullptr,dir.c_str(),nullptr);
-            require(result==ERROR_SUCCESS || result==ERROR_ALREADY_EXISTS);
-            call(commandLine(collectCommand(dir)),INFINITE,{},true);
-        } catch (const Error&) {}
-        if (stopped() || WaitForSingleObject(stopping,collectorRetryMs)==WAIT_OBJECT_0) break;
+        }catch(...){}
+        if(stopped())break;
+        DWORD delay=source==Backend::Unavailable&&rebind?INFINITE:backoff;
+        HANDLE waits[]={stopping,rebind};
+        DWORD result=WaitForMultipleObjects(rebind?2:1,waits,FALSE,delay);
+        if(result==WAIT_OBJECT_0||result==WAIT_FAILED)break;
+        if(result==WAIT_OBJECT_0+1)backoff=collectorRetryMs;
+        else backoff=std::min<DWORD>(backoff*2,60000);
     }
 }
-
 void randomBytes(unsigned char (&bytes)[16]) {
     require(!BCryptGenRandom(nullptr, bytes, sizeof bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG));
 }
-
-void runFileCp(const PathList& args, TransferInput input) {
-    call(commandLine(args), transferTimeoutMs, input);
+InputFile openSendFile(const NativeString& path,uint64_t& size){
+    Handle file(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_SEQUENTIAL_SCAN,nullptr));
+    BY_HANDLE_FILE_INFORMATION info{};
+    require(file&&GetFileInformationByHandle(file,&info)&&!(info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)));
+    size=(uint64_t(info.nFileSizeHigh)<<32)|info.nFileSizeLow;
+    require(size<=INT64_MAX);
+    return file;
+}
+void receiveFileAtomically(const NativeString& path,const NativeString& name,
+                           const LocalProducer& body,const std::function<void()>& beforePublish){
+    require(validTaildropName(utf8(name)));
+    auto dir=file::directory(path);
+    auto temp=dir+L".tailnova-"+wide(randomReceiveName())+L".part";
+    Handle out(CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,
+        FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));require(out);
+    bool published=false;
+    Finally cleanup{[&]{out.close();if(!published)DeleteFileW(temp.c_str());}};
+    body([&](string_view data){writeAll(out,data.data(),data.size());});
+    require(FlushFileBuffers(out));out.close();
+    // Preserve upstream Taildrop quarantine (Mark of the Web) on all received files.
+    {
+        auto zone=temp+L":Zone.Identifier";
+        Handle ads(CreateFileW(zone.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr));
+        require(ads);
+        constexpr string_view content="[ZoneTransfer]\r\nZoneId=3";
+        writeAll(ads,content.data(),content.size());require(FlushFileBuffers(ads));
+    }
+    beforePublish();
+    for(unsigned n=0;n<1000;++n){
+        auto target=dir+numberedReceiveName(name,n);
+        if(MoveFileExW(temp.c_str(),target.c_str(),MOVEFILE_WRITE_THROUGH)){published=true;return;}
+        auto ec=GetLastError();
+        require(ec==ERROR_FILE_EXISTS||ec==ERROR_ALREADY_EXISTS||GetFileAttributesW(target.c_str())!=INVALID_FILE_ATTRIBUTES);
+    }
+    require(false,tr(L"无法为接收的文件选择无冲突文件名。",L"Cannot choose a non-conflicting receive filename."));
 }
 } // namespace tn

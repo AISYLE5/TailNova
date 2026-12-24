@@ -19,7 +19,13 @@ public:
 
 private:
     struct Session;
+    struct RetiredPane;
+    void closeCurrent(bool fromStackNotify);
+    bool flushRetired();
+    void cancelDeferredOpen();
     Core& core;
     std::shared_ptr<Session> current;
+    std::shared_ptr<RetiredPane> retired;
+    guint deferredOpen=0;
 };
 } // namespace tn

@@ -8,7 +8,8 @@ struct SendPicker::Session : std::enable_shared_from_this<Session> {
     string fixedTarget;
     GtkWindow* win = nullptr;
     GtkStack* stack=nullptr;GtkWidget *pane=nullptr,*previous=nullptr;
-    GtkWidget *list = nullptr, *message = nullptr, *scroll = nullptr;
+    GtkWidget *list = nullptr, *message = nullptr, *scroll = nullptr,*back=nullptr;
+    GtkEventController* keys=nullptr;
     guint focusTimer = 0, deadline = 0;
     bool wasActive = false, busy = false, populated = false;
 
@@ -20,7 +21,7 @@ struct SendPicker::Session : std::enable_shared_from_this<Session> {
     // GTK has finished reading the current Wayland clipboard offer.
     void choose(string key) {
         auto keep = shared_from_this();
-        if (key.empty() || busy || locked || owner.core.quitting) return;
+        if (!win || key.empty() || busy || locked || owner.core.quitting) return;
         busy = true;
         if (deadline) { g_source_remove(deadline); deadline = 0; }
         if (!paths.empty()) {
@@ -41,6 +42,7 @@ struct SendPicker::Session : std::enable_shared_from_this<Session> {
     }
 
     void focusChanged() {
+        if (!win) return;
         if (gtk_window_is_active(win)) {
             wasActive = true;
             if (!fixedTarget.empty() && !busy && !focusTimer) {
@@ -58,25 +60,106 @@ struct SendPicker::Session : std::enable_shared_from_this<Session> {
     }
 };
 
+// GTK emits notify::visible-child before completing the corresponding
+// GtkSelectionModel change. Removing a page in that signal handler invalidates
+// GTK's still-pending position/count notification. Retire the session now, but
+// remove its hidden pane only after GTK has completed the selection change.
+struct SendPicker::RetiredPane {
+    GWeakRef stack{},pane{},previous{};
+    guint source=0;
+    RetiredPane(GtkStack* parent,GtkWidget* child,GtkWidget* back){
+        g_weak_ref_init(&stack,G_OBJECT(parent));g_weak_ref_init(&pane,G_OBJECT(child));
+        g_weak_ref_init(&previous,back?G_OBJECT(back):nullptr);
+    }
+    ~RetiredPane(){g_weak_ref_clear(&stack);g_weak_ref_clear(&pane);g_weak_ref_clear(&previous);}
+    bool emitting(){
+        auto* obj=static_cast<GObject*>(g_weak_ref_get(&stack));
+        bool active=obj&&g_signal_get_invocation_hint(obj);
+        if(obj)g_object_unref(obj);
+        return active;
+    }
+    void remove(){
+        auto* parent=static_cast<GObject*>(g_weak_ref_get(&stack));
+        auto* child=static_cast<GObject*>(g_weak_ref_get(&pane));
+        if(parent&&child&&gtk_widget_get_parent(GTK_WIDGET(child))==GTK_WIDGET(parent)){
+            auto* back=static_cast<GObject*>(g_weak_ref_get(&previous));
+            if(back&&gtk_stack_get_visible_child(GTK_STACK(parent))==GTK_WIDGET(child)&&
+                gtk_widget_get_parent(GTK_WIDGET(back))==GTK_WIDGET(parent))
+                gtk_stack_set_visible_child(GTK_STACK(parent),GTK_WIDGET(back));
+            if(back)g_object_unref(back);
+            gtk_stack_remove(GTK_STACK(parent),GTK_WIDGET(child));
+        }
+        if(child)g_object_unref(child);
+        if(parent)g_object_unref(parent);
+    }
+};
 GtkWindow* SendPicker::window() const { return current ? current->win : nullptr; }
 
-void SendPicker::close() {
+void SendPicker::cancelDeferredOpen(){
+    if(deferredOpen){g_source_remove(deferredOpen);deferredOpen=0;}
+}
+bool SendPicker::flushRetired(){
+    auto pending=retired;
+    if(!pending)return true;
+    if(pending->source){
+        if(pending->emitting())return false;
+        g_source_remove(pending->source);pending->source=0;
+        pending->remove();
+    }
+    retired.reset();return true;
+}
+void SendPicker::close(){
+    cancelDeferredOpen();flushRetired();closeCurrent(false);
+}
+void SendPicker::closeCurrent(bool fromStackNotify) {
     auto s = std::move(current);
     if (!s) return;
     if (s->focusTimer) { g_source_remove(s->focusTimer); s->focusTimer = 0; }
     if (s->deadline) { g_source_remove(s->deadline); s->deadline = 0; }
     auto* win = s->win;
     s->win = nullptr;
+    // A stack transition or an external widget reference can keep old controls
+    // alive after close. Disconnect every handler using the retired Session.
     g_signal_handlers_disconnect_by_data(win, s.get());
+    if(s->list)g_signal_handlers_disconnect_by_data(s->list,s.get());
+    if(s->back)g_signal_handlers_disconnect_by_data(s->back,s.get());
+    if(s->keys)g_signal_handlers_disconnect_by_data(s->keys,s.get());
     if(s->stack){
         g_signal_handlers_disconnect_by_data(s->stack,s.get());
-        if(gtk_stack_get_visible_child(s->stack)==s->pane && s->previous)gtk_stack_set_visible_child(s->stack,s->previous);
-        gtk_stack_remove(s->stack,s->pane);
+        if(fromStackNotify||g_signal_get_invocation_hint(s->stack)){
+            auto pending=retired=std::make_shared<RetiredPane>(s->stack,s->pane,s->previous);
+            pending->source=g_idle_add_full(G_PRIORITY_DEFAULT_IDLE,+[](gpointer data)->gboolean{
+                auto pending=*static_cast<std::shared_ptr<RetiredPane>*>(data);
+                // Nested main loops during model notification must not remove
+                // the page either. The next normal idle is safe.
+                if(pending->emitting())return G_SOURCE_CONTINUE;
+                pending->source=0;pending->remove();return G_SOURCE_REMOVE;
+            },new std::shared_ptr<RetiredPane>(pending),+[](gpointer data){delete static_cast<std::shared_ptr<RetiredPane>*>(data);});
+        }else{
+            if(gtk_stack_get_visible_child(s->stack)==s->pane && s->previous)gtk_stack_set_visible_child(s->stack,s->previous);
+            gtk_stack_remove(s->stack,s->pane);
+        }
     }else gtk_window_destroy(win);
 }
 
 bool SendPicker::open(PathList paths, const string& token, string fixedTarget) {
     if (core.quitting || locked) return false;
+    cancelDeferredOpen();
+    if(!flushRetired()){
+        // An immediate reopen from a nested stack signal must wait for the old
+        // page to retire, otherwise we could create duplicate send-target pages.
+        struct Open {SendPicker* picker;std::weak_ptr<int> life;PathList paths;string token,target;};
+        deferredOpen=g_idle_add_full(G_PRIORITY_DEFAULT_IDLE,+[](gpointer data)->gboolean{
+            auto& req=*static_cast<Open*>(data);
+            if(!req.life.lock()||req.picker->core.quitting)return G_SOURCE_REMOVE;
+            if(req.picker->retired&&req.picker->retired->emitting())return G_SOURCE_CONTINUE;
+            req.picker->deferredOpen=0;
+            bool choose=req.target.empty();
+            if(req.picker->open(std::move(req.paths),req.token,std::move(req.target))&&choose)req.picker->core.refresh(true);
+            return G_SOURCE_REMOVE;
+        },new Open{this,core.lifetime(),std::move(paths),token,std::move(fixedTarget)},+[](gpointer data){delete static_cast<Open*>(data);});
+        return false;
+    }
     if (current && !current->busy &&
         (current->paths != paths || current->fixedTarget != fixedTarget)) close();
     if (current) {
@@ -101,9 +184,9 @@ bool SendPicker::open(PathList paths, const string& token, string fixedTarget) {
         s->previous=gtk_stack_get_visible_child(s->stack);s->pane=box;
         gtk_stack_add_named(s->stack,box,"send-target");gtk_stack_set_visible_child(s->stack,box);
         g_signal_connect(s->stack,"notify::visible-child",G_CALLBACK(+[](GtkStack* stack,GParamSpec*,gpointer data){
-            auto s=static_cast<Session*>(data);if(gtk_stack_get_visible_child(stack)!=s->pane)s->owner.close();
+            auto s=static_cast<Session*>(data);if(gtk_stack_get_visible_child(stack)!=s->pane)s->owner.closeCurrent(true);
         }),s.get());
-        auto back=gtk_button_new_with_label(tr("取消发送","Cancel send"));gtk_widget_set_halign(back,GTK_ALIGN_START);
+        auto back=s->back=gtk_button_new_with_label(tr("取消发送","Cancel send"));gtk_widget_set_halign(back,GTK_ALIGN_START);
         gtk_box_append(GTK_BOX(box),back);
         g_signal_connect_swapped(back,"clicked",G_CALLBACK(+[](Session* s){s->owner.close();}),s.get());
     }else gtk_window_set_child(win,box);
@@ -137,7 +220,7 @@ bool SendPicker::open(PathList paths, const string& token, string fixedTarget) {
         auto* key = static_cast<const char*>(g_object_get_data(G_OBJECT(row), "tn-peer-key"));
         if (key) static_cast<Session*>(p)->choose(key);
     }), s.get());
-    auto* keys = gtk_event_controller_key_new();
+    auto* keys = s->keys=gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(keys), GTK_PHASE_CAPTURE);
     g_signal_connect(keys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint key, guint,
                                                          GdkModifierType, gpointer p) -> gboolean {

@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Real loopback HTTP, Taildrop child-process and clipboard-listener tests with
-// a mock Tailscale CLI implemented by this executable itself.
+// Real loopback HTTP, clipboard-listener and streamed Taildrop tests
+// using a mock LocalAPI.
 #include "receiver.hpp"
 #include "transport.hpp"
 #include "../../desktop/common/jobs.hpp"
+#include "../../desktop/common/files.hpp"
+#include "../desktop-localapi.hpp"
+#include "../fixture.hpp"
 #include <arpa/inet.h>
 #include <csignal>
+#include "../mock-daemon.hpp"
 #include <cstdio>
 #include <fstream>
 #include <future>
@@ -22,22 +26,8 @@ const string phoneIp = "127.0.0.2";
 const string localIp = "127.0.0.1";
 const string phoneKey = "123:phone";
 
-string readFile(const string& path, size_t limit = 16 * 1024 * 1024) {
-    std::ifstream input(path, std::ios::binary);
-    require(input.good(), "missing fixture file");
-    string data((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-    require(data.size() <= limit, "fixture file too large");
-    return data;
-}
-
-bool waitFile(const string& path, int milliseconds) {
-    int64_t until = nowMs() + milliseconds;
-    while (nowMs() < until) {
-        if (::access(path.c_str(), F_OK) == 0) return true;
-        ::usleep(20000);
-    }
-    return ::access(path.c_str(), F_OK) == 0;
-}
+using tn::test::waitFile;
+using tn::test::readFixtureFile;
 
 void setReceiveTimeout(int fd) {
     timeval timeout{5, 0};
@@ -66,78 +56,6 @@ string recvExact(int fd, size_t size) {
         data.append(buffer, size_t(n));
     }
     return data;
-}
-
-int mockCli(int argc, char** argv) {
-    const char* dir = g_getenv("TN_NATIVE_DIR");
-    if (!dir) return 2;
-    string root = dir;
-    string args;
-    for (int i = 1; i < argc; ++i) args += string(argv[i]) + "\t";
-    {
-        std::ofstream log(root + "/cli.log", std::ios::app);
-        log << args << "\n";
-    }
-    if (argc >= 4 && string(argv[1]) == "file" && string(argv[2]) == "get") {
-        string target = argv[argc - 1];
-        g_mkdir_with_parents(target.c_str(), 0700);
-        std::ofstream(target + "/collected.txt") << "collected";
-        for (int i = 3; i < argc; ++i) {
-            if (string(argv[i]) == "--loop") {
-                if (target.ends_with("-stubborn")) std::signal(SIGTERM, SIG_IGN);
-                std::ofstream(target + "/collector.started") << "started";
-                for (;;) ::pause();
-            }
-        }
-        return 0;
-    }
-    if (argc >= 5 && string(argv[1]) == "file" && string(argv[2]) == "cp") {
-        if (g_getenv("TN_TEST_DENY_FILE")) {
-            std::fputs("Access denied: file access denied\n", stderr);
-            return 1;
-        }
-        for(int i=3;i<argc;++i)if(string(argv[i]).ends_with("/cancel-input.bin")){
-            std::ofstream(root+"/cancel-started")<<"ok";
-            for(;;)::pause();
-        }
-        // More than a pipe buffer. The sender must drain output while writing stdin.
-        string progress(256 * 1024, '.');
-        if (std::fwrite(progress.data(), 1, progress.size(), stdout) != progress.size()) return 2;
-        string name;
-        vector<string> paths;
-        for (int i = 3; i < argc; ++i) {
-            string value = argv[i];
-            if (value == "--update-interval") {
-                ++i;
-            } else if (value == "--name") {
-                require(i + 1 < argc, "missing --name value");
-                name = argv[++i];
-            } else if (value == "-" || value.ends_with(":")) {
-                // stdin marker or target
-            } else {
-                paths.push_back(value);
-            }
-        }
-        struct stat st{};
-        bool hasStdin = ::fstat(STDIN_FILENO, &st) == 0 && (S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode));
-        if (hasStdin) {
-            if (name.empty()) name = "stdin.bin";
-            std::ofstream output(root + "/stream-" + name, std::ios::binary | std::ios::trunc);
-            char buffer[65536];
-            for (;;) {
-                ssize_t n = ::read(STDIN_FILENO, buffer, sizeof buffer);
-                if (n < 0 && errno == EINTR) continue;
-                require(n >= 0, "stdin read failed");
-                if (n == 0) break;
-                output.write(buffer, n);
-            }
-        } else {
-            for (const auto& path : paths)
-                require(::access(path.c_str(), F_OK) == 0, "missing positional input file");
-        }
-        return 0;
-    }
-    return 2;
 }
 
 void testSendText() {
@@ -178,14 +96,8 @@ void testSendText() {
     require(!sendText("123:missing", text));
     locked.store(true);
     resetRuntime(); // Startup may already have observed a locked session.
-    bool rejected = false;
-    try {
-        (void)sendText(phoneKey, text);
-    } catch (const Error&) {
-        rejected = true;
-    }
+    tn::test::rejects([&]{(void)sendText(phoneKey,text);});
     locked.store(false);
-    require(rejected);
 }
 
 bool driveUntil(std::function<bool()> done, int milliseconds) {
@@ -279,17 +191,17 @@ void testReceive() {
 void testTransfers() {
     Payload item;
     item.paths = {fixture + "/test & 文本.txt", fixture + "/测试目录"};
-    item.png = string("\x89PNG\r\n\x1a\n", 8) + string(64, 'p');
+    item.png = readFixtureFile(tn::test::path(fixture,TN_TEXT("image.png")));
     ProgressBook progressBook;auto progress=progressBook.add(item);
     Job job{item,phoneKey,progress};job.deliver();
-    require(progress->snapshot().phase==SendPhase::Complete&&progress->snapshot().confirmed==progress->snapshot().items);
+    tn::test::completed(progress,progress->snapshot().items);
     require(sendFiles(item, "123:desktop"));
     require(!sendFiles(item, "123:missing"));
-    string log = readFile(fixture + "/cli.log");
-    require(log.find("127.0.0.2:") != string::npos);
-    require(log.find("127.0.0.4:") != string::npos);
+    string log = readFixtureFile(fixture + "/cli.log");
+    require(log.find("phone:") != string::npos);
+    require(log.find("desktop:") != string::npos);
     require(log.find("test & 文本.txt") != string::npos);
-    auto archive = readFile(fixture + "/stream-测试目录.zip");
+    auto archive = readFixtureFile(fixture + "/stream-测试目录.zip");
     require(archive.size() > 100 && archive.starts_with("PK\x03\x04"));
     string pngPath;
     GDir* dir = g_dir_open(fixture.c_str(), 0, nullptr);
@@ -300,9 +212,9 @@ void testTransfers() {
         if (entry.starts_with("stream-Clipboard-") && entry.ends_with(".png"))
             pngPath = fixture + "/" + entry;
     }
-    require(!pngPath.empty() && readFile(pngPath) == item.png);
+    require(!pngPath.empty() && readFixtureFile(pngPath) == item.png);
 
-    // Cancel the actual in-flight CLI, not just its progress row.
+    // Cancel the actual in-flight LocalAPI exchange, not just its progress row.
     auto path=fixture+"/cancel-input.bin";std::ofstream(path)<<"fixture";
     Payload cancelItem;cancelItem.paths={path};
     auto cancel=progressBook.add(cancelItem);
@@ -310,11 +222,11 @@ void testTransfers() {
     require(waitFile(fixture+"/cancel-started",5000));
     progressBook.cancel(cancel->snapshot().id);
     require(transfer.wait_for(std::chrono::seconds(3))==std::future_status::ready&&!transfer.get());
-    require(cancel->snapshot().phase==SendPhase::Cancelled);
+    tn::test::cancelled(cancel);
 
-    // The CLI can close stdin before the writer finishes a large image.
+    // A denied LocalAPI request fails rather than reporting success.
     item.paths.clear();
-    item.png.resize(2 * 1024 * 1024, 'p');
+    item.png.resize(2 * 1024 * 1024, 'p'); // denied before the large body is consumed
     g_setenv("TN_TEST_DENY_FILE", "1", TRUE);
     Finally clear{[] { g_unsetenv("TN_TEST_DENY_FILE"); }};
     bool denied = false;
@@ -328,16 +240,32 @@ void testTransfers() {
 } // namespace
 
 namespace tn {
-// These fixtures must never read or change a real daemon's network preferences.
-string localRequest(bool,string_view,Deadline){throw Error{};}
-void watchOutgoing(bool,WatchCancel,const OutgoingConsumer&){throw Error{};}
-void runNetworkSet(bool,const string&,const string&){throw Error{};}
+static localFixture::Inbox inbox;
+void localExchange(bool official,string_view request,Deadline,WatchCancel cancel,unsigned expected,
+                   const LocalProducer& produce,const LocalSink& consume,std::optional<uint64_t> length){
+    require(!official);
+    if(inbox.serve(request,expected,consume,length,[&]{
+        std::ofstream(::fixture+"/collector.started")<<"started";
+        pollfd p{cancel,POLLIN,0};require(cancel>=0&&::poll(&p,1,5000)==1);
+    }))return;
+    require(expected==200);
+    if(g_getenv("TN_TEST_DENY_FILE"))throw Error{"Tailscale file access denied"};
+    auto file=tn::localFixture::upload(request,produce);
+    std::ofstream(::fixture+"/cli.log",std::ios::app)<<file.peer<<":"<<file.name<<"\n";
+    if(file.name=="cancel-input.bin"){
+        std::ofstream(::fixture+"/cancel-started")<<"ok";
+        pollfd p{cancel,POLLIN,0};require(cancel>=0&&::poll(&p,1,5000)==1);throw Error{};
+    }
+    if(file.name==tn::test::transferName)require(file.data=="test");
+    if(file.name.ends_with(".zip")||file.name.ends_with(".png"))
+        std::ofstream(::fixture+"/stream-"+file.name,std::ios::binary|std::ios::trunc).write(file.data.data(),file.data.size());
+}
 Network localStatus(int64_t until) {
     require(until > nowMs());
     Network net;
     net.pc = localIp;
     net.identity = "123:pc";
-    net.online = true;
+    net.online = net.hasAccount = true;
     net.peers.push_back({phoneKey, phoneIp, "phone", true});
     net.peers.push_back({"123:desktop", "127.0.0.4", "desktop"});
     return net;
@@ -354,7 +282,6 @@ string cli() {
 } // namespace tn
 
 int main(int argc, char** argv) {
-    if (argc > 1 && argv[1] && string(argv[1]).starts_with("file")) return mockCli(argc, argv);
     if (argc != 2) {
         std::fputs("usage: native-integration FIXTURE_DIR\n", stderr);
         return 2;
@@ -368,17 +295,19 @@ int main(int argc, char** argv) {
         testReceive();
         puts("ok: clipboard receive");
         testTransfers();
-        puts("ok: taildrop archive and stdin transfers");
-        for (const auto* suffix : {"loop", "stubborn"}) {
-            auto directory = fixture + "/collected-" + suffix;
+        puts("ok: Taildrop archive and direct LocalAPI transfers");
+        {
+            auto directory = ::fixture + "/collected-native";
+            require(g_mkdir_with_parents(directory.c_str(),0700)==0);
+            std::ofstream(directory+"/collected.txt")<<"existing";
             string collectorError;
-            FileCollector collector(directory, [&](const string& message) { collectorError = message; });
-            collector.start();
-            require(waitFile(directory + "/collector.started", 3000));
-            require(readFile(directory + "/collected.txt") == "collected");
-            int64_t begin = nowMs();
-            collector.stop();
-            require(nowMs() - begin < 3000 && collectorError.empty());
+            FileCollector collector(directory,[&](const string& message){collectorError=message;});
+            collector.start();require(waitFile(::fixture+"/collector.started",3000));
+            require(readFixtureFile(directory+"/collected.txt")=="existing");
+            require(readFixtureFile(directory+"/collected (1).txt")=="collected");
+            auto begin=nowMs();collector.stop();
+            require(nowMs()-begin<3000&&collectorError.empty());
+            require(inbox.deleted.load());
         }
         puts("ok: auto collection lifecycle");
         puts("PASS linux-native-integration");

@@ -6,6 +6,7 @@ namespace tn {
 enum class Backend { Unavailable, Private, Official };
 enum class CoreUnit { Unknown, Blocked, Stopped, Running, Changing };
 inline constexpr char officialUnitPath[] = "/org/freedesktop/systemd1/unit/tailscaled_2eservice";
+inline constexpr char privateUnitPath[] = "/org/freedesktop/systemd1/unit/tailnova_2dcore_2eservice";
 inline constexpr char officialClient[] = "/usr/bin/tailscale";
 
 constexpr CoreUnit classifyUnit(std::string_view load,std::string_view active,std::string_view policy) {
@@ -24,4 +25,7 @@ constexpr Backend classifyBackend(CoreUnit official,CoreUnit priv) {
     return Backend::Unavailable;
 }
 Backend activeBackend();
+struct Adapter;
+Adapter adapterFor(Backend mode); // listener preparation, never a send authorization
+
 } // namespace tn

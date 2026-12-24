@@ -8,15 +8,19 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-def prepare(system, arch):
-    if (system,arch) not in {("linux","amd64"),("linux","arm64"),("windows","amd64"),("windows","arm64")}:
-        raise ValueError("unsupported update target")
+def cache_identity():
     src = ROOT/"desktop/updater"
     h = hashlib.sha256()
     for p in sorted([src/"go.mod",*src.rglob("*.go")]):
         if not p.name.endswith("_test.go"):
             h.update(p.relative_to(src).as_posix().encode()+b"\0"); h.update(p.read_bytes().replace(b"\r\n",b"\n"))
-    dest = ROOT/"build/core-updater"/h.hexdigest()[:16]/(system+"-"+arch)/("tailnova.exe" if system=="windows" else "tailnova-update")
+    return h.hexdigest()[:16]
+
+def prepare(system, arch):
+    if (system,arch) not in {("linux","amd64"),("linux","arm64"),("windows","amd64"),("windows","arm64")}:
+        raise ValueError("unsupported update target")
+    src = ROOT/"desktop/updater"
+    dest = ROOT/"build/core-updater"/cache_identity()/(system+"-"+arch)/("tailnova.exe" if system=="windows" else "tailnova-update")
     if dest.is_file(): return dest
     env=dict(os.environ, GOOS=system, GOARCH=arch, CGO_ENABLED="0", GOWORK="off",GOFLAGS="",GOTOOLCHAIN="local")
     go=shutil.which("go") or ROOT/("build/toolchain/go/bin/go.exe" if os.name=="nt" else "build/toolchain/go/bin/go")

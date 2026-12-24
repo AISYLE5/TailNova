@@ -2,6 +2,9 @@
 #include "modern-prompt.hpp"
 #include "process.hpp"
 #include "../common/workspace.hpp"
+#include "../common/drive.hpp"
+#include "../common/local_http.hpp"
+#include "../common/status-events.hpp"
 #include "taildrive_ids.h"
 #include "focus-cues.hpp"
 #include "visual.hpp"
@@ -32,106 +35,31 @@ wstring osError(DWORD code) {
     LocalFree(b);
     return std::to_wstring(code) + L": " + s;
 }
-wstring quoted(const wstring &s) {
-    wstring r = L"\"";
-    size_t n = 0;
-    for (auto ch : s) {
-        if (ch == L'\\') {
-            ++n;
-            continue;
-        }
-        r.append(n * (ch == L'"' ? 2 : 1), L'\\');
-        n = 0;
-        if (ch == L'"')
-            r += L'\\';
-        r += ch;
-    }
-    r.append(2 * n, L'\\');
-    return r + L"\"";
-}
-bool goodName(const wstring &n) {
-    return !n.empty() && n.size() <= 128 && n.front() != L' ' && n.back() != L' ' &&
-           n.find_first_not_of(L"abcdefghijklmnopqrstuvwxyz0123456789_() ") == wstring::npos;
-}
-wstring command(Backend kind, const PathList &parts) {
-    if (kind == Backend::Unavailable || activeBackend() != kind)
-        fail(msg(L"网络服务已切换或不可用，请刷新。", L"Backend changed or unavailable. Refresh first."));
-    wstring args = L"drive";
-    for (const auto &p : parts)
-        args += L" " + quoted(p);
-    auto exe =
-        kind == Backend::Private ? cli() : known(FOLDERID_ProgramFilesX64) + L"\\Tailscale\\tailscale.exe";
-    auto child = launch(exe, args, false, true);
-    child.input.close();
-    string bytes;
-    const auto deadline = GetTickCount64() + 14000;
-    for (;;) {
-        DWORD n = 0;
-        if (!PeekNamedPipe(child.output, nullptr, 0, nullptr, &n, nullptr))
-            break;
-        if (n) {
-            char buf[4096];
-            DWORD got = 0;
-            if (!ReadFile(child.output, buf, std::min<DWORD>(sizeof buf, n), &got, nullptr))
-                break;
-            bytes.append(buf, got);
-            if (bytes.size() > 1024 * 1024)
-                fail(L"Taildrive: output too large");
-        } else if (WaitForSingleObject(child.process, 25) == WAIT_OBJECT_0) {
-            DWORD last = 0;
-            if (!PeekNamedPipe(child.output, nullptr, 0, nullptr, &last, nullptr) || !last)
-                break;
-        }
-        if (GetTickCount64() > deadline)
-            fail(msg(L"服务响应超时。", L"Service timed out."));
-    }
-    DWORD code = 1;
-    if (WaitForSingleObject(child.process, 1000) != WAIT_OBJECT_0 ||
-        !GetExitCodeProcess(child.process, &code))
-        fail(L"Taildrive: timeout");
-    if (code)
-        fail(bytes.empty() ? msg(L"请检查网络服务、Taildrive 策略和本机权限。",
-                                 L"Check your connection, Taildrive policy and local permissions.")
-                           : wide(bytes.substr(0, 750)));
-    return wide(bytes);
-}
+bool goodName(const wstring &n) {return validShareName(utf8(n));}
 struct Share {
     wstring name, line, path;
     bool operator==(const Share&)const=default;
 };
-vector<Share> parse(const wstring &src) {
-    std::wistringstream in(src);
-    wstring row;
-    std::getline(in, row);
-    std::getline(in, row);
-    auto width = row.find_first_not_of(L'-');
-    if (width == wstring::npos || width < 4 || row.substr(width, 4) != L"    ")
-        fail(L"Taildrive: unexpected share list");
-    const size_t pathStart=width+4;
-    size_t pathEnd=row.find_first_not_of(L'-',pathStart);
-    if(pathEnd==row.npos||pathEnd<=pathStart)pathEnd=row.size();
+vector<Share> listedShares(Backend kind) {
+    auto response=localRequest(kind==Backend::Official,localHttpRequest("GET",driveSharesPath),nowMs()+5000);
     vector<Share> out;
-    while (std::getline(in, row)) {
-        if (!row.empty() && row.back() == L'\r')
-            row.pop_back();
-        if (row.empty())
-            continue;
-        auto n = row.substr(0, width);
-        while (!n.empty() && n.back() == L' ')
-            n.pop_back();
-        if (!goodName(n))
-            fail(L"Taildrive: invalid share list");
-        if(row.size()<=pathStart)fail(L"Taildrive: invalid share path");
-        // Go's fmt width counts Unicode code points, not UTF-16 code units.
-        size_t end=pathStart;
-        for(size_t i=0;i<pathEnd-pathStart && end<row.size();++i){
-            auto c=row[end++];if(c>=0xd800&&c<=0xdbff&&end<row.size()&&row[end]>=0xdc00&&row[end]<=0xdfff)++end;
-        }
-        wstring path=row.substr(pathStart,end-pathStart);
-        while(!path.empty()&&path.back()==L' ')path.pop_back();
-        out.push_back({n, row, path});
+    for(auto& e:parseDriveShares(response)){
+        // Canonical record identity includes the access username, not a
+        // whitespace-padded human-readable CLI row.
+        auto key=driveJsonString(e.name)+driveJsonString(e.path)+driveJsonString(e.who);
+        out.push_back({wide(e.name),wide(key),wide(e.path)});
     }
     return out;
+}
+void editShare(Backend kind,int action,const wstring& old,const wstring& name,const wstring& path) {
+    string method,body;unsigned expected=204;
+    if(action==TD_SHARE){
+        method="PUT";expected=201;
+        body="{\"name\":"+driveJsonString(utf8(name))+",\"path\":"+driveJsonString(utf8(path))+"}";
+    }else if(action==TD_RENAME){
+        method="POST";body="["+driveJsonString(utf8(old))+","+driveJsonString(utf8(name))+"]";
+    }else {method="DELETE";body=utf8(old);}
+    localRequest(kind==Backend::Official,localHttpRequest(method,driveSharesPath,body),nowMs()+5000,expected);
 }
 bool isTaildriveRoot(wstring unc) {
     while (!unc.empty() && unc.back() == L'\\')
@@ -169,12 +97,13 @@ wstring localFolder(HWND w) {
     return path;
 }
 Network driveState(Backend k) {
-    auto n = status();
+    require(k!=Backend::Unavailable);
+    auto n=parseStatus(localRequest(k==Backend::Official,localHttpRequest("GET","/localapi/v0/status?peers=false"),nowMs()+5000));
+    n.official=k==Backend::Official;
     if (n.backend != "Running" || n.identity.empty() || n.official != (k == Backend::Official))
         fail(msg(L"网络服务未连接或已切换。", L"Backend disconnected or changed."));
     return n;
 }
-string scopeOf(Backend k) { return driveState(k).identity; }
 wstring denied(bool publish) {
     return publish ? msg(L"这台电脑还不能共享文件夹。",
                          L"This computer cannot share folders yet.")
@@ -613,6 +542,7 @@ INT_PTR CALLBACK editName(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 struct Result {
     string scope;
     std::atomic<bool> done{false};
+    UINT_PTR token=0;
     Backend kind = Backend::Unavailable;
     vector<Share> shares;
     wstring note;
@@ -620,8 +550,8 @@ struct Result {
     wstring openPath;
 };
 struct State {
+    bool pageVisible=false;
     bool fixture = false, capsKnown = false, mayShare = false, mayAccess = false;
-    ULONGLONG lastCheck=0;
     bool guide() const {return capsKnown && !mayShare && !mayAccess;}
     bool workspace() const {return capsKnown && (mayShare || mayAccess);}
     Look look;
@@ -655,6 +585,7 @@ void drives(HWND h, State &s) {
     set(h,TD_DRIVES,s.letters.empty()?tr(L"无可用盘符",L"No letters"):s.letters[index].c_str());
 }
 void chooseLetter(HWND h,State &s){
+    if(!s.fixture)drives(h,s);
     if(s.letters.empty())return;
     flyout::Rows options;
     wchar_t selected[80]{};GetDlgItemTextW(h,TD_DRIVES,selected,80);
@@ -773,12 +704,15 @@ void run(HWND h, State &s, int action, wstring old = {}, wstring name = {}, wstr
     if (s.job)
         return;
     auto r = s.job = std::make_shared<Result>();
-    if(action==TD_REFRESH){r->reading=true;s.lastCheck=GetTickCount64();}
+    static std::atomic<UINT_PTR> serial{0};r->token=++serial;
+    KillTimer(h,1);
+    if(action==TD_REFRESH)r->reading=true;
     auto shown = s.shown;
     auto shownScope = s.scope;
     busy(h, true);
     set(h, TD_MESSAGE, action==TD_REFRESH&&!s.capsKnown?ui::share::checking.get():tr(L"处理中…", L"Working…"));
     std::thread([=] {
+        Finally complete{[&]{r->done=true;PostMessageW(h,TN_DRIVE_DONE,r->token,0);}};
         try {
             auto kind = activeBackend();
             r->kind = kind;
@@ -789,16 +723,15 @@ void run(HWND h, State &s, int action, wstring old = {}, wstring name = {}, wstr
                     auto n = driveState(kind);
                     if (kind != shown || n.identity != shownScope)
                         fail(msg(L"服务已切换，请刷新。", L"Backend changed. Refresh first."));
-                    if (action != TD_OPEN || n.driveCapsKnown)
-                        requireDrive(n, false);
+                    requireDrive(n, false);
                     webClient(h);
-                    if (scopeOf(kind) != shownScope)
+                    auto fresh=driveState(kind);requireDrive(fresh,false);
+                    if (fresh.identity != shownScope)
                         fail(msg(L"账号已切换，请刷新。", L"Account changed. Refresh first."));
                     if (action == TD_OPEN) {
                         if (path.rfind(wstring(rootUNC) + L"\\", 0) != 0)
                             fail(msg(L"请选择共享文件夹。", L"Select a shared folder."));
                         r->openPath = path;
-                        r->done = true;
                         return;
                     }
                     if (owned(d) || (GetLogicalDrives() & (1u << (d[0] - L'A'))))
@@ -828,12 +761,12 @@ void run(HWND h, State &s, int action, wstring old = {}, wstring name = {}, wstr
                 r->capsKnown = n.driveCapsKnown;
                 r->access = n.driveAccess;
                 r->share = n.driveShare;
-                if(action==TD_REFRESH && (!n.driveCapsKnown||!n.driveShare)){r->done=true;return;}
+                if(action==TD_REFRESH && (!n.driveCapsKnown||!n.driveShare)){return;}
                 requireDrive(n,true);
                 if (action != TD_REFRESH) {
                     if (kind != shown || r->scope != shownScope)
                         fail(msg(L"服务已切换，请刷新。", L"Backend changed. Refresh first."));
-                    auto before = parse(command(kind, {L"list"}));
+                    auto before = listedShares(kind);
                     bool exists = false;
                     for (auto &e : before) {
                         if (e.name == old && e.line==expectedRow)
@@ -843,18 +776,16 @@ void run(HWND h, State &s, int action, wstring old = {}, wstring name = {}, wstr
                     }
                     if (action != TD_SHARE && !exists)
                         fail(msg(L"共享已不存在。", L"Share no longer exists."));
-                    if (scopeOf(kind) != shownScope)
+                    auto fresh=driveState(kind);requireDrive(fresh,true);
+                    if (fresh.identity != shownScope)
                         fail(msg(L"账号已切换，请刷新。", L"Account changed. Refresh first."));
-                    if (action == TD_SHARE)
-                        command(kind, {L"share", name, path});
-                    else if (action == TD_RENAME)
-                        command(kind, {L"rename", old, name});
-                    else
-                        command(kind, {L"unshare", old});
+                    editShare(kind,action,old,name,path);
                 }
-                r->shares = parse(command(kind, {L"list"}));
-                if (scopeOf(kind) != r->scope)
-                    fail(msg(L"账号已切换，请刷新。", L"Account changed. Refresh first."));
+                r->shares = listedShares(kind);
+                auto final=driveState(kind);
+                if (final.identity!=r->scope||!final.driveCapsKnown||!final.driveShare){r->capsKnown=r->access=r->share=false;r->scope.clear();
+                    fail(msg(L"账号或权限已切换，请刷新。",L"Account or permissions changed. Refresh first."));}
+                r->access=final.driveAccess;
                 r->listed = true;
                 r->note = (kind == Backend::Official ? msg(L"官方 Tailscale", L"Official Tailscale")
                                                      : msg(L"自带内核", L"Bundled core")) +
@@ -867,7 +798,6 @@ void run(HWND h, State &s, int action, wstring old = {}, wstring name = {}, wstr
             r->note = msg(L"无法访问 Taildrive，请检查服务及权限。",
                           L"Cannot access Taildrive. Check the service and permissions.");
         }
-        r->done = true;
     }).detach();
 }
 // A list row owns its menu; changing the selection is never an action by itself.
@@ -988,11 +918,7 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             s->look.apply(h);
             layout(h,*s);
             busy(h, false);
-            if (!s->fixture) {
-                drives(h,*s);
-                SetTimer(h, 1, 100, nullptr);
-                run(h, *s, TD_REFRESH);
-            }
+            // Parent sends TN_DRIVE_CHECK after making the page visible.
             return TRUE;
         }
         if (!s)
@@ -1025,12 +951,20 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             s->capsKnown=true;s->mayAccess=bool(wp&1);s->mayShare=bool(wp&2);layout(h,*s);return TRUE;
         }
 #endif
-        if(m==TN_DRIVE_CHECK || (m==WM_TIMER && !s->job && !s->fixture && !s->workspace() && GetTickCount64()-s->lastCheck>8000 &&
-                IsWindowVisible(h) && GetForegroundWindow()==GetAncestor(h,GA_ROOT))){
-            if(!s->fixture && !s->job && !GetPropW(h,activeForm))run(h,*s,TD_REFRESH);
+        if((m==WM_SHOWWINDOW||m==TN_DRIVE_VISIBILITY) && !s->fixture){
+            if(m==TN_DRIVE_VISIBILITY)s->pageVisible=wp!=0;
+            if(!wp)KillTimer(h,1);
+            else if(s->pageVisible&&!s->workspace()&&!s->job)SetTimer(h,1,8000,nullptr);
+            if(m==TN_DRIVE_VISIBILITY)return TRUE;
+        }
+        if(m==TN_DRIVE_CHECK || (m==WM_TIMER && wp==1)){
+            if(m==WM_TIMER&&!IsWindowVisible(h)){KillTimer(h,1);return TRUE;}
+            if(!s->fixture&&!s->job&&!GetPropW(h,activeForm)&&
+               (m==TN_DRIVE_CHECK||(!s->workspace()&&IsWindowVisible(h)&&GetForegroundWindow()==GetAncestor(h,GA_ROOT))))
+                run(h,*s,TD_REFRESH);
             return TRUE;
         }
-        if (m == WM_TIMER && s->job && s->job->done) {
+        if (m == TN_DRIVE_DONE && s->job && s->job->token==wp && s->job->done) {
             auto r = std::move(s->job);
             if (r->reading) {
                 s->capsKnown = r->capsKnown;
@@ -1061,9 +995,10 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
                         : tr(L"无法读取我共享的文件夹", L"Could not load local shares"));
             else if (r->listed)
                 set(h, TD_EMPTY, ui::share::noFolders.get());
-            drives(h,*s);
+            if(!s->fixture&&s->pageVisible&&s->workspace()&&s->look.remote&&s->look.mounts)drives(h,*s);
             set(h, TD_MESSAGE, r->reading&&!s->capsKnown?ui::share::permissionsUnknown.get():r->note.c_str());
             layout(h,*s);
+            if(!s->fixture&&s->pageVisible&&!s->workspace()&&IsWindowVisible(h))SetTimer(h,1,8000,nullptr);
             if (!r->openPath.empty() && (INT_PTR)ShellExecuteW(h, L"open", r->openPath.c_str(), nullptr,
                                                                nullptr, SW_SHOWNORMAL) <= 32)
                 set(h, TD_MESSAGE, tr(L"无法打开 Taildrive。", L"Could not open Taildrive."));
@@ -1086,13 +1021,16 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (LOWORD(wp) == TD_LOCAL_TAB || LOWORD(wp) == TD_REMOTE_TAB) {
             if(!s->workspace() || (LOWORD(wp)==TD_LOCAL_TAB?!s->mayShare:!s->mayAccess))return TRUE;
             s->look.remote = LOWORD(wp) == TD_REMOTE_TAB;
+            if(!s->fixture&&s->look.remote&&s->look.mounts)drives(h,*s);
             set(h,TD_TITLE,s->look.remote?ui::share::networkFolders.get():ui::share::folders.get());
             layout(h,*s);
             return TRUE;
         }
         if(LOWORD(wp)==TD_MAP_LABEL){
             if(!s->workspace()||!s->mayAccess)return TRUE;
-            s->look.mounts=!s->look.mounts;layout(h,*s);InvalidateRect(GetDlgItem(h,TD_MAP_LABEL),nullptr,TRUE);return TRUE;
+            s->look.mounts=!s->look.mounts;
+            if(!s->fixture&&s->look.mounts)drives(h,*s);
+            layout(h,*s);InvalidateRect(GetDlgItem(h,TD_MAP_LABEL),nullptr,TRUE);return TRUE;
         }
         if (LOWORD(wp) == TD_CONSOLE) {
             if ((INT_PTR)ShellExecuteW(h, L"open", ui::share::policyUrl, nullptr, nullptr, SW_SHOWNORMAL) <= 32)
@@ -1209,15 +1147,15 @@ void testTaildriveManager(const wstring &fixture) {
     require(goodName(L"docs 2026") && !goodName(L"docs/file") && !goodName(L" wrong"));
     require(letter(L"T:") && !letter(L"Z:/") && isTaildriveRoot(rootUNC) &&
             !isTaildriveRoot(wstring(rootUNC) + L"\\foreign"));
-    auto v = parse(L"name      path       as\n------    -------    --\nsets 2    C:\\Data    \n");
-    require(v.size() == 1 && v[0].name == L"sets 2");
-    for (const wstring &p : {wstring(L"C:\\path with space\\"), wstring(L"ü #a & b"), wstring(L"x\"y")}) {
-        int n = 0;
-        auto cmd = L"test " + quoted(p);
-        auto av = CommandLineToArgvW(cmd.c_str(), &n);
-        require(av && n == 2 && p == av[1]);
-        LocalFree(av);
-    }
+    auto v=parseDriveShares(R"([{"name":"sets 2","path":"C:\\Data","who":"user"}])");
+    require(v.size()==1&&v[0].name=="sets 2"&&v[0].path=="C:\\Data"&&v[0].who=="user");
+    require(parseDriveShares("null").empty());
+    require(statusNotification(R"({"PeersRemoved":["n1"],"OutgoingFiles":[]})"));
+    require(!sessionNotification(R"({"PeersRemoved":["n1"],"OutgoingFiles":[]})"));
+    require(sessionNotification(R"({"SessionID":"session","OutgoingFiles":[]})"));
+    require(!statusNotification(R"({"OutgoingFiles":[],"State":null})"));
+
+    require(driveJsonString("C:\\資料")=="\"C:\\\\資料\"");
     wchar_t exe[32768];
     require(GetModuleFileNameW(nullptr, exe, 32768) > 0);
     wstring file = exe;
@@ -1263,10 +1201,12 @@ void testTaildriveManager(const wstring &fixture) {
     auto notice=[&]{wchar_t b[256]{};GetDlgItemTextW(h,TD_MESSAGE,b,256);return wstring(b);};
     // Exercise actual completion and layout messages without a live backend.
     noGuide();require(childShown(TD_MESSAGE)&&!childShown(TD_SHARE)&&notice()==ui::share::checking.get());
+    UINT_PTR testToken=1000;
     auto complete=[&](bool known,bool publish,bool access){
-        s.job=std::make_shared<Result>();s.job->reading=true;s.job->capsKnown=known;
+        s.job=std::make_shared<Result>();s.job->token=++testToken;s.job->reading=true;s.job->capsKnown=known;
         s.job->share=publish;s.job->access=access;s.job->listed=known&&publish;s.job->done=true;
-        SendMessageW(h,WM_TIMER,1,0);require(!s.job);
+        SendMessageW(h,TN_DRIVE_DONE,s.job->token-1,0);require(bool(s.job));
+        SendMessageW(h,TN_DRIVE_DONE,s.job->token,0);require(!s.job);
     };
     complete(true,true,true);noGuide();require(childShown(TD_SHARE));
     for(int pass=0;pass<3;++pass){
@@ -1436,7 +1376,7 @@ void testTaildriveManager(const wstring &fixture) {
         while (!s.job->done && GetTickCount64() < deadline)
             Sleep(25);
         require(s.job->done && s.job->scope == current.identity);
-        SendMessageW(h, WM_TIMER, 1, 0);
+        SendMessageW(h,TN_DRIVE_DONE,s.job->token,0);
         require(!s.job);
         if (current.driveCapsKnown && !current.driveShare) {
             wchar_t text[200]{};

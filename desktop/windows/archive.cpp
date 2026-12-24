@@ -64,7 +64,16 @@ InputFile openEntry(const Folder& folder, Entry& e) {
     FileTimeToDosDateTime(&local,&date,&time);
     e.timestamp=(DWORD(date)<<16)|time;
     e.size=e.directory?0:(uint64_t(f.nFileSizeHigh)<<32)|f.nFileSizeLow;
+    e.modified=(uint64_t(f.ftLastWriteTime.dwHighDateTime)<<32)|f.ftLastWriteTime.dwLowDateTime;
     return file;
+}
+
+void verifyEntry(InputFile& file,const Entry& e) {
+    BY_HANDLE_FILE_INFORMATION f{};
+    require(GetFileInformationByHandle(file,&f)&&
+        ((uint64_t(f.nFileSizeHigh)<<32)|f.nFileSizeLow)==e.size&&
+        ((uint64_t(f.ftLastWriteTime.dwHighDateTime)<<32)|f.ftLastWriteTime.dwLowDateTime)==e.modified,
+        tr(L"文件在打包期间发生了变化。",L"A file changed while packing."));
 }
 
 size_t readEntry(InputFile& file, unsigned char* data, size_t size) {

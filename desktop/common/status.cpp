@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "native.hpp"
 #include "progress.hpp"
+#include "files.hpp"
+#include "drive.hpp"
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -205,6 +207,113 @@ struct Node {
     }
 };
 } // namespace
+
+vector<WaitingFile> parseWaitingFiles(string_view json){
+    require(!json.empty()&&json.size()<=bodyLimit&&validUtf8(json));
+    Reader r{json};vector<WaitingFile> out;std::set<string> names;
+    if(r.peek()=='n'){require(json.substr(r.p,4)=="null");r.p+=4;}
+    else{
+        require(r.take('['));
+        if(!r.take(']')){
+            do{
+                WaitingFile item;bool name=false,size=false;
+                r.object([&](const string& key){
+                    if(key=="Name"){require(!name);name=true;item.name=r.str();}
+                    else if(key=="Size"){
+                        require(!size);size=true;item.size=httpNumber(r.primitive());
+                        require(item.size<=uint64_t(INT64_MAX));
+                    }else r.skip();
+                });
+                require(name&&size&&names.insert(item.name).second&&out.size()<100000);
+                out.push_back(std::move(item));
+            }while(r.take(','));
+            require(r.take(']'));
+        }
+    }
+    require(json.find_first_not_of(" \t\r\n",r.p)==string_view::npos);
+    return out;
+}
+
+namespace {
+template<class Match> bool relevantNotification(string_view json,Match match){
+    require(!json.empty()&&json.size()<=bodyLimit&&validUtf8(json));
+    Reader r{json};bool changed=false;
+    r.object([&](const string& k){
+        r.peek();const auto start=r.p;r.skip();
+        const auto value=json.substr(start,r.p-start);
+        // Empty collections can explicitly clear previously populated fields.
+        if(match(k)&&value!="null"&&value!="\"\"")changed=true;
+    });
+    require(json.find_first_not_of(" \t\r\n",r.p)==string_view::npos);
+    return changed;
+}
+}
+bool sessionNotification(string_view json){
+    return relevantNotification(json,[](string_view k){
+        return k=="State"||k=="SessionID"||k=="SelfChange"||k=="Prefs"||k=="ErrMessage";
+    });
+}
+bool shareNotification(string_view json){
+    return relevantNotification(json,[](string_view k){
+        return k=="State"||k=="SelfChange"||k=="Prefs"||k=="DriveShares"||
+            k=="InitialStatus"||k=="NetMap"||k=="ErrMessage";
+    });
+}
+bool statusNotification(string_view json){
+    return relevantNotification(json,[](string_view k){
+        return k=="State"||k=="Prefs"||k=="SelfChange"||k=="PeerChangedPatch"||
+            k=="PeersChanged"||k=="PeersRemoved"||k=="UserProfiles"||k=="Health"||
+            k=="DriveShares"||k=="InitialStatus"||k=="NetMap"||k=="ErrMessage";
+    });
+}
+
+bool validShareName(string_view name) {
+    return !name.empty() && name.size() <= 128 && name.front()!=' ' && name.back()!=' ' &&
+        name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_() ")==string_view::npos;
+}
+vector<DriveShare> parseDriveShares(string_view json) {
+    require(!json.empty() && json.size()<=bodyLimit && validUtf8(json));
+    Reader r{json};
+    vector<DriveShare> out;
+    if(r.peek()=='n'){
+        require(json.substr(r.p,4)=="null");
+        r.p+=4;
+    }else{
+        require(r.take('['));
+        std::set<string> names;
+        if(!r.take(']')){
+            do{
+                DriveShare item;std::set<string> keys;
+                r.object([&](const string& k){
+                    require(keys.insert(k).second);
+                    if(k=="name")item.name=r.str();
+                    else if(k=="path")item.path=r.str();
+                    else if(k=="who")item.who=r.str();
+                    else r.skip();
+                });
+                require(validShareName(item.name)&&!item.path.empty()&&
+                    item.path.find('\0')==string::npos&&item.who.find('\0')==string::npos&&
+                    validUtf8(item.path)&&(item.who.empty()||validUtf8(item.who))&&
+                    names.insert(item.name).second);
+                out.push_back(std::move(item));
+                require(out.size()<=100000);
+            }while(r.take(','));
+            require(r.take(']'));
+        }
+    }
+    require(json.find_first_not_of(" \t\r\n",r.p)==string_view::npos);
+    return out;
+}
+string driveJsonString(string_view value) {
+    require((value.empty()||validUtf8(value)) && value.find('\0')==string_view::npos);
+    string out="\"";constexpr char hex[]="0123456789abcdef";
+    for(unsigned char c:value){
+        if(c=='"'||c=='\\'){out+='\\';out+=char(c);}
+        else if(c<32){out+="\\u00";out+=hex[c>>4];out+=hex[c&15];}
+        else out+=char(c);
+    }
+    out+='"';return out;
+}
 
 namespace {
 // Go serializes OutgoingFile.Started as RFC3339Nano. Both processes use the

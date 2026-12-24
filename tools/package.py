@@ -36,24 +36,22 @@ def version_info():
 
 def publish(work, products, version, target, dest_dir=DIST):
     dest_dir.mkdir(parents=True, exist_ok=True)
-    suffix = "" if target == "all" else "-" + target
-    sums = work / f"SHA256SUMS-{version}{suffix}.txt"
-    sums.write_bytes("".join(f"{digest(p)}  {p.name}\n" for p in products).encode())
     history = dest_dir / "_history" / work.name
-    for p in [*products, sums]:
+
+    def replace_product(p):
         dest = dest_dir / p.name
         if dest.exists():
             if digest(dest) == digest(p):
                 print(f"已是最新  {dest}")
-                continue
+                return
             history.mkdir(parents=True, exist_ok=True)
             shutil.copy2(dest, history / p.name)
         # Staging and dist share one filesystem. Never write a partial output.
         try:
             os.replace(p, dest)
         except PermissionError:
-            # A running receiver keeps its image mapped. Windows still allows
-            # renaming it, so let the old receiver continue from history.
+            # A running receiver keeps its image mapped. Keep the old receiver
+            # running from history, and restore it if the replacement fails.
             if not dest.exists():
                 raise
             backup = history / p.name
@@ -65,6 +63,36 @@ def publish(work, products, version, target, dest_dir=DIST):
                 raise
             print(f"旧版仍在运行，已移至  {backup}")
         print(f"已生成    {dest}")
+
+    stem=f"TailNova-{version}"
+    groups={
+        "android":[f"{stem}.apk",f"{stem}.zip",f"{stem}-full.zip"],
+        "windows":[f"{stem}-{arch}.exe" for arch in ("amd64","arm64")],
+        "linux":[f"{stem}-{arch}.deb" for arch in ("amd64","arm64")],
+    }
+    expected=set(sum(groups.values(),[]))
+    if len({p.name for p in products})!=len(products) or not all(p.name in expected for p in products):
+        raise ValueError("Unexpected package product name")
+    for p in products:
+        replace_product(p)
+
+    # Reconcile the manifests against actual current-version files in dist
+    # after every successful target build, not merely this invocation's
+    # products. A later Linux/Windows/APK-only build must not leave aggregate
+    # or platform checksum files referring to replaced binaries.
+    hashes={name:digest(dest_dir / name) for group in groups.values() for name in group
+            if (dest_dir / name).is_file()}
+    manifests={**groups,"":sum(groups.values(),[])}
+    if target=="apk" or (dest_dir / f"SHA256SUMS-{version}-apk.txt").exists():
+        manifests["apk"]=[f"{stem}.apk"]
+    for group,names in manifests.items():
+        lines=[f"{hashes[name]}  {name}\n" for name in names if name in hashes]
+        if not lines:
+            continue
+        suffix=f"-{group}" if group else ""
+        sums=work / f"SHA256SUMS-{version}{suffix}.txt"
+        sums.write_bytes("".join(lines).encode("ascii"))
+        replace_product(sums)
     if history.exists():
         print(f"旧版备份  {history}")
 

@@ -12,7 +12,8 @@ struct BrowseForm {
     BrowseForm(Backend backend, string id) : k(backend), scope(std::move(id)) {}
 };
 void checkBrowse(const BrowseForm &s) {
-    if (activeBackend() != s.k || scopeOf(s.k) != s.scope)
+    auto net=driveState(s.k);requireDrive(net,false);
+    if (net.identity != s.scope)
         fail(msg(L"连接已切换。请关闭并刷新。", L"Connection changed. Close and refresh."));
 }
 void readBrowser(HWND h, BrowseForm &s, void (*verify)(const BrowseForm &)=checkBrowse) {
@@ -47,7 +48,7 @@ void readBrowser(HWND h, BrowseForm &s, void (*verify)(const BrowseForm &)=check
         }
         if (lines.size() == size_t(count + 1)) {
             s.pending.erase(0, pos);
-            s.waiting = false;
+            s.waiting = false;KillTimer(h,1);
             s.frame = k;
             verify(s);
             require(k == "list" || k == "open" || k == "empty" || k == "error");
@@ -173,7 +174,7 @@ INT_PTR CALLBACK browseView(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         checkBrowse(*s);
         answer += "\n";
         writeAll(s->child.input, answer.data(), answer.size());
-        s->waiting = true;
+        s->waiting = true;SetTimer(h,1,70,nullptr);
         SetDlgItemTextW(h, TD_TIP, tr(L"正在读取…", L"Loading…"));
         EnableWindow(GetDlgItem(h, IDOK), FALSE);
         EnableWindow(GetDlgItem(h, TD_BACK), FALSE);

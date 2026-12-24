@@ -2,6 +2,11 @@
 #include "core.hpp"
 #include <glib/gstdio.h>
 #include <sys/stat.h>
+#include <cstring>
+#include <algorithm>
+
+#include "../common/status-events.hpp"
+namespace tn { void watchStatus(bool official,int cancel,const std::function<void(StatusEvent,bool)>& changed); }
 #ifdef GDK_WINDOWING_WAYLAND
 #include <gdk/wayland/gdkwayland.h>
 #endif
@@ -15,45 +20,156 @@ Core::Core(GtkApplication* app)
       listener([this](const string& text) { return commitClipboard(text); },
                [this](const string& why) { notify(why, tr("剪贴板", "Clipboard"), true); }) {
     shortcutText = acceleratorLabel(settings.hotkey);
+    if(app)g_object_set_data(G_OBJECT(app),"tn-background-core",this);
 }
 
 Core::~Core() { shutdown(); }
 
+namespace {
+constexpr const char* managerName="org.freedesktop.systemd1";
+constexpr const char* managerPath="/org/freedesktop/systemd1";
+constexpr const char* managerIface="org.freedesktop.systemd1.Manager";
+constexpr const char* dbusName="org.freedesktop.DBus";
+bool watchedUnit(const char* unit){return !strcmp(unit,"tailscaled.service")||!strcmp(unit,"tailnova-core.service");}
+bool watchedProperty(const char* key){
+    return !strcmp(key,"LoadState")||!strcmp(key,"ActiveState")||!strcmp(key,"UnitFileState")||
+           !strcmp(key,"NeedDaemonReload")||!strcmp(key,"InvocationID");
+}
+
+}
+void Core::post(std::function<void(Core&)> action){
+    struct Dispatch { Core* core;std::weak_ptr<int> life;std::function<void(Core&)> action; };
+    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE,+[](gpointer data)->gboolean{
+        auto* d=static_cast<Dispatch*>(data);
+        if(d->life.lock()&&!d->core->quitting)d->action(*d->core);
+        return G_SOURCE_REMOVE;
+    },new Dispatch{this,lifetime(),std::move(action)},+[](gpointer data){delete static_cast<Dispatch*>(data);});
+}
+
 void Core::start() {
-    resetRuntime();
-    queue.start();
-    listener.start();
-    systemBus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, nullptr, nullptr);
-    if (systemBus) {
-        serviceWatch = g_dbus_connection_signal_subscribe(systemBus, "org.freedesktop.systemd1",
-            "org.freedesktop.DBus.Properties", "PropertiesChanged", officialUnitPath,
-            "org.freedesktop.systemd1.Unit", G_DBUS_SIGNAL_FLAGS_NONE,
-            [](GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar*, GVariant*, gpointer data) {
-                static_cast<Core*>(data)->updateBackend();
-            }, this, nullptr);
-        auto* subscribed = g_dbus_connection_call_sync(systemBus, "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
-            "org.freedesktop.systemd1.Manager", "Subscribe", nullptr, nullptr,
-            G_DBUS_CALL_FLAGS_NONE, 1500, nullptr, nullptr);
-        if (subscribed) g_variant_unref(subscribed);
-    }
-    watcher = std::make_unique<NetlinkWatcher>([this] {
-        updateBackend();
-        if (!switchPending && !locked && tailAdapter() != listener.binding) listener.rebind();
-    });
+    if(started)return;
+    started=true;resetRuntime();queue.start();
+    connectSystemBus();
+    watcher=std::make_unique<NetlinkWatcher>([this]{updateBackend();});
     updateBackend();
+}
+
+void Core::connectSystemBus(){
+    if(quitting||busConnecting||systemBus)return;
+    busConnecting=true;
+    struct Attempt{Core* core;std::weak_ptr<int> life;};
+    g_bus_get(G_BUS_TYPE_SYSTEM,nullptr,+[](GObject*,GAsyncResult* result,gpointer data){
+        std::unique_ptr<Attempt> hold(static_cast<Attempt*>(data));
+        auto* bus=g_bus_get_finish(result,nullptr);
+        if(!hold->life.lock()||hold->core->quitting){g_clear_object(&bus);return;}
+        auto& c=*hold->core;c.busConnecting=false;
+        if(bus&&!g_dbus_connection_is_closed(bus))c.watchSystemBus(bus);
+        else {g_clear_object(&bus);c.recoverSystemBus();}
+        c.updateBackend();
+    },new Attempt{this,lifetime()});
+}
+void Core::watchSystemBus(GDBusConnection* bus){
+    systemBus=bus;
+    g_dbus_connection_set_exit_on_close(bus,FALSE);
+        unsigned i=0;
+        for(auto path:{officialUnitPath,privateUnitPath}){
+            serviceWatch[i++]=g_dbus_connection_signal_subscribe(systemBus,managerName,
+                "org.freedesktop.DBus.Properties","PropertiesChanged",path,"org.freedesktop.systemd1.Unit",
+                G_DBUS_SIGNAL_FLAGS_NONE,+[](GDBusConnection*,const gchar*,const gchar*,const gchar*,const gchar*,GVariant* v,gpointer data){
+                    if(!g_variant_is_of_type(v,G_VARIANT_TYPE("(sa{sv}as)")))return;
+                    const char* iface;GVariant *changed,*invalid;
+                    g_variant_get(v,"(&s@a{sv}@as)",&iface,&changed,&invalid);
+                    GVariantIter iter;const char* key;GVariant* value;
+                    bool relevant=false;g_variant_iter_init(&iter,changed);
+                    while(g_variant_iter_next(&iter,"{&sv}",&key,&value)){relevant|=watchedProperty(key);g_variant_unref(value);}
+                    g_variant_iter_init(&iter,invalid);
+                    while(g_variant_iter_next(&iter,"&s",&key))relevant|=watchedProperty(key);
+                    g_variant_unref(changed);g_variant_unref(invalid);
+                    if(relevant)static_cast<Core*>(data)->updateBackend();
+                },this,nullptr);
+        }
+        managerWatch=g_dbus_connection_signal_subscribe(systemBus,managerName,managerIface,nullptr,managerPath,nullptr,
+            G_DBUS_SIGNAL_FLAGS_NONE,+[](GDBusConnection*,const gchar*,const gchar*,const gchar*,const gchar* signal,GVariant* v,gpointer data){
+                bool relevant=!strcmp(signal,"UnitFilesChanged")||!strcmp(signal,"Reloading");
+                if((!strcmp(signal,"UnitNew")||!strcmp(signal,"UnitRemoved"))&&g_variant_is_of_type(v,G_VARIANT_TYPE("(so)"))){
+                    const char *name,*path;g_variant_get(v,"(&s&o)",&name,&path);relevant=watchedUnit(name);
+                }else if(!strcmp(signal,"JobRemoved")&&g_variant_is_of_type(v,G_VARIANT_TYPE("(uoss)"))){
+                    guint id;const char *path,*name,*result;g_variant_get(v,"(u&o&s&s)",&id,&path,&name,&result);
+                    relevant=watchedUnit(name);
+                }
+                if(relevant)static_cast<Core*>(data)->updateBackend();
+            },this,nullptr);
+        ownerWatch=g_dbus_connection_signal_subscribe(systemBus,dbusName,dbusName,"NameOwnerChanged",
+            "/org/freedesktop/DBus",managerName,G_DBUS_SIGNAL_FLAGS_NONE,
+            +[](GDBusConnection*,const gchar*,const gchar*,const gchar*,const gchar*,GVariant* v,gpointer data){
+                if(!g_variant_is_of_type(v,G_VARIANT_TYPE("(sss)")))return;
+                const char *name,*before,*after;g_variant_get(v,"(&s&s&s)",&name,&before,&after);
+                auto& c=*static_cast<Core*>(data);
+                ++c.busEpoch;c.busSubscribed=false;c.busSubscribing=false;
+                if(*after)c.subscribeSystemd();else c.recoverSystemBus();
+                c.updateBackend();
+            },this,nullptr);
+        g_signal_connect(systemBus,"closed",G_CALLBACK(+[](GDBusConnection*,gboolean,GError*,gpointer data){
+            auto& c=*static_cast<Core*>(data);
+            c.detachSystemBus();c.updateBackend();c.recoverSystemBus();
+        }),this);
+    subscribeSystemd();
+}
+void Core::subscribeSystemd(){
+    if(quitting||!systemBus||busSubscribed||busSubscribing)return;
+    busSubscribing=true;
+    struct Attempt{Core* core;std::weak_ptr<int> life;uint64_t epoch;};
+    g_dbus_connection_call(systemBus,managerName,managerPath,managerIface,"Subscribe",nullptr,nullptr,
+        G_DBUS_CALL_FLAGS_NONE,1500,nullptr,+[](GObject* object,GAsyncResult* result,gpointer data){
+            std::unique_ptr<Attempt> hold(static_cast<Attempt*>(data));GError* error=nullptr;
+            auto* reply=g_dbus_connection_call_finish(G_DBUS_CONNECTION(object),result,&error);
+            auto* remote=error?g_dbus_error_get_remote_error(error):nullptr;
+            bool ok=reply||(remote&&!strcmp(remote,"org.freedesktop.systemd1.AlreadySubscribed"));
+            if(reply)g_variant_unref(reply);
+            g_free(remote);g_clear_error(&error);
+            if(!hold->life.lock()||hold->core->quitting)return;
+            auto& c=*hold->core;if(hold->epoch!=c.busEpoch)return;
+            c.busSubscribing=false;c.busSubscribed=ok;
+            if(ok){if(c.busRetry){g_source_remove(c.busRetry);c.busRetry=0;}}
+            else c.recoverSystemBus();
+            c.updateBackend();
+        },new Attempt{this,lifetime(),busEpoch});
+}
+void Core::recoverSystemBus(){
+    if(quitting||busRetry||busSubscribed)return;
+    // Only enter a low-frequency recovery path when event subscriptions fail.
+    busRetry=g_timeout_add_seconds(30,+[](gpointer data)->gboolean{
+        auto& c=*static_cast<Core*>(data);c.busRetry=0;
+        if(c.quitting||c.busSubscribed)return G_SOURCE_REMOVE;
+        if(c.systemBus&&g_dbus_connection_is_closed(c.systemBus))c.detachSystemBus();
+        if(c.systemBus)c.subscribeSystemd();else c.connectSystemBus();
+        c.updateBackend();return G_SOURCE_REMOVE;
+    },this);
+}
+void Core::detachSystemBus(){
+    ++busEpoch;busSubscribed=busSubscribing=false;
+    if(systemBus){
+        for(auto& id:serviceWatch){if(id)g_dbus_connection_signal_unsubscribe(systemBus,id);id=0;}
+        for(auto id:{managerWatch,ownerWatch})if(id)g_dbus_connection_signal_unsubscribe(systemBus,id);
+        managerWatch=ownerWatch=0;
+        g_signal_handlers_disconnect_by_data(systemBus,this);
+        g_clear_object(&systemBus);
+    }
 }
 
 void Core::shutdown() {
     if (quitting.exchange(true)) return;
-    picker.close();
-    if (window) g_object_set_data(G_OBJECT(window),"tn-account-core",nullptr);
-    if (serviceWatch) g_dbus_connection_signal_unsubscribe(systemBus, serviceWatch);
-    g_clear_object(&systemBus);
+    if(app&&g_object_get_data(G_OBJECT(app),"tn-background-core")==this)
+        g_object_set_data(G_OBJECT(app),"tn-background-core",nullptr);
+    if(backendTimer){g_source_remove(backendTimer);backendTimer=0;}
+    if(refreshTimer){g_source_remove(refreshTimer);refreshTimer=0;}
     requestStop();
-    collector.reset();
-    listener.stop();
-    watcher.reset();
-    if (refreshThread.joinable()) refreshThread.join();
+    picker.close();destroyWindow();stopStatusWatch();
+    if(busRetry){g_source_remove(busRetry);busRetry=0;}
+    detachSystemBus();
+    watcher.reset();collector.reset();listener.stop();
+    if(backendThread.joinable())backendThread.join();
+    if(refreshThread.joinable())refreshThread.join();
     queue.stop();
 }
 
@@ -65,24 +181,19 @@ void Core::refresh(bool quiet,bool all) {
     if(!quiet){model={};if(all)model.subtitle=ui::refreshing.get();applyNetworkUi();}
     else syncRefreshUi();
     auto epoch=statusEpoch;
-    refreshThread = std::thread([this,withPrefs,epoch] {
-        struct Result { Core* self; ui::Devices model; bool withPrefs; uint64_t epoch; };
-        g_idle_add([](gpointer data) -> gboolean {
-            std::unique_ptr<Result> result(static_cast<Result*>(data));
-            auto& c=*result->self;
-            if(!c.quitting){
-                if(result->epoch==c.statusEpoch&&!c.switchPending)c.networkResult(std::move(result->model),result->withPrefs);
-                else {c.refreshing=false;if(!c.switchPending)c.refresh(true);}
-            }
-            return G_SOURCE_REMOVE;
-        }, new Result{this, ui::Devices::load(withPrefs),withPrefs,epoch});
+    refreshThread=std::thread([this,withPrefs,epoch]{
+        auto result=ui::Devices::load(withPrefs);
+        post([model=std::move(result),withPrefs,epoch](Core& c)mutable{
+            if(epoch==c.statusEpoch&&!c.switchPending)c.networkResult(std::move(model),withPrefs);
+            else {c.refreshing=false;c.syncRefreshUi();c.scheduleRefresh();}
+        });
     });
 }
 
 void Core::beginBackendSwitch(Backend target){
     switchPending=true;switchTarget=target;++statusEpoch;
     model=ui::Devices::switching(target==Backend::Official);
-    picker.close();collector.reset();listener.pause();source=Backend::Unavailable;
+    picker.close();stopStatusWatch();collector.reset();listener.pause();source=Backend::Unavailable;
     applyNetworkUi();
 }
 void Core::finishBackendSwitch(){
@@ -99,6 +210,7 @@ void Core::networkResult(ui::Devices result,bool withPrefs) {
     applyNetworkUi();
     picker.devicesUpdated(model);
     if(networkPage&&!withPrefs)refresh(true);
+    else if(refreshAgain){refreshAgain=false;scheduleRefresh();}
 }
 
 void Core::changeNetworkPreference(NetworkSetting setting,const string& value){
@@ -106,22 +218,20 @@ void Core::changeNetworkPreference(NetworkSetting setting,const string& value){
     if(!networkAvailable()){applyNetworkUi();toast(tr("请等待当前网络操作完成后重试。","Wait for the current network operation and try again."),true);return;}
     if(refreshThread.joinable())refreshThread.join();
     networkPending=true;refreshing=true;
-    auto scope=model.identity;auto official=model.official;
+    auto scope=model.identity;auto official=model.official;auto epoch=statusEpoch;
     applyNetworkUi();
-    refreshThread=std::thread([this,scope,official,setting,value]{
-        struct Result { Core* self; ui::Devices model; string error; };
-        auto* result=new Result{this,{},{}};
+    refreshThread=std::thread([this,scope,official,setting,value,epoch]{
+        struct Result { ui::Devices model; string error; };
+        auto result=std::make_shared<Result>();
         try{result->model=ui::Devices::from(editNetwork(official,scope,setting,value));}
         catch(const Error& e){result->error=e.hasMessage()?e.what():tr("网络设置未完成。","Network setting not completed.");}
         catch(...){result->error=tr("网络设置未完成。","Network setting not completed.");}
-        g_idle_add(+[](gpointer data)->gboolean{
-            std::unique_ptr<Result> r(static_cast<Result*>(data));auto& c=*r->self;
-            if(c.quitting)return G_SOURCE_REMOVE;
+        post([result,epoch](Core& c){
             c.networkPending=false;c.refreshing=false;
-            if(r->error.empty())c.networkResult(std::move(r->model),true);
-            else {c.toast(r->error,true);c.refresh();}
-            return G_SOURCE_REMOVE;
-        },result);
+            if(epoch!=c.statusEpoch){c.scheduleRefresh();return;}
+            if(result->error.empty())c.networkResult(std::move(result->model),true);
+            else {c.toast(result->error,true);c.refresh();}
+        });
     });
 }
 
@@ -169,8 +279,8 @@ void Core::requestSend(PathList paths, const string& token) {
         return;
     }
 #ifdef GDK_WINDOWING_WAYLAND
-    if (GDK_IS_WAYLAND_DISPLAY(gtk_widget_get_display(GTK_WIDGET(window))) &&
-        !gtk_window_is_active(window)) {
+    if(GDK_IS_WAYLAND_DISPLAY(gdk_display_get_default()) &&
+       (!window||!gtk_window_is_active(window))) {
         // Use a short-lived, visible surface for the compositor-authorized
         // clipboard read; the preferences window stays exactly as it was.
         picker.open({}, token, settings.defaultPeer);
@@ -183,9 +293,9 @@ void Core::requestSend(PathList paths, const string& token) {
 void Core::captureClipboard(const string& destination) {
     if (clipboardPending) return;
     clipboardPending = true;
-    tn::captureClipboard([this, destination](Payload payload, string error) {
-        clipboardPending = false;
-        if (quitting) return;
+    tn::captureClipboard([this,life=lifetime(),destination](Payload payload,string error) {
+        if(!life.lock()||quitting)return;
+        clipboardPending=false;
         if (!error.empty()) {
             notify(error, tr("发送失败", "Send failed"), true);
             return;
@@ -197,36 +307,142 @@ void Core::captureClipboard(const string& destination) {
 bool Core::commitClipboard(const string& text) {
     struct Commit {
         string text;
-        std::promise<bool> promise;
         Deadline until;
+        Fd done=makeEvent();
+        std::atomic_bool cancelled{false},ok{false};
+        explicit Commit(const string& value):text(value),until(nowMs()+5000){}
     };
-    auto* commit = new Commit{text, {}, nowMs() + 5000};
-    auto future = commit->promise.get_future();
-    g_idle_add([](gpointer data) -> gboolean {
-        auto* state = static_cast<Commit*>(data);
-        bool ok = true;
-        try {
-            require(unlocked() && nowMs() < state->until);
-            putClipboard(state->text);
-        } catch (...) {
-            ok = false;
-        }
-        state->promise.set_value(ok);
-        delete state;
+    auto commit=std::make_shared<Commit>(text);
+    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE,+[](gpointer data)->gboolean{
+        auto state=*static_cast<std::shared_ptr<Commit>*>(data);
+        try{
+            require(!state->cancelled&&unlocked()&&nowMs()<state->until);
+            putClipboard(state->text);state->ok=true;
+        }catch(...){}
+        signalEvent(state->done.get());
         return G_SOURCE_REMOVE;
-    }, commit);
-    if (future.wait_for(std::chrono::seconds(5)) != std::future_status::ready) return false;
-    return future.get();
+    },new std::shared_ptr<Commit>(commit),+[](gpointer data){delete static_cast<std::shared_ptr<Commit>*>(data);});
+    // Do not join a receiver that is waiting for this GUI thread during exit.
+    pollfd fds[]={{commit->done.get(),POLLIN,0},{stopFd(),POLLIN,0}};
+    int result;
+    do{
+        auto remaining=std::max<int64_t>(0,commit->until-nowMs());
+        result=::poll(fds,2,int(remaining));
+    }while(result<0&&errno==EINTR);
+    if(result<=0||fds[1].revents||!(fds[0].revents&POLLIN)){commit->cancelled=true;return false;}
+    return commit->ok;
 }
 
 void Core::updateBackend() {
-    if (quitting||switchPending) return;
-    auto current = activeBackend();
-    if (source == current) return;
-    source = current;
-    startCollector(); // cancel the old long-lived Taildrop get before switching accounts
-    listener.rebind();
-    if (window) refresh(true);
+    if(!started||quitting||switchPending)return;
+    if(backendReading){backendAgain=true;return;}
+    if(backendTimer)return;
+    backendTimer=g_timeout_add(100,+[](gpointer data)->gboolean{
+        auto& c=*static_cast<Core*>(data);c.backendTimer=0;c.queryBackend();return G_SOURCE_REMOVE;
+    },this);
+}
+
+void Core::queryBackend(){
+    if(quitting||switchPending||backendReading)return;
+    if(backendThread.joinable())backendThread.join();
+    backendReading=true;auto epoch=statusEpoch;
+    backendThread=std::thread([this,epoch]{
+        Backend current=Backend::Unavailable;Adapter adapter;
+        try{current=activeBackend();adapter=adapterFor(current);}catch(...){}
+        post([current,adapter=std::move(adapter),epoch](Core& c){
+            c.backendReading=false;
+            if(!c.switchPending&&epoch==c.statusEpoch)c.applyBackend(current,adapter);
+            if(std::exchange(c.backendAgain,false))c.updateBackend();
+        });
+    });
+}
+
+void Core::applyBackend(Backend current,const Adapter& adapter){
+    bool changed=source!=current;
+    if(changed){
+        ++statusEpoch;source=current;
+        stopStatusWatch();startCollector();
+    }
+    if(changed||(!locked&&adapter!=listener.binding))listener.rebind(adapter);
+    syncStatusWatch();scheduleRefresh();
+}
+
+void Core::syncStatusWatch(){
+    auto wanted=started&&windowVisible()&&!switchPending?source:Backend::Unavailable;
+    if(watchedStatus==wanted)return;
+    stopStatusWatch();
+    if(wanted==Backend::Unavailable||quitting)return;
+    statusCancel=makeEvent();watchedStatus=wanted;
+    const int cancel=statusCancel.get();const auto generation=watchGeneration;
+    statusThread=std::thread([this,cancel,wanted,generation]{
+        auto wake=[&](StatusEvent event,bool shares){
+            if(shares)sharePosted=true;
+            if(event!=StatusEvent::Changed){
+                post([event,generation](Core& c){
+                    if(c.watchGeneration!=generation)return;
+                    c.statusLegacy=event!=StatusEvent::Current;c.updateLegacyTimer();c.scheduleRefresh();
+                });
+            }else if(!statusPosted.exchange(true)){
+                post([generation](Core& c){
+                    if(c.watchGeneration!=generation)return;
+                    c.statusPosted=false;c.scheduleRefresh();
+                });
+            }
+        };
+        unsigned delay=1000;
+        while(!stopped()){
+            pollfd check{cancel,POLLIN,0};
+            if(::poll(&check,1,0)!=0)break;
+            try{
+                watchStatus(wanted==Backend::Official,cancel,[&](StatusEvent event,bool shares){delay=1000;wake(event,shares);});
+            }catch(...){}
+            pollfd fds[]={{cancel,POLLIN,0},{stopFd(),POLLIN,0}};
+            if(::poll(fds,2,0)!=0)break;
+            // UI-only reconnect; no idle polling in the closed-window case.
+            wake(StatusEvent::Disconnected,false);post([](Core& c){c.updateBackend();});
+            int n;
+            do{n=::poll(fds,2,delay);}while(n<0&&errno==EINTR);
+            if(n!=0)break;
+            delay=std::min(delay*2,30000u);
+        }
+    });
+}
+void Core::stopStatusWatch(){
+    ++watchGeneration;
+    if(statusCancel)signalEvent(statusCancel.get());
+    if(statusThread.joinable())statusThread.join();
+    statusCancel.close();watchedStatus=Backend::Unavailable;statusLegacy=false;
+    sharePosted=false;statusPosted=false;
+    if(legacyTimer){g_source_remove(legacyTimer);legacyTimer=0;}
+}
+void Core::windowActivity(){
+    updateLegacyTimer();
+    if(window&&gtk_window_is_active(window))scheduleRefresh();
+}
+void Core::updateLegacyTimer(){
+    const bool enabled=statusLegacy&&windowVisible()&&gtk_window_is_active(window)&&!quitting;
+    if(!enabled&&legacyTimer){g_source_remove(legacyTimer);legacyTimer=0;}
+    if(enabled&&!legacyTimer)legacyTimer=g_timeout_add_seconds(60,+[](gpointer data)->gboolean{
+        auto& c=*static_cast<Core*>(data);
+        if(!c.statusLegacy||!c.windowVisible()||!gtk_window_is_active(c.window)||c.quitting){c.legacyTimer=0;return G_SOURCE_REMOVE;}
+        c.scheduleRefresh();return G_SOURCE_CONTINUE;
+    },this);
+}
+
+void Core::scheduleRefresh(){
+    if(!started||quitting||(!windowVisible()&&!picker.window()))return;
+    refreshAgain=true;
+    if(refreshing||switchPending||networkPending||refreshTimer)return;
+    refreshTimer=g_timeout_add(250,+[](gpointer data)->gboolean{
+        auto& c=*static_cast<Core*>(data);c.refreshTimer=0;
+        if(c.quitting||(!c.windowVisible()&&!c.picker.window()))return G_SOURCE_REMOVE;
+        if(!c.refreshing&&!c.switchPending&&!c.networkPending&&c.quietRefreshAllowed()){
+            c.refreshAgain=false;
+            if(c.sharePosted.exchange(false))c.refreshVisibleShares();
+            c.refresh(true);
+        }
+        return G_SOURCE_REMOVE;
+    },this);
 }
 
 void Core::startCollector() {
@@ -270,28 +486,19 @@ void Core::shortcutReady(bool available, const string& description) {
     applySettingsUi();
 }
 
-void Core::rebindClipboardListener() { if(!switchPending)listener.rebind(); }
+void Core::rebindClipboardListener() {
+    if(switchPending)return;
+    if(locked)listener.pause();
+    else updateBackend();
+}
 
 void Core::notify(const string& body, const string& heading, bool error) {
-    struct Message {
-        Core* self;
-        string body, heading;
-        bool error;
-    };
-    g_idle_add([](gpointer data) -> gboolean {
-        auto* message = static_cast<Message*>(data);
-        Core* self = message->self;
-        if (!self->quitting) {
-            self->toast(message->body, message->error);
-            if (message->error && self->app) {
-                GNotification* note = g_notification_new(message->heading.c_str());
-                g_notification_set_body(note, message->body.c_str());
-                g_application_send_notification(G_APPLICATION(self->app), "message", note);
-                g_object_unref(note);
-            }
+    post([body,heading,error](Core& self){
+        self.toast(body,error);
+        if(error&&self.app){
+            GNotification* note=g_notification_new(heading.c_str());g_notification_set_body(note,body.c_str());
+            g_application_send_notification(G_APPLICATION(self.app),"message",note);g_object_unref(note);
         }
-        delete message;
-        return G_SOURCE_REMOVE;
-    }, new Message{this, body, heading, error});
+    });
 }
 } // namespace tn

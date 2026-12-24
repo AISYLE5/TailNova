@@ -11,15 +11,15 @@ static_assert(std::endian::native == std::endian::little);
 // Data-descriptor ZIP writer: forward-only, with ZIP64 when sizes, offsets or
 // the entry count require it. All fields are little endian.
 struct Sink {
-    OutputPipe fd;
+    const std::function<void(string_view)>& write;
     uint64_t pos = 0;
     string buf;
-    explicit Sink(OutputPipe descriptor) : fd(descriptor) {}
+    explicit Sink(const std::function<void(string_view)>& sink) : write(sink) {}
     void u16(uint16_t v) { buf.append(reinterpret_cast<const char*>(&v), 2); }
     void u32(uint32_t v) { buf.append(reinterpret_cast<const char*>(&v), 4); }
     void u64(uint64_t v) { buf.append(reinterpret_cast<const char*>(&v), 8); }
     void push(const void* p, size_t n) {
-        writeAll(fd, p, n);
+        if(n)write({static_cast<const char*>(p),n});
         pos += n;
     }
     void flush() {
@@ -37,7 +37,7 @@ struct Sink {
         }
         u16(extra ? 45 : 20);
         u16(e.directory ? 0x800 : 0x808);
-        u16(e.directory ? 0 : 8);
+        u16(e.method);
         u32(e.timestamp);
         u32(e.crc);
         u32(e.large ? UINT32_MAX : uint32_t(e.compressed));
@@ -91,6 +91,17 @@ struct Sink {
         flush();
     }
 };
+// These formats are already compressed; a small header is not representative
+// of the remaining stream. STORE avoids both compression work and expansion.
+bool precompressed(string_view name) {
+    auto dot=name.find_last_of('.');
+    if(dot==name.npos)return false;
+    string ext(name.substr(dot+1));
+    for(auto& c:ext)if(c>='A'&&c<='Z')c=char(c-'A'+'a');
+    constexpr string_view types[]={"zip","gz","bz2","xz","zst","7z","rar","apk","deb","jar","docx","xlsx","pptx",
+        "png","jpg","jpeg","webp","avif","heic","gif","mp3","aac","flac","ogg","opus","m4a","mp4","m4v","mkv","webm","mov"};
+    return std::find(std::begin(types),std::end(types),ext)!=std::end(types);
+}
 } // namespace
 
 void appendEntry(vector<Entry>& entries, const string& prefix, const string& child, bool directory) {
@@ -112,6 +123,10 @@ NativeString Folder::pathFor(const Entry& entry) const {
 }
 
 void Folder::writeTo(OutputPipe fd,SendProgress* progress) const {
+    writeTo([&](string_view bytes){writeAll(fd,bytes.data(),bytes.size());},progress);
+}
+
+void Folder::writeTo(const std::function<void(string_view)>& sink,SendProgress* progress) const {
     auto checkCancel=[&]{
         require(!stopped(),tr(TN_TEXT("操作已取消。"),TN_TEXT("Cancelled.")));
         if(progress)progress->checkCancelled();
@@ -126,52 +141,82 @@ void Folder::writeTo(OutputPipe fd,SendProgress* progress) const {
         auto prefix = entries[i].name;
         enumerateChildren(pathFor(entries[i]), prefix, entries,progress);
     }
-    Sink out{fd};
+    Sink out{sink};
     z_stream z{};
-    require(deflateInit2(&z, 1, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) == Z_OK,
-            tr(TN_TEXT("无法初始化压缩器。"), TN_TEXT("Cannot initialize compression.")));
-    Finally done{[&] { deflateEnd(&z); }};
+    bool initialized=false;
+    Finally done{[&] { if(initialized)deflateEnd(&z); }};
+    auto beginCompression=[&]{
+        if(!initialized){
+            require(deflateInit2(&z,1,Z_DEFLATED,-15,8,Z_DEFAULT_STRATEGY)==Z_OK,
+                tr(TN_TEXT("无法初始化压缩器。"),TN_TEXT("Cannot initialize compression.")));
+            initialized=true;
+        }else require(deflateReset(&z)==Z_OK);
+    };
     vector<unsigned char> input(65536), buffer(65536);
-    for (auto& e : entries) {
+    for(auto& e:entries){
         checkCancel();
-        auto file = openEntry(*this, e);
-        e.offset = out.pos;
-        e.crc = 0;
-        e.compressed = 0;
-        e.large = e.size >= 0xf0000000ULL;
-        out.entry(e, false);
-        if (e.directory) continue;
-        require(deflateReset(&z) == Z_OK, tr(TN_TEXT("无法压缩文件夹。"), TN_TEXT("Cannot compress the folder.")));
-        uint64_t begin = out.pos, total = 0;
-        for (;;) {
-            checkCancel();
-            size_t count = readEntry(file, input.data(), input.size());
-            total += uint64_t(count);
-            require(total <= e.size, tr(TN_TEXT("文件在打包期间发生了变化。"), TN_TEXT("A file changed while packing.")));
-            e.crc = uint32_t(crc32(e.crc, input.data(), uInt(count)));
-            z.next_in = input.data();
-            z.avail_in = uInt(count);
-            int rc;
-            do {
-                z.next_out = buffer.data();
-                z.avail_out = uInt(buffer.size());
-                rc = deflate(&z, count ? Z_NO_FLUSH : Z_FINISH);
-                require(rc == Z_OK || rc == Z_STREAM_END, tr(TN_TEXT("无法压缩文件夹。"), TN_TEXT("Cannot compress the folder.")));
-                out.push(buffer.data(), buffer.size() - z.avail_out);
-            } while (z.avail_in || (!count && rc != Z_STREAM_END));
-            if (!count) break;
+        auto file=openEntry(*this,e);
+        e.offset=out.pos;
+        e.crc=0;e.compressed=0;e.large=e.size>=0xf0000000ULL;
+        if(e.directory){out.entry(e,false);continue;}
+        // Read the bounded first sample from the same open file handle; never
+        // reread or spool it. If the sample saves space, its DEFLATE output is
+        // reused and compression continues in the same zlib stream.
+        size_t count=0;
+        const size_t sample=std::min<uint64_t>(32768,e.size);
+        while(count<sample){
+            auto n=readEntry(file,input.data()+count,sample-count);
+            require(n!=0,tr(TN_TEXT("文件在打包期间发生了变化。"), TN_TEXT("A file changed while packing.")));
+            count+=n;checkCancel();
         }
-        require(total == e.size, tr(TN_TEXT("文件在打包期间发生了变化。"), TN_TEXT("A file changed while packing.")));
-        e.compressed = out.pos - begin;
+        size_t initialCompressed=0;
+        bool finished=false;
+        if(count&&!precompressed(e.name)){
+            beginCompression();
+            z.next_in=input.data();z.avail_in=uInt(count);
+            z.next_out=buffer.data();z.avail_out=uInt(buffer.size());
+            finished=count==e.size;
+            const int rc=deflate(&z,finished?Z_FINISH:Z_SYNC_FLUSH);
+            require(z.avail_in==0&&z.avail_out&&rc==(finished?Z_STREAM_END:Z_OK));
+            initialCompressed=buffer.size()-z.avail_out;
+            // Require a meaningful saving; even a small percentage matters
+            // when extrapolated to a large file. Very small files may expand.
+            if(initialCompressed*100<=count*97)e.method=8;
+        }
+        out.entry(e,false);
+        uint64_t begin=out.pos,total=count;
+        e.crc=uint32_t(crc32(0,input.data(),uInt(count)));
+        checkCancel();
+        if(e.method==8)out.push(buffer.data(),initialCompressed);
+        else out.push(input.data(),count);
+        for(;;){
+            checkCancel();
+            count=readEntry(file,input.data(),input.size());
+            total+=uint64_t(count);
+            require(total<=e.size,tr(TN_TEXT("文件在打包期间发生了变化。"),TN_TEXT("A file changed while packing.")));
+            if(!count&&e.method==8&&finished)break;
+            e.crc=uint32_t(crc32(e.crc,input.data(),uInt(count)));
+            if(e.method==0)out.push(input.data(),count);
+            else {
+                z.next_in=input.data();z.avail_in=uInt(count);
+                int rc;
+                do{
+                    checkCancel();
+                    z.next_out=buffer.data();z.avail_out=uInt(buffer.size());
+                    rc=deflate(&z,count?Z_NO_FLUSH:Z_FINISH);
+                    require(rc==Z_OK||rc==Z_STREAM_END,tr(TN_TEXT("无法压缩文件夹。"),TN_TEXT("Cannot compress the folder.")));
+                    out.push(buffer.data(),buffer.size()-z.avail_out);
+                }while(z.avail_in||(!count&&rc!=Z_STREAM_END));
+            }
+            if(!count)break;
+        }
+        require(total==e.size,tr(TN_TEXT("文件在打包期间发生了变化。"),TN_TEXT("A file changed while packing.")));
+        verifyEntry(file,e);
+        e.compressed=out.pos-begin;
         out.u32(0x08074b50);
         out.u32(e.crc);
-        if (e.large) {
-            out.u64(e.compressed);
-            out.u64(e.size);
-        } else {
-            out.u32(uint32_t(e.compressed));
-            out.u32(uint32_t(e.size));
-        }
+        if(e.large){out.u64(e.compressed);out.u64(e.size);}
+        else {out.u32(uint32_t(e.compressed));out.u32(uint32_t(e.size));}
         out.flush();
     }
     auto start = out.pos;

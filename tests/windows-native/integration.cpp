@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// A real loopback HTTP exchange with the Android Go transport and a mock CLI.
+// A real loopback HTTP exchange with Android Go and a mock LocalAPI.
 #include "process.hpp"
 #include <iphlpapi.h>
 #include "queue.hpp"
 #include "receiver.hpp"
+#include "../../desktop/common/files.hpp"
+#include "../desktop-localapi.hpp"
+#include "../fixture.hpp"
+#include "../mock-daemon.hpp"
 #include <cstdio>
 
 using namespace tn;
@@ -53,8 +57,8 @@ string readFixture(const wstring& name)
 }
 
 // Launched as a child by the code under test. In --sink mode it writes enough
-// to both pipes to block unless the parent discards output. Otherwise it acts
-// as a minimal `tailscale file cp` CLI, recording what it receives in files.
+// to both pipes to block unless the parent discards output. Other modes
+// exercise the process/job lifetime separately from native Taildrop.
 int mock(int argc, wchar_t** argv)
 {
     if(argc==2 && wstring(argv[1])==L"--tree-wait"){Sleep(15000);return 0;}
@@ -71,41 +75,7 @@ int mock(int argc, wchar_t** argv)
         return 0;
     }
 
-    require(argc >= 5 && wstring(argv[1]) == L"file" && wstring(argv[2]) == L"cp"
-            && wstring(argv[argc - 1]) == wide(desktop) + L":");
-    wstring name;
-    for (int i = 3; i + 1 < argc; ++i) {
-        if (wstring(argv[i]) == L"--name") name = argv[i + 1];
-    }
-    if (name.empty()) {
-        require(argc == 7);
-        if(wstring(argv[5])==root+L"\\cancel-input.bin"){
-            writeFixture(L"cancel-started","ok");Sleep(15000);writeFixture(L"cancel-unexpected","ok");return 0;
-        }
-        if (wstring(argv[5]) == root + L"\\test & 安装包.apk") {
-            require(readFixture(L"test & 安装包.apk") == "fake apk");
-            writeFixture(L"apk-ok", "ok");
-        } else {
-            require(wstring(argv[5]) == root + L"\\test & 文本.txt");
-            writeFixture(L"file-ok", "ok");
-        }
-        return 0;
-    }
 
-    string raw;
-    char buffer[8192];
-    DWORD count = 0;
-    while (ReadFile(GetStdHandle(STD_INPUT_HANDLE), buffer, sizeof buffer, &count, nullptr) && count) {
-        raw.append(buffer, count);
-    }
-    if (name.ends_with(L".zip")) {
-        writeFixture(L"stream.zip", raw);
-        return 0;
-    }
-    if (name.ends_with(L".png")) {
-        writeFixture(L"stream.png", raw);
-        return 0;
-    }
     throw Error{};
 }
 
@@ -190,7 +160,7 @@ void testClipboardAndRouting()
     writeFixture(L"test & 安装包.apk", "fake apk");
     ProgressBook progressBook;auto progress=progressBook.add(file.item);
     file.progress=progress;file.destination="123:desktop";file.deliver();
-    require(progress->snapshot().phase==SendPhase::Complete&&progress->snapshot().confirmed==1);
+    tn::test::completed(progress,1);
     require(readFixture(L"apk-ok") == "ok" && readFixture(L"test & 安装包.apk") == "fake apk");
 
     // Multiple copied paths are preserved in order.
@@ -349,10 +319,25 @@ HANDLE stopping = nullptr;
 Backend activeBackend() {return Backend::Private;}
 #endif
 
-// These fixtures must never read or change a real daemon's network preferences.
-string localRequest(bool,string_view,Deadline){throw Error{};}
-void watchOutgoing(bool,WatchCancel,const OutgoingConsumer&){throw Error{};}
-void runNetworkSet(bool,const string&,const string&){throw Error{};}
+static localFixture::Inbox inbox;
+void localExchange(bool official,string_view request,Deadline,WatchCancel cancel,unsigned expected,
+                   const LocalProducer& produce,const LocalSink& consume,std::optional<uint64_t> length){
+    require(!official);
+    if(inbox.serve(request,expected,consume,length))return;
+    require(expected==200);
+    auto upload=localFixture::upload(request,produce);require(upload.peer=="desktop");
+    auto name=wide(upload.name);
+    if(name==L"cancel-input.bin"){
+        writeFixture(L"cancel-started","ok");
+        require(cancel&&WaitForSingleObject(cancel,5000)==WAIT_OBJECT_0);
+        throw Error{};
+    }
+    if(name==L"test & 安装包.apk"){require(upload.data=="fake apk");writeFixture(L"apk-ok","ok");}
+    else if(name==L"test & 文本.txt"){require(upload.data=="test");writeFixture(L"file-ok","ok");}
+    else if(name.ends_with(L".zip"))writeFixture(L"stream.zip",upload.data);
+    else if(name.ends_with(L".png"))writeFixture(L"stream.png",upload.data);
+    else throw Error{};
+}
 Network localStatus(ULONGLONG until)
 {
     require(until > GetTickCount64());
@@ -429,7 +414,7 @@ int wmain(int argc, wchar_t** argv)
         WSADATA sockets{};
         require(!WSAStartup(MAKEWORD(2, 2), &sockets));
         Finally cleanup{[] { WSACleanup(); }};
-        writeFixture(L"test & 文本.txt", "test");
+        require(tn::test::readFixtureFile(tn::test::path(root,tn::test::transferName))=="test");
         check(OleInitialize(nullptr));
         Finally oleUninitialize{[] { OleUninitialize(); }};
 
@@ -445,9 +430,21 @@ int wmain(int argc, wchar_t** argv)
         book.cancel(progress->snapshot().id);
         DWORD cancelCode=1;
         require(WaitForSingleObject(cancelled,3000)==WAIT_OBJECT_0&&GetExitCodeThread(cancelled,&cancelCode)&&cancelCode==0);
-        require(progress->snapshot().phase==SendPhase::Cancelled);
+        tn::test::cancelled(progress);
         require(GetFileAttributesW((root+L"\\cancel-unexpected").c_str())==INVALID_FILE_ATTRIBUTES);
-        puts("ok: cancel releases only the active Taildrop process");
+        puts("ok: cancel interrupts the active LocalAPI request");
+        step="native atomic collector";
+        auto dir=root+L"\\native-inbox";
+        require(CreateDirectoryW(dir.c_str(),nullptr));
+        {Handle existing(CreateFileW((dir+L"\\collected.txt").c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,0,nullptr));
+         require(existing);writeAll(existing,"existing",8);}
+        inbox.shortBody=true;tn::test::rejects([&]{collectInbox(dir,false,nullptr);});
+        require(!inbox.deleted&&GetFileAttributesW((dir+L"\\collected (1).txt").c_str())==INVALID_FILE_ATTRIBUTES);
+        inbox.shortBody=false;require(collectInbox(dir,false,nullptr)&&inbox.deleted);
+        require(readFile(dir+L"\\collected.txt",32)=="existing");
+        require(readFile(dir+L"\\collected (1).txt",32)=="collected");
+        require(readFile(dir+L"\\collected (1).txt:Zone.Identifier",128).find("ZoneId=3")!=string::npos);
+        puts("ok: native collector rejects short input, preserves collision and quarantine");
 
         puts("PASS windows-native-integration");
         return 0;

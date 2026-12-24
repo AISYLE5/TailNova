@@ -292,10 +292,10 @@ index ac40ce5..8a13371 100644
  		d := filepath.Join(cacheDir, "Tailscale")
 diff --git a/net/dns/manager_android.go b/net/dns/manager_android.go
 new file mode 100644
-index 0000000..86ed434
+index 0000000..20bfe86
 --- /dev/null
 +++ b/net/dns/manager_android.go
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,121 @@
 +// Copyright (c) Tailscale Inc & AUTHORS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -304,6 +304,8 @@ index 0000000..86ed434
 +package dns
 +
 +import (
++	"time"
++
 +	"github.com/coreos/go-iptables/iptables"
 +	"tailscale.com/control/controlknobs"
 +	"tailscale.com/health"
@@ -313,9 +315,30 @@ index 0000000..86ed434
 +	"tailscale.com/util/syspolicy/policyclient"
 +)
 +
++// The manager already receives upstream DNS configuration events. Don't
++// spawn iptables for a repeatedly confirmed state; recheck on a transition,
++// failed reconciliation, or a later event after one minute (external edits).
++type dnsRuleState struct {
++	known   bool
++	enabled bool
++	checked time.Time
++}
++
++func (s *dnsRuleState) apply(enabled bool, now time.Time, reconcile func(bool) error) error {
++	if s.known && s.enabled == enabled && now.Sub(s.checked) >= 0 && now.Sub(s.checked) < time.Minute {
++		return nil
++	}
++	s.known = false
++	if err := reconcile(enabled); err != nil {
++		return err
++	}
++	s.known, s.enabled, s.checked = true, enabled, now
++	return nil
++}
++
 +type androidManager struct {
-+	logf     logger.Logf
-+	hijacked bool
++	logf   logger.Logf
++	v4, v6 dnsRuleState
 +}
 +
 +func NewOSConfigurator(logf logger.Logf, _ *health.Tracker, _ *eventbus.Bus, _ policyclient.Client, _ *controlknobs.Knobs, _ string) (OSConfigurator, error) {
@@ -323,31 +346,17 @@ index 0000000..86ed434
 +}
 +
 +func (m *androidManager) SetDNS(cfg OSConfig) error {
-+	shouldHijack := len(cfg.Nameservers) > 0
-+
-+	if shouldHijack && !m.hijacked {
-+		// Enable DNS hijacking
-+		if err := setDNSRules(false, true); err != nil {
-+			m.logf("dns: failed to setup rules: %v", err)
-+			return err
++	enabled := len(cfg.Nameservers) > 0
++	now := time.Now()
++	err4 := m.v4.apply(enabled, now, func(add bool) error { return setDNSRules(false, add) })
++	if err4 != nil {
++		m.logf("dns: ipv4 rule reconciliation failed: %v", err4)
++		if enabled {
++			return err4
 +		}
-+		if err := setDNSRules(true, true); err != nil {
-+			m.logf("dns: ipv6 rules failed (non-fatal): %v", err)
-+		}
-+		m.hijacked = true
-+		m.logf("dns: hijack enabled")
-+	} else if !shouldHijack {
-+		// Always clean up rules when DNS is disabled, regardless of tracked state
-+		if err := setDNSRules(false, false); err != nil {
-+			m.logf("dns: failed to remove rules: %v", err)
-+		}
-+		if err := setDNSRules(true, false); err != nil {
-+			m.logf("dns: ipv6 rules removal failed (non-fatal): %v", err)
-+		}
-+		if m.hijacked {
-+			m.hijacked = false
-+			m.logf("dns: hijack disabled")
-+		}
++	}
++	if err := m.v6.apply(enabled, now, func(add bool) error { return setDNSRules(true, add) }); err != nil {
++		m.logf("dns: ipv6 rule reconciliation failed (non-fatal): %v", err)
 +	}
 +	return nil
 +}
@@ -361,12 +370,14 @@ index 0000000..86ed434
 +}
 +
 +func (m *androidManager) Close() error {
-+	if m.hijacked {
-+		setDNSRules(false, false)
-+		setDNSRules(true, false)
-+		m.hijacked = false
-+		m.logf("dns: hijack disabled")
++	// Always clear this manager's exact owned rules on shutdown, including
++	// partially installed rules and changes that happened after its last check.
++	for _, ipv6 := range []bool{false, true} {
++		if err := setDNSRules(ipv6, false); err != nil {
++			m.logf("dns: shutdown rule cleanup failed: %v", err)
++		}
 +	}
++	m.v4, m.v6 = dnsRuleState{}, dnsRuleState{}
 +	return nil
 +}
 +
@@ -405,6 +416,62 @@ index 0000000..86ed434
 +		}
 +	}
 +	return nil
++}
+diff --git a/net/dns/manager_android_test.go b/net/dns/manager_android_test.go
+new file mode 100644
+index 0000000..d39d75d
+--- /dev/null
++++ b/net/dns/manager_android_test.go
+@@ -0,0 +1,50 @@
++// Copyright (c) Tailscale Inc & AUTHORS
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build android
++
++package dns
++
++import (
++	"errors"
++	"testing"
++	"time"
++)
++
++func TestAndroidDNSRuleState(t *testing.T) {
++	var s dnsRuleState
++	now := time.Now()
++	calls := 0
++	fail := false
++	reconcile := func(enabled bool) error {
++		calls++
++		if fail {
++			return errors.New("iptables unavailable")
++		}
++		return nil
++	}
++	for i := 0; i < 100; i++ {
++		if err := s.apply(false, now, reconcile); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if calls != 1 {
++		t.Fatal("duplicate cleanup", calls)
++	}
++	s.apply(true, now, reconcile)
++	if calls != 2 {
++		t.Fatal("enable not reconciled")
++	}
++	fail = true
++	if s.apply(false, now, reconcile) == nil {
++		t.Fatal("cleanup failure hidden")
++	}
++	fail = false
++	if s.apply(false, now, reconcile) != nil || calls != 4 {
++		t.Fatal("failed cleanup not retried")
++	}
++	s.apply(false, now.Add(time.Minute), reconcile)
++	if calls != 5 {
++		t.Fatal("later event did not recheck rules")
++	}
 +}
 diff --git a/net/dns/resolvconfpath_android.go b/net/dns/resolvconfpath_android.go
 new file mode 100644

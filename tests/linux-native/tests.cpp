@@ -3,6 +3,8 @@
 #include "../../desktop/common/workspace.hpp"
 #include "../../desktop/common/clipboard.hpp"
 #include "queue.hpp"
+#include "../desktop-status.hpp"
+#include "../../desktop/common/status-events.hpp"
 #include "transport.hpp"
 #include <atomic>
 #include <condition_variable>
@@ -16,17 +18,7 @@
 using namespace tn;
 
 namespace {
-template <class F>
-void rejects(F&& action) {
-    try {
-        action();
-    } catch (const Error&) {
-        return;
-    }
-    throw Error{"expected rejection"};
-}
-
-#include "../desktop-status.hpp"
+using namespace tn::test;
 
 void testAccelerators() {
     require(parseAccelerator(defaultAccelerator) == "CTRL+SHIFT+space");
@@ -59,6 +51,8 @@ void testQueue() {
     Job extra;
     extra.item.text = "overflow";
     rejects([&] { queue.push(extra); });
+    Job fileExtra;fileExtra.item.paths={"overflow.dat"};
+    rejects([&]{queue.push(fileExtra);}); // shared 32-job limit across lanes
     {
         std::lock_guard guard(lock);
         release = true;
@@ -79,23 +73,39 @@ void testQueue() {
     for (int i = 0; i < 5; ++i) large.item.text.append(30 * 1024 * 1024, 'x');
     rejects([&] { memory.push(std::move(large)); });
     memory.stop();
+
+    bool fileStarted=false,textDone=false,releaseFile=false;
+    SendQueue parallel([&](const Job& job){
+        std::unique_lock guard(lock);
+        if(!job.item.paths.empty()){fileStarted=true;changed.notify_all();changed.wait(guard,[&]{return releaseFile;});}
+        else {textDone=true;changed.notify_all();}
+    },[](const string&){});
+    parallel.start();
+    Job fileJob;fileJob.item.paths={"large.dat"};parallel.push(std::move(fileJob));
+    {
+        std::unique_lock guard(lock);
+        require(changed.wait_for(guard,std::chrono::seconds(5),[&]{return fileStarted;}));
+    }
+    Job textJob;textJob.item.text="small";parallel.push(std::move(textJob));
+    bool concurrent=false;
+    {
+        std::unique_lock guard(lock);
+        concurrent=changed.wait_for(guard,std::chrono::seconds(5),[&]{return textDone;});
+        releaseFile=true;
+    }
+    changed.notify_all();parallel.stop();require(concurrent);
+    require(statusNotification(R"({"State":3})"));
+    require(statusNotification(R"({"PeerChangedPatch":[{"Online":true}]})"));
+    require(!statusNotification(R"({"OutgoingFiles":[{"name":"State"}],"msg":"Prefs"})"));
 }
 
 void testArchive(const string& fixture) {
     rejects([] { Folder folder("/"); });
-    Folder folder(fixture + "/测试目录");
-    require(folder.name == "测试目录.zip");
-    string output = fixture + "/sample.zip";
-    Fd file(::open(output.c_str(), O_CREAT | O_TRUNC | O_WRONLY | O_CLOEXEC, 0600));
-    require(bool(file));
-    folder.writeTo(file.get());
-    struct stat st{};
-    require(::fstat(file.get(), &st) == 0 && st.st_size > 0);
-    file.close();
-    std::ifstream input(output, std::ios::binary);
-    char signature[4]{};
-    input.read(signature, 4);
-    require(input.gcount() == 4 && memcmp(signature, "PK\x03\x04", 4) == 0);
+    testAdaptiveArchive(fixture,[](const Folder& folder,const string& output){
+        Fd file(::open(output.c_str(),O_CREAT|O_TRUNC|O_WRONLY|O_CLOEXEC,0600));
+        require(bool(file));folder.writeTo(file.get());
+        struct stat st{};require(::fstat(file.get(),&st)==0&&st.st_size>0);
+    });
 
     string linkDir = fixture + "/link-case";
     require(g_mkdir(linkDir.c_str(), 0700) == 0 || errno == EEXIST);

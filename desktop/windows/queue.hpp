@@ -15,10 +15,16 @@ template<class Choose,class Submit> bool routeSnapshot(Payload item,Choose choos
 class SendQueue {
     SRWLOCK lock=SRWLOCK_INIT;
     Jobs jobs;
+    Handle signals[2]{Handle(CreateEventW(nullptr,TRUE,FALSE,nullptr)),Handle(CreateEventW(nullptr,TRUE,FALSE,nullptr))};
+    void sync(){
+        for(size_t lane=0;lane<2;++lane){
+            if(jobs.empty(lane))ResetEvent(signals[lane]);else SetEvent(signals[lane]);
+        }
+    }
 public:
-    Handle ready{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
+    HANDLE ready(bool text=false)const{return signals[text];}
     void push(Job job);
-    void finish();
-    bool pop(Job& job);
+    void finish(bool text=false);
+    bool pop(Job& job,bool text=false);
 };
 } // namespace tn

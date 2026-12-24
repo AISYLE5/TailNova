@@ -3,7 +3,10 @@
 #include "../../desktop/common/workspace.hpp"
 #include "../../desktop/common/clipboard.hpp"
 #include "queue.hpp"
+#include "../desktop-status.hpp"
+#include "../../desktop/windows/backend-events.hpp"
 #include <cstdio>
+#include <cstring>
 
 namespace tn {
 void preview(HDC, RECT, UINT, bool);
@@ -32,18 +35,7 @@ void writeText(const wstring& name, const string& text)
     writeAll(handle, text.data(), text.size());
 }
 
-template <class F>
-void rejects(F&& action)
-{
-    try {
-        action();
-    } catch (const Error&) {
-        return;
-    }
-    throw Error{};
-}
-
-#include "../desktop-status.hpp"
+using namespace tn::test;
 
 void testKeys()
 {
@@ -55,10 +47,23 @@ void testKeys()
 
 }
 
+void testBackendEvents()
+{
+    // A real, read-only SCM subscription. No service is started or changed.
+    BackendEvents events;
+    require(WaitForSingleObject(events.signal,0)==WAIT_OBJECT_0);
+    bool ready=events.arm();
+    auto timeout=events.timeout();
+    require(ready?timeout==INFINITE:timeout<=10000);
+    SetEvent(events.signal);
+    require(WaitForSingleObject(events.signal,0)==WAIT_OBJECT_0);
+}
+
 void testQueue()
 {
     SendQueue queue;
-    require(WaitForSingleObject(queue.ready, 0) == WAIT_TIMEOUT);
+    require(WaitForSingleObject(queue.ready(), 0) == WAIT_TIMEOUT);
+    require(WaitForSingleObject(queue.ready(true), 0) == WAIT_TIMEOUT);
 
     for (int i = 0; i < 32; ++i) {
         Job job;
@@ -69,15 +74,22 @@ void testQueue()
 
     Job job;
     for (int i = 0; i < 32; ++i) {
-        require(WaitForSingleObject(queue.ready, 0) == WAIT_OBJECT_0);
-        require(queue.pop(job) && job.item.text == std::to_string(i));
+        require(WaitForSingleObject(queue.ready(true), 0) == WAIT_OBJECT_0);
+        require(queue.pop(job, true) && job.item.text == std::to_string(i));
         if (i == 0) rejects([&] { queue.push({}); });
-        queue.finish();
+        if (i == 1) {
+            queue.push({});
+            Job file;
+            require(WaitForSingleObject(queue.ready(), 0) == WAIT_OBJECT_0 && queue.pop(file));
+            queue.finish();
+        }
+        queue.finish(true);
     }
-    require(WaitForSingleObject(queue.ready, 0) == WAIT_TIMEOUT);
+    require(WaitForSingleObject(queue.ready(true), 0) == WAIT_TIMEOUT);
+    require(WaitForSingleObject(queue.ready(), 0) == WAIT_TIMEOUT);
 
     queue.push({});
-    require(WaitForSingleObject(queue.ready, 0) == WAIT_OBJECT_0 && queue.pop(job));
+    require(WaitForSingleObject(queue.ready(), 0) == WAIT_OBJECT_0 && queue.pop(job));
     queue.finish();
     require(!queue.pop(job));
 
@@ -90,10 +102,9 @@ void testArchive()
     rejects([] { tn::Folder folder(L"C:\\"); });
     rejects([] { tn::Folder folder(L"\\\\host\\share"); });
 
-    tn::Folder folder(outputDir + L"\\测试目录");
-    require(folder.name == L"测试目录.zip");
-    auto handle = createOutput(L"sample.zip");
-    folder.writeTo(handle);
+    testAdaptiveArchive(outputDir,[&](const tn::Folder& folder,const wstring&){
+        auto handle=createOutput(L"sample.zip");folder.writeTo(handle);
+    });
 }
 
 void testImage()
@@ -104,8 +115,13 @@ void testImage()
 
     encodeImage(item);
     require(item.png.starts_with("\x89PNG\r\n\x1a\n"));
+    const auto original=item.png;
+    require(checkedPngEnvelope(original));
     encodeImage(item);
+    require(item.png==original); // original valid PNG is not re-encoded
     writeText(L"image.png", item.png);
+    item.png.back()^=1;
+    rejects([&] { encodeImage(item); });
 
     item.png = "bad";
     rejects([&] { encodeImage(item); });
@@ -181,6 +197,7 @@ int wmain(int argc, wchar_t** argv)
         testDesktopUi();
         testSendProgress();
         testKeys();
+        testBackendEvents();
         testQueue();
         puts("ok: network, hotkeys and queue");
 

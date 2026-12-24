@@ -68,8 +68,9 @@ string cli() {
     return "/usr/lib/tailnova/core/tailscale";
 }
 
-Adapter tailAdapter() {
-    auto mode = activeBackend();
+Adapter tailAdapter() { return adapterFor(activeBackend()); }
+
+Adapter adapterFor(Backend mode) {
     if (mode == Backend::Unavailable) return {};
     const auto* interfaceName = mode == Backend::Official ? "tailscale0" : "tailnova0";
     unsigned index = if_nametoindex(interfaceName);

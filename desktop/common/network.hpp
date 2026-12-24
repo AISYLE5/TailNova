@@ -95,6 +95,7 @@ Network decodeLocalStatus(string response);
 NetworkPrefs parseNetworkPrefs(string_view json);
 NetworkPrefs localNetworkPrefs(bool official, Deadline until);
 string localRequest(bool official, string_view request, Deadline until);
+string localRequest(bool official,string_view request,Deadline until,unsigned expected);
 Network localStatus(Deadline until);
 string normalizeSubnetRoutes(string_view value);
 string networkSetArgument(const Network& net, NetworkSetting setting, const string& value);

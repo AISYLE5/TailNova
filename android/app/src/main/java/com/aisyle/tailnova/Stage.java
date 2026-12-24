@@ -34,6 +34,7 @@ final class Stage {
 			return file;
 		} catch (Exception failure) {
 			release(file);
+			file.delete();
 			throw failure;
 		}
 	}
@@ -66,6 +67,7 @@ final class Stage {
 					return file;
 				} catch (Exception failure) {
 					release(file);
+					file.delete();
 					throw failure;
 				}
 			}
@@ -112,18 +114,26 @@ final class Stage {
 		}
 	}
 
-	private static String displayName(Context ctx, Uri uri) {
-		String name = null;
-		try (android.database.Cursor c =
-					 ctx.getContentResolver().query(uri, null, null, null, null)) {
+	private static String queryDisplayName(ContentResolver resolver, Uri uri, String[] projection) {
+		try (android.database.Cursor c = resolver.query(uri, projection, null, null, null)) {
 			if (c != null && c.moveToFirst()) {
 				int i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
-				if (i >= 0) {
-					name = c.getString(i);
-				}
+				if (i >= 0) return c.getString(i);
 			}
-		} catch (Exception ignored) {
-			// fall through to the path segment
+		}
+		return null;
+	}
+
+	private static String displayName(Context ctx, Uri uri) {
+		String name = null;
+		ContentResolver resolver = ctx.getContentResolver();
+		try {
+			name = queryDisplayName(resolver, uri, new String[]{android.provider.OpenableColumns.DISPLAY_NAME});
+		} catch (Exception projectionUnsupported) {
+			// Some OEM document providers reject a projection. Preserve the
+			// actual file name with their default metadata query in that case.
+			try { name = queryDisplayName(resolver, uri, null); }
+			catch (Exception ignored) { /* fall through to path */ }
 		}
 		if (name == null || name.isEmpty()) {
 			name = uri.getLastPathSegment();

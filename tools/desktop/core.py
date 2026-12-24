@@ -73,9 +73,9 @@ def writable_module_copy(src, dest):
             shutil.copyfile(entry, target)
 
 
-def prepare(system, arch):
-    if (system, arch) not in {("windows","amd64"),("windows","arm64"),("linux","amd64"),("linux","arm64")}:
-        raise ValueError("Unsupported desktop core target")
+def cache_identity(system):
+    if system not in {"windows","linux"}:
+        raise ValueError("Unsupported desktop core system")
     lock = json.loads(LOCK.read_text("utf-8"))
     version = lock["version"]
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
@@ -89,6 +89,18 @@ def prepare(system, arch):
     if system == "windows":
         lock["prioritySHA256"] = digest(priority_src)
     cache_id = hashlib.sha256(json.dumps(lock, sort_keys=True).encode()).hexdigest()[:16]
+    return lock, cache_id
+
+
+def prepare(system, arch):
+    if (system, arch) not in {("windows","amd64"),("windows","arm64"),("linux","amd64"),("linux","arm64")}:
+        raise ValueError("Unsupported desktop core target")
+    lock, cache_id = cache_identity(system)
+    version = lock["version"]
+    overlay = ROOT / "desktop" / system / "core-overlay.json"
+    cli_overlay = ROOT / "feeds/desktop-cli-overlay.json"
+    account_src = ROOT / "desktop/common/accountflow.go"
+    priority_src = ROOT / "desktop/windows/core-priority.go"
     seed = CACHE / cache_id / (system + "-" + arch)
     if seed.exists():
         verify(seed, system, arch, lock)

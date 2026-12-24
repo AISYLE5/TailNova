@@ -25,13 +25,13 @@ class PackageCLI(unittest.TestCase):
                 return p
 
             def desktop(suffix):
-                return lambda work, version, arch: product(work, f"{arch}.{suffix}")
+                return lambda work, version, arch: product(work, f"TailNova-{version}-{arch}.{suffix}")
 
             with patch.multiple(package, IS_WINDOWS=host == "windows", BUILD=root / "build", DIST=dist,
                                 version_info=lambda: ("1.2.3", "1"),
-                                build_apk=lambda work, version, code: product(work, "app.apk"),
+                                build_apk=lambda work, version, code: product(work, f"TailNova-{version}.apk"),
                                 read_module_core=lambda: b"validated core",
-                                build_modules=lambda work, version, apk, core: [product(work, "lite.zip"), product(work, "full.zip")],
+                                build_modules=lambda work, version, apk, core: [product(work, f"TailNova-{version}.zip"), product(work, f"TailNova-{version}-full.zip")],
                                 build_windows=desktop("exe"), build_linux=desktop("deb")), \
                  patch.object(sys, "platform", "win32" if host == "windows" else "linux"), \
                  contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -40,20 +40,44 @@ class PackageCLI(unittest.TestCase):
             stage = root / "build/work/packages"
             self.assertTrue(stage.is_dir())
             self.assertEqual(list(stage.iterdir()), [])
-            manifest, = dist.glob("SHA256SUMS-*.txt")
-            products = {p.name for p in dist.iterdir() if p != manifest}
+            products = {p.name for p in dist.iterdir() if p.name.startswith("TailNova-")}
             expected = {f"{hashlib.sha256((dist / n).read_bytes()).hexdigest()}  {n}" for n in products}
-            self.assertEqual(set(manifest.read_text("ascii").splitlines()), expected)
+            self.assertEqual(set((dist/"SHA256SUMS-1.2.3.txt").read_text("ascii").splitlines()), expected)
+            for manifest in dist.glob("SHA256SUMS-1.2.3-*.txt"):
+                target=manifest.stem.rsplit("-",1)[-1]
+                suffixes={"android":(".apk",".zip"),"windows":(".exe",),"linux":(".deb",),"apk":(".apk",)}[target]
+                self.assertEqual(set(manifest.read_text("ascii").splitlines()),{line for line in expected if line.endswith(suffixes)})
             return products
 
     def test_products(self):
         for host, suffix in [("windows", "exe"), ("linux", "deb")]:
-            mobile = {"app.apk", "lite.zip", "full.zip"}
-            desktop = {f"amd64.{suffix}", f"arm64.{suffix}"}
+            mobile = {"TailNova-1.2.3.apk", "TailNova-1.2.3.zip", "TailNova-1.2.3-full.zip"}
+            desktop = {f"TailNova-1.2.3-amd64.{suffix}", f"TailNova-1.2.3-arm64.{suffix}"}
             for argv, expected in [([], mobile | desktop), (["all"], mobile | desktop),
-                                   ([host], desktop), (["android"], mobile), (["apk"], {"app.apk"})]:
+                                   ([host], desktop), (["android"], mobile), (["apk"], {"TailNova-1.2.3.apk"})]:
                 with self.subTest(host=host, argv=argv):
                     self.assertEqual(self.invoke(host, argv), expected)
+
+    def test_cross_platform_republish_updates_every_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            root=Path(tmp);dist=root/"dist";version="1.2.3";stem=f"TailNova-{version}"
+            android=[f"{stem}.apk",f"{stem}.zip",f"{stem}-full.zip"]
+            windows=[f"{stem}-{arch}.exe" for arch in ("amd64","arm64")]
+            linux=[f"{stem}-{arch}.deb" for arch in ("amd64","arm64")]
+            def publish(seq,names,target):
+                work=root/f"build-{seq}";work.mkdir()
+                products=[]
+                for name in names:
+                    p=work/name;p.write_bytes(f"{name}:{seq}".encode());products.append(p)
+                package.publish(work,products,version,target,dist)
+            publish(1,android,"android");publish(2,windows,"windows");publish(3,linux,"linux")
+            publish(4,windows,"windows");publish(5,android[:1],"apk")
+            for target,names in {"":android+windows+linux,"-android":android,"-windows":windows,"-linux":linux,"-apk":android[:1]}.items():
+                manifest=dist/f"SHA256SUMS-{version}{target}.txt"
+                expected={f"{hashlib.sha256((dist/n).read_bytes()).hexdigest()}  {n}" for n in names}
+                self.assertEqual(set(manifest.read_text("ascii").splitlines()),expected)
+            self.assertTrue((dist/"_history"/"build-4"/windows[0]).is_file())
+            self.assertTrue((dist/"_history"/"build-4"/f"SHA256SUMS-{version}.txt").is_file())
 
     def test_module_core_checked_before_apk(self):
         for target in ("android", "all"):

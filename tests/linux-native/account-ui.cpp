@@ -2,6 +2,7 @@
 #include "../../desktop/linux/core.hpp"
 #include "../../desktop/common/workspace.hpp"
 #include "../../desktop/linux/tray.hpp"
+#include "gtk-fixture.hpp"
 #include <adwaita.h>
 #include <cassert>
 #include <algorithm>
@@ -84,7 +85,7 @@ static void checkTrayIcon(){
             auto* value=g_dbus_connection_call_finish(G_DBUS_CONNECTION(src),r,nullptr);assert(value);
             *static_cast<GVariant**>(data)=value;
         },&reply);
-    while(!reply)g_main_context_iteration(nullptr,TRUE);
+    assert(tn::gtkFixture::wait([&]{return reply!=nullptr;},5000));
     GVariant* icon=nullptr;g_variant_get(reply,"(v)",&icon);
     assert(std::string(g_variant_get_string(icon,nullptr))=="tailnova");
     g_variant_unref(icon);g_variant_unref(reply);tray.stop();g_object_unref(bus);
@@ -141,6 +142,7 @@ static void resizeWindow(tn::Core& c){
     }
 }
 int main(int argc,char** argv){
+    if(!tn::gtkFixture::isolated()||!g_getenv("TN_TEST_DRIVE_HELPER"))return 2;
     adw_init();checkTrayIcon();
     auto* app=gtk_application_new("org.aisyle.TailNova.AccountFixture",G_APPLICATION_NON_UNIQUE);
     assert(g_application_register(G_APPLICATION(app),nullptr,nullptr));
@@ -165,7 +167,7 @@ int main(int argc,char** argv){
             gtk_stack_set_visible_child_name(stack,"settings");gtk_stack_set_visible_child_name(stack,"shares");
             for(int n=0;n<45;++n){while(g_main_context_iteration(nullptr,FALSE)){}g_usleep(8000);
                 assert(findLabel(findLabel,page,tn::ui::share::permissionsUnknown.get())&&!findLabel(findLabel,page,tn::ui::share::policyUrl));}
-            preview.shutdown();gtk_window_destroy(preview.window);g_object_unref(app);return 0;
+            preview.shutdown();assert(!preview.window);g_object_unref(app);return 0;
         }
         if(g_getenv("TN_TEST_SETUP_ONLY")){
             gtk_window_set_default_size(preview.window,820,650);
@@ -184,7 +186,7 @@ int main(int argc,char** argv){
                         assert(strstr(gtk_label_get_label(label),"<a href="));++explanation;}}
                 for(auto c=gtk_widget_get_first_child(w);c;c=gtk_widget_get_next_sibling(c))self(self,c);};
             inspect(inspect,page);assert(json==1&&explanation==1&&actions==0);
-            preview.shutdown();gtk_window_destroy(preview.window);g_object_unref(app);return 0;
+            preview.shutdown();assert(!preview.window);g_object_unref(app);return 0;
         }
         savePage(preview.window,"sharing-zh");
         auto findOpen=[&](auto&& self,GtkWidget* w)->GtkWidget*{
@@ -212,9 +214,9 @@ int main(int argc,char** argv){
             for(auto c=gtk_widget_get_first_child(w);c;c=gtk_widget_get_next_sibling(c))if(auto b=self(self,c))return b;return nullptr;};
         auto tab=remote(remote,page);assert(tab);g_signal_emit_by_name(tab,"clicked");gtk_adjustment_set_value(scroll,0);
         savePage(preview.window,"compact-browse-zh");
-        preview.shutdown();gtk_window_destroy(preview.window);g_object_unref(app);return 0;
+        preview.shutdown();assert(!preview.window);g_object_unref(app);return 0;
     }
-    tn::Core core(app);tn::buildWindow(core,g_getenv("TN_TEST_DRIVE_HELPER")?g_getenv("TN_TEST_DRIVE_HELPER"):"/usr/lib/tailnova/taildrive.py");assert(updateButton(GTK_WIDGET(core.window)));
+    tn::Core core(app);tn::buildWindow(core,g_getenv("TN_TEST_DRIVE_HELPER"));assert(updateButton(GTK_WIDGET(core.window)));
     { // Real progress UI with synthetic transfer bytes, no Tailnet access.
         tn::ProgressWindow progress(app);tn::Payload item;item.paths={"安装包.apk","照片.zip"};
         auto task=progress.add(item);task->preparing();task->target("Pixel 9 Pro");
@@ -356,7 +358,7 @@ int main(int argc,char** argv){
     if(g_getenv("TN_TEST_DRIVE_HELPER")){
         auto sharingPage=gtk_stack_get_visible_child(stack);
         assert(frame(frame,sharingPage,tn::ui::share::checking.get())&&!frame(frame,sharingPage,tn::ui::share::policyUrl));
-        auto lookup=[&](const char* label){GtkWidget* hit=nullptr;for(int j=0;j<250&&!hit;++j){
+        auto lookup=[&](const char* label){GtkWidget* hit=nullptr;for(int j=0;j<625&&!hit;++j){
             while(g_main_context_iteration(nullptr,FALSE)){}hit=frame(frame,gtk_stack_get_visible_child(stack),label);g_usleep(8000);}if(!hit)fprintf(stderr,"missing GTK action: %s\n",label);assert(hit);return hit;};
         lookup("My shares");
         GtkLabel* code=nullptr;unsigned editors=0;
@@ -371,7 +373,14 @@ int main(int argc,char** argv){
         assert(editors==0 && !code && !frame(frame,page,"First-time setup") &&
                !frame(frame,page,"https://console.tailscale.com/admin/acls/file"));
         assert(g_list_model_get_n_items(gtk_window_get_toplevels())==windowCount);
-        auto click=[&](const char* label){auto b=gtk_widget_get_ancestor(lookup(label),GTK_TYPE_BUTTON);assert(b);g_signal_emit_by_name(b,"clicked");};
+        auto actionable=[&](const char* label,GType type){GtkWidget* result=nullptr;for(int j=0;j<625;++j){
+            while(g_main_context_iteration(nullptr,FALSE)){}
+            auto hit=frame(frame,gtk_stack_get_visible_child(stack),label);
+            result=hit?gtk_widget_get_ancestor(hit,type):nullptr;
+            if(result&&gtk_widget_is_sensitive(result))return result;
+            g_usleep(8000);
+        }fprintf(stderr,"GTK action not ready: %s\n",label);assert(false);return result;};
+        auto click=[&](const char* label){g_signal_emit_by_name(actionable(label,GTK_TYPE_BUTTON),"clicked");};
         lookup("My shares");auto stable=lookup("fixture");g_object_ref(stable);
         for(int pass=0;pass<3;++pass){
             gtk_stack_set_visible_child_name(stack,"settings");gtk_stack_set_visible_child_name(stack,"shares");
@@ -396,9 +405,22 @@ int main(int argc,char** argv){
             if(GTK_IS_MENU_BUTTON(w))return GTK_MENU_BUTTON(w);
             for(auto c=gtk_widget_get_first_child(w);c;c=gtk_widget_get_next_sibling(c))if(auto m=self(self,c))return m;
             return nullptr;};
-        auto menu=more(more,entry);assert(menu);gtk_menu_button_popup(menu);
+        auto menu=more(more,entry);assert(menu);
+        for(int j=0;j<625&&!gtk_widget_is_sensitive(GTK_WIDGET(menu));++j){while(g_main_context_iteration(nullptr,FALSE)){}g_usleep(8000);}
+        assert(gtk_widget_is_sensitive(GTK_WIDGET(menu)));gtk_menu_button_popup(menu);
         click("Rename");lookup("Share name: lowercase letters, digits, spaces, underscores or parentheses");
+        auto edit=[&](auto&& self,GtkWidget* w)->GtkWidget*{
+            if(GTK_IS_ENTRY(w))return w;
+            for(auto c=gtk_widget_get_first_child(w);c;c=gtk_widget_get_next_sibling(c))if(auto field=self(self,c))return field;
+            return nullptr;};
+        auto originalEntry=edit(edit,sharingPage);assert(originalEntry);
+        gtk_editable_set_text(GTK_EDITABLE(originalEntry),"unsaved fixture rename");
         globalRefresh();lookup("Share name: lowercase letters, digits, spaces, underscores or parentheses"); // unsaved form survives
+        gtk_stack_set_visible_child_name(stack,"settings");
+        for(int i=0;i<40;++i){while(g_main_context_iteration(nullptr,FALSE)){}g_usleep(8000);}
+        gtk_stack_set_visible_child_name(stack,"shares");
+        lookup("Share name: lowercase letters, digits, spaces, underscores or parentheses");
+        assert(edit(edit,sharingPage)==originalEntry&&!strcmp(gtk_editable_get_text(GTK_EDITABLE(originalEntry)),"unsaved fixture rename"));
         click("Cancel and go back");lookup("fixture");savePage(core.window,"shares");
         click("Shared with me");lookup("Browse shares");click("Mount options");
         lookup("Mount at an empty directory");click("Cancel and go back");
@@ -416,7 +438,7 @@ int main(int argc,char** argv){
     }
     resizeWindow(core);
     if(argc==2 && std::string(argv[1])=="--resize-only"){
-        core.shutdown();gtk_window_destroy(core.window);g_object_unref(app);
+        core.shutdown();assert(!core.window);g_object_unref(app);
         puts("PASS GTK resize fixture");return 0;
     }
     gtk_stack_set_visible_child_name(stack,"settings");
@@ -430,8 +452,23 @@ int main(int argc,char** argv){
     }
     assert(core.picker.open({},{}));core.picker.devicesUpdated(core.model);
     assert(core.picker.window()==core.window && !strcmp(gtk_stack_get_visible_child_name(stack),"send-target"));
+    auto oldPane=GTK_WIDGET(g_object_ref(gtk_stack_get_visible_child(stack)));
+    auto oldCancel=frame(frame,oldPane,"Cancel send");assert(oldCancel);
+    auto oldCancelButton=gtk_widget_get_ancestor(oldCancel,GTK_TYPE_BUTTON);assert(oldCancelButton);
     gtk_stack_set_visible_child_name(stack,"settings");
     assert(!core.picker.window()&&g_list_model_get_n_items(gtk_window_get_toplevels())==windowCount);
+    // Closing the picker from notify::visible-child retires the session now,
+    // but must not remove the page until GTK completes its selection update.
+    assert(gtk_widget_get_parent(oldPane)==GTK_WIDGET(stack));
+    assert(core.picker.open({},{})); // immediate reopen before the idle runs
+    assert(core.picker.window()==core.window&&gtk_widget_get_parent(oldPane)==nullptr);
+    assert(gtk_stack_get_child_by_name(stack,"send-target")!=oldPane);
+    g_signal_emit_by_name(oldCancelButton,"clicked"); // stale control is inert
+    assert(core.picker.window()==core.window);
+    g_object_unref(oldPane);
+    gtk_stack_set_visible_child_name(stack,"settings");
+    assert(!core.picker.window());
+    assert(tn::gtkFixture::wait([&]{return !gtk_stack_get_child_by_name(stack,"send-target");}));
     // Asking for a recipient must not map Settings, create duplicate windows,
     // or change the default. Cancelling cannot send the clipboard or files.
     gtk_widget_set_visible(GTK_WIDGET(core.window),FALSE);
@@ -463,5 +500,31 @@ int main(int argc,char** argv){
     auto cancel=frame(frame,gtk_stack_get_visible_child(stack),"Cancel");assert(cancel);
     g_signal_emit_by_name(gtk_widget_get_ancestor(cancel,GTK_TYPE_BUTTON),"clicked");
     assert(!core.accountPending&&!strcmp(gtk_stack_get_visible_child_name(stack),"settings"));
-    core.shutdown();gtk_window_destroy(core.window);g_object_unref(app);
+    // Closing settings really releases the workspace. The next recipient
+    // picker must work without a settings window, and reopening must not use
+    // stale widget pointers or duplicate menus/CSS providers.
+    assert(core.picker.open({},{}));
+    gtk_stack_set_visible_child_name(stack,"settings");
+    assert(!core.picker.window()&&gtk_stack_get_child_by_name(stack,"send-target"));
+    GWeakRef vanished;g_weak_ref_init(&vanished,G_OBJECT(core.window));
+    gtk_window_close(core.window); // destroy while retired-pane idle is pending
+    assert(!core.window&&!core.toastOverlay&&!core.deviceButton&&core.pageBodies.empty());
+    GObject* old=nullptr;
+    for(int i=0;i<60;++i){
+        while(g_main_context_iteration(nullptr,FALSE)){}
+        old=static_cast<GObject*>(g_weak_ref_get(&vanished));
+        if(!old)break;
+        g_object_unref(old);g_usleep(8000);
+    }
+    assert(!old);g_weak_ref_clear(&vanished);
+    assert(core.picker.open({},{}));core.picker.devicesUpdated(core.model);
+    assert(core.picker.window()&&!core.window&&!gtk_window_get_transient_for(core.picker.window()));
+    core.picker.close();
+    tn::buildWindow(core,g_getenv("TN_TEST_DRIVE_HELPER"));
+    assert(core.window&&core.deviceButton&&core.pageBodies.size()==3);
+    core.applySettingsUi();core.applyNetworkUi();gtk_window_present(core.window);
+    auto lastStack=GTK_STACK(g_object_get_data(G_OBJECT(core.window),"tn-workspace-stack"));
+    assert(core.picker.open({},{}));gtk_stack_set_visible_child_name(lastStack,"settings");
+    assert(!core.picker.window()&&gtk_stack_get_child_by_name(lastStack,"send-target"));
+    core.shutdown();assert(!core.window);tn::gtkFixture::drain();g_object_unref(app);
 }

@@ -99,7 +99,7 @@ NativeString sendSpeed(const SendInfo& s){
     if(s.phase!=SendPhase::Sending)return {};
     return s.speed?bytesLabel(*s.speed)+TN_TEXT("/s"):TN_TEXT("—");
 }
-SendProgress::SendProgress(uint64_t id,NativeString label,size_t items,std::function<void()> wake)
+SendProgress::SendProgress(uint64_t id,NativeString label,size_t items,std::function<void(bool)> wake)
     :wake(std::move(wake)){
     require(bool(cancel));info.id=id;info.label=std::move(label);info.items=items;
 }
@@ -151,7 +151,7 @@ void SendProgress::bytes(size_t i,uint64_t count,std::optional<uint64_t> size,bo
         }
         s.phase=(finished||(size&&s.sent>=*size))?SendPhase::Confirming:SendPhase::Sending;
         if(s.phase!=SendPhase::Sending)s.speed.reset();
-    });
+    },false,false);
 }
 void SendProgress::uncertain(){update([&](SendInfo&s){s.measured=false;s.speed.reset();sampleAt.reset();});}
 void SendProgress::confirmed(size_t n){update([&](SendInfo&s){
@@ -169,11 +169,11 @@ void SendProgress::fail(NativeString why){update([&](SendInfo&s){
         s.error=tr(TN_TEXT("请核对对方已收到的项目"),TN_TEXT("Check items already received"));
     }else{s.phase=SendPhase::Failed;s.error=std::move(why);}
 },true);}
-void ProgressBook::State::notify(bool show){
-    std::function<void(bool)> cb;{std::lock_guard guard(lock);cb=wake;}
-    if(cb)try{cb(show);}catch(...){}
+void ProgressBook::State::notify(bool show,bool urgent){
+    std::function<void(bool,bool)> cb;{std::lock_guard guard(lock);cb=wake;}
+    if(cb)try{cb(show,urgent);}catch(...){}
 }
-void ProgressBook::onChange(std::function<void(bool)> wake){
+void ProgressBook::onChange(std::function<void(bool,bool)> wake){
     std::lock_guard guard(state->lock);state->wake=std::move(wake);
 }
 std::shared_ptr<SendProgress> ProgressBook::add(const Payload& p){
@@ -184,8 +184,8 @@ std::shared_ptr<SendProgress> ProgressBook::add(const Payload& p){
     std::weak_ptr<State> weak=state;
     uint64_t id;
     {std::lock_guard guard(state->lock);id=++state->nextId;}
-    auto entry=std::make_shared<SendProgress>(id,sendItemLabel(p),std::max(size_t(1),items),[weak]{
-        if(auto data=weak.lock())data->notify(false);
+    auto entry=std::make_shared<SendProgress>(id,sendItemLabel(p),std::max(size_t(1),items),[weak](bool urgent){
+        if(auto data=weak.lock())data->notify(false,urgent);
     });
     {
         std::lock_guard guard(state->lock);
@@ -197,7 +197,7 @@ std::shared_ptr<SendProgress> ProgressBook::add(const Payload& p){
         }
         list.push_back(entry);
     }
-    state->notify(true);
+    state->notify(true,true);
     return entry;
 }
 void ProgressBook::cancel(uint64_t id){

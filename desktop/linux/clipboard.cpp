@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "../common/clipboard.hpp"
 #include <gdk/gdk.h>
+#include <gdk-pixbuf/gdk-pixbuf.h>
+#include <algorithm>
 
 namespace tn {
 namespace {
@@ -10,6 +12,8 @@ struct Capture {
     size_t next = 0;
     GInputStream* stream = nullptr;
     string mime, data;
+    vector<string> imageFormats;
+    vector<const char*> imageTypes;
     ~Capture() {
         if (stream) g_object_unref(stream);
         if (clipboard) g_object_unref(clipboard);
@@ -37,41 +41,160 @@ bool hasImageMime(GdkContentFormats* formats) {
 
 void readNext(Capture* state);
 
-void readImage(Capture* state) {
-    gdk_clipboard_read_texture_async(
-        state->clipboard, nullptr,
-        [](GObject* source, GAsyncResult* result, gpointer data) {
-            auto* self = static_cast<Capture*>(data);
-            GError* error = nullptr;
-            GdkTexture* texture =
-                gdk_clipboard_read_texture_finish(GDK_CLIPBOARD(source), result, &error);
-            if (!texture) {
-                g_clear_error(&error);
-                finishCapture(self, {}, unreadableImage());
-                return;
-            }
-            int width = gdk_texture_get_width(texture);
-            int height = gdk_texture_get_height(texture);
-            GBytes* bytes = nullptr;
-            if (width > 0 && height > 0 && uint64_t(width) * height <= pixelLimit)
-                bytes = gdk_texture_save_to_png_bytes(texture);
-            g_object_unref(texture);
-            if (!bytes) {
-                finishCapture(self, {}, unreadableImage());
-                return;
-            }
-            gsize size = 0;
-            const void* raw = g_bytes_get_data(bytes, &size);
-            bool valid = raw && validPng({static_cast<const char*>(raw), size});
-            Payload payload;
-            if (valid) payload.png.assign(static_cast<const char*>(raw), size);
-            g_bytes_unref(bytes);
-            if (valid) finishCapture(self, std::move(payload), {});
-            else finishCapture(self, {}, tr("无法编码剪贴板图片。", "Cannot encode the clipboard image."));
-        },
-        state);
+// Clipboard formats are negotiated on the GUI thread. Image decoding and
+// PNG encoding run in a one-shot worker; the callback returns to the GUI loop.
+struct ImageInput {
+    string mime,data;
+    GdkTexture* texture=nullptr;
+    ~ImageInput(){if(texture)g_object_unref(texture);}
+};
+
+bool boundedSize(int w,int h){return w>0&&h>0&&uint64_t(w)*h<=pixelLimit;}
+
+Payload processImage(ImageInput& input){
+    Payload payload;
+    if(input.texture){
+        require(boundedSize(gdk_texture_get_width(input.texture),gdk_texture_get_height(input.texture)),unreadableImage());
+        // A local texture has already been decoded. GTK's immutable texture
+        // is thread-safe; release the encoded buffer as soon as it is copied.
+        auto* bytes=gdk_texture_save_to_png_bytes(input.texture);require(bytes!=nullptr,unreadableImage());
+        Finally free{[&]{g_bytes_unref(bytes);}};
+        gsize size=0;auto* data=static_cast<const char*>(g_bytes_get_data(bytes,&size));
+        require(data&&validPng({data,size}),unreadableImage());
+        payload.png.assign(data,size);
+        return payload;
+    }
+    const bool png=input.mime=="image/png";
+    if(png)require(checkedPngEnvelope(input.data),unreadableImage());
+    GError* error=nullptr;
+    auto* loader=gdk_pixbuf_loader_new_with_mime_type(input.mime.c_str(),&error);
+    g_clear_error(&error);require(loader!=nullptr,unreadableImage());
+    Finally release{[&]{g_object_unref(loader);}};
+    struct Dimensions {bool accepted=false,rejected=false;} bounds;
+    g_signal_connect(loader,"size-prepared",G_CALLBACK(+[](GdkPixbufLoader* l,int width,int height,gpointer ptr){
+        auto& d=*static_cast<Dimensions*>(ptr);
+        if(!boundedSize(width,height)){
+            d.rejected=true;
+            // Prevent a decoder from allocating a full oversized texture
+            // if dimensions and pixel data arrive in the same input block.
+            gdk_pixbuf_loader_set_size(l,1,1);
+        }else d.accepted=true;
+    }),&bounds);
+    bool closed=false;
+    Finally close{[&]{if(!closed){GError* e=nullptr;gdk_pixbuf_loader_close(loader,&e);g_clear_error(&e);}}};
+    for(size_t pos=0;pos<input.data.size();){
+        size_t length=std::min<size_t>(65536,input.data.size()-pos);
+        auto ok=gdk_pixbuf_loader_write(loader,reinterpret_cast<const guchar*>(input.data.data()+pos),length,&error);
+        g_clear_error(&error);
+        require(ok&&!bounds.rejected,unreadableImage());pos+=length;
+    }
+    closed=true;auto ok=gdk_pixbuf_loader_close(loader,&error);g_clear_error(&error);
+    auto* pixels=gdk_pixbuf_loader_get_pixbuf(loader);
+    require(ok&&bounds.accepted&&!bounds.rejected&&pixels&&boundedSize(gdk_pixbuf_get_width(pixels),gdk_pixbuf_get_height(pixels)),unreadableImage());
+    if(png){
+        // The platform decoder has consumed the entire PNG; retain its exact
+        // original bytes, including metadata and compression, without encoding.
+        payload.png=std::move(input.data);
+        return payload;
+    }
+    string().swap(input.data); // do not retain the input while encoding
+    auto save=+[](const gchar* buffer,gsize count,GError** error,gpointer ptr)->gboolean{
+        auto& out=*static_cast<string*>(ptr);
+        if(count>imageLimit-out.size()){
+            g_set_error_literal(error,GDK_PIXBUF_ERROR,GDK_PIXBUF_ERROR_INSUFFICIENT_MEMORY,"PNG exceeds the clipboard limit");
+            return FALSE;
+        }
+        try{out.append(buffer,count);return TRUE;}
+        catch(...){g_set_error_literal(error,GDK_PIXBUF_ERROR,GDK_PIXBUF_ERROR_INSUFFICIENT_MEMORY,"Unable to allocate PNG");return FALSE;}
+    };
+    ok=gdk_pixbuf_save_to_callback(pixels,save,&payload.png,"png",&error,nullptr);
+    g_clear_error(&error);
+    require(ok&&validPng(payload.png),unreadableImage());
+    return payload;
+}
+void imageWorker(Capture* state,ImageInput* input){
+    auto* task=g_task_new(nullptr,nullptr,+[](GObject*,GAsyncResult* result,gpointer data){
+        auto* self=static_cast<Capture*>(data);GError* error=nullptr;
+        std::unique_ptr<Payload> payload(static_cast<Payload*>(g_task_propagate_pointer(G_TASK(result),&error)));
+        g_clear_error(&error);
+        if(payload)finishCapture(self,std::move(*payload),{});
+        else finishCapture(self,{},unreadableImage());
+    },state);
+    g_task_set_task_data(task,input,+[](gpointer ptr){delete static_cast<ImageInput*>(ptr);});
+    g_task_run_in_thread(task,+[](GTask* task,gpointer,gpointer data,GCancellable*){
+        try{
+            auto payload=new Payload(processImage(*static_cast<ImageInput*>(data)));
+            g_task_return_pointer(task,payload,+[](gpointer ptr){delete static_cast<Payload*>(ptr);});
+        }catch(...){g_task_return_new_error(task,G_IO_ERROR,G_IO_ERROR_INVALID_DATA,"Invalid clipboard image");}
+    });
+    g_object_unref(task);
 }
 
+void readImageChunk(Capture* state){
+    g_input_stream_read_bytes_async(state->stream,65536,G_PRIORITY_DEFAULT,nullptr,
+        +[](GObject* source,GAsyncResult* res,gpointer data){
+            auto* self=static_cast<Capture*>(data);GError* error=nullptr;
+            auto* chunk=g_input_stream_read_bytes_finish(G_INPUT_STREAM(source),res,&error);
+            g_clear_error(&error);
+            if(!chunk)return finishCapture(self,{},unreadableImage());
+            gsize n=0;auto* p=static_cast<const char*>(g_bytes_get_data(chunk,&n));
+            bool fits=n<=imageLimit-self->data.size();
+            if(n&&fits)try{self->data.append(p,n);}catch(...){fits=false;}
+            g_bytes_unref(chunk);
+            if(!fits||(self->mime=="image/png"&&self->data.size()>=33&&!pngDimensions(self->data)))
+                return finishCapture(self,{},unreadableImage());
+            if(n)return readImageChunk(self);
+            // Close the clipboard stream before starting CPU-heavy work.
+            g_clear_object(&self->stream);
+            auto* input=new ImageInput{std::move(self->mime),std::move(self->data)};
+            imageWorker(self,input);
+        },state);
+}
+void readImage(Capture* state){
+    auto* formats=gdk_clipboard_get_formats(state->clipboard);
+    // Prefer the exact PNG stream. Other encoded image MIME types are decoded
+    // with bounded input and pixel dimensions, not through unbounded textures.
+    auto& ordered=state->imageFormats;
+    if(hasMime(formats,"image/png"))ordered.emplace_back("image/png");
+    // Only negotiate formats for which a native decoder is actually installed.
+    GSList* loaders=gdk_pixbuf_get_formats();
+    Finally freeFormats{[&]{g_slist_free(loaders);}};
+    for(auto* it=loaders;it;it=it->next){
+        auto* format=static_cast<GdkPixbufFormat*>(it->data);
+        if(gdk_pixbuf_format_is_disabled(format))continue;
+        gchar** names=gdk_pixbuf_format_get_mime_types(format);
+        if(names)for(auto p=names;*p;++p)
+            if(hasMime(formats,*p)&&std::find(ordered.begin(),ordered.end(),*p)==ordered.end())ordered.emplace_back(*p);
+        g_strfreev(names);
+    }
+    if(!ordered.empty()){
+        auto& types=state->imageTypes;
+        for(auto& type:ordered)types.push_back(type.c_str());
+        types.push_back(nullptr);
+        gdk_clipboard_read_async(state->clipboard,types.data(),G_PRIORITY_DEFAULT,nullptr,
+            +[](GObject* source,GAsyncResult* res,gpointer data){
+                auto* self=static_cast<Capture*>(data);const char* mime=nullptr;
+                self->stream=gdk_clipboard_read_finish(GDK_CLIPBOARD(source),res,&mime,nullptr);
+                if(!self->stream||!mime)return finishCapture(self,{},unreadableImage());
+                self->mime=mime;
+                readImageChunk(self);
+            },state);
+        return;
+    }
+    // A GdkTexture GType with no encoded representations is local data.
+    // Check dimensions before encoding and never create an unbounded foreign
+    // texture just to inspect its dimensions.
+    if(!gdk_clipboard_is_local(state->clipboard))
+        return finishCapture(state,{},unreadableImage());
+    gdk_clipboard_read_texture_async(state->clipboard,nullptr,
+        +[](GObject* source,GAsyncResult* result,gpointer data){
+            auto* self=static_cast<Capture*>(data);GError* error=nullptr;
+            auto* texture=gdk_clipboard_read_texture_finish(GDK_CLIPBOARD(source),result,&error);
+            g_clear_error(&error);
+            if(!texture)return finishCapture(self,{},unreadableImage());
+            imageWorker(self,new ImageInput{{},{},texture});
+        },state);
+}
 void readText(Capture* state) {
     gdk_clipboard_read_text_async(
         state->clipboard, nullptr,
@@ -260,7 +383,7 @@ void captureClipboard(ClipboardCallback callback) {
         return;
     }
     GdkClipboard* clipboard = gdk_display_get_clipboard(display);
-    auto* state = new Capture{std::move(callback), g_object_ref(clipboard), 0, nullptr, {}, {}};
+    auto* state = new Capture{std::move(callback), g_object_ref(clipboard), 0, nullptr, {}, {}, {}, {}};
     readNext(state);
 }
 } // namespace tn

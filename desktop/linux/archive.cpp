@@ -99,7 +99,17 @@ InputFile openEntry(const Folder& folder, Entry& e) {
             tr("文件夹在打包期间发生了变化。", "The folder changed while packing."));
     e.timestamp = dosTime(st.st_mtime);
     e.size = e.directory ? 0 : uint64_t(st.st_size);
+    e.modified=uint64_t(st.st_mtim.tv_sec)*1000000000ULL+st.st_mtim.tv_nsec;
+    e.changed=uint64_t(st.st_ctim.tv_sec)*1000000000ULL+st.st_ctim.tv_nsec;
     return file;
+}
+
+void verifyEntry(InputFile& file,const Entry& e) {
+    struct stat st{};
+    require(::fstat(file.get(),&st)==0&&S_ISREG(st.st_mode)&&uint64_t(st.st_size)==e.size&&
+        uint64_t(st.st_mtim.tv_sec)*1000000000ULL+st.st_mtim.tv_nsec==e.modified&&
+        uint64_t(st.st_ctim.tv_sec)*1000000000ULL+st.st_ctim.tv_nsec==e.changed,
+        tr("文件在打包期间发生了变化。","A file changed while packing."));
 }
 
 size_t readEntry(InputFile& file, unsigned char* data, size_t size) {

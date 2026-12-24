@@ -2,6 +2,8 @@
 #include "../common/protocol.hpp"
 #include "process.hpp"
 #include "../common/progress.hpp"
+#include "../common/local_http.hpp"
+#include "../common/status-events.hpp"
 
 namespace tn {
 namespace {
@@ -64,26 +66,48 @@ Backend activeBackend() {
     return Backend::Unavailable;
 }
 namespace {
-Handle openLocal(bool official){
+Handle openLocal(bool official,bool verified=false){
     const auto source=official?Backend::Official:Backend::Private;
-    require(activeBackend()==source);
+    if(!verified)require(activeBackend()==source);
     const auto name=source==Backend::Official?LR"(\\.\pipe\ProtectedPrefix\Administrators\Tailscale\tailscaled)":LR"(\\.\pipe\ProtectedPrefix\Administrators\TailNova\tailscaled)";
     Handle pipe(CreateFileW(name,GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,
         FILE_FLAG_OVERLAPPED|SECURITY_SQOS_PRESENT|SECURITY_IDENTIFICATION,nullptr));
     require(pipe);return pipe;
 }
 }
-string localRequest(bool official,string_view request,Deadline until) {
-    const auto source=official?Backend::Official:Backend::Private;
-    auto pipe=openLocal(official);
-    Handle event(CreateEventW(nullptr,TRUE,FALSE,nullptr));
-    string bytes(request);
-    require(event && transfer(pipe,event,bytes.data(),DWORD(bytes.size()),true,until)==bytes.size());
-    auto body=readLocalBody([&](char* buffer, DWORD size) {
-        return transfer(pipe,event,buffer,size,false,until);
-    });
-    require(source==activeBackend());
-    return body;
+namespace {
+void exchangeLocal(bool official,string_view request,Deadline until,WatchCancel cancel,
+                   unsigned expected,const LocalProducer& produce,const LocalSink& consume,
+                   std::optional<uint64_t> length,bool verified){
+    auto pipe=openLocal(official,verified);
+    Handle event(CreateEventW(nullptr,TRUE,FALSE,nullptr));require(event);
+    auto write=[&](string_view data){
+        while(!data.empty()){
+            auto n=transfer(pipe,event,const_cast<char*>(data.data()),
+                DWORD(std::min<size_t>(data.size(),65536)),true,until,cancel);
+            require(n>0);data.remove_prefix(n);
+        }
+    };
+    write(request);if(produce)produce(write);
+    readLocalResponse([&](char* data,size_t n){return transfer(pipe,event,data,DWORD(n),false,until,cancel);},
+                      expected,consume,length);
+    require(activeBackend()==(official?Backend::Official:Backend::Private));
+}
+string requestLocal(bool official,string_view request,Deadline until,unsigned expected,bool verified){
+    string body;exchangeLocal(official,request,until,noLocalCancel,expected,{},
+        [&](string_view part){body.append(part);},{},verified);return body;
+}
+}
+void localExchange(bool official,string_view request,Deadline until,WatchCancel cancel,
+                   unsigned expected,const LocalProducer& produce,const LocalSink& consume,
+                   std::optional<uint64_t> length){
+    exchangeLocal(official,request,until,cancel,expected,produce,consume,length,false);
+}
+string localRequest(bool official,string_view request,Deadline until,unsigned expected){
+    return requestLocal(official,request,until,expected,false);
+}
+string localRequest(bool official,string_view request,Deadline until){
+    return localRequest(official,request,until,200);
 }
 void watchOutgoing(bool official,WatchCancel cancel,const OutgoingConsumer& consume){
     auto pipe=openLocal(official);
@@ -97,7 +121,7 @@ void watchOutgoing(bool official,WatchCancel cancel,const OutgoingConsumer& cons
 // LocalAPI request is active. Status and transfer requests alone would repeatedly
 // disconnect the profile between requests. Hold an ordinary, read-only IPN
 // watch in the existing tray process, just like the upstream interactive client.
-void maintainCoreSession(HANDLE rebind,std::atomic_bool& attached){
+void maintainCoreSession(HANDLE rebind,std::atomic_bool& attached,HANDLE fileChanged){
     constexpr string_view watch="GET /localapi/v0/watch-ipn-bus?mask=18 HTTP/1.0\r\nHost: local-tailscaled.sock\r\nConnection: close\r\n\r\n";
     DWORD retry=500;
     HANDLE waits[]={stopping,rebind};
@@ -107,24 +131,20 @@ void maintainCoreSession(HANDLE rebind,std::atomic_bool& attached){
         try{
             source=activeBackend();
             if(source!=Backend::Unavailable){
-                auto pipe=openLocal(source==Backend::Official);
+                auto pipe=openLocal(source==Backend::Official,true);
                 Handle event(CreateEventW(nullptr,TRUE,FALSE,nullptr));require(event);
                 string request(watch);
                 require(transfer(pipe,event,request.data(),DWORD(request.size()),true,nowMs()+2000,rebind)==request.size());
-                char buf[16384];string header;
+                bool ready=false;
                 const auto until=nowMs()+5000;
-                while(header.find("\r\n\r\n")==string::npos){
-                    auto n=transfer(pipe,event,buf,sizeof buf,false,until,rebind);
-                    require(n);
-                    header.append(buf,n);
-                    auto end=header.find("\r\n\r\n");
-                    require(end==string::npos?header.size()<=headerLimit+3:end<=headerLimit);
-                }
-                require(header.starts_with("HTTP/1.0 200 OK\r\n")||header.starts_with("HTTP/1.1 200 OK\r\n"));
-                header.clear();attached=true;retry=500;
-                // No payload storage, no account/profile mutation and no periodic
-                // timeout. Service stop, a backend change or desktop exit closes it.
-                while(transfer(pipe,event,buf,sizeof buf,false,0,rebind)){}
+                // Keep the profile lease minimal; only relevant account/state
+                // notifications wake the native receiver. No peer/progress polling.
+                readLocalNotifications([&](char* data,DWORD size){
+                    return transfer(pipe,event,data,size,false,ready?0:until,rebind);
+                },[&](string_view json){
+                    if(!ready){ready=true;attached=true;retry=500;}
+                    if(fileChanged&&sessionNotification(json))SetEvent(fileChanged);
+                });
             }
         }catch(...){}
         attached=false;
@@ -137,9 +157,48 @@ void maintainCoreSession(HANDLE rebind,std::atomic_bool& attached){
     }
     attached=false;
 }
+void watchStatusEvents(HANDLE cancel,const std::function<void(StatusEvent,bool)>& notify){
+    DWORD retry=1000;
+    auto cancelled=[&]{return stopped()||WaitForSingleObject(cancel,0)!=WAIT_TIMEOUT;};
+    auto run=[&](bool official,bool legacy,bool& connected){
+        auto pipe=openLocal(official,true);
+        Handle event(CreateEventW(nullptr,TRUE,FALSE,nullptr));require(event);
+        string request(legacy?legacyStatusWatchRequest:statusWatchRequest);
+        require(transfer(pipe,event,request.data(),DWORD(request.size()),true,nowMs()+2000,cancel)==request.size());
+        auto until=nowMs()+5000;
+        readLocalNotifications([&](char* data,DWORD size){
+            return transfer(pipe,event,data,size,false,connected?0:until,cancel);
+        },[&](string_view json){
+            if(!connected){
+                connected=true;retry=1000;
+                notify(legacy?StatusEvent::Legacy:StatusEvent::Current,true);
+            }else if(statusNotification(json))notify(StatusEvent::Changed,shareNotification(json));
+        });
+    };
+    while(!cancelled()){
+        bool connected=false;
+        auto source=Backend::Unavailable;
+        try{
+            source=activeBackend();
+            if(source!=Backend::Unavailable){
+                try{run(source==Backend::Official,false,connected);}catch(...){
+                    // Older official cores may reject the new peer-patch mask;
+                    // their established read-only watch still reports state.
+                    if(!connected&&source==Backend::Official&&!cancelled()&&activeBackend()==source)
+                        run(true,true,connected);
+                }
+            }
+        }catch(...){}
+        if(cancelled())break;
+        notify(StatusEvent::Disconnected,true);
+        DWORD delay=source==Backend::Unavailable?30000:retry;
+        if(WaitForSingleObject(cancel,delay)!=WAIT_TIMEOUT)break;
+        retry=std::min<DWORD>(retry*2,30000);
+    }
+}
 Network localStatus(ULONGLONG until) {
     const auto source=activeBackend();require(source!=Backend::Unavailable);
-    auto net=parseStatus(localRequest(source==Backend::Official,statusRequest,until));
+    auto net=parseStatus(requestLocal(source==Backend::Official,statusRequest,until,200,true));
     net.official=source==Backend::Official;return net;
 }
 void runNetworkSet(bool official,const string&,const string& flag){

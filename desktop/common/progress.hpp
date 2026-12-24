@@ -27,6 +27,7 @@ struct SendInfo {
     std::optional<uint64_t> total;
     bool measured=false;
     std::optional<uint64_t> speed; // measured bytes per second, never estimated from file size
+    bool operator==(const SendInfo&)const=default;
     bool terminal() const {return phase==SendPhase::Complete||phase==SendPhase::Failed||phase==SendPhase::Cancelled;}
     bool cancellable() const {return !terminal()&&phase!=SendPhase::Cancelling;}
     std::optional<double> fraction() const {
@@ -44,7 +45,7 @@ NativeString fileLeaf(NativeView path);
 class SendProgress {
 public:
     using Clock=std::chrono::steady_clock;
-    SendProgress(uint64_t id,NativeString label,size_t items,std::function<void()> wake);
+    SendProgress(uint64_t id,NativeString label,size_t items,std::function<void(bool)> wake);
     SendInfo snapshot() const;
     bool preparing();
     void requestCancel();
@@ -65,11 +66,12 @@ public:
     void complete();
     void fail(NativeString reason);
 private:
-    template<class Fn> void update(Fn fn,bool finishing=false) {
-        {std::lock_guard guard(lock);if(info.terminal()||(!finishing&&info.phase==SendPhase::Cancelling))return;fn(info);}
-        notify();
+    template<class Fn> void update(Fn fn,bool finishing=false,bool urgent=true) {
+        {std::lock_guard guard(lock);if(info.terminal()||(!finishing&&info.phase==SendPhase::Cancelling))return;
+            auto phase=info.phase;fn(info);urgent=urgent||phase!=info.phase;}
+        notify(urgent);
     }
-    void notify() {if(wake)try{wake();}catch(...){}}
+    void notify(bool urgent=true) {if(wake)try{wake(urgent);}catch(...){}}
     mutable std::mutex lock;
     SendInfo info;
     std::optional<Clock::time_point> sampleAt;
@@ -80,13 +82,14 @@ private:
 #else
     Fd cancel=makeEvent();
 #endif
-    std::function<void()> wake;
+    std::function<void(bool)> wake;
 };
 
 struct ProgressListing {
     vector<SendInfo> rows;
     size_t active=0,queued=0,hidden=0;
     bool failed=false;
+    bool operator==(const ProgressListing&)const=default;
 };
 // One short in-memory history per existing desktop process, no extra daemon.
 class ProgressBook {
@@ -94,12 +97,12 @@ class ProgressBook {
         std::mutex lock;
         vector<std::shared_ptr<SendProgress>> entries;
         uint64_t nextId=0;
-        std::function<void(bool)> wake;
-        void notify(bool show);
+        std::function<void(bool,bool)> wake;
+        void notify(bool show,bool urgent);
     };
     std::shared_ptr<State> state=std::make_shared<State>();
 public:
-    void onChange(std::function<void(bool)> wake);
+    void onChange(std::function<void(bool,bool)> wake);
     std::shared_ptr<SendProgress> add(const Payload&);
     ProgressListing listing(size_t limit=4,bool history=true) const;
     void cancel(uint64_t id);

@@ -34,10 +34,12 @@ type service struct {
 		sync.Mutex
 		active, again, pull bool
 	}
-	lb      *ipnlocal.LocalBackend
-	client  local.Client
-	jobs    queue
-	refresh struct {
+	lb           *ipnlocal.LocalBackend
+	client       local.Client
+	jobs         queue
+	health       healthCache
+	policyRepair chan struct{}
+	refresh      struct {
 		sync.Mutex
 		cancel context.CancelFunc
 	}
@@ -62,10 +64,11 @@ func Start(lb *ipnlocal.LocalBackend) {
 		return
 	}
 	changed := make(chan struct{}, 1)
-	s := &service{lb: lb, client: local.Client{Socket: home + "/tailscaled.sock", UseSocketOnly: true}}
+	s := &service{lb: lb, policyRepair: make(chan struct{}, 1), client: local.Client{Socket: home + "/tailscaled.sock", UseSocketOnly: true}}
 	go s.serve(listener)
 	changed <- struct{}{}
 	lb.NetMon().RegisterChangeCallback(func(*netmon.ChangeDelta) {
+		s.health.invalidate()
 		select {
 		case changed <- struct{}{}:
 		default:
@@ -75,10 +78,16 @@ func Start(lb *ipnlocal.LocalBackend) {
 		var bound binding
 		var l net.Listener
 		var retry <-chan time.Time
+		var policy policyCache
 		ended := make(chan net.Listener, 1)
 		for {
+			networkChanged := false
 			select {
 			case <-changed:
+				networkChanged = true
+			case <-s.policyRepair:
+				syncPolicy(&policy, true)
+				continue
 			case <-retry:
 			case previous := <-ended:
 				if previous != l {
@@ -92,6 +101,7 @@ func Start(lb *ipnlocal.LocalBackend) {
 			// Any network events already queued are covered by current().
 			select {
 			case <-changed:
+				networkChanged = true
 			default:
 			}
 			next := current()
@@ -110,15 +120,24 @@ func Start(lb *ipnlocal.LocalBackend) {
 					}
 				}
 			}
-			syncPolicy()
+			if networkChanged {
+				syncPolicy(&policy, false)
+			}
 		}
 	}()
 }
 
-func syncPolicy() {
-	if st, e := os.Stat(home + "/bypass.conf"); e == nil && st.Size() > 0 {
-		run(home, "/data/misc/net/rt_tables", []string{"sync"})
+func syncPolicy(cache *policyCache, force bool) {
+	st, err := os.Stat(home + "/bypass.conf")
+	// A configuration that was removed or emptied must still clear a plan
+	// previously installed by this process.
+	if (err != nil || st.Size() == 0) && len(cache.want) == 0 {
+		return
 	}
+	if force {
+		cache.valid = false
+	}
+	_, _ = runCached(home, "/data/misc/net/rt_tables", []string{"sync"}, cache)
 }
 
 func trusted(c *net.UnixConn) bool {
@@ -174,6 +193,12 @@ func (s *service) handle(c net.Conn) {
 		s.deliver(op == "TN4 pull\n")
 	case "TN4 health\n":
 		fmt.Fprintln(c, s.probe())
+		// Recover external firewall/rule edits on the existing guard cadence,
+		// without making the guard wait for iptables.
+		select {
+		case s.policyRepair <- struct{}{}:
+		default:
+		}
 	case "TN4 watch\n":
 		line, err := r.ReadSlice('\n')
 		if err != nil {
@@ -188,6 +213,21 @@ func (s *service) handle(c net.Conn) {
 		defer cancel()
 		go func() { r.ReadByte(); cancel() }()
 		events := make(chan struct{}, 1)
+		// Kernel changes and the independent guard sample can change health
+		// even if no IPN state/peer notification is emitted.
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-s.health.changed():
+					select {
+					case events <- struct{}{}:
+					default:
+					}
+				}
+			}
+		}()
 		go func() {
 			defer cancel()
 			s.lb.WatchNotifications(ctx, ipn.NotifyInitialState|ipn.NotifyPeerPatches|ipn.NotifyPeerWireGuardState|ipn.NotifyNoPrivateKeys, nil, func(n *ipn.Notify) bool {
@@ -204,9 +244,10 @@ func (s *service) handle(c net.Conn) {
 				return true
 			})
 		}()
+		output := distinctWriter{dst: c}
 		streamChanges(ctx, events, 300*time.Millisecond, func() bool {
 			c.SetWriteDeadline(time.Now().Add(5 * time.Second))
-			return s.dashboard(c, meta)
+			return s.dashboard(&output, meta, false)
 		})
 	case "TN4 status\n":
 		var id [32]byte

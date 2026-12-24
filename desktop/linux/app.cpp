@@ -15,7 +15,7 @@ struct App {
     std::unique_ptr<Shortcuts> shortcuts;
     GDBusConnection* lockBus = nullptr;
     guint lockSubscription = 0, lockSubscription2 = 0;
-    bool shuttingDown = false;
+    bool shuttingDown = false, held=false;
 };
 
 namespace {
@@ -116,8 +116,9 @@ gint onCommandLine(GApplication*, GApplicationCommandLine* commandLine, gpointer
 void onStartup(GApplication* gtkApp, gpointer data) {
     auto* app = static_cast<App*>(data);
     g_set_application_name(title);
-    app->core = std::make_unique<Core>(GTK_APPLICATION(gtkApp));
-    buildWindow(*app->core);
+    g_application_hold(gtkApp);app->held=true;
+    app->core=std::make_unique<Core>(GTK_APPLICATION(gtkApp));
+    initUiStyle();
     initLockWatcher(*app);
     app->core->start();
     auto* core = app->core.get();
@@ -127,7 +128,6 @@ void onStartup(GApplication* gtkApp, gpointer data) {
     app->shortcuts->start(app->core->settings.hotkey);
     app->tray = std::make_unique<Tray>(appId);
     app->tray->start();
-    app->core->refresh();
 }
 
 void cleanup(App& app) {
@@ -141,12 +141,13 @@ void cleanup(App& app) {
     }
     if (app.core) app.core->shutdown();
     cleanupLockWatcher(app);
+    if(app.held){app.held=false;g_application_release(G_APPLICATION(app.gtk));}
 }
 } // namespace
 
 void showWindow() {
-    if (!instance || !instance->core || !instance->core->window) return;
-    gtk_window_present(instance->core->window);
+    if(!instance||!instance->core)return;
+    instance->core->presentWindow();
 }
 
 void sendClipboardFromUi() {

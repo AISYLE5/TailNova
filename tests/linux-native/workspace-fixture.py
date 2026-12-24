@@ -1,24 +1,16 @@
 """Exercise the real workspace protocol, with no access to accounts, mounts or network."""
-from importlib.util import module_from_spec, spec_from_file_location
-from pathlib import Path
-spec=spec_from_file_location("drive",Path(__file__).resolve().parents[2]/"desktop/linux/taildrive.py")
-d=module_from_spec(spec);spec.loader.exec_module(d)
-d.backend=lambda:"private"
-d.identity=lambda kind:"fixture"
+from fixture_support import load_taildrive, offline
+d = load_taildrive()
 import os,time
-def caps(*args):
-    # Deliberately slow status reads so UI tests observe the pending frame.
-    time.sleep(0.12)
-    if os.getenv("TN_TEST_UNAVAILABLE"):return None
-    return set() if os.environ.get("TN_TEST_SETUP_ONLY") else {"drive:share","drive:access"}
-d.capabilities=caps
-def drive(kind,cmd,*args,**kw):
-    assert cmd=="list"
+def state(kind=None,scope=None,permission=None):
+    time.sleep(0.06)
+    caps=None if os.getenv("TN_TEST_UNAVAILABLE") else set() if os.environ.get("TN_TEST_SETUP_ONLY") else {"drive:share","drive:access"}
+    if permission and (caps is None or permission not in caps):raise ValueError("Denied")
+    return "private","fixture",caps
+d.checked_state=state
+def listed(kind):
     items=[("photos","/home/demo/Pictures","demo"),("projects","/home/demo/Projects","demo")] if os.getenv("TN_TEST_FOLDERS_PREVIEW") else [("fixture","/demo/FixtureShare","user")]
-    name=max(len(x[0]) for x in items);path=max(len(x[1]) for x in items)
-    fmt=lambda a,b,c:f"{a:<{name}}    {b:<{path}}    {c}"
-    return "\n".join([fmt("name","path","as"),fmt("-"*name,"-"*path,"----"),*[fmt(*x) for x in items]])
-d.drive=drive
-def offline(*a,**kw):raise AssertionError("External calls must not be used by this fixture")
-d.shell=offline
+    return {name:(path,who) for name,path,who in items}
+d.list_shares=listed
+d.shell=d.local_request=offline
 if __name__=="__main__":d.main()

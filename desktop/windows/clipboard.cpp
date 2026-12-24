@@ -66,7 +66,7 @@ Payload fromHandle(UINT format,HANDLE data) {
             require(m>0);
             w.resize(m); result.text=utf8(w);
         } else {
-            require(validPng({mem.ptr,mem.n}));
+            require(validPng({mem.ptr,mem.n})&&pngDimensions({mem.ptr,mem.n}));
             result.png.assign(mem.ptr,mem.n);
             return result;
         }
@@ -206,26 +206,45 @@ Payload captureClipboardPayload(ClipboardObject getClipboard) {
 void encodeImage(Payload& item) {
     ComPtr<IWICImagingFactory> factory;
     check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)));
-    ComPtr<IWICBitmapSource> source;
-    ComPtr<IWICStream> stream;
-    ComPtr<IWICBitmapDecoder> decoder;
-    if (item.bitmap) {
-        ComPtr<IWICBitmap> bitmap;
-        check(factory->CreateBitmapFromHBITMAP((HBITMAP)item.bitmap.get(),nullptr,WICBitmapIgnoreAlpha,&bitmap));
-        check(bitmap.As(&source));
-    } else {
-        require(validPng(item.png));
+    if(!item.bitmap){
+        require(checkedPngEnvelope(item.png),unreadableImage());
+        ComPtr<IWICStream> stream;
         check(factory->CreateStream(&stream));
-        check(stream->InitializeFromMemory((BYTE*)item.png.data(),item.png.size()));
+        check(stream->InitializeFromMemory(reinterpret_cast<BYTE*>(item.png.data()),DWORD(item.png.size())));
+        ComPtr<IWICBitmapDecoder> decoder;
         check(factory->CreateDecoder(GUID_ContainerFormatPng,nullptr,&decoder));
         check(decoder->Initialize(stream.Get(),WICDecodeMetadataCacheOnDemand));
         ComPtr<IWICBitmapFrameDecode> frame;
         check(decoder->GetFrame(0,&frame));
-        check(frame.As(&source));
+        UINT width=0,height=0;
+        check(frame->GetSize(&width,&height));
+        require(width&&height&&uint64_t(width)*height<=pixelLimit);
+        ComPtr<IWICBitmapSource> source;
+        // Metadata alone is insufficient: force native decoding of every
+        // pixel in bounded strips. Do not encode again or duplicate the PNG.
+        check(WICConvertBitmapSource(GUID_WICPixelFormat32bppBGRA,frame.Get(),&source));
+        const UINT stripWidth=std::min(width,262144u);
+        const UINT rows=std::max(1u,1048576u/(stripWidth*4));
+        vector<BYTE> pixels(size_t(stripWidth)*4*std::min(rows,height));
+        for(UINT y=0;y<height;){
+            UINT h=std::min(rows,height-y);
+            for(UINT x=0;x<width;){
+                UINT w=std::min(stripWidth,width-x);
+                WICRect rect{INT(x),INT(y),INT(w),INT(h)};
+                check(source->CopyPixels(&rect,w*4,w*4*h,pixels.data()));
+                x+=w;
+            }
+            y+=h;
+        }
+        return;
     }
+    ComPtr<IWICBitmap> bitmap;
+    check(factory->CreateBitmapFromHBITMAP((HBITMAP)item.bitmap.get(),nullptr,WICBitmapIgnoreAlpha,&bitmap));
+    ComPtr<IWICBitmapSource> source;
+    check(bitmap.As(&source));
     UINT w,h;
     check(source->GetSize(&w,&h));
-    require(w && h && size_t(w)*h<=pixelLimit);
+    require(w&&h&&uint64_t(w)*h<=pixelLimit);
     ComPtr<IStream> out;
     check(CreateStreamOnHGlobal(nullptr,TRUE,&out));
     ComPtr<IWICBitmapEncoder> encoder;
@@ -244,7 +263,7 @@ void encodeImage(Payload& item) {
     // WIC no longer needs the source. Release decoded pixels before the
     // final copy, especially for large bitmaps with a small encoded output.
     dst.Reset(); encoder.Reset(); converted.Reset(); source.Reset();
-    decoder.Reset(); stream.Reset();
+    bitmap.Reset();
     item.bitmap.reset(); item.pixels=0;
     STATSTG stat{};
     check(out->Stat(&stat,STATFLAG_NONAME));

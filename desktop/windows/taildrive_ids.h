@@ -44,3 +44,6 @@
 #endif
 #define TN_DRIVE_CHECK (WM_APP + 68)
 #define TN_DRIVE_REMEASURE (WM_APP + 69)
+
+#define TN_DRIVE_DONE (WM_APP + 70)
+#define TN_DRIVE_VISIBILITY (WM_APP + 71)

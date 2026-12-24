@@ -6,7 +6,8 @@
 namespace tn {
 namespace {
 constexpr UINT updateMessage=WM_APP+30;
-constexpr UINT_PTR hideTimer=1,speedTimer=2;
+constexpr UINT_PTR hideTimer=1,speedTimer=2,updateTimer=3;
+constexpr ULONGLONG updateInterval=100;
 constexpr int widthDip=400,rowHeight=82,headHeight=44;
 constexpr int dismissId=100,cancelId=101;
 }
@@ -14,13 +15,18 @@ struct ProgressWindow::View {
     ProgressBook& book;
     HWND hwnd{},dismiss{};
     std::map<uint64_t,HWND> buttons;
-    struct Dispatch{std::atomic_bool pending=false,reveal=false;std::atomic<HWND> hwnd=nullptr;};
+    struct Dispatch{
+        std::atomic_bool pending=false,reveal=false,urgent=false,dirty=false,deferred=false,visible=false;
+        std::atomic<HWND> hwnd=nullptr;
+    };
     std::shared_ptr<Dispatch> dispatch=std::make_shared<Dispatch>();
     std::unique_ptr<visual::Canvas> canvas;
     UINT dpi=96;
     bool manual=false,standalone=false;
     DWORD extended=0,style=0;
     ProgressListing listing;
+    ULONGLONG lastRender=0;
+    bool hideArmed=false,speedArmed=false;
     explicit View(ProgressBook& b,bool direct):book(b),standalone(direct){
         extended=WS_EX_TOPMOST|(standalone?WS_EX_APPWINDOW:WS_EX_TOOLWINDOW);
         style=WS_POPUP|WS_BORDER|WS_CLIPCHILDREN|(standalone?WS_SYSMENU|WS_MINIMIZEBOX:0);
@@ -33,10 +39,12 @@ struct ProgressWindow::View {
         require(hwnd);
         dismiss=button(tr(L"隐藏",L"Hide"),dismissId);
         dispatch->hwnd=hwnd;std::weak_ptr<Dispatch> weak=dispatch;
-        book.onChange([weak](bool show){
+        book.onChange([weak](bool show,bool urgent){
             if(auto d=weak.lock()){
+                d->dirty=true;
                 if(show)d->reveal=true;
-                if(!d->pending.exchange(true)){
+                if(urgent)d->urgent=true;
+                if((urgent||(d->visible&&!d->deferred))&&!d->pending.exchange(true)){
                     auto w=d->hwnd.load();if(!w||!PostMessageW(w,updateMessage,0,0))d->pending=false;
                 }
             }
@@ -70,13 +78,17 @@ struct ProgressWindow::View {
         int w=r.right-r.left,h=r.bottom-r.top,margin=px(14);
         int x=std::max(int(info.rcWork.left),int(info.rcWork.right)-w-margin);
         int y=std::max(int(info.rcWork.top),int(info.rcWork.bottom)-h-margin);
-        SetWindowPos(hwnd,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|(opening?SWP_SHOWWINDOW:SWP_NOZORDER));
+        RECT old{};GetWindowRect(hwnd,&old);
+        if(opening||old.left!=x||old.top!=y||old.right-old.left!=w||old.bottom-old.top!=h)
+            SetWindowPos(hwnd,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|(opening?SWP_SHOWWINDOW:SWP_NOZORDER));
     }
     void placeButtons(){
         RECT area{};GetClientRect(hwnd,&area);
         auto place=[&](HWND w,int right,int y,int width,int height){
-            SetWindowPos(w,nullptr,area.right-px(right+width),px(y),px(width),px(height),SWP_NOZORDER|SWP_NOACTIVATE|SWP_SHOWWINDOW);
-            InvalidateRect(w,nullptr,FALSE);
+            RECT old{};GetWindowRect(w,&old);MapWindowPoints(nullptr,hwnd,reinterpret_cast<POINT*>(&old),2);
+            int x=area.right-px(right+width),top=px(y),cx=px(width),cy=px(height);
+            if(!(GetWindowLongPtrW(w,GWL_STYLE)&WS_VISIBLE)||old.left!=x||old.top!=top||old.right-old.left!=cx||old.bottom-old.top!=cy)
+                SetWindowPos(w,nullptr,x,top,cx,cy,SWP_NOZORDER|SWP_NOACTIVATE|SWP_SHOWWINDOW);
         };
         place(dismiss,12,8,51,27);
         for(auto it=buttons.begin();it!=buttons.end();){
@@ -91,26 +103,60 @@ struct ProgressWindow::View {
         }
     }
     void hide(){
-        KillTimer(hwnd,hideTimer);KillTimer(hwnd,speedTimer);
+        KillTimer(hwnd,hideTimer);KillTimer(hwnd,speedTimer);KillTimer(hwnd,updateTimer);
+        hideArmed=speedArmed=false;dispatch->deferred=false;dispatch->visible=false;
         if(standalone&&(listing.active||listing.queued)){ShowWindow(hwnd,SW_MINIMIZE);return;}
         ShowWindow(hwnd,SW_HIDE);
     }
+    bool sameAppearance(const ProgressListing& a,const ProgressListing& b)const{
+        if(a.active!=b.active||a.queued!=b.queued||a.hidden!=b.hidden||a.rows.size()!=b.rows.size())return false;
+        RECT r{};GetClientRect(hwnd,&r);
+        for(size_t i=0;i<a.rows.size();++i){
+            const auto& x=a.rows[i];const auto& y=b.rows[i];
+            auto fill=[&](const SendInfo& t){return int(t.fraction().value_or(0)*std::max<LONG>(1,r.right-px(44)));};
+            if(x.id!=y.id||x.phase!=y.phase||x.target!=y.target||
+                (x.file.empty()?x.label:x.file)!=(y.file.empty()?y.label:y.file)||
+                x.cancellable()!=y.cancellable()||sendDetail(x)!=sendDetail(y)||sendSpeed(x)!=sendSpeed(y)||fill(x)!=fill(y))
+                return false;
+        }
+        return true;
+    }
+    void drain(bool message){
+        if(message)dispatch->pending=false;
+        if(!dispatch->dirty.load()&&!dispatch->urgent.load()&&!dispatch->reveal.load())return;
+        const auto now=GetTickCount64();
+        if(!dispatch->urgent.load()&&!dispatch->reveal.load()&&now-lastRender<updateInterval){
+            if(!dispatch->deferred.exchange(true)&&!SetTimer(hwnd,updateTimer,UINT(updateInterval-(now-lastRender)),nullptr))
+                dispatch->deferred=false;
+            if(dispatch->deferred)return;
+        }
+        KillTimer(hwnd,updateTimer);dispatch->deferred=false;
+        dispatch->dirty=false;dispatch->urgent=false;
+        update(dispatch->reveal.exchange(false));
+    }
     void update(bool reveal,bool requested=false){
-        listing=book.listing(4,manual||requested);
+        lastRender=GetTickCount64();
+        auto previous=listing;
         if(requested)manual=true;
         if(reveal&&!requested)manual=false;
-        KillTimer(hwnd,hideTimer);KillTimer(hwnd,speedTimer);
-        bool shown=IsWindowVisible(hwnd);
+        bool shown=IsWindowVisible(hwnd),opening=false;
         if((reveal||requested)&&!locked){
-            if(!shown){theme();resize(true);shown=true;}
-            else if(requested&&IsIconic(hwnd))ShowWindow(hwnd,SW_RESTORE);
+            if(!shown){theme();resize(true);shown=true;opening=true;}
+            else if(requested&&IsIconic(hwnd)){ShowWindow(hwnd,SW_RESTORE);opening=true;}
         }
-        if(!shown)return;
-        if(!IsIconic(hwnd)){resize(false);placeButtons();InvalidateRect(hwnd,nullptr,FALSE);}
+        if(!shown){dispatch->visible=false;listing=book.listing(4,manual);return;}
+        dispatch->visible=!IsIconic(hwnd);
+        if(!IsIconic(hwnd)){
+            resize(false);
+            if(opening||!sameAppearance(previous,listing)){placeButtons();InvalidateRect(hwnd,nullptr,FALSE);}
+        }else listing=book.listing(4,manual);
         if(requested&&!locked)SetForegroundWindow(hwnd);
-        if(!manual&&!listing.active&&!listing.queued&&!listing.failed&&!listing.rows.empty())SetTimer(hwnd,hideTimer,2600,nullptr);
-        if(std::any_of(listing.rows.begin(),listing.rows.end(),[](const SendInfo& row){return row.speed.has_value();}))
-            SetTimer(hwnd,speedTimer,1000,nullptr);
+        bool autoHide=!manual&&!listing.active&&!listing.queued&&!listing.failed&&!listing.rows.empty();
+        if(autoHide&&!hideArmed){hideArmed=SetTimer(hwnd,hideTimer,2600,nullptr)!=0;}
+        else if(!autoHide&&hideArmed){KillTimer(hwnd,hideTimer);hideArmed=false;}
+        bool speed=dispatch->visible&&std::any_of(listing.rows.begin(),listing.rows.end(),[](const SendInfo& row){return row.speed.has_value();});
+        if(speed&&!speedArmed)speedArmed=SetTimer(hwnd,speedTimer,1000,nullptr)!=0;
+        else if(!speed&&speedArmed){KillTimer(hwnd,speedTimer);speedArmed=false;}
     }
     void drawButton(DRAWITEMSTRUCT& item){
         if(!canvas)canvas=std::make_unique<visual::Canvas>();
@@ -165,7 +211,7 @@ struct ProgressWindow::View {
         auto self=reinterpret_cast<View*>(GetWindowLongPtrW(w,GWLP_USERDATA));
         if(self)try{
             switch(m){
-            case updateMessage:self->dispatch->pending=false;self->update(self->dispatch->reveal.exchange(false));return 0;
+            case updateMessage:self->drain(true);return 0;
             case WM_COMMAND:
                 if(HIWORD(wp)==BN_CLICKED){
                     if(reinterpret_cast<HWND>(lp)==self->dismiss){self->hide();return 0;}
@@ -178,9 +224,14 @@ struct ProgressWindow::View {
             case WM_CLOSE:self->hide();return 0;
             case WM_TIMER:
                 if(wp==hideTimer){self->hide();return 0;}
+                if(wp==updateTimer){KillTimer(w,updateTimer);self->dispatch->deferred=false;self->drain(false);return 0;}
                 if(wp==speedTimer){self->update(false);return 0;}break;
             case WM_SIZE:
-                if(wp==SIZE_RESTORED&&self->hwnd&&IsWindowVisible(w)){self->placeButtons();InvalidateRect(w,nullptr,FALSE);}
+                if(wp==SIZE_MINIMIZED)self->dispatch->visible=false;
+                if(wp==SIZE_RESTORED&&self->hwnd&&IsWindowVisible(w)){
+                    if(!self->dispatch->visible.exchange(true))self->update(false);
+                    else {self->placeButtons();InvalidateRect(w,nullptr,FALSE);}
+                }
                 break;
             case WM_DPICHANGED:self->dpi=HIWORD(wp);if(IsWindowVisible(w)&&!IsIconic(w)){self->resize(false);self->placeButtons();}return 0;
             case WM_THEMECHANGED:case WM_SETTINGCHANGE:self->theme();InvalidateRect(w,nullptr,FALSE);return 0;

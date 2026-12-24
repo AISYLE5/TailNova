@@ -10,5 +10,5 @@ struct Socket {
     ~Socket() { if (fd!=INVALID_SOCKET) closesocket(fd); }
 };
 
-void collectFiles();
+void collectFiles(HANDLE rebind=nullptr);
 } // namespace tn

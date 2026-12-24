@@ -14,40 +14,31 @@ void SendQueue::start() {
 
 void SendQueue::push(Job job) {
     std::lock_guard guard(lock);
-    require(running, tr("发送队列已停止。", "The send queue is stopped."));
-    if (!active) {
-        // An idle worker has released the lock for the last time.
-        if (worker.joinable()) worker.join();
-        worker = std::thread([this] { run(); });
-        active = true;
+    require(running,tr("发送队列已停止。","The send queue is stopped."));
+    const auto id=Jobs::laneFor(job);auto& lane=lanes[id];
+    if(!lane.active){
+        // An idle worker has released the lock for the final time.
+        if(lane.worker.joinable())lane.worker.join();
+        lane.worker=std::thread([this,id]{run(id);});lane.active=true;
     }
-    jobs.push(std::move(job));
+    jobs.push(std::move(job),id);
 }
 
-void SendQueue::run() {
-    std::unique_lock guard(lock);
-    Job job;
-    while (running && jobs.pop(job)) {
+void SendQueue::run(size_t lane) {
+    std::unique_lock guard(lock);Job job;
+    while(running&&jobs.pop(job,lane)){
         guard.unlock();
-        try {
-            deliver(job);
-        } catch (const std::exception& exc) {
-            if (onError) onError(exc.what());
-        } catch (...) {
-            if (onError) onError({});
-        }
-        job = {};
-        guard.lock();
-        jobs.finish();
+        try {deliver(job);}
+        catch(const std::exception& exc){if(onError)onError(exc.what());}
+        catch(...){if(onError)onError({});}
+        job={};guard.lock();jobs.finish(lane);
     }
-    active = false;
+    lanes[lane].active=false;
 }
 
 void SendQueue::stop() {
-    {
-        std::lock_guard guard(lock);
-        running = false;
-    }
-    if (worker.joinable()) worker.join();
+    {std::lock_guard guard(lock);running=false;}
+    for(auto& lane:lanes)if(lane.worker.joinable())lane.worker.join();
+    std::lock_guard guard(lock);jobs.clear();
 }
 } // namespace tn

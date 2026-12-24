@@ -15,12 +15,13 @@ public:
     void push(Job job);
 
 private:
-    void run();
+    struct Lane {bool active=false;std::thread worker;};
+    Lane lanes[2];
+    Jobs jobs; // one shared admission budget; no separate limits per worker
+    void run(size_t lane);
     std::function<void(const Job&)> deliver;
     std::function<void(const string&)> onError;
     std::mutex lock;
-    Jobs jobs;
-    bool running = false, active = false;
-    std::thread worker;
+    bool running = false;
 };
 } // namespace tn
