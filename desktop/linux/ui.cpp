@@ -45,8 +45,9 @@ constexpr auto styleSheet = R"CSS(
 .tn-work-row {padding:10px 14px;border-radius:8px;}
 .tn-window .boxed-list .tn-work-row {background:transparent;box-shadow:none;border:none;}
 .tn-window stackswitcher {margin:5px;}
+.tn-window stackswitcher button {min-width:72px;padding:3px 8px;}
 .tn-window .tn-narrow-tabs {margin:0 8px 4px;}
-.tn-window .tn-narrow-tabs button {min-width:0;padding:3px 12px;}
+.tn-window .tn-narrow-tabs button {min-width:0;padding:3px 8px;}
 .tn-window label.tn-policy-address link { color: @tn_text; text-decoration-line: underline; }
 .tn-window .tn-empty {padding:16px 14px; background:@tn_panel; border-radius:10px; border:1px solid @tn_edge;}
 .tn-window button.tn-action {padding:5px 12px; border-radius:7px;}
@@ -87,7 +88,7 @@ constexpr auto styleSheet = R"CSS(
 
 struct AccountWait { GWeakRef window; };
 void startAccount(Core& c,bool logout) {
-    if(c.accountPending || c.quitting || activeBackend()!=Backend::Private)return;
+    if(c.accountPending || c.networkPending || c.switchPending || c.coreUpdatePending || c.quitting || activeBackend()!=Backend::Private)return;
     GError* e=nullptr;
     auto p=g_subprocess_new(GSubprocessFlags(G_SUBPROCESS_FLAGS_STDOUT_SILENCE|G_SUBPROCESS_FLAGS_STDERR_SILENCE),&e,
         "/usr/lib/tailnova/core/tailscale","--tailnova-gui-account",logout?"logout":"login",nullptr);
@@ -108,7 +109,7 @@ void startAccount(Core& c,bool logout) {
 }
 void onAccount(GtkButton*,gpointer data) {
     auto& c=*static_cast<Core*>(data);
-    if(c.accountPending||c.model.official||!c.model.serviceReady)return;
+    if(c.accountPending||c.networkPending||c.switchPending||c.coreUpdatePending||c.model.official||!c.model.serviceReady)return;
     if(!c.model.signedIn){startAccount(c,false);return;}
     auto stack=GTK_STACK(g_object_get_data(G_OBJECT(c.window),"tn-workspace-stack"));if(!stack)return;
     auto pane=gtk_stack_get_child_by_name(stack,"signout");
@@ -139,7 +140,7 @@ void onAccount(GtkButton*,gpointer data) {
 void onVersionCheck(GtkButton* button,gpointer data) {
     auto& core=*static_cast<Core*>(data);GError* e=nullptr;
     bool app=g_object_get_data(G_OBJECT(button),"tn-app-version-check")!=nullptr;
-    if(!app && activeBackend()!=Backend::Private){
+    if(!app && (core.switchPending||core.coreUpdatePending||core.networkPending||activeBackend()!=Backend::Private)){
         core.toast(tr("请通过官方 Tailscale 更新，或在服务就绪后重试。","Update through official Tailscale, or retry once the service is ready."),true);
         return;
     }
@@ -148,6 +149,7 @@ void onVersionCheck(GtkButton* button,gpointer data) {
     const char* coreArgs[]={"/usr/lib/tailnova/tailnova-update","update",lang,nullptr};
     auto p=g_subprocess_newv(app?appArgs:coreArgs,GSubprocessFlags(G_SUBPROCESS_FLAGS_STDOUT_SILENCE|G_SUBPROCESS_FLAGS_STDERR_SILENCE),&e);
     if(!p){g_clear_error(&e);core.toast(tr("无法打开更新器。","Could not open the updater."),true);return;}
+    if(!app){core.coreUpdatePending=true;core.applyNetworkUi();}
     gtk_widget_set_sensitive(GTK_WIDGET(button),FALSE);auto w=new GWeakRef;g_weak_ref_init(w,G_OBJECT(button));
     g_subprocess_wait_async(p,nullptr,[](GObject* obj,GAsyncResult* r,gpointer data){g_subprocess_wait_finish(G_SUBPROCESS(obj),r,nullptr);
         auto w=static_cast<GWeakRef*>(data);auto o=g_weak_ref_get(w);
@@ -156,7 +158,7 @@ void onVersionCheck(GtkButton* button,gpointer data) {
             auto root=gtk_widget_get_root(GTK_WIDGET(o));
             if(root&&!g_object_get_data(G_OBJECT(o),"tn-app-version-check")){
                 auto* core=static_cast<Core*>(g_object_get_data(G_OBJECT(root),"tn-account-core"));
-                if(core&&!core->quitting)core->refresh();
+                if(core&&!core->quitting){core->coreUpdatePending=false;core->applyNetworkUi();core->refresh();}
             }
             g_object_unref(o);
         }
@@ -327,39 +329,61 @@ void accountAction(Core& c){
 void syncBackendButton(Core& c){
     if(!c.backendRow)return;
     bool confirm=c.confirmBackend!=Backend::Unavailable;
-    auto text=confirm?ui::confirmSwitch():ui::backendAction(c.model.official);
+    auto text=confirm?ui::confirmSwitch():ui::needsCoreChoice(c.model)?ui::chooseBackend():ui::backendAction(c.model.official);
     presentAction(c.backendButton,text,confirm?"object-select-symbolic":"view-refresh-symbolic",tr("连接内核","Connection backend"),c.compactLayout);
     gtk_widget_set_visible(c.backendCancel,confirm);
-    gtk_widget_set_sensitive(c.backendButton,!c.switchPending&&!c.accountPending&&!c.model.busy());
-    const char* sub=c.switchPending?tr("正在切换…","Switching…"):confirm?ui::switchWarning():
-            c.backendNotice.empty()?ui::backendName(c.model.official):c.backendNotice.c_str();
-    adw_action_row_set_subtitle(ADW_ACTION_ROW(c.backendRow),sub);
+    gtk_widget_set_sensitive(c.backendButton,!c.switchPending&&!c.switchDialog&&!c.accountPending&&!c.networkPending&&!c.coreUpdatePending&&!c.model.busy());
+    string sub=c.switchPending?c.model.subtitle:confirm?string(ui::switchTarget(c.confirmBackend==Backend::Official))+" · "+ui::switchWarning():
+            c.backendNotice.empty()?ui::backendName(c.model.official,c.model.backendKnown):c.backendNotice;
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(c.backendRow),sub.c_str());
 }
-void onSwitchBackend(GtkButton* b,gpointer data){
-    auto& c=*static_cast<Core*>(data);if(c.switchPending||c.accountPending||c.model.busy())return;
-    auto to=c.model.official?Backend::Private:Backend::Official;
-    if(c.confirmBackend!=to){c.confirmBackend=to;c.backendNotice.clear();syncBackendButton(c);return;}
-    c.confirmBackend=Backend::Unavailable;
-    auto current=activeBackend();
-    if(current==Backend::Unavailable||current==to){c.backendNotice=tr("服务状态已改变，请刷新。","Service state changed; refresh first.");syncBackendButton(c);c.refresh();return;}
+void launchBackendSwitch(Core& c,Backend to){
+    if(c.switchPending||c.accountPending||c.networkPending||c.coreUpdatePending||c.quitting)return;
+    c.confirmBackend=Backend::Unavailable;c.backendNotice.clear();
     GError* error=nullptr;
     auto p=g_subprocess_new(GSubprocessFlags(G_SUBPROCESS_FLAGS_STDOUT_SILENCE|G_SUBPROCESS_FLAGS_STDERR_SILENCE),&error,
          "/usr/lib/tailnova/tailnova-update","--switch-core",to==Backend::Official?"official":"private",nullptr);
     if(!p){g_clear_error(&error);c.backendNotice=ui::backendResult(5);syncBackendButton(c);return;}
-    c.switchPending=true;syncBackendButton(c);auto weak=new GWeakRef;g_weak_ref_init(weak,G_OBJECT(c.window));
+    c.beginBackendSwitch(to);
+    if(auto drive=static_cast<DrivePane*>(g_object_get_data(G_OBJECT(c.window),"tn-sharing-pane")))drive->suspendForSwitch();
+    auto weak=new GWeakRef;g_weak_ref_init(weak,G_OBJECT(c.window));
     g_subprocess_wait_async(p,nullptr,[](GObject* obj,GAsyncResult* res,gpointer userdata){
         auto w=static_cast<GWeakRef*>(userdata);bool done=g_subprocess_wait_finish(G_SUBPROCESS(obj),res,nullptr);
         auto root=g_weak_ref_get(w);
         if(root){auto core=static_cast<Core*>(g_object_get_data(G_OBJECT(root),"tn-account-core"));
             if(core&&!core->quitting){
                 int code=done&&g_subprocess_get_if_exited(G_SUBPROCESS(obj))?g_subprocess_get_exit_status(G_SUBPROCESS(obj)):5;
-                core->switchPending=false;core->backendNotice=code?ui::backendResult(code):"";
-                core->toast(ui::backendResult(code),code!=0);syncBackendButton(*core);core->refresh();
-                auto drive=static_cast<DrivePane*>(g_object_get_data(G_OBJECT(root),"tn-sharing-pane"));
-                if(drive&&drive->process)drive->start();
+                core->backendNotice=code?ui::backendResult(code):"";
+                core->finishBackendSwitch();core->toast(ui::backendResult(code),code!=0);
+                if(auto drive=static_cast<DrivePane*>(g_object_get_data(G_OBJECT(root),"tn-sharing-pane")))drive->resumeAfterSwitch();
             }g_object_unref(root);}
         g_weak_ref_clear(w);delete w;
     },weak);g_object_unref(p);
+}
+void onSwitchBackend(GtkButton*,gpointer data){
+    auto& c=*static_cast<Core*>(data);
+    if(c.switchPending||c.switchDialog||c.accountPending||c.networkPending||c.coreUpdatePending||c.model.busy())return;
+    if(c.confirmBackend!=Backend::Unavailable){launchBackendSwitch(c,c.confirmBackend);return;}
+    if(ui::needsCoreChoice(c.model)){
+        auto dialog=ADW_MESSAGE_DIALOG(adw_message_dialog_new(c.window,ui::chooseBackend(),ui::switchWarning()));
+        adw_message_dialog_add_responses(dialog,"cancel",tr("取消","Cancel"),
+            "official",ui::switchTarget(true),"private",ui::switchTarget(false),nullptr);
+        adw_message_dialog_set_close_response(dialog,"cancel");adw_message_dialog_set_default_response(dialog,"cancel");
+        c.switchDialog=true;syncBackendButton(c);
+        g_signal_connect(dialog,"response",G_CALLBACK(+[](AdwMessageDialog* d,const char* response,gpointer){
+            auto parent=gtk_window_get_transient_for(GTK_WINDOW(d));
+            auto core=parent?static_cast<Core*>(g_object_get_data(G_OBJECT(parent),"tn-account-core")):nullptr;
+            if(!core||core->quitting)return;
+            core->switchDialog=false;
+            if(!strcmp(response,"official"))launchBackendSwitch(*core,Backend::Official);
+            else if(!strcmp(response,"private"))launchBackendSwitch(*core,Backend::Private);
+            else syncBackendButton(*core);
+        }),nullptr);
+        gtk_window_present(GTK_WINDOW(dialog));
+    }else{
+        c.confirmBackend=c.model.official?Backend::Private:Backend::Official;
+        c.backendNotice.clear();syncBackendButton(c);
+    }
 }
 void setCompact(Core& c,bool small,GtkWidget* page){
     c.compactLayout=small;
@@ -372,6 +396,114 @@ void setCompact(Core& c,bool small,GtkWidget* page){
     for(const auto& a:c.adaptiveActions)presentAction(a.widget,a.label,a.icon,a.context,small);
     accountAction(c);
 }
+void onNetworkSwitch(GObject* object,GParamSpec*,gpointer data){
+    auto& c=*static_cast<Core*>(data);
+    if(c.updatingUi||c.quitting)return;
+    auto control=static_cast<ui::Control>(GPOINTER_TO_INT(g_object_get_data(object,"tn-network-control")));
+    c.changeNetworkPreference(ui::setting(control),adw_switch_row_get_active(ADW_SWITCH_ROW(object))?"true":"false");
+}
+void onExitNode(GSimpleAction*,GVariant* value,gpointer data){
+    auto& c=*static_cast<Core*>(data);if(!value||!c.networkAvailable())return;
+    string id=g_variant_get_string(value,nullptr);auto& p=*c.model.prefs;
+    if((id.empty()&&!p.usingExit())||(!id.empty()&&p.autoExit.empty()&&p.exitID==id))return;
+    c.changeNetworkPreference(NetworkSetting::ExitNode,id);
+}
+struct RoutePrompt { Core* core; GtkWidget* entry; string identity; bool official; };
+void onNetworkAction(GtkButton* button,gpointer data){
+    auto& c=*static_cast<Core*>(data);
+    auto control=static_cast<ui::Control>(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button),"tn-network-control")));
+    if(control==ui::Control::AdminConsole||control==ui::Control::DNSConsole){
+        GError* error=nullptr;
+        if(!g_app_info_launch_default_for_uri(control==ui::Control::AdminConsole?ui::adminUrl:ui::dnsUrl,nullptr,&error)){
+            c.toast(tr("无法打开浏览器。","Could not open the browser."),true);g_clear_error(&error);
+        }
+        return;
+    }
+    if(control==ui::Control::IPv4||control==ui::Control::IPv6){
+        auto& address=control==ui::Control::IPv4?c.model.ipv4:c.model.ipv6;
+        if(c.model.signedIn&&!address.empty()){
+            try{putClipboard(address);c.toast(tr("地址已复制。","Address copied."));}
+            catch(...){c.toast(tr("无法复制地址。","Could not copy the address."),true);}
+        }
+        return;
+    }
+    if(control!=ui::Control::AdvertiseRoutes||!c.networkAvailable()||c.networkDialog)return;
+    auto dialog=ADW_MESSAGE_DIALOG(adw_message_dialog_new(c.window,tr("发布子网路由","Advertise subnet routes"),ui::routeHelp.get()));
+    auto entry=gtk_entry_new();gtk_entry_set_max_length(GTK_ENTRY(entry),4096);
+    gtk_editable_set_text(GTK_EDITABLE(entry),c.model.prefs->routes.c_str());
+    gtk_entry_set_placeholder_text(GTK_ENTRY(entry),"192.168.1.0/24, fd12:3456::/64");
+    adw_message_dialog_set_extra_child(dialog,entry);
+    adw_message_dialog_add_responses(dialog,"cancel",tr("取消","Cancel"),"save",tr("保存","Save"),nullptr);
+    adw_message_dialog_set_default_response(dialog,"save");adw_message_dialog_set_close_response(dialog,"cancel");
+    auto* prompt=new RoutePrompt{&c,entry,c.model.identity,c.model.official};
+    g_object_set_data_full(G_OBJECT(dialog),"tn-route-prompt",prompt,+[](gpointer p){delete static_cast<RoutePrompt*>(p);});
+    c.networkDialog=true;
+    g_signal_connect(dialog,"response",G_CALLBACK(+[](AdwMessageDialog*,const char* response,gpointer data){
+        auto* p=static_cast<RoutePrompt*>(data);auto& core=*p->core;core.networkDialog=false;
+        if(strcmp(response,"save")||core.quitting)return;
+        try{
+            require(core.model.identity==p->identity&&core.model.official==p->official&&core.model.prefs,
+                    tr("内核或账号已切换，请刷新重试。","Backend or account changed. Refresh and try again."));
+            auto value=normalizeSubnetRoutes(gtk_editable_get_text(GTK_EDITABLE(p->entry)));
+            if(value!=core.model.prefs->routes)core.changeNetworkPreference(NetworkSetting::AdvertiseRoutes,value);
+        }catch(const Error& e){core.toast(e.hasMessage()?e.what():tr("请输入有效的 CIDR 子网。","Enter valid CIDR subnets."),true);}
+    }),prompt);
+    gtk_window_present(GTK_WINDOW(dialog));
+}
+void syncNetworkRows(Core& c){
+    if(!c.exitButton)return;
+    for(auto spec:ui::networkRows){
+        auto control=spec.control;int i=int(control)-ui::networkFirst;
+        auto row=c.networkRows[i],action=c.networkActions[i];if(!row)continue;
+        if(ui::networkToggle(control)){
+            const bool on=c.model.prefs&&c.model.prefs->enabled(ui::setting(control));
+            adw_switch_row_set_active(ADW_SWITCH_ROW(row),on);
+            gtk_widget_set_sensitive(row,c.networkAvailable());
+            if(control==ui::Control::AdvertiseExit)adw_action_row_set_subtitle(ADW_ACTION_ROW(row),ui::routeApproval.get());
+            else adw_action_row_set_subtitle(ADW_ACTION_ROW(row),c.networkPending?tr("正在应用…","Applying…"):c.model.prefs?"":ui::unavailable.get());
+            continue;
+        }
+        string sub;bool enabled=c.networkAvailable();
+        switch(control){
+        case ui::Control::ExitNode:sub=c.model.exitLabel();break;
+        case ui::Control::AdvertiseRoutes:sub=c.model.routeLabel();break;
+        case ui::Control::AdminConsole:sub=tr("管理 Tailnet 设备与路由","Manage tailnet devices and routes");enabled=true;break;
+        case ui::Control::DNSConsole:sub=tr("管理 Tailnet DNS","Manage tailnet DNS");enabled=true;break;
+        case ui::Control::IPv4:case ui::Control::IPv6:{
+            auto& address=control==ui::Control::IPv4?c.model.ipv4:c.model.ipv6;
+            sub=address.empty()?ui::unavailable.get():address;enabled=c.model.signedIn&&!address.empty();break;}
+        default:break;
+        }
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(row),sub.c_str());
+        gtk_widget_set_sensitive(action,enabled);
+    }
+    vector<std::pair<string,string>> choices{{"",ui::noExit.get()}};
+    string selected;
+    if(c.model.prefs){
+        auto& prefs=*c.model.prefs;
+        if(prefs.usingExit())selected=prefs.exitID.empty()?"-":prefs.exitID;
+        if(!prefs.autoExit.empty())selected="-";
+        for(auto& node:c.model.exitNodes){
+            choices.emplace_back(node.id,ui::Devices::exitPeerLabel(node));
+            if(prefs.autoExit.empty()&&!prefs.exitIP.empty()&&(prefs.exitIP==node.ipv4||prefs.exitIP==node.ipv6))selected=node.id;
+        }
+    }
+    if(choices!=c.exitChoices){
+        auto menu=g_menu_new();
+        for(auto& [id,label]:choices){
+            auto item=g_menu_item_new(label.c_str(),nullptr);
+            g_menu_item_set_action_and_target_value(item,"exit.choose",g_variant_new_string(id.c_str()));
+            g_menu_append_item(menu,item);g_object_unref(item);
+        }
+        gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(c.exitButton),G_MENU_MODEL(menu));g_object_unref(menu);
+        c.exitChoices=std::move(choices);
+    }
+    auto state=G_SIMPLE_ACTION(g_object_get_data(G_OBJECT(c.exitButton),"tn-exit-choice"));
+    if(auto previous=g_action_get_state(G_ACTION(state))){
+        if(selected!=g_variant_get_string(previous,nullptr))g_simple_action_set_state(state,g_variant_new_string(selected.c_str()));
+        g_variant_unref(previous);
+    }
+}
 struct GtkView {
     Core& core;
     GtkWidget* page;
@@ -382,7 +514,38 @@ struct GtkView {
     void row(const ui::Row& spec, int) {
         GtkWidget* widget = nullptr;
         auto label = spec.label.get();
-        switch (spec.control) {
+        if(ui::networkControl(spec.control)){
+            auto control=spec.control;int index=int(control)-ui::networkFirst;
+            if(ui::networkToggle(control)){
+                widget=adw_switch_row_new();
+                g_object_set_data(G_OBJECT(widget),"tn-network-control",GINT_TO_POINTER(int(control)));
+                g_signal_connect(widget,"notify::active",G_CALLBACK(onNetworkSwitch),&core);
+            }else{
+                widget=adw_action_row_new();GtkWidget* action=nullptr;
+                if(control==ui::Control::ExitNode){
+                    action=core.exitButton=gtk_menu_button_new();
+                    core.adaptiveActions.push_back({action,ui::select.get(),"pan-down-symbolic",label});
+                    auto group=g_simple_action_group_new();
+                    auto choose=g_simple_action_new_stateful("choose",G_VARIANT_TYPE_STRING,g_variant_new_string(""));
+                    g_signal_connect(choose,"activate",G_CALLBACK(onExitNode),&core);
+                    g_action_map_add_action(G_ACTION_MAP(group),G_ACTION(choose));
+                    gtk_widget_insert_action_group(action,"exit",G_ACTION_GROUP(group));
+                    g_object_set_data(G_OBJECT(action),"tn-exit-choice",choose);
+                    g_object_unref(choose);g_object_unref(group);
+                }else{
+                    bool routes=control==ui::Control::AdvertiseRoutes;
+                    bool copy=control==ui::Control::IPv4||control==ui::Control::IPv6;
+                    auto caption=routes?ui::change.get():copy?tr("复制","Copy"):tr("打开","Open");
+                    action=button(caption,G_CALLBACK(onNetworkAction),&core);
+                    g_object_set_data(G_OBJECT(action),"tn-network-control",GINT_TO_POINTER(int(control)));
+                    core.adaptiveActions.push_back({action,caption,routes?"document-edit-symbolic":copy?"edit-copy-symbolic":"external-link-symbolic",label});
+                }
+                core.networkActions[index]=action;
+                gtk_widget_set_valign(action,GTK_ALIGN_CENTER);
+                adw_action_row_add_suffix(ADW_ACTION_ROW(widget),action);
+            }
+            core.networkRows[index]=widget;
+        }else switch (spec.control) {
         case ui::Control::Backend:{
             core.backendRow=widget=adw_action_row_new();
             core.backendButton=button(ui::backendAction(core.model.official),G_CALLBACK(onSwitchBackend),&core);
@@ -445,9 +608,10 @@ struct GtkView {
             core.autostartRow = widget = adw_switch_row_new();
             g_signal_connect(widget, "notify::active", G_CALLBACK(onAutostartChanged), &core);
             break;
+        default:return;
         }
         if(ADW_IS_ACTION_ROW(widget)){
-            adw_action_row_set_title_lines(ADW_ACTION_ROW(widget),1);
+            adw_action_row_set_title_lines(ADW_ACTION_ROW(widget),ui::networkControl(spec.control)?2:1);
             adw_action_row_set_subtitle_lines(ADW_ACTION_ROW(widget),2);
         }
         adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(widget),FALSE);
@@ -473,17 +637,22 @@ void Core::applyNetworkUi() {
         for(auto css:{"tn-dot-online","tn-dot-offline","tn-dot-error"})gtk_widget_remove_css_class(dot,css);
         gtk_widget_add_css_class(dot,model.busy()?"tn-dot-offline":model.state==ui::State::Connected?"tn-dot-online":"tn-dot-error");
     }
-    if(!model.busy() && ((model.official && confirmBackend==Backend::Official)||(!model.official&&confirmBackend==Backend::Private)))confirmBackend=Backend::Unavailable;
+    if(!model.busy()&&model.backendKnown&&model.serviceReady&&
+        ((model.official&&confirmBackend==Backend::Official)||(!model.official&&confirmBackend==Backend::Private)))confirmBackend=Backend::Unavailable;
     syncBackendButton(*this);
     if(coreVersionRow)adw_action_row_set_subtitle(ADW_ACTION_ROW(coreVersionRow),model.coreVersionLabel());
-    if(coreUpdateButton)gtk_widget_set_sensitive(coreUpdateButton,model.serviceReady&&!model.official);
+    if(coreUpdateButton)gtk_widget_set_sensitive(coreUpdateButton,model.serviceReady&&!model.official&&!networkPending&&!switchPending&&!accountPending&&!coreUpdatePending);
     if(accountRow) {
         accountAction(*this);
         adw_action_row_set_subtitle(ADW_ACTION_ROW(accountRow),accountPending?tr("正在处理账号请求…","Working…"):
             model.accountLabel());
-        gtk_widget_set_sensitive(accountButton,model.serviceReady&&!model.official&&!accountPending);
+        gtk_widget_set_sensitive(accountButton,model.serviceReady&&!model.official&&!accountPending&&!networkPending&&!switchPending&&!coreUpdatePending);
     }
-    gtk_widget_set_sensitive(deviceButton,!model.busy()&&model.serviceReady);
+    gtk_widget_set_sensitive(deviceButton,!model.busy()&&model.serviceReady&&!switchPending);
+    if(switchPending){
+        gtk_menu_button_popdown(GTK_MENU_BUTTON(deviceButton));
+        gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(deviceButton),nullptr);
+    }
     adw_action_row_set_subtitle(ADW_ACTION_ROW(peerRow),model.busy()?tr("正在读取设备…","Loading devices…"):model.label(model.selected,false));
     if(!model.busy()){
         auto* menu=g_menu_new();
@@ -497,6 +666,7 @@ void Core::applyNetworkUi() {
         g_simple_action_set_state(state,g_variant_new_string(settings.defaultPeer.c_str()));
         gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(deviceButton),G_MENU_MODEL(menu));g_object_unref(menu);
     }
+    syncNetworkRows(*this);
     updatingUi = false;
 }
 
@@ -537,7 +707,7 @@ void buildWindow(Core& core,const char* driveHelper) {
     auto* stack=GTK_STACK(gtk_stack_new());gtk_stack_set_hhomogeneous(stack,FALSE);gtk_stack_set_vhomogeneous(stack,FALSE);
     gtk_stack_set_transition_type(stack,GTK_STACK_TRANSITION_TYPE_CROSSFADE);
     auto* tabs=gtk_stack_switcher_new();gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(tabs),stack);
-    // GNOME window controls and both tabs need around 400 px on one line.
+    // GNOME window controls and the tabs need a wide header.
     // Keep window controls accessible and move navigation below them on narrow windows.
     auto titleBox=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,0),compactTitle=gtk_label_new("TailNova");
     gtk_widget_add_css_class(compactTitle,"heading");gtk_box_append(GTK_BOX(titleBox),compactTitle);gtk_box_append(GTK_BOX(titleBox),tabs);
@@ -567,13 +737,18 @@ void buildWindow(Core& core,const char* driveHelper) {
             auto ref=static_cast<std::shared_ptr<DrivePane>*>(g_object_get_data(G_OBJECT(shares),"tn-drive"));
             (*ref)->hero=gtk_widget_get_first_child(box);gtk_widget_set_visible((*ref)->hero,FALSE);
             g_object_set_data(G_OBJECT(window),"tn-sharing-pane",ref->get());return box;}
-        view.card(0,0);for(auto r:ui::settings)if(ui::onPage(r.control,which))view.row(r,0);
+        view.card(0,0);for(auto r:ui::rows(which))if(ui::onPage(r.control,which))view.row(r,0);
         return box;
     };
-    for(auto which:{ui::Page::Settings,ui::Page::Shares}){
+    for(auto which:{ui::Page::Settings,ui::Page::Network,ui::Page::Shares}){
         const int i=static_cast<int>(which);mounted(group(which),ui::pageKeys[i],i);
     }
-    g_signal_connect(stack,"notify::visible-child",G_CALLBACK(+[](GObject*,GParamSpec*,gpointer p){auto c=static_cast<Core*>(p);c->confirmBackend=Backend::Unavailable;syncBackendButton(*c);}),&core);
+    g_signal_connect(stack,"notify::visible-child",G_CALLBACK(+[](GObject* stack,GParamSpec*,gpointer p){
+        auto c=static_cast<Core*>(p);c->confirmBackend=Backend::Unavailable;syncBackendButton(*c);
+        const char* visible=gtk_stack_get_visible_child_name(GTK_STACK(stack));
+        c->networkPage=visible&&!strcmp(visible,"network");
+        if(c->networkPage)c->refresh(true);
+    }),&core);
     g_object_set_data(G_OBJECT(window),"tn-workspace-stack",stack);
     g_object_set_data(G_OBJECT(window),"tn-account-core",&core);
     adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(toolbar),GTK_WIDGET(stack));
@@ -604,9 +779,10 @@ void buildWindow(Core& core,const char* driveHelper) {
     gtk_widget_add_controller(window,keys);
     guint poll=g_timeout_add_seconds(15,+[](gpointer data)->gboolean{
         auto& c=*static_cast<Core*>(data);
-        if(!c.quitting && gtk_window_is_active(c.window) && !c.accountPending){
+        if(!c.quitting && gtk_window_is_active(c.window) && !c.switchPending&&!c.accountPending&&!c.networkDialog&&!c.networkPending){
             auto* pop=gtk_menu_button_get_popover(GTK_MENU_BUTTON(c.deviceButton));
-            if(!pop || !gtk_widget_get_visible(GTK_WIDGET(pop)))c.refresh(true);
+            auto* exit=c.exitButton?gtk_menu_button_get_popover(GTK_MENU_BUTTON(c.exitButton)):nullptr;
+            if((!pop||!gtk_widget_get_visible(GTK_WIDGET(pop)))&&(!exit||!gtk_widget_get_visible(GTK_WIDGET(exit))))c.refresh(true);
         }
         return G_SOURCE_CONTINUE;
     },&core);

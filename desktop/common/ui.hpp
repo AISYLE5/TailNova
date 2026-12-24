@@ -26,7 +26,29 @@ inline constexpr Label transferFailed{
 constexpr int defaultWidth = 560, compactBelow = 440, minWidth = 280, minHeight = 180, maxPageWidth = 760;
 constexpr int compactInset = 12;
 constexpr int inset = 24, gap = 12, headerHeight = 84;
-enum class Control { Account, Backend, Device, Folder, Drive, Autostart, AppUpdate, CoreUpdate, Shortcut };
+enum class Control { Account, Backend, Device, Folder, Drive, Autostart, AppUpdate, CoreUpdate, Shortcut,
+    ExitNode, ExitLAN, AcceptDNS, AdvertiseRoutes, AdvertiseExit, AcceptRoutes, ShieldsUp, AdminConsole, DNSConsole, IPv4, IPv6 };
+inline constexpr int networkFirst=int(Control::ExitNode), networkCount=int(Control::IPv6)-networkFirst+1;
+constexpr bool networkControl(Control c){return int(c)>=networkFirst;}
+constexpr bool networkToggle(Control c){return c==Control::ExitLAN||c==Control::AcceptDNS||c==Control::AdvertiseExit||c==Control::AcceptRoutes||c==Control::ShieldsUp;}
+constexpr NetworkSetting setting(Control c){
+    switch(c){
+    case Control::ExitNode:return NetworkSetting::ExitNode;
+    case Control::ExitLAN:return NetworkSetting::ExitLAN;
+    case Control::AcceptDNS:return NetworkSetting::AcceptDNS;
+    case Control::AdvertiseRoutes:return NetworkSetting::AdvertiseRoutes;
+    case Control::AdvertiseExit:return NetworkSetting::AdvertiseExit;
+    case Control::AcceptRoutes:return NetworkSetting::AcceptRoutes;
+    default:return NetworkSetting::ShieldsUp;
+    }
+}
+inline constexpr auto adminUrl=TN_TEXT("https://login.tailscale.com/admin/machines");
+inline constexpr auto dnsUrl=TN_TEXT("https://login.tailscale.com/admin/dns");
+inline constexpr Label routeHelp{TN_TEXT("输入 IPv4/IPv6 CIDR 网段，多个用逗号分隔；留空停止发布子网。"),TN_TEXT("Enter comma-separated IPv4/IPv6 CIDR subnets. Leave blank to stop advertising subnets.")};
+inline constexpr Label routeApproval{TN_TEXT("发布后需通过管理台批准"),TN_TEXT("Requires admin approval after advertising")};
+inline constexpr Label noExit{TN_TEXT("不使用出口节点"),TN_TEXT("No exit node")};
+inline constexpr Label noRoutes{TN_TEXT("未发布子网"),TN_TEXT("No subnets advertised")};
+inline constexpr Label unavailable{TN_TEXT("暂不可用"),TN_TEXT("Unavailable")};
 struct Row {
     Control control;
     Label label;
@@ -43,6 +65,20 @@ constexpr Row settings[] = {
     {Control::CoreUpdate, {TN_TEXT("Tailscale 内核"), TN_TEXT("Tailscale core")}, 60},
     {Control::Shortcut, {TN_TEXT("设置快捷键"), TN_TEXT("Set shortcut")}, 60},
 };
+constexpr Row networkRows[] = {
+    {Control::ExitNode, {TN_TEXT("选择出口节点"),TN_TEXT("Choose exit node")}, 64},
+    {Control::ExitLAN, {TN_TEXT("出口节点局域网访问"),TN_TEXT("Exit node LAN access")}, 58},
+    {Control::AcceptDNS, {TN_TEXT("接受 Tailscale DNS"),TN_TEXT("Accept Tailscale DNS")}, 58},
+    {Control::AdvertiseRoutes, {TN_TEXT("发布子网路由"),TN_TEXT("Advertise subnet routes")}, 64},
+    {Control::AdvertiseExit, {TN_TEXT("将本机设为出口节点"),TN_TEXT("Run as an exit node")}, 62},
+    {Control::AcceptRoutes, {TN_TEXT("接受子网路由"),TN_TEXT("Accept subnet routes")}, 58},
+    {Control::ShieldsUp, {TN_TEXT("阻止入站连接"),TN_TEXT("Block incoming connections")}, 58},
+    {Control::AdminConsole, {TN_TEXT("管理控制台"),TN_TEXT("Admin console")}, 60},
+    {Control::DNSConsole, {TN_TEXT("DNS 控制台"),TN_TEXT("DNS console")}, 60},
+    {Control::IPv4, {TN_TEXT("本机 IPv4 地址"),TN_TEXT("This device's IPv4")}, 60},
+    {Control::IPv6, {TN_TEXT("本机 IPv6 地址"),TN_TEXT("This device's IPv6")}, 60},
+};
+static_assert(std::size(networkRows)==networkCount);
 constexpr int cardHeight(const auto& rows) {
     int height = 0;
     for (const auto& row : rows) height += row.height;
@@ -52,7 +88,7 @@ constexpr int contentHeight = headerHeight + cardHeight(settings) + 16;
 
 // GTK negotiates row heights with the theme. Direct2D uses logical pixels.
 constexpr int rowHeight(const Row& row, bool compact) {
-    return compact && row.control != Control::Autostart ? 96 : row.height;
+    return compact && row.control != Control::Autostart ? (networkToggle(row.control)?76:96) : row.height;
 }
 constexpr int pageHeight(bool compact) {
     int h=headerHeight+16;
@@ -111,8 +147,16 @@ struct Devices {
     vector<Device> devices;
     int selected = 0;
 
-    static Devices load();
+    string identity, ipv4, ipv6;
+    vector<ExitPeer> exitNodes;
+    std::optional<NetworkPrefs> prefs;
+    bool networkEditable() const { return signedIn&&!identity.empty()&&prefs.has_value(); }
+    NativeString exitLabel() const;
+    NativeString routeLabel() const;
+    static NativeString exitPeerLabel(const ExitPeer&);
+    static Devices load(bool withPrefs=false);
     static Devices from(Network net);
+    static Devices switching(bool official);
     void select(const string& saved);
     Text unavailableReason() const {
         return state == State::Connected ? noDevices.get() : subtitle.c_str();
@@ -124,7 +168,7 @@ struct Devices {
     }
     Text coreVersionLabel() const { return coreVersion.empty() ? tr(TN_TEXT("版本暂不可用"),TN_TEXT("Version unavailable")) : coreVersion.c_str(); }
     bool signedIn=false;
-    bool serviceReady=false, official=false;
+    bool serviceReady=false, official=false, backendKnown=false;
     bool busy() const { return state == State::Loading; }
     bool available() const { return state == State::Connected && !devices.empty(); }
     int count() const { return int(devices.size()); }

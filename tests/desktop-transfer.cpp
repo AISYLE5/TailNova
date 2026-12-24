@@ -31,6 +31,9 @@ Adapter tailAdapter() {
 Backend activeBackend() {return Backend::Private;}
 #endif
 
+// These fixtures must never read or change a real daemon's network preferences.
+string localRequest(bool,string_view,Deadline){throw Error{};}
+void runNetworkSet(bool,const string&,const string&){throw Error{};}
 Network localStatus(Deadline until) {
     require(nowMs() < until);
     return receiving

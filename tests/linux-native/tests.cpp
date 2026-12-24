@@ -128,6 +128,7 @@ int main(int argc, char** argv) {
         static_assert(classifyBackend("loaded","failed")==Backend::Unavailable);
         testLocalStatus();
         testPeerStatus();
+        testNetworkPreferences();
         testDesktopUi();
         testAccelerators();
         puts("ok: status and accelerators");

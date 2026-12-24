@@ -311,6 +311,9 @@ void testTransfers() {
 } // namespace
 
 namespace tn {
+// These fixtures must never read or change a real daemon's network preferences.
+string localRequest(bool,string_view,Deadline){throw Error{};}
+void runNetworkSet(bool,const string&,const string&){throw Error{};}
 Network localStatus(int64_t until) {
     require(until > nowMs());
     Network net;

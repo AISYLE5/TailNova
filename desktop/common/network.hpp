@@ -22,8 +22,34 @@ struct Peer {
     bool android = false;
 };
 
+struct ExitPeer {
+    string id, ipv4, ipv6;
+    NativeString name;
+    bool online=false;
+    string address() const { return ipv4.empty()?ipv6:ipv4; }
+};
+
+enum class NetworkSetting { ExitNode, ExitLAN, AcceptDNS, AdvertiseRoutes, AdvertiseExit, AcceptRoutes, ShieldsUp };
+struct NetworkPrefs {
+    bool acceptRoutes=false, shieldsUp=false, acceptDNS=false, exitLAN=false, advertiseExit=false;
+    string exitID, exitIP, autoExit, routes;
+    bool usingExit() const { return !exitID.empty() || !exitIP.empty() || !autoExit.empty(); }
+    bool enabled(NetworkSetting s) const {
+        switch(s){
+        case NetworkSetting::ExitLAN:return exitLAN;
+        case NetworkSetting::AcceptDNS:return acceptDNS;
+        case NetworkSetting::AdvertiseExit:return advertiseExit;
+        case NetworkSetting::AcceptRoutes:return acceptRoutes;
+        case NetworkSetting::ShieldsUp:return shieldsUp;
+        default:return false;
+        }
+    }
+};
+
 struct Network {
-    string pc, identity;
+    string pc, identity, ipv6;
+    vector<ExitPeer> exitNodes;
+    std::optional<NetworkPrefs> prefs;
     bool online = false;
     vector<Peer> peers;
     string backend;
@@ -64,8 +90,16 @@ inline bool validIp(const string& ip) {
 }
 bool validPeerKey(string_view key);
 Network parseStatus(string_view json);
+string decodeLocalBody(string response);
 Network decodeLocalStatus(string response);
+NetworkPrefs parseNetworkPrefs(string_view json);
+NetworkPrefs localNetworkPrefs(bool official, Deadline until);
+string localRequest(bool official, string_view request, Deadline until);
 Network localStatus(Deadline until);
+string normalizeSubnetRoutes(string_view value);
+string networkSetArgument(const Network& net, NetworkSetting setting, const string& value);
+Network editNetwork(bool official,const string& identity,NetworkSetting setting,const string& value);
+void runNetworkSet(bool official,const string& identity,const string& flag);
 Network status(Deadline until = 0);
 Adapter tailAdapter();
 bool sendText(const string& key, const string& text);

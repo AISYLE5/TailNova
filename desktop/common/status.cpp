@@ -2,6 +2,8 @@
 #include "native.hpp"
 #include <algorithm>
 #include <charconv>
+#include <array>
+#include <set>
 
 namespace tn {
 namespace {
@@ -140,16 +142,19 @@ bool validNodeId(string_view id) {
            string::npos;
 }
 
-string firstIpv4(Reader& r) {
-    string ip;
+bool validIpv6(const string& ip) {
+    in6_addr addr{};
+    return ip.size()<=45 && ip.find('\0')==string::npos && inet_pton(AF_INET6,ip.c_str(),&addr)==1;
+}
+void readAddresses(Reader& r,string& ipv4,string& ipv6) {
     require(r.take('['), TN_TEXT("Tailscale 状态数据无效。"));
-    if (r.take(']')) return ip;
+    if (r.take(']')) return;
     do {
         auto addr = r.str();
-        if (ip.empty() && validIp(addr)) ip = addr;
+        if (ipv4.empty() && validIp(addr)) ipv4=addr;
+        else if (ipv6.empty() && validIpv6(addr)) ipv6=addr;
     } while (r.take(','));
     require(r.take(']'), TN_TEXT("Tailscale 状态数据无效。"));
-    return ip;
 }
 
 bool equalAscii(string_view a, string_view b) {
@@ -159,8 +164,8 @@ bool equalAscii(string_view a, string_view b) {
 }
 
 struct Node {
-    string id, user, os, ip, name;
-    bool online = false, tagged = false;
+    string id, user, os, ip, ipv6, name;
+    bool online = false, tagged = false, exitOption=false;
 
     bool capsKnown=false, driveAccess=false, driveShare=false;
     explicit Node(Reader& r, bool self=false) {
@@ -169,6 +174,7 @@ struct Node {
             else if (key == "HostName") name = r.str();
             else if (key == "OS") os = r.str();
             else if (key == "Online") online = r.primitive() == "true";
+            else if (key == "ExitNodeOption") exitOption = r.primitive() == "true";
             else if (self && key == "CapMap" && r.peek()=='{') {
                 capsKnown=true;
                 r.object([&](const string& cap) {
@@ -189,7 +195,7 @@ struct Node {
                 user = r.primitive();
                 if (!validUser(user)) user.clear();
             } else if (key == "TailscaleIPs" && r.peek() == '[') {
-                ip = firstIpv4(r);
+                readAddresses(r,ip,ipv6);
             } else {
                 r.skip();
             }
@@ -229,9 +235,10 @@ Network parseStatus(string_view s) {
             haveNodeKey = r.primitive() == "true";
         } else if (field == "Self" && r.peek() == '{') {
             Node me(r, true);
-            if (!validNodeId(me.id) || me.user.empty() || me.ip.empty()) return;
-            net.online = me.online && !me.tagged;
+            if (!validNodeId(me.id) || me.user.empty() || (me.ip.empty()&&me.ipv6.empty())) return;
+            net.online = me.online && !me.tagged && !me.ip.empty();
             net.pc = me.ip;
+            net.ipv6 = me.ipv6;
             net.driveCapsKnown=me.capsKnown; net.driveAccess=me.driveAccess; net.driveShare=me.driveShare;
             owner = me.user;
             selfTagged = me.tagged;
@@ -269,11 +276,17 @@ Network parseStatus(string_view s) {
         net.online=false;
         return net;
     }
-    require(!net.pc.empty() && !owner.empty(),
+    require((!net.pc.empty()||!net.ipv6.empty()) && !owner.empty(),
             TN_TEXT("Tailscale 状态数据无效。"));
     net.hasAccount=running;
     net.online = net.online && running;
     for (auto& p : peers) {
+        // Exit nodes may belong to another user, be tagged, or run a different OS.
+        // Keep this list independent of the much narrower clipboard trust boundary.
+        if(p.exitOption && validNodeId(p.id) && (!p.ip.empty()||!p.ipv6.empty()) &&
+           p.id!=net.identity.substr(net.identity.find(':')+1) &&
+           (p.ip.empty()||p.ip!=net.pc) && (p.ipv6.empty()||p.ipv6!=net.ipv6))
+            net.exitNodes.push_back({p.id,p.ip,p.ipv6,nativeString(p.name.empty()?p.id:p.name),p.online});
         bool android = equalAscii(p.os, "android");
         if (!android && !equalAscii(p.os, "windows") && !equalAscii(p.os, "linux")) continue;
         if (p.user != owner || p.tagged || !p.online ||
@@ -281,6 +294,10 @@ Network parseStatus(string_view s) {
             continue;
         net.peers.push_back({owner + ":" + p.id, p.ip, nativeString(p.name.empty() ? p.id : p.name), android});
     }
+    std::sort(net.exitNodes.begin(),net.exitNodes.end(),[](const ExitPeer& a,const ExitPeer& b){
+        if(a.online!=b.online)return a.online>b.online;
+        return a.name!=b.name?a.name<b.name:a.id<b.id;
+    });
     std::sort(net.peers.begin(), net.peers.end(), [](const Peer& a, const Peer& b) {
 #ifdef _WIN32
         int cmp = _wcsicmp(a.name.c_str(), b.name.c_str());
@@ -292,7 +309,7 @@ Network parseStatus(string_view s) {
     return net;
 }
 
-Network decodeLocalStatus(string response) {
+string decodeLocalBody(string response) {
     require(response.size() <= bodyLimit + headerLimit + 4, TN_TEXT("Tailscale 状态回复过长。"));
     auto end = response.find("\r\n\r\n");
     require(end != string::npos && end <= headerLimit, TN_TEXT("Tailscale 状态回复无效。"));
@@ -322,7 +339,134 @@ Network decodeLocalStatus(string response) {
         }
         pos = next + 2;
     }
-    return parseStatus(body);
+    response.erase(0,end+4);
+    return response;
+}
+Network decodeLocalStatus(string response) { return parseStatus(decodeLocalBody(std::move(response))); }
+
+namespace {
+string_view trim(string_view s){
+    const auto a=s.find_first_not_of(" \t\r\n");
+    if(a==string_view::npos)return {};
+    return s.substr(a,s.find_last_not_of(" \t\r\n")-a+1);
+}
+string subnetPrefix(string_view token){
+    auto fail=tr(TN_TEXT("请输入有效的 IPv4/IPv6 CIDR 子网；默认路由使用出口节点开关。"),
+                 TN_TEXT("Enter valid IPv4/IPv6 CIDR subnets; use the exit-node switch for default routes."));
+    token=trim(token);
+    auto slash=token.find('/');
+    require(slash!=string_view::npos&&slash>0&&slash+1<token.size(),fail);
+    string ip(token.substr(0,slash));
+    require(ip.size()<=45&&ip.find('\0')==string::npos,fail);
+    unsigned bits=0;
+    auto start=token.data()+slash+1,last=token.data()+token.size();
+    auto parsed=std::from_chars(start,last,bits);
+    require(parsed.ec==std::errc{}&&parsed.ptr==last&&bits>0,fail);
+    std::array<unsigned char,16> address{};
+    int family=ip.find(':')==string::npos?AF_INET:AF_INET6;
+    unsigned size=family==AF_INET?32:128;
+    require(bits<=size&&inet_pton(family,ip.c_str(),address.data())==1,fail);
+    for(unsigned i=bits;i<size;++i)require(!(address[i/8]&(0x80u>>(i%8))),fail);
+    char text[INET6_ADDRSTRLEN]{};
+    require(inet_ntop(family,address.data(),text,sizeof text)!=nullptr,fail);
+    return string(text)+"/"+std::to_string(bits);
+}
+bool jsonBool(Reader& r){
+    auto p=r.primitive();
+    require(p=="true"||p=="false",TN_TEXT("Tailscale 配置数据无效。"));
+    return p=="true";
+}
+}
+string normalizeSubnetRoutes(string_view value) {
+    require(value.size()<=4096,tr(TN_TEXT("子网路由列表过长。"),TN_TEXT("Subnet route list is too long.")));
+    value=trim(value);
+    if(value.empty())return {};
+    std::set<string> routes;
+    for(;;){
+        auto comma=value.find(',');
+        routes.insert(subnetPrefix(value.substr(0,comma)));
+        if(comma==string_view::npos)break;
+        value.remove_prefix(comma+1);
+    }
+    string joined;
+    for(auto& route:routes){if(!joined.empty())joined+=',';joined+=route;}
+    return joined;
+}
+NetworkPrefs parseNetworkPrefs(string_view json){
+    require(!json.empty()&&validUtf8(json));
+    Reader r{json};NetworkPrefs prefs;unsigned flags=0;bool v4=false,v6=false;
+    r.object([&](const string& name){
+        if(name=="RouteAll"){prefs.acceptRoutes=jsonBool(r);flags|=1;}
+        else if(name=="ShieldsUp"){prefs.shieldsUp=jsonBool(r);flags|=2;}
+        else if(name=="CorpDNS"){prefs.acceptDNS=jsonBool(r);flags|=4;}
+        else if(name=="ExitNodeAllowLANAccess"){prefs.exitLAN=jsonBool(r);flags|=8;}
+        else if(name=="ExitNodeID"){prefs.exitID=r.str();require(prefs.exitID.empty()||validNodeId(prefs.exitID));}
+        else if(name=="ExitNodeIP"){prefs.exitIP=r.str();require(prefs.exitIP.empty()||validIp(prefs.exitIP)||validIpv6(prefs.exitIP));}
+        else if(name=="AutoExitNode"){prefs.autoExit=r.str();}
+        else if(name=="AdvertiseRoutes"){
+            flags|=16;
+            if(r.peek()!='['){require(r.primitive()=="null");return;}
+            r.take('[');if(r.take(']'))return;
+            do{
+                auto p=r.str();
+                if(p=="0.0.0.0/0")v4=true;
+                else if(p=="::/0")v6=true;
+                else {if(!prefs.routes.empty())prefs.routes+=',';prefs.routes+=p;}
+            }while(r.take(','));
+            require(r.take(']'));
+        } else r.skip();
+    });
+    require(flags==31&&r.s.find_first_not_of(" \t\r\n",r.p)==string::npos,
+            TN_TEXT("Tailscale 配置数据无效。"));
+    prefs.routes=normalizeSubnetRoutes(prefs.routes);
+    prefs.advertiseExit=v4&&v6;
+    return prefs;
+}
+
+NetworkPrefs localNetworkPrefs(bool official,Deadline until){
+    static constexpr auto request="GET /localapi/v0/prefs HTTP/1.0\r\nHost: local-tailscaled.sock\r\nConnection: close\r\n\r\n";
+    return parseNetworkPrefs(localRequest(official,request,until));
+}
+
+string networkSetArgument(const Network& net,NetworkSetting setting,const string& value){
+    if(setting==NetworkSetting::ExitNode){
+        if(value.empty())return "--exit-node=";
+        const ExitPeer* chosen=nullptr;
+        for(auto& node:net.exitNodes)if(node.id==value){require(!chosen);chosen=&node;}
+        require(chosen&&(validIp(chosen->address())||validIpv6(chosen->address())),tr(TN_TEXT("出口节点已不可用，请刷新重试。"),TN_TEXT("Exit node unavailable. Refresh and try again.")));
+        return "--exit-node="+chosen->address();
+    }
+    if(setting==NetworkSetting::AdvertiseRoutes)return "--advertise-routes="+normalizeSubnetRoutes(value);
+    require(value=="true"||value=="false");
+    const char* flag=nullptr;
+    switch(setting){
+    case NetworkSetting::ExitLAN:flag="--exit-node-allow-lan-access=";break;
+    case NetworkSetting::AcceptDNS:flag="--accept-dns=";break;
+    case NetworkSetting::AdvertiseExit:flag="--advertise-exit-node=";break;
+    case NetworkSetting::AcceptRoutes:flag="--accept-routes=";break;
+    case NetworkSetting::ShieldsUp:flag="--shields-up=";break;
+    default:require(false);
+    }
+    return string(flag)+value;
+}
+
+Network editNetwork(bool official,const string& identity,NetworkSetting setting,const string& value){
+    auto same=[&](const Network& n){require(n.official==official&&n.hasAccount&&!identity.empty()&&n.identity==identity,
+        tr(TN_TEXT("内核或账号已切换，请刷新重试。"),TN_TEXT("Backend or account changed. Refresh and try again.")));};
+    auto before=status();same(before);
+    auto flag=networkSetArgument(before,setting,value);
+    runNetworkSet(official,identity,flag);
+    auto after=status();same(after);
+    after.prefs=localNetworkPrefs(official,nowMs()+5000);
+    const auto& p=*after.prefs;
+    bool applied=false;
+    if(setting==NetworkSetting::ExitNode){
+        applied=value.empty()?!p.usingExit():(p.autoExit.empty()&&(p.exitID==value||
+            (!p.exitIP.empty()&&flag=="--exit-node="+p.exitIP)));
+    }else if(setting==NetworkSetting::AdvertiseRoutes)applied=p.routes==normalizeSubnetRoutes(value);
+    else applied=p.enabled(setting)==(value=="true");
+    require(applied,tr(TN_TEXT("内核尚未确认设置，请刷新重试。"),TN_TEXT("The core has not confirmed the setting. Refresh and try again.")));
+    return after;
 }
 
 Network status(Deadline until) {

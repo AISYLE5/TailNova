@@ -72,6 +72,44 @@ void testPeerStatus() {
     rejects([] { parseStatus(R"({"BackendState":"Running","Self":{"ID":"pc","UserID":"123","Online":true,"TailscaleIPs":["100.64.0.1"]}})"); });
 }
 
+void testNetworkPreferences() {
+    auto net=parseStatus(R"({"BackendState":"Running","Self":{"ID":"pc","UserID":42,"Online":true,"TailscaleIPs":["fd7a:115c:a1e0::1","100.64.0.1"]},"Peer":{
+        "exit":{"ID":"exit","UserID":99,"HostName":"router","OS":"darwin","Tags":["tag:server"],"Online":false,"ExitNodeOption":true,"TailscaleIPs":["100.64.0.2","fd7a:115c:a1e0::2"]},
+        "plain":{"ID":"normal","UserID":42,"Online":true,"OS":"linux","TailscaleIPs":["100.64.0.3"]},
+        "v6":{"ID":"v6exit","UserID":99,"Online":true,"ExitNodeOption":true,"TailscaleIPs":["fd7a:115c:a1e0::4"]}
+    }})");
+    require(net.pc=="100.64.0.1"&&net.ipv6=="fd7a:115c:a1e0::1");
+    require(net.exitNodes.size()==2&&net.peers.size()==1&&net.peers[0].key=="42:normal");
+    require(net.exitNodes[0].id=="v6exit"&&net.exitNodes[1].id=="exit"&&!net.exitNodes[1].online);
+    auto prefs=parseNetworkPrefs(R"({"RouteAll":true,"ShieldsUp":false,"CorpDNS":true,"ExitNodeAllowLANAccess":false,"ExitNodeID":"exit","ExitNodeIP":"","AdvertiseRoutes":["192.168.0.0/24","fd12:3456::/64","0.0.0.0/0","::/0"]})");
+    require(prefs.acceptRoutes&&!prefs.shieldsUp&&prefs.acceptDNS&&!prefs.exitLAN&&prefs.advertiseExit&&prefs.usingExit());
+    require(prefs.routes=="192.168.0.0/24,fd12:3456::/64");
+    auto empty=parseNetworkPrefs(R"({"RouteAll":false,"ShieldsUp":true,"CorpDNS":false,"ExitNodeAllowLANAccess":true,"ExitNodeID":"","ExitNodeIP":"","AdvertiseRoutes":null})");
+    require(!empty.usingExit()&&!empty.advertiseExit&&empty.routes.empty()&&empty.exitLAN&&empty.shieldsUp);
+    require(normalizeSubnetRoutes(" 192.168.0.0/24, fd12:3456::/64,192.168.0.0/24 ")==prefs.routes);
+    require(normalizeSubnetRoutes(" ").empty());
+    for(auto bad:{"0.0.0.0/0,::/0","192.168.0.1/24","10.0.0.0/33","a/24","192.168.0.0/24,","10.0.0.0/8 --shields-up=true"})
+        rejects([&]{normalizeSubnetRoutes(bad);});
+    rejects([]{parseNetworkPrefs(R"({"CorpDNS":true})");});
+    require(networkSetArgument(net,NetworkSetting::ExitNode,"exit")=="--exit-node=100.64.0.2");
+    require(networkSetArgument(net,NetworkSetting::ExitNode,"v6exit")=="--exit-node=fd7a:115c:a1e0::4");
+    require(networkSetArgument(net,NetworkSetting::ExitNode,"")=="--exit-node=");
+    rejects([&]{networkSetArgument(net,NetworkSetting::ExitNode,"normal");});
+    require(networkSetArgument(net,NetworkSetting::ExitLAN,"true")=="--exit-node-allow-lan-access=true");
+    require(networkSetArgument(net,NetworkSetting::AcceptDNS,"false")=="--accept-dns=false");
+    require(networkSetArgument(net,NetworkSetting::AdvertiseRoutes,"192.168.0.0/24")=="--advertise-routes=192.168.0.0/24");
+    require(networkSetArgument(net,NetworkSetting::AdvertiseExit,"true")=="--advertise-exit-node=true");
+    require(networkSetArgument(net,NetworkSetting::AcceptRoutes,"false")=="--accept-routes=false");
+    require(networkSetArgument(net,NetworkSetting::ShieldsUp,"true")=="--shields-up=true");
+    rejects([&]{networkSetArgument(net,NetworkSetting::ShieldsUp,"true --accept-dns=false");});
+    net.prefs=prefs;
+    auto model=ui::Devices::from(net);
+    require(model.networkEditable()&&model.ipv4=="100.64.0.1"&&model.ipv6=="fd7a:115c:a1e0::1");
+    require(model.exitLabel().find(TN_TEXT("router"))!=NativeString::npos&&model.routeLabel()==nativeString(prefs.routes));
+    auto onlyV6=parseStatus(R"({"BackendState":"Running","Self":{"ID":"v6","UserID":42,"Online":true,"TailscaleIPs":["fd7a:115c:a1e0::6"]}})");
+    require(onlyV6.hasAccount&&!onlyV6.online&&onlyV6.pc.empty()&&onlyV6.ipv6=="fd7a:115c:a1e0::6");
+}
+
 void testDesktopUi() {
     constexpr ui::Control order[]={ui::Control::Account,ui::Control::Backend,ui::Control::Device,ui::Control::Folder,
         ui::Control::Drive,ui::Control::Autostart,ui::Control::AppUpdate,ui::Control::CoreUpdate,ui::Control::Shortcut};

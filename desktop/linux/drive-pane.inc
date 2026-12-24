@@ -7,7 +7,7 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
     ui::ShareArea area=ui::ShareArea::Local;
     vector<string> snapshot;
     GSubprocess *process{};GDataInputStream *input{};GCancellable *cancel=g_cancellable_new();
-    bool closed=false,pending=false;string helper;
+    bool closed=false,pending=false,suspended=false;string helper;
     ~DrivePane(){g_clear_object(&input);g_clear_object(&process);g_clear_object(&cancel);}
     void stop(){closed=true;if(recheck){g_source_remove(recheck);recheck=0;}g_cancellable_cancel(cancel);if(process)g_subprocess_force_exit(process);}
     static GtkWidget* label(GtkBox* b,const char* s,const char* style=nullptr){
@@ -24,7 +24,7 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
         gtk_box_append(GTK_BOX(body),b);g_signal_connect_swapped(b,"clicked",G_CALLBACK(+[](DrivePane* p){p->start();}),this);
     }
     void send(const char* value){
-        if(closed || !pending || !process)return;
+        if(closed || suspended || !pending || !process)return;
         pending=false;gchar* b64=value?g_base64_encode((const guchar*)value,strlen(value)):nullptr;
         string line=string(b64?b64:"-")+"\n";g_free(b64);GError* e=nullptr;
         // Direct replies are small and the child is already blocked in readline.
@@ -181,8 +181,19 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
             g_clear_error(&e);g_free(raw);
         },hold);
     }
+    void suspendForSwitch(){
+        suspended=true;pending=false;
+        if(process)g_subprocess_force_exit(process);
+        g_clear_object(&input);g_clear_object(&process);
+        onlyGuide=homeFrame=false;canShare=canAccess=false;snapshot.clear();clear();
+        label(GTK_BOX(body),tr("正在切换内核…","Switching core…"),"dim-label");
+    }
+    void resumeAfterSwitch(){
+        suspended=false;
+        if(gtk_widget_get_mapped(root))start();
+    }
     void start(){
-        if(closed)return;
+        if(closed||suspended)return;
         if(process)g_subprocess_force_exit(process);
         g_clear_object(&input);g_clear_object(&process);
         if(!onlyGuide)clear();
@@ -197,7 +208,7 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
         p->guide();
         p->recheck=g_timeout_add_seconds(8,+[](gpointer data)->gboolean{
             auto s=static_cast<DrivePane*>(data);auto window=gtk_widget_get_root(s->root);
-            if(s->onlyGuide && gtk_widget_get_mapped(s->root) && GTK_IS_WINDOW(window) && gtk_window_is_active(GTK_WINDOW(window))){
+            if(!s->suspended && s->onlyGuide && gtk_widget_get_mapped(s->root) && GTK_IS_WINDOW(window) && gtk_window_is_active(GTK_WINDOW(window))){
                 if(!s->process)s->start();else if(s->pending)s->send("refresh");
             }return G_SOURCE_CONTINUE;},p.get());
         auto hold=new std::shared_ptr<DrivePane>(p);

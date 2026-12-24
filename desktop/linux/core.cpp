@@ -38,7 +38,7 @@ void Core::start() {
     }
     watcher = std::make_unique<NetlinkWatcher>([this] {
         updateBackend();
-        if (!locked && tailAdapter() != listener.binding) listener.rebind();
+        if (!switchPending && !locked && tailAdapter() != listener.binding) listener.rebind();
     });
     updateBackend();
 }
@@ -58,26 +58,70 @@ void Core::shutdown() {
 }
 
 void Core::refresh(bool quiet) {
-    if (refreshing || quitting) return;
+    if (refreshing || switchPending || networkPending || quitting) return;
     if (refreshThread.joinable()) refreshThread.join();
     refreshing = true;
+    bool withPrefs=networkPage;
     if(!quiet){model={};applyNetworkUi();}
-    refreshThread = std::thread([this] {
-        struct Result { Core* self; ui::Devices model; };
+    auto epoch=statusEpoch;
+    refreshThread = std::thread([this,withPrefs,epoch] {
+        struct Result { Core* self; ui::Devices model; bool withPrefs; uint64_t epoch; };
         g_idle_add([](gpointer data) -> gboolean {
             std::unique_ptr<Result> result(static_cast<Result*>(data));
-            if (!result->self->quitting) result->self->networkResult(std::move(result->model));
+            auto& c=*result->self;
+            if(!c.quitting){
+                if(result->epoch==c.statusEpoch&&!c.switchPending)c.networkResult(std::move(result->model),result->withPrefs);
+                else {c.refreshing=false;if(!c.switchPending)c.refresh(true);}
+            }
             return G_SOURCE_REMOVE;
-        }, new Result{this, ui::Devices::load()});
+        }, new Result{this, ui::Devices::load(withPrefs),withPrefs,epoch});
     });
 }
 
-void Core::networkResult(ui::Devices result) {
+void Core::beginBackendSwitch(Backend target){
+    switchPending=true;switchTarget=target;++statusEpoch;
+    model=ui::Devices::switching(target==Backend::Official);
+    picker.close();collector.reset();listener.pause();source=Backend::Unavailable;
+    applyNetworkUi();
+}
+void Core::finishBackendSwitch(){
+    switchPending=false;switchTarget=Backend::Unavailable;
+    updateBackend();
+    // An in-flight pre-switch read will have its old epoch discarded.
+    refresh(true);
+    applyNetworkUi();
+}
+void Core::networkResult(ui::Devices result,bool withPrefs) {
     refreshing = false;
     model = std::move(result);
     model.select(settings.defaultPeer);
     applyNetworkUi();
     picker.devicesUpdated(model);
+    if(networkPage&&!withPrefs)refresh(true);
+}
+
+void Core::changeNetworkPreference(NetworkSetting setting,const string& value){
+    if(quitting)return;
+    if(!networkAvailable()){applyNetworkUi();toast(tr("请等待当前网络操作完成后重试。","Wait for the current network operation and try again."),true);return;}
+    if(refreshThread.joinable())refreshThread.join();
+    networkPending=true;refreshing=true;
+    auto scope=model.identity;auto official=model.official;
+    applyNetworkUi();
+    refreshThread=std::thread([this,scope,official,setting,value]{
+        struct Result { Core* self; ui::Devices model; string error; };
+        auto* result=new Result{this,{},{}};
+        try{result->model=ui::Devices::from(editNetwork(official,scope,setting,value));}
+        catch(const Error& e){result->error=e.hasMessage()?e.what():tr("网络设置未完成。","Network setting not completed.");}
+        catch(...){result->error=tr("网络设置未完成。","Network setting not completed.");}
+        g_idle_add(+[](gpointer data)->gboolean{
+            std::unique_ptr<Result> r(static_cast<Result*>(data));auto& c=*r->self;
+            if(c.quitting)return G_SOURCE_REMOVE;
+            c.networkPending=false;c.refreshing=false;
+            if(r->error.empty())c.networkResult(std::move(r->model),true);
+            else {c.toast(r->error,true);c.refresh();}
+            return G_SOURCE_REMOVE;
+        },result);
+    });
 }
 
 void Core::sendFailed(const string& why) {
@@ -87,7 +131,7 @@ void Core::sendFailed(const string& why) {
 }
 
 void Core::setDefaultPeer(const string& key) {
-    if (key == settings.defaultPeer) return;
+    if (switchPending||key == settings.defaultPeer) return;
     try {
         auto updated = settings;
         updated.defaultPeer = key;
@@ -101,6 +145,7 @@ void Core::setDefaultPeer(const string& key) {
 }
 
 void Core::queuePayload(Payload payload, const string& destination) {
+    if(switchPending){toast(tr("正在切换内核，请完成后再发送。","Switching core. Wait before sending."),true);return;}
     try {
         queue.push(Job{std::move(payload), destination});
         toast(tr("已加入发送队列。", "Added to the send queue."));
@@ -111,6 +156,7 @@ void Core::queuePayload(Payload payload, const string& destination) {
 
 void Core::requestSend(PathList paths, const string& token) {
     if (quitting || locked) return;
+    if(switchPending){toast(tr("正在切换内核，请完成后再发送。","Switching core. Wait before sending."),true);return;}
     if (settings.defaultPeer.empty()) {
         if (picker.open(std::move(paths), token)) refresh(true);
         return;
@@ -173,7 +219,7 @@ bool Core::commitClipboard(const string& text) {
 }
 
 void Core::updateBackend() {
-    if (quitting) return;
+    if (quitting||switchPending) return;
     auto current = activeBackend();
     if (source == current) return;
     source = current;
@@ -184,7 +230,7 @@ void Core::updateBackend() {
 
 void Core::startCollector() {
     collector.reset();
-    if (source == Backend::Unavailable) return;
+    if (switchPending||source == Backend::Unavailable) return;
     collector = std::make_unique<FileCollector>(
         settings.receiveDir, [this](const string& why) {
             if (!quitting && !stopped()) notify(why, tr("自动收件", "Auto-receive"), true);
@@ -223,7 +269,7 @@ void Core::shortcutReady(bool available, const string& description) {
     applySettingsUi();
 }
 
-void Core::rebindClipboardListener() { listener.rebind(); }
+void Core::rebindClipboardListener() { if(!switchPending)listener.rebind(); }
 
 void Core::notify(const string& body, const string& heading, bool error) {
     struct Message {

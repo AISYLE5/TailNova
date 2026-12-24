@@ -200,11 +200,39 @@ int main(int argc,char** argv){
     assert(std::string(adw_action_row_get_subtitle(ADW_ACTION_ROW(core.coreVersionRow)))=="1.106.6");
     assert(gtk_widget_get_sensitive(core.coreUpdateButton));
     // Startup is the only settings switch. Keep the clipboard hotkey editor.
-    assert(core.heroDots.size()==2 && core.heroSubtitles.size()==2 && core.pageBodies.size()==2);
+    assert(core.heroDots.size()==3 && core.heroSubtitles.size()==3 && core.pageBodies.size()==3);
     assert(core.backendRow && core.backendButton && core.backendCancel);
     g_signal_emit_by_name(core.backendButton,"clicked");assert(core.confirmBackend==tn::Backend::Official && !core.switchPending);
     g_signal_emit_by_name(core.backendCancel,"clicked");assert(core.confirmBackend==tn::Backend::Unavailable);
-    assert(ADW_IS_SWITCH_ROW(core.autostartRow) && switchRows(GTK_WIDGET(core.window))==1);
+    { // No old account, device, network setting or switch action may escape the pending state.
+        auto saved=core.model;
+        core.beginBackendSwitch(tn::Backend::Official);
+        assert(core.switchPending&&core.model.busy()&&!core.model.signedIn&&core.model.devices.empty()&&core.model.ipv4.empty()&&!core.model.prefs);
+        assert(!core.networkAvailable()&&!gtk_widget_get_sensitive(core.backendButton)&&!gtk_widget_get_sensitive(core.accountButton)&&!gtk_widget_get_sensitive(core.deviceButton)&&!gtk_widget_get_sensitive(core.coreUpdateButton));
+        core.refresh();assert(!core.refreshing);
+        // Keep fixture entirely offline: don't invoke the real switching helper.
+        core.switchPending=false;core.switchTarget=tn::Backend::Unavailable;core.model=std::move(saved);core.applyNetworkUi();
+    }
+    assert(ADW_IS_SWITCH_ROW(core.autostartRow) && switchRows(settings)==1);
+    assert(switchRows(GTK_WIDGET(core.window))==6);
+    assert(core.networkRows[int(tn::ui::Control::ExitNode)-tn::ui::networkFirst]!=nullptr);
+    for(auto spec:tn::ui::networkRows)assert(core.networkRows[int(spec.control)-tn::ui::networkFirst]);
+    {
+        auto saved=core.model;
+        tn::Network n;n.online=true;n.hasAccount=true;n.identity="42:fixture";n.backend="Running";
+        n.pc="100.64.0.1";n.ipv6="fd7a:115c:a1e0::1";
+        n.exitNodes.push_back({"exit","100.64.0.2","","Fixture exit",true});
+        n.prefs=tn::NetworkPrefs{};n.prefs->acceptDNS=true;n.prefs->advertiseExit=true;
+        core.model=tn::ui::Devices::from(std::move(n));core.applyNetworkUi();
+        auto row=[&](tn::ui::Control k){return core.networkRows[int(k)-tn::ui::networkFirst];};
+        assert(adw_switch_row_get_active(ADW_SWITCH_ROW(row(tn::ui::Control::AcceptDNS))));
+        assert(adw_switch_row_get_active(ADW_SWITCH_ROW(row(tn::ui::Control::AdvertiseExit))));
+        assert(!adw_switch_row_get_active(ADW_SWITCH_ROW(row(tn::ui::Control::ShieldsUp))));
+        assert(g_menu_model_get_n_items(gtk_menu_button_get_menu_model(GTK_MENU_BUTTON(core.exitButton)))==2);
+        for(auto control:{tn::ui::Control::IPv4,tn::ui::Control::IPv6,tn::ui::Control::AdminConsole,tn::ui::Control::DNSConsole})
+            assert(gtk_widget_get_sensitive(core.networkActions[int(control)-tn::ui::networkFirst]));
+        core.model=std::move(saved);core.applyNetworkUi();
+    }
     assert(ADW_IS_ACTION_ROW(core.shortcutRow) && gtk_widget_get_visible(core.shortcutRow));
     // Verify selecting a synthetic destination by its stable key, and that
     // tray/hotkey sending can still open a chooser without a main send button.

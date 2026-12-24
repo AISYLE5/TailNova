@@ -47,7 +47,7 @@ void receiveText(SocketId fd, const Adapter& binding, const string& remote,
 
 // Both LocalAPI transports ask for an HTTP/1.0 close-delimited response.
 template<class Read>
-Network readLocalStatus(Read read) {
+string readLocalBody(Read read) {
     string response;
     char buffer[16384];
     bool headers = false;
@@ -59,6 +59,9 @@ Network readLocalStatus(Read read) {
             require(headers || response.size() <= headerLimit + 3);
         }
     }
-    return decodeLocalStatus(std::move(response));
+    return decodeLocalBody(std::move(response));
+}
+template<class Read> Network readLocalStatus(Read read) {
+    return parseStatus(readLocalBody(read));
 }
 } // namespace tn

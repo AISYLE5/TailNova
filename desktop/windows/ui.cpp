@@ -2,6 +2,7 @@
 #include "modern-prompt.hpp"
 #include "../common/workspace.hpp"
 #include "taildrive_ids.h"
+#include "network_ids.h"
 #include "focus-cues.hpp"
 #include "process.hpp"
 #include "visual.hpp"
@@ -24,9 +25,33 @@ SIZE windowSize(int width,int height,UINT dpi) {
 
 enum {
     peerId=2,receiveDirId=4,autostartId=5,
-    recordId=6,accountId=9,coreUpdateId=10,appUpdateId=11,driveId=12,backendId=13,firstId=100
+    recordId=6,accountId=9,coreUpdateId=10,appUpdateId=11,driveId=12,backendId=13,networkId=20,firstId=100
 };
-struct Result { ui::Devices model; std::atomic_bool ready=false; };
+struct Result { ui::Devices model; bool withPrefs=false; std::atomic_bool ready=false; };
+struct EditResult { ui::Devices model; wstring error; std::atomic_bool ready=false; };
+struct SwitchResult { DWORD code=5; std::atomic_bool ready=false; };
+struct RouteInput { wstring value; };
+INT_PTR CALLBACK routeDialog(HWND dialog,UINT msg,WPARAM wp,LPARAM lp){
+    auto* input=reinterpret_cast<RouteInput*>(GetWindowLongPtrW(dialog,DWLP_USER));
+    if(msg==WM_INITDIALOG){
+        input=reinterpret_cast<RouteInput*>(lp);SetWindowLongPtrW(dialog,DWLP_USER,lp);
+        SetWindowTextW(dialog,tr(L"发布子网路由",L"Advertise subnet routes"));
+        SetDlgItemTextW(dialog,NET_ROUTES_HELP,ui::routeHelp.get());
+        SetDlgItemTextW(dialog,IDOK,tr(L"保存",L"Save"));
+        SetDlgItemTextW(dialog,IDCANCEL,tr(L"取消",L"Cancel"));
+        SendDlgItemMessageW(dialog,NET_ROUTES_ENTRY,EM_SETLIMITTEXT,4096,0);
+        SetDlgItemTextW(dialog,NET_ROUTES_ENTRY,input->value.c_str());
+        return TRUE;
+    }
+    if(msg==WM_COMMAND&&LOWORD(wp)==IDOK&&input){
+        HWND edit=GetDlgItem(dialog,NET_ROUTES_ENTRY);
+        int size=GetWindowTextLengthW(edit);
+        wstring value(size+1,0);GetWindowTextW(edit,value.data(),size+1);value.resize(size);
+        input->value=std::move(value);EndDialog(dialog,IDOK);return TRUE;
+    }
+    if(msg==WM_CLOSE||(msg==WM_COMMAND&&LOWORD(wp)==IDCANCEL)){EndDialog(dialog,IDCANCEL);return TRUE;}
+    return FALSE;
+}
 struct Area { int id; Rect r; };
 struct Window:Canvas {
     HWND hwnd=nullptr;
@@ -37,11 +62,14 @@ struct Window:Canvas {
     wstring shortcutHint,logoutAccount;
     bool confirmLogout=false,confirmCore=false,wantOfficial=false;
     wstring coreNotice;
-    Handle coreSwitch;
+    std::shared_ptr<SwitchResult> coreSwitch;
     Color c=day;
     vector<Area> hits;
     ui::Devices model;
     std::shared_ptr<Result> query;
+    std::shared_ptr<EditResult> netEdit;
+    bool networkMenu=false;
+    Rect exitBounds{};
     Handle accountProcess,updateProcess,appCheckProcess;
     int offset=0,hover=0,pressed=0,focus=0;
     ui::Page page=ui::Page::Settings;
@@ -87,7 +115,7 @@ struct Window:Canvas {
         }
     }
     void switchPage(ui::Page next){
-        if(next==page)return;
+        if(next==page||(coreSwitch&&next==ui::Page::Shares))return;
         if(next==ui::Page::Shares && !drive){
             drive=createDrivePage(clip,driveState,fixture,fixtureResources);if(!drive)return;
             ShowWindow(drive,SW_SHOWNOACTIVATE);
@@ -95,6 +123,7 @@ struct Window:Canvas {
         confirmCore=false;confirmLogout=false;closePicker();cancelEdit();focus=hover=pressed=0;scroll=0;page=next;
         ShowWindow(clip,page==ui::Page::Shares?SW_SHOWNOACTIVATE:SW_HIDE);
         if(page==ui::Page::Shares&&!fixture)PostMessageW(drive,TN_DRIVE_CHECK,0,0);
+        if(page==ui::Page::Network&&!fixture)reload(true);
         RECT r{};GetClientRect(hwnd,&r);
         SendMessageW(hwnd,WM_SIZE,0,MAKELPARAM(r.right,r.bottom));SetFocus(hwnd);
         for(auto t:tabs)InvalidateRect(t,nullptr,TRUE);
@@ -110,6 +139,7 @@ struct Window:Canvas {
             dc->DrawRoundedRectangle(D2D1::RoundedRect({3,2,w-3,h-2},8,8),paint(c.ink),1.2f);
         unsigned fg=selected?c.ink:c.muted;
         if(a->CtlID==80)text(L"\uE713",{w/2-38,0,w/2-13,h},fg,Symbol,true);
+        else if(a->CtlID==80+(int)ui::Page::Network)text(L"\uE774",{w/2-38,0,w/2-13,h},fg,Symbol,true);
         else folder(w/2-34,h/2-9,fg);
         text(ui::sections[a->CtlID-80].get(),{w/2-12,0,w-6,h},fg,selected?Medium:Body);
         if(FAILED(dc->EndDraw()))dc.Reset();
@@ -117,7 +147,7 @@ struct Window:Canvas {
     }
     int bodyHeight() const {return ui::sectionHeight(page,compact);}
     int rowCount() const { return model.rows(false); }
-    Rect deviceBounds{},keyBounds{};
+    Rect deviceBounds{},keyBounds{},backendBounds{};
     float origin=0,right=0,pad=ui::inset,labelX=ui::inset+18;
     bool compact=false;
     int total=ui::contentHeight;
@@ -178,11 +208,12 @@ struct Window:Canvas {
         repaint();
     }
     void reload(bool quiet=false) {
-        if(query || (quiet && (editing || open || accountProcess)))return;
+        if(coreSwitch || query || netEdit || (quiet && (editing || open || accountProcess || networkMenu)))return;
         if(!quiet){open=false;readSettings();model={};}
         query=std::make_shared<Result>();
+        query->withPrefs=page==ui::Page::Network;
         worker([q=query,w=hwnd] {
-            q->model=ui::Devices::load();
+            q->model=ui::Devices::load(q->withPrefs);
             q->ready=true;
             PostMessageW(w,WM_APP+5,0,0);
         });
@@ -190,13 +221,115 @@ struct Window:Canvas {
     }
     void loaded() {
         if (!query || !query->ready) return;
-        if(open){query.reset();return;} // keep the open picker tied to its original device list
+        if(coreSwitch){query.reset();return;}
+        if(open||networkMenu){query.reset();return;} // keep open choices tied to their snapshot
+        bool withPrefs=query->withPrefs;
         model=std::move(query->model);
         if(model.official||!model.signedIn||model.accountEmail!=logoutAccount)confirmLogout=false;
         model.select(defaultPeer());
         query.reset();
         offset=0;
+        if(page==ui::Page::Network&&!withPrefs&&!fixture)reload(true);
         repaint();
+    }
+    void switching(bool target){
+        query.reset();closePicker();confirmLogout=false;model=ui::Devices::switching(target);
+        if(drive){DestroyWindow(drive);drive=nullptr;driveState.reset();}
+        EnableWindow(tabs[(int)ui::Page::Shares],FALSE);
+        repaint();
+    }
+    void switchLoaded(){
+        if(!coreSwitch||!coreSwitch->ready)return;
+        DWORD code=coreSwitch->code;coreSwitch.reset();
+        EnableWindow(tabs[(int)ui::Page::Shares],TRUE);
+        coreNotice=code?ui::backendResult(code):L"";
+        if(!fixture)reload();
+        repaint();
+    }
+    void beginSwitch(){
+        auto exe=known(FOLDERID_ProgramFiles)+L"\\TailNova\\bin\\tailnova.exe";
+        auto result=std::make_shared<SwitchResult>();
+        coreSwitch=result;
+        try{worker([q=result,w=hwnd,exe,target=wantOfficial]{
+            try{
+                auto p=launch(exe,target?L"--switch-core official":L"--switch-core private",true);
+                p.input.close();
+                if(WaitForSingleObject(p.process,INFINITE)==WAIT_OBJECT_0)GetExitCodeProcess(p.process,&q->code);
+            }catch(...){}
+            q->ready=true;PostMessageW(w,WM_APP+7,0,0);
+        });}catch(...){coreSwitch.reset();throw;}
+        switching(wantOfficial);
+    }
+    bool networkAvailable() const {
+        return model.networkEditable()&&!query&&!netEdit&&!coreSwitch&&!accountProcess&&!updateProcess;
+    }
+    void startNetworkEdit(ui::Control control,const string& value,const string& scope,bool official){
+        if(!networkAvailable()||model.identity!=scope||model.official!=official)return;
+        if(fixture)return;
+        netEdit=std::make_shared<EditResult>();
+        auto change=ui::setting(control);
+        try{worker([q=netEdit,w=hwnd,change,value,scope,official]{
+            try{q->model=ui::Devices::from(editNetwork(official,scope,change,value));}
+            catch(const Error& e){q->error=e.why?e.why:tr(L"网络设置未完成。",L"Network setting not completed.");}
+            catch(...){q->error=tr(L"网络设置未完成。",L"Network setting not completed.");}
+            q->ready=true;PostMessageW(w,WM_APP+6,0,0);
+        });}catch(...){netEdit.reset();throw;}
+        repaint();
+    }
+    void networkLoaded(){
+        if(!netEdit||!netEdit->ready)return;
+        auto result=std::move(netEdit);
+        if(result->error.empty()){
+            model=std::move(result->model);model.select(defaultPeer());
+        }else{
+            notify(result->error.c_str());reload();
+        }
+        repaint();
+    }
+    void networkAction(ui::Control control){
+        if(control==ui::Control::AdminConsole||control==ui::Control::DNSConsole){
+            if(!fixture)require(reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd,L"open",
+                control==ui::Control::AdminConsole?ui::adminUrl:ui::dnsUrl,nullptr,nullptr,SW_SHOWNORMAL))>32);
+            return;
+        }
+        if(control==ui::Control::IPv4||control==ui::Control::IPv6){
+            const auto& address=control==ui::Control::IPv4?model.ipv4:model.ipv6;
+            if(model.signedIn&&!address.empty()&&!fixture)putClipboard(hwnd,wide(address));
+            return;
+        }
+        if(!networkAvailable())return;
+        auto scope=model.identity;bool official=model.official;
+        auto prefs=*model.prefs;
+        if(ui::networkToggle(control)){
+            startNetworkEdit(control,prefs.enabled(ui::setting(control))?"false":"true",scope,official);
+            return;
+        }
+        networkMenu=true;Finally done{[&]{networkMenu=false;}};
+        if(control==ui::Control::ExitNode){
+            vector<string> ids{""};flyout::Rows rows{
+                {1,prefs.usingExit()?flyout::Kind::Reset:flyout::Kind::Checked,ui::noExit.get(),L""}};
+            for(auto& node:model.exitNodes){
+                bool selected=prefs.autoExit.empty()&&(prefs.exitID==node.id||(!prefs.exitIP.empty()&&prefs.exitIP==node.address()));
+                ids.push_back(node.id);
+                rows.push_back({UINT(ids.size()),selected?flyout::Kind::Checked:flyout::Kind::Desktop,
+                    node.name,wide(node.address())+(node.online?L"":tr(L" · 离线",L" · offline"))});
+            }
+            POINT at{MulDiv(int(origin+exitBounds.left),dpi,96),MulDiv(int(exitBounds.bottom)+bar-scroll,dpi,96)};
+            ClientToScreen(hwnd,&at);
+            auto selected=flyout::show(hwnd,at,rows);
+            if(selected>0&&size_t(selected)<=ids.size()){
+                auto& id=ids[selected-1];
+                if((id.empty()&&prefs.usingExit())||(!id.empty()&&(prefs.exitID!=id||!prefs.autoExit.empty())))
+                    startNetworkEdit(control,id,scope,official);
+            }
+        }else if(control==ui::Control::AdvertiseRoutes){
+            RouteInput input{wide(prefs.routes)};
+            if(DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(NET_ROUTES_DIALOG),hwnd,routeDialog,
+                    reinterpret_cast<LPARAM>(&input))==IDOK){
+                auto value=normalizeSubnetRoutes(utf8(input.value));
+                if(value!=prefs.routes)startNetworkEdit(control,value,scope,official);
+            }
+        }
     }
     int hit(int x,int y) {
         float a=x*96.f/dpi-origin,b=y*96.f/dpi-bar+scroll;
@@ -230,23 +363,60 @@ struct Window:Canvas {
     // Individual settings are flat, independently rounded surfaces. The shared
     // geometry still drives focus order, keyboard navigation and resize behavior.
     void card(float,float) {}
-    void rowIcon(ui::Control control,float y){
+    void rowIcon(ui::Control control,float y,int height){
         constexpr const wchar_t* glyphs[]={L"\uE77B",L"\uE950",L"\uE772",L"\uE8B7",L"\uE72D",L"\uE7E8",L"\uE895",L"\uE713",L"\uE765"};
-        float x=pad+12,cy=y+28;
+        float x=pad+12,cy=y+height/2.f;
         box({x,cy-15,x+30,cy+15},10,c.bg);
         if(control==ui::Control::Folder)folder(x+6,cy-9,c.muted);
-        else text(glyphs[(int)control],{x,cy-15,x+30,cy+15},c.muted,Symbol,true);
+        else text(ui::networkControl(control)?L"\uE774":glyphs[(int)control],{x,cy-15,x+30,cy+15},c.muted,Symbol,true);
+    }
+    void networkRow(const ui::Row& spec,float y){
+        auto control=spec.control;int id=networkId+int(control)-ui::networkFirst;
+        bool enabled=networkAvailable();
+        if(ui::networkToggle(control)){
+            bool on=model.prefs&&model.prefs->enabled(ui::setting(control));
+            Rect r{pad+5,y+3,right-5,y+spec.height-3};
+            if(enabled){hits.push_back({id,r});if(hover==id||focus==id)box(r,11,c.tint,focus==id?c.accent:0);}
+            if(!compact)rowIcon(control,y,spec.height);
+            float tx=right-65,ty=compact?y+41:y+(spec.height-22)/2;
+            text(spec.label.get(),{labelX,y+4,compact?right-12:tx,y+29},enabled?c.ink:c.muted,Medium);
+            const auto hint=control==ui::Control::AdvertiseExit?ui::routeApproval.get():
+                !model.prefs?ui::unavailable.get():netEdit?tr(L"正在应用…",L"Applying…"):(on?tr(L"已开启",L"On"):tr(L"已关闭",L"Off"));
+            text(hint,{labelX,y+28,tx,y+(compact?64:spec.height-4)},c.muted,Small);
+            toggle({right-54,ty,right-10,ty+22},on);
+            return;
+        }
+        if(!compact)rowIcon(control,y,spec.height);
+        Rect action=compact?Rect{labelX,y+51,right-16,y+86}:Rect{right-130,y+11,right-16,y+47};
+        float end=compact?right-16:action.left-12;
+        wstring sub,caption;
+        switch(control){
+        case ui::Control::ExitNode:exitBounds=action;sub=model.exitLabel();caption=ui::select.get();break;
+        case ui::Control::AdvertiseRoutes:sub=model.routeLabel();caption=ui::change.get();break;
+        case ui::Control::AdminConsole:sub=tr(L"管理 Tailnet 设备与路由",L"Manage tailnet devices and routes");caption=tr(L"打开",L"Open");enabled=true;break;
+        case ui::Control::DNSConsole:sub=tr(L"管理 Tailnet DNS",L"Manage tailnet DNS");caption=tr(L"打开",L"Open");enabled=true;break;
+        case ui::Control::IPv4:case ui::Control::IPv6:{
+            auto& address=control==ui::Control::IPv4?model.ipv4:model.ipv6;
+            sub=address.empty()?wstring(ui::unavailable.get()):wide(address);
+            caption=tr(L"复制",L"Copy");enabled=model.signedIn&&!address.empty();break;}
+        default:return;
+        }
+        text(spec.label.get(),{labelX,y+4,end,y+27},c.ink,Medium);
+        text(sub,{labelX,y+26,end,y+48},c.muted,Small);
+        button(id,action,caption,false,enabled,false,Small);
     }
     void row(const ui::Row& spec,float y) {
         const auto label=spec.label.get();
         box({pad,y+2,right,y+spec.height-2},15,c.panel,contrastMode()?c.line:0);
-        if(!compact)rowIcon(spec.control,y);
+        if(ui::networkControl(spec.control)){networkRow(spec,y);return;}
         if(spec.control==ui::Control::Autostart){
             if(hover==autostartId)box({pad+6,y+2,right-6,y+spec.height-2},10,c.tint);
+            if(!compact)rowIcon(spec.control,y,spec.height);
             hits.push_back({autostartId,{pad,y,right,y+spec.height}});
             text(label,{labelX,y,right-66,y+spec.height},c.ink,Medium);
             toggle({right-54,y+15,right-10,y+37},startOn);return;
         }
+        if(!compact)rowIcon(spec.control,y,spec.height);
         // The label and action share a row at normal widths. On a narrow
         // window the entire text lane is available, with the same action below.
         Rect action=compact?Rect{labelX,y+51,right-16,y+86}:Rect{right-130,y+11,right-16,y+47};
@@ -257,16 +427,17 @@ struct Window:Canvas {
             id=accountId;sub=accountProcess?tr(L"正在处理账号请求…",L"Working…"):model.accountLabel();
             caption=model.official?tr(L"打开 Tailscale",L"Open Tailscale"):model.signedIn?tr(L"退出登录",L"Sign out"):tr(L"登录账号",L"Sign in");
             if(confirmLogout){sub=tr(L"此设备将断开连接；按 Esc 可取消。",L"This device will disconnect. Esc cancels.");caption=tr(L"确认退出",L"Confirm sign out");}
-            enabled=(model.serviceReady||model.official)&&!accountProcess;primary=!model.signedIn;break;
+            enabled=(model.serviceReady||model.official)&&!accountProcess&&!netEdit;primary=!model.signedIn;break;
         case ui::Control::Backend:
-            id=backendId;enabled=!coreSwitch&&!accountProcess&&!updateProcess&&!model.busy();
-            caption=confirmCore?ui::confirmSwitch():ui::backendAction(model.official);
-            sub=coreSwitch?tr(L"正在切换…",L"Switching…"):confirmCore?ui::switchWarning():coreNotice.empty()?ui::backendName(model.official):coreNotice;
+            id=backendId;backendBounds=action;enabled=!coreSwitch&&!accountProcess&&!updateProcess&&!netEdit&&!model.busy();
+            caption=confirmCore?ui::confirmSwitch():ui::needsCoreChoice(model)?ui::chooseBackend():ui::backendAction(model.official);
+            sub=coreSwitch?model.subtitle:confirmCore?wstring(ui::switchTarget(wantOfficial))+L" · "+ui::switchWarning():
+                coreNotice.empty()?ui::backendName(model.official,model.backendKnown):coreNotice;
             break;
         case ui::Control::AppUpdate:case ui::Control::CoreUpdate:{
             bool app=spec.control==ui::Control::AppUpdate;
             id=app?appUpdateId:coreUpdateId;sub=app?ui::appVersion():model.official?L"Tailscale · "+wstring(model.coreVersionLabel()):wstring(model.coreVersionLabel());
-            enabled=app?!appCheckProcess:(!updateProcess&&model.serviceReady&&!model.official);
+            enabled=app?!appCheckProcess:(!updateProcess&&!netEdit&&model.serviceReady&&!model.official);
             caption=tr(L"检查更新",L"Check updates");break;}
         case ui::Control::Device:
             id=peerId;deviceBounds={pad,y,right,y+spec.height};
@@ -422,6 +593,7 @@ struct Window:Canvas {
                 return;
             }
             focus=id;
+            if(id>=networkId&&id<networkId+ui::networkCount){networkAction(static_cast<ui::Control>(ui::networkFirst+id-networkId));repaint();return;}
             switch (id) {
             case driveId: switchPage(ui::Page::Shares);break;
             case peerId:
@@ -438,23 +610,29 @@ struct Window:Canvas {
                 SetTimer(hwnd,44,300,nullptr);repaint();break;
             }
             case backendId: {
-                if(coreSwitch||accountProcess||updateProcess||model.busy())break;
-                auto mode=fixture?(model.official?Backend::Official:Backend::Private):activeBackend();
-                if(mode==Backend::Unavailable||(mode==Backend::Official)!=model.official){confirmCore=false;coreNotice=tr(L"服务状态已改变，请刷新。",L"Service state changed. Refresh first.");reload();break;}
-                if(!confirmCore||wantOfficial!=!model.official){confirmCore=true;wantOfficial=!model.official;coreNotice.clear();break;}
+                if(coreSwitch||accountProcess||updateProcess||netEdit||model.busy())break;
+                if(!confirmCore){
+                    if(ui::needsCoreChoice(model)){
+                        POINT pt{MulDiv(int(origin+backendBounds.left),dpi,96),MulDiv(int(backendBounds.bottom)+bar-scroll,dpi,96)};
+                        ClientToScreen(hwnd,&pt);
+                        auto chosen=flyout::show(hwnd,pt,{{1,flyout::Kind::Desktop,ui::switchTarget(true),L""},
+                            {2,flyout::Kind::Desktop,ui::switchTarget(false),L""}});
+                        if(chosen!=1&&chosen!=2)break;
+                        wantOfficial=chosen==1;
+                    }else wantOfficial=!model.official;
+                    confirmCore=true;coreNotice.clear();break;
+                }
                 confirmCore=false;if(fixture)break;
-                auto exe=known(FOLDERID_ProgramFiles)+L"\\TailNova\\bin\\tailnova.exe";
-                auto p=launch(exe,wantOfficial?L"--switch-core official":L"--switch-core private",true);
-                coreSwitch=std::move(p.process);SetTimer(hwnd,54,250,nullptr);break;
+                beginSwitch();break;
             }
             case coreUpdateId: {
-                if(coreSwitch || updateProcess || !model.serviceReady || activeBackend()!=Backend::Private)break;
+                if(coreSwitch || updateProcess || netEdit || !model.serviceReady || activeBackend()!=Backend::Private)break;
                 auto exe=known(FOLDERID_ProgramFiles)+L"\\TailNova\\bin\\tailnova.exe";
                 auto p=launch(exe,chinese?L"update --ui-zh":L"update --ui-en",true);
                 updateProcess=std::move(p.process);SetTimer(hwnd,43,300,nullptr);repaint();break;
             }
             case accountId: {
-                if(coreSwitch)break;
+                if(coreSwitch||netEdit)break;
                 if (accountProcess || (!model.serviceReady && !model.official)) break;
                 if (model.official) {
                     if (activeBackend()!=Backend::Official) break;
@@ -635,12 +813,6 @@ struct Window:Canvas {
             SetTimer(hwnd,46,200,nullptr);
             PostMessageW(hwnd,WM_TIMER,46,0); return 0;
         case WM_TIMER:
-            if(wp==54 && coreSwitch && WaitForSingleObject(coreSwitch,0)==WAIT_OBJECT_0){
-                DWORD result=5;GetExitCodeProcess(coreSwitch,&result);coreSwitch.close();KillTimer(hwnd,54);
-                coreNotice=result?ui::backendResult(result):L"";
-                if(drive){DestroyWindow(drive);drive=nullptr;driveState.reset();if(page==ui::Page::Shares){drive=createDrivePage(clip,driveState,fixture,fixtureResources);if(drive)ShowWindow(drive,SW_SHOWNOACTIVATE);place();}}
-                reload();repaint();return 0;
-            }
             if(wp==46) {
                 // A modal dialog runs a nested message loop. Close the active
                 // owned dialog first, so its normal cancel/cleanup path runs.
@@ -676,6 +848,8 @@ struct Window:Canvas {
             if(page==ui::Page::Shares){RECT r{};GetClientRect(hwnd,&r);SendMessageW(hwnd,WM_SIZE,0,MAKELPARAM(r.right,r.bottom));}
             return 0;
         case WM_APP+5: loaded(); return 0;
+        case WM_APP+6: networkLoaded(); return 0;
+        case WM_APP+7: switchLoaded(); return 0;
         case WM_MOUSEMOVE: {
             TRACKMOUSEEVENT t{sizeof t,TME_LEAVE,hwnd,0}; TrackMouseEvent(&t);
             int id=hit(x,y);
@@ -814,18 +988,36 @@ void verifyWindowResize() {
     s.recvPath=L"C:\\Users\\Public\\Downloads\\TailNova";s.fixture=true;s.fixtureResources=(HINSTANCE)resource;
     s.dpi=GetDpiForWindow(wnd);ShowWindow(wnd,SW_SHOWNOACTIVATE);
     require(s.page==ui::Page::Settings && !GetDlgItem(wnd,80+ui::pageCount));
-    SendMessageW(wnd,WM_COMMAND,82,0);require(s.page==ui::Page::Settings);
-    SendMessageW(s.tabs[1],BM_CLICK,0,0);
+    SendMessageW(wnd,WM_COMMAND,80+ui::pageCount,0);require(s.page==ui::Page::Settings);
+    SendMessageW(s.tabs[(int)ui::Page::Network],BM_CLICK,0,0);require(s.page==ui::Page::Network);
+    SendMessageW(s.tabs[(int)ui::Page::Shares],BM_CLICK,0,0);
     auto embedded=s.drive;require(embedded && GetAncestor(embedded,GA_ROOT)==wnd && IsWindowVisible(embedded));
     SendMessageW(s.tabs[0],BM_CLICK,0,0);require(!IsWindowVisible(embedded)&&s.page==ui::Page::Settings);
-    s.model.state=ui::State::Offline;s.model.official=false;s.action(backendId);require(s.confirmCore && s.wantOfficial && !s.coreSwitch);
+    s.model.state=ui::State::Offline;s.model.backendKnown=s.model.serviceReady=true;s.model.official=false;s.action(backendId);require(s.confirmCore && s.wantOfficial && !s.coreSwitch);
     require(s.key(VK_ESCAPE) && !s.confirmCore);s.model.official=true;s.action(backendId);require(s.confirmCore && !s.wantOfficial);
     s.key(VK_ESCAPE);s.model.official=false;
-    SendMessageW(s.tabs[1],BM_CLICK,0,0);require(s.drive==embedded&&IsWindowVisible(embedded));
+    SendMessageW(s.tabs[(int)ui::Page::Shares],BM_CLICK,0,0);require(s.drive==embedded&&IsWindowVisible(embedded));
     SendMessageW(s.tabs[0],BM_CLICK,0,0);require(s.page==ui::Page::Settings&&!IsWindowVisible(embedded));
     Network net;net.online=true;net.hasAccount=true;net.accountEmail="demo@example.test";net.coreVersion="1.106.6";net.backend="Running";net.peers={{"one","100.64.0.2",L"Demo"}};
+    net.pc="100.64.0.1";net.ipv6="fd7a:115c:a1e0::1";net.identity="42:pc";net.prefs=NetworkPrefs{};
     for(int i=3;i<=14;++i)net.peers.push_back({std::to_string(i),"100.64.0."+std::to_string(i),L"Fixture"});
     s.model=ui::Devices::from(std::move(net));s.model.select("");
+    s.switchPage(ui::Page::Network);
+    {RECT r{};GetClientRect(wnd,&r);auto dc=GetDC(wnd);s.draw(dc,r);ReleaseDC(wnd,dc);
+        for(int i=0;i<ui::networkCount;++i)require(std::any_of(s.hits.begin(),s.hits.end(),[&](const Area& a){return a.id==networkId+i;}));}
+    s.switchPage(ui::Page::Settings);
+    { // An in-flight handoff must not display or use the previous account.
+        auto old=s.model;
+        s.query=std::make_shared<Result>();s.query->model=old;s.query->ready=true;
+        s.coreSwitch=std::make_shared<SwitchResult>();
+        s.switching(true);
+        require(s.model.busy()&&!s.model.signedIn&&s.model.devices.empty()&&s.model.ipv4.empty()&&!s.model.prefs&&!s.query);
+        s.reload();s.loaded();s.switchPage(ui::Page::Shares);
+        require(!s.query&&s.page==ui::Page::Settings&&!s.networkAvailable()&&!IsWindowEnabled(s.tabs[(int)ui::Page::Shares]));
+        s.coreSwitch->code=8;s.coreSwitch->ready=true;s.switchLoaded();
+        require(!s.coreSwitch&&IsWindowEnabled(s.tabs[(int)ui::Page::Shares])&&s.coreNotice==ui::backendResult(8));
+        s.coreNotice.clear();s.model=std::move(old);
+    }
     wchar_t previewDir[32768]{};
     if(GetEnvironmentVariableW(L"TN_TEST_WORKSPACE_PREVIEW",previewDir,32768)){
         auto sz=windowSize(840,630,GetDpiForWindow(wnd));SetWindowPos(wnd,nullptr,0,0,sz.cx,sz.cy,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOMOVE);

@@ -19,8 +19,14 @@ public:
     void start();
     void shutdown();
     void refresh(bool quiet=false);
+    void beginBackendSwitch(Backend target);
+    void finishBackendSwitch();
     void applySettingsUi();
     void applyNetworkUi();
+    void changeNetworkPreference(NetworkSetting setting,const string& value);
+    bool networkAvailable() const {
+        return model.networkEditable()&&!refreshing&&!networkPending&&!switchPending&&!accountPending&&!coreUpdatePending;
+    }
 
     void setDefaultPeer(const string& key);
     void requestSend(PathList paths = {}, const string& activationToken = {});
@@ -40,6 +46,10 @@ public:
     Settings settings;
     ui::Devices model;
     bool refreshing = false;
+    bool networkPage=false, networkPending=false, networkDialog=false;
+    GtkWidget *networkRows[ui::networkCount]{},*networkActions[ui::networkCount]{};
+    GtkWidget* exitButton=nullptr;
+    vector<std::pair<string,string>> exitChoices;
     bool updatingUi = false;
     std::atomic_bool quitting = false;
     bool clipboardPending = false;
@@ -54,7 +64,8 @@ public:
     vector<GtkWidget*> pageBodies, heroDots, heroSubtitles;
     GtkWidget *backendRow=nullptr,*backendButton=nullptr,*backendCancel=nullptr;
     Backend confirmBackend=Backend::Unavailable;
-    bool switchPending=false;
+    bool switchPending=false,switchDialog=false,coreUpdatePending=false;
+    Backend switchTarget=Backend::Unavailable;
     string backendNotice;
     GtkWidget* accountRow=nullptr;
     GtkWidget* accountButton=nullptr;
@@ -71,7 +82,7 @@ public:
 
 private:
     void sendFailed(const string& why);
-    void networkResult(ui::Devices result);
+    void networkResult(ui::Devices result,bool withPrefs);
     void startCollector();
     void updateBackend();
     Backend source = Backend::Unavailable;
@@ -83,6 +94,7 @@ private:
     std::unique_ptr<NetlinkWatcher> watcher;
     std::unique_ptr<FileCollector> collector;
     std::thread refreshThread;
+    uint64_t statusEpoch=0;
 };
 
 void buildWindow(Core& core,const char* driveHelper="/usr/lib/tailnova/taildrive.py");

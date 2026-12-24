@@ -174,6 +174,7 @@ int wmain(int argc, wchar_t** argv)
     try {
         testLocalStatus();
         testPeerStatus();
+        testNetworkPreferences();
         testDesktopUi();
         testKeys();
         testQueue();
