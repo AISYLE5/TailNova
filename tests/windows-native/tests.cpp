@@ -3,6 +3,7 @@
 #include "../../desktop/common/ui.hpp"
 #include "../../desktop/common/clipboard.hpp"
 #include "queue.hpp"
+#include "tray.hpp"
 #include <cstdio>
 
 namespace tn {
@@ -53,6 +54,44 @@ void testKeys()
     require(!validKey(MAKELONG(4, 'A')));
     require(!validKey(MAKELONG(1, VK_F12)));
 
+}
+
+void testTrayGesture()
+{
+    using namespace traydrop;
+    // An ordinary click, tray reorder, system window move, or cancelled drag
+    // must not activate a drop slot; a real WinEvent drag starts immediately.
+    Gesture gesture;
+    gesture.begin({120,130},false);
+    require(!gesture.update({124,134},4,4,false,false));
+    require(gesture.update({125,134},4,4,false,false));
+    gesture.cancel();
+    require(!gesture.update({900,900},4,4,true,false));
+    gesture.clear();gesture.begin({120,130},true);
+    require(!gesture.update({900,900},4,4,true,false));
+    gesture.clear();gesture.begin({120,130},false);
+    require(!gesture.update({150,160},4,4,false,true));
+    require(gesture.cancelled && !gesture.update({170,180},4,4,false,false));
+    gesture.clear();gesture.begin({120,130},false);
+    require(gesture.update({120,130},4,4,true,false));
+    require(gesture.update({130,160},4,4,false,true));
+    gesture.clear();require(!gesture.tracking && !gesture.dragging && !gesture.cancelled);
+
+    // Real physical coordinates at 150% DPI, plus a left-hand monitor.
+    const RECT tray{1901,1368,2560,1440},icon{1949,1368,1997,1440};
+    require(contains(tray,icon));
+    require(!contains(tray,{1901,1528,1949,1600})); // hidden overflow icon
+    require(!contains(tray,{1299,912,1331,960})); // DPI-virtualized coordinates
+    require(contains({-1920,0,-1200,60},{-1800,0,-1752,60}));
+    require(nearRect(icon,{1930,1400},approach(icon)) && !nearRect(icon,{1850,1400},approach(icon)));
+    require(effect(true,true,icon,{1949,1368},DROPEFFECT_COPY)==DROPEFFECT_COPY);
+    require(effect(true,true,icon,{1997,1400},DROPEFFECT_COPY)==DROPEFFECT_NONE);
+    require(effect(true,true,icon,{1960,1400},DROPEFFECT_MOVE)==DROPEFFECT_NONE);
+    require(effect(false,true,icon,{1960,1400},DROPEFFECT_COPY)==DROPEFFECT_NONE);
+    require(effect(true,false,icon,{1960,1400},DROPEFFECT_COPY)==DROPEFFECT_NONE);
+    require(sameTarget(icon,{1951,1368,1999,1440},{1970,1400}));
+    require(!sameTarget(icon,{1997,1368,2045,1440},{1999,1400}));
+    require(!sameTarget(icon,{1951,1368,1999,1440},{1950,1400}));
 }
 
 void testQueue()
@@ -182,7 +221,9 @@ int wmain(int argc, wchar_t** argv)
         testSendProgress();
         testKeys();
         testQueue();
-        puts("ok: network, hotkeys, queue");
+        step = "tray drag gesture and geometry";
+        testTrayGesture();
+        puts("ok: network, hotkeys, queue, tray drag gesture and geometry");
 
         step = "archive";
         testArchive();

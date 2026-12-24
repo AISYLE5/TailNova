@@ -243,6 +243,7 @@ void testClipboardAndRouting()
     clipboardFixture = makeDataObject(CF_UNICODETEXT, L"folder preview");
     check(clipboardFixture->SetData(&shellFormat,&shellMedium,TRUE));
     addBytes(clipboardFixture.Get(),pngFormat,png.data(),png.size());
+    require(supportsTrayDrop(shellData.Get()) && supportsTrayDrop(clipboardFixture.Get()));
     auto selectedFolder=capture();
     require(selectedFolder.item.paths==PathList{folder} && selectedFolder.item.png.empty(),
             L"Shell folder was sent as its thumbnail");
@@ -265,6 +266,7 @@ void testClipboardAndRouting()
     wcscpy_s(desc.fgd[0].cFileName,L"fixture.txt");
     addBytes(clipboardFixture.Get(),RegisterClipboardFormatW(L"FileGroupDescriptorW"),&desc,sizeof desc);
     addBytes(clipboardFixture.Get(),pngFormat,png.data(),png.size());
+    require(!supportsTrayDrop(clipboardFixture.Get()));
     bool virtualRejected=false;
     try { (void)capture(); } catch (Error&) { virtualRejected=true; }
     require(virtualRejected);
@@ -286,15 +288,21 @@ void testClipboardAndRouting()
     // The own-tray drop target accepts files and text only inside its slot.
     const RECT slot{0, 0, 100, 100};
     auto draggedText = makeDataObject(CF_UNICODETEXT, L"拖入 TailNova 托盘");
-    DWORD effect = dispatchDrop(draggedText.Get(), slot, slot, {50, 50}, DROPEFFECT_COPY);
+    require(supportsTrayDrop(draggedText.Get()) && !supportsTrayDrop(nullptr));
+    // A tiny relocation of the verified icon is OK if the same pointer is
+    // still in both exact slots; a neighbour and a move-only source are not.
+    const RECT shifted{2, 0, 102, 100};
+    DWORD effect = dispatchDrop(draggedText.Get(), slot, shifted, {50, 50}, DROPEFFECT_COPY);
     require(effect == DROPEFFECT_COPY);
     Job dragged;
     require(pending.pop(dragged) && dragged.destination == key
             && dragged.item.text == utf8(L"拖入 TailNova 托盘"));
     pending.finish();
     require(dispatchDrop(draggedText.Get(), slot, slot, {150, 50}, DROPEFFECT_COPY) == DROPEFFECT_NONE);
+    require(dispatchDrop(draggedText.Get(), slot, shifted, {1, 50}, DROPEFFECT_COPY) == DROPEFFECT_NONE);
+    require(dispatchDrop(draggedText.Get(), slot, slot, {50, 50}, DROPEFFECT_MOVE) == DROPEFFECT_NONE);
     auto draggedFile = makeDataObject(CF_HDROP, apk);
-    require(extract(draggedFile.Get()).paths == PathList{apk});
+    require(supportsTrayDrop(draggedFile.Get()) && extract(draggedFile.Get()).paths == PathList{apk});
 }
 
 void testClipboardExchange()
