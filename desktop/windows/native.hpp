@@ -10,6 +10,7 @@
 #include <wrl/client.h>
 #include <process.h>
 #include <algorithm>
+#include <atomic>
 #include <utility>
 
 #include "../common/network.hpp"
@@ -17,6 +18,7 @@
 namespace tn {
 enum class Backend { Private, Official, Unavailable };
 Backend activeBackend();
+void maintainCoreSession(HANDLE rebind,std::atomic_bool& attached);
 using std::wstring;
 using Microsoft::WRL::ComPtr;
 constexpr auto guardName = L"Local\\TailNova.Clipboard";

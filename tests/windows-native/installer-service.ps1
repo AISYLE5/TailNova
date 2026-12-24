@@ -14,14 +14,15 @@ function Fixture($Name,$Image,$Title,$Status,$Mode) {
     $services[$Name]=[pscustomobject]@{Name=$Name; DisplayName=$Title; PathName=('"'+$Image+'"');State=$Status;StartMode=$Mode}
 }
 function Read-Scm($Name) { $services[$Name] }
+function Restore-Official($Root) {}
 function Get-Process {return $null}
 function Stop-TailNovaClients($r) {}
 function Test-ReplaceablePayload($r) {if($script:lockFixture){throw 'TN_BUSY'}}
 function Test-Path {param($LiteralPath,$PathType); return $LiteralPath -eq $ourImage}
-function Set-Service {param($Name,$StartupType);Same $Name 'TailNovaCore';$services[$Name].StartMode=$StartupType}
+function Set-Service {param($Name,$StartupType);Same $Name 'TailNovaCore';$services[$Name].StartMode=if($StartupType -eq "Automatic"){"Auto"}else{$StartupType}}
 function Stop-Scm($Service) {Same $Service.Name 'TailNovaCore';$Service.State='Stopped'}
 function Start-Service {param($Name,$ErrorAction);Same $Name 'TailNovaCore';$services[$Name].State='Running';$script:starts+=@($Name)}
-function New-Service {param($Name,$BinaryPathName,$DisplayName,$StartupType); Same $Name 'TailNovaCore';Same $BinaryPathName ('"'+$ourImage+'"');Fixture $Name $ourImage $DisplayName 'Stopped' $StartupType}
+function New-Service {param($Name,$BinaryPathName,$DisplayName,$StartupType); Same $Name 'TailNovaCore';Same $BinaryPathName ('"'+$ourImage+'"');Fixture $Name $ourImage $DisplayName 'Stopped' $(if($StartupType -eq 'Automatic'){'Auto'}else{$StartupType})}
 function Get-Service {param($Name);$o=[pscustomobject]@{};$o| Add-Member ScriptMethod WaitForStatus {param($state,$timeout)};$o}
 function Delete-Scm($Name) { $services.Remove($Name) }
 function Wait-CoreApi($Binary) {Same $Binary $ourImage;$script:api++;if ($script:failApi) {throw 'fixture not ready'};return 'Owned'}
@@ -34,26 +35,27 @@ Same $api 1
 Same (Invoke-TailNovaCore Remove) 'Removed'
 Same $services.Count 0
 
-# The private supervisor stays ready but does not run a tunnel under the
-# official backend. Never enable, start or stop the user's official service.
-foreach ($state in 'Running','Stopped') { foreach ($mode in 'Auto','Manual','Disabled') {
+# Official installed and enabled, even if stopped, is the selected core.
+# Never activate the private service alongside an enabled official service.
+foreach ($state in 'Running','Stopped') {foreach ($mode in 'Auto','Manual','Disabled') {
     Reset-Fixture
     Fixture Tailscale $officialImage Tailscale $state $mode
-    Same (Invoke-TailNovaCore Probe) "Official$state"
-    $backend=if($state -eq 'Running'){'Official'}else{'Owned'}
+    $official=($state -eq 'Running' -or $mode -ne 'Disabled')
+    $backend=if($state -eq 'Running'){'Official'}elseif($official){'OfficialStopped'}else{'Owned'}
+    Same (Invoke-TailNovaCore Probe) $(if($official){"Official$state"}else{'Absent'})
     foreach($attempt in 1,2) {
         Same (Invoke-TailNovaCore Prepare) 'Prepared'
         Same (Invoke-TailNovaCore Start) $backend
         Same $services.Tailscale.State $state
         Same $services.Tailscale.StartMode $mode
-        Same $services.TailNovaCore.State 'Running'
-        Same $services.TailNovaCore.StartMode 'Automatic'
+        Same $services.TailNovaCore.State $(if($official){'Stopped'}else{'Running'})
+        Same $services.TailNovaCore.StartMode $(if($official){'Disabled'}else{'Auto'})
     }
-    Same $api $(if($state -eq 'Running'){0}else{2})
+    Same $api $(if($official){0}else{2})
     Same (Invoke-TailNovaCore Remove) 'Removed'
     Same $services.Tailscale.State $state; Same $services.Tailscale.StartMode $mode
     Same $services.Count 1
-} }
+}}
 Reset-Fixture
 $script:failApi=$true
 try {Invoke-TailNovaCore Start;throw 'expected rollback'} catch {Same $_.Exception.Message 'fixture not ready'}

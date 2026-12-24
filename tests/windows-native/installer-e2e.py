@@ -79,7 +79,6 @@ def main():
         assert flags=={'open','pin'}
         shutil.copy2(SRC/'start-shortcuts.ps1',t/'start-shortcuts.ps1')
         (t/'package.nsi').write_text(nsi,'utf-8')
-        shutil.copy2(SRC/'update-service.ps1',t/'update-service.ps1')
         shutil.copy2(SRC/'tailnova.ico',t/'tailnova.ico')
         for name in ('cli-path.ps1','install-clients.ps1','install-windows.ps1','install-transaction.ps1','registry-cleanup.ps1'):
             shutil.copy2(SRC/name,t/name)

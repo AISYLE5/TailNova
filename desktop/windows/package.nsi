@@ -223,6 +223,7 @@ Function WelcomePage
   Pop $0
   !insertmacro SectionLabel 52u "$(NetworkTitle)"
   ${If} $CoreMode == "OfficialRunning"
+  ${OrIf} $CoreMode == "OfficialStopped"
     ${NSD_CreateLabel} 0u 67u 100% 34u "$(SetupOfficial)"
   ${Else}
     ${NSD_CreateLabel} 0u 67u 100% 34u "$(SetupPolicy)"
@@ -324,7 +325,6 @@ Section "TailNova"
   InitPluginsDir
   SetOutPath "$PLUGINSDIR\payload"
   File "/oname=TailNova.exe" "${GUI}"
-  File "update-service.ps1"
   SetOutPath "$PLUGINSDIR\payload\bin"
   File "/oname=tailnova.exe" "${UPDATER}"
   SetOutPath "$PLUGINSDIR\payload\core"
@@ -345,6 +345,9 @@ Section "TailNova"
   StrCpy $FinishNote "$(OwnFinish)"
   ${If} $CoreMode == "Official"
     StrCpy $FinishNote "$(ActiveNotice)"
+  ${ElseIf} $CoreMode == "OfficialStopped"
+  ${OrIf} $CoreMode == "OwnedStopped"
+    StrCpy $FinishNote "$(StoppedFinish)"
   ${EndIf}
   WriteRegStr HKLM "${UninstallKey}" "DisplayName" "TailNova"
   WriteRegStr HKLM "${UninstallKey}" "DisplayVersion" "${VERSION}"

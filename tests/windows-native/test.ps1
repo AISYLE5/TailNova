@@ -15,6 +15,8 @@ try {
         & "$env:WINDIR/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PSScriptRoot/$test.ps1"
     }
     python "$PSScriptRoot/core-handoff.py"
+    $go = if ($env:GO) { $env:GO } else { 'go' }
+    & $go -C "$root/desktop/updater" test -count=1 ./...
     # Build a small Unicode fixture with an empty folder, a hidden file and data
     # that must survive the ZIP round trip byte for byte.
     New-Item -ItemType Directory -Force -Path "$fixture/测试目录/空文件夹" | Out-Null
@@ -32,7 +34,6 @@ try {
     # interop tests; point both at the same fixture directory.
     $env:TN_NATIVE_DIR = $fixture
     $env:TN_NATIVE_TEST = Join-Path $native 'native-integration.exe'
-    $go = if ($env:GO) { $env:GO } else { 'go' }
     $race=@()
     if ($arch -eq "amd64") {$race=@("-race")}
     & $go -C "$root/tools/android/core" test @race -count=1 -timeout 45s ./bridge

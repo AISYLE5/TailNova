@@ -65,20 +65,14 @@ func systemctl(args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 func (s platformService) active() (bool, error) {
-	if load, e := systemctl("show", "tailnova-core.service", "-p", "LoadState", "--value"); e != nil || load != "loaded" {
-		return false, fmt.Errorf("TailNova systemd unit not loaded: %s (%v)", load, e)
-	}
-	v, e := systemctl("show", "tailnova-core.service", "-p", "ActiveState", "--value")
+	st, e := s.state("private")
 	if e != nil {
 		return false, e
 	}
-	switch v {
-	case "active":
-		return true, nil
-	case "inactive", "failed":
-		return false, nil
+	if !st.present || !st.startable {
+		return false, missingCore
 	}
-	return false, fmt.Errorf("TailNova service is busy: %s", v)
+	return st.running, nil
 }
 func (s platformService) stop() error    { _, e := systemctl("stop", "tailnova-core.service"); return e }
 func (s platformService) start() error   { _, e := systemctl("start", "tailnova-core.service"); return e }
@@ -117,7 +111,7 @@ func elevateSwitch(root, target string) int {
 		if n == 126 || n == 127 {
 			return 7
 		}
-		if n >= 2 && n <= 7 {
+		if n >= 2 && n <= 8 {
 			return n
 		}
 	}
@@ -170,20 +164,36 @@ func (s platformService) change(k string, on bool) error {
 	_, e := systemctl(action, unitFor(k))
 	return e
 }
+func (s platformService) prepare(k string) error {
+	if k == "official" {
+		return prepareDaemon(s.root, k, "/usr/bin/tailscale", "")
+	}
+	return prepareDaemon(s.root, k, filepath.Join(s.root, "core", "tailscale"), filepath.Join(s.root, "core", "tailscaled"))
+}
 func (s platformService) check(k string) error {
-	state, e := s.state(k)
-	if e != nil {
+	check := func() error {
+		off, e := s.state("official")
+		if e != nil {
+			return e
+		}
+		priv, e := s.state("private")
+		if e != nil {
+			return e
+		}
+		if k == "official" && (!off.running || priv.running) || k == "private" && (off.running || !priv.running) {
+			return errors.New("active core changed during handoff")
+		}
+		return nil
+	}
+	if e := check(); e != nil {
 		return e
 	}
-	if !state.running {
-		return errors.New("target did not start")
-	}
-	if k == "private" {
-		off, e := s.state("official")
-		if e != nil || off.running {
-			return errors.New("official service changed during switch")
+	if k == "official" {
+		if e := officialHealth("/usr/bin/tailscale", check); e != nil {
+			return e
 		}
-		return health(s.root)
+	} else if e := privateHealth(s.root, check); e != nil {
+		return e
 	}
-	return nil
+	return check()
 }

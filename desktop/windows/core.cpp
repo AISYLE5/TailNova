@@ -74,6 +74,8 @@ string chooseDestination(HWND owner) {
 constexpr UINT trayMessage=WM_APP+6;
 constexpr UINT_PTR policyTimer=72;
 bool sessionNotifications=false;
+HANDLE coreRebind=nullptr;
+std::atomic_bool coreAttached=false;
 
 void launchGui() {
     if (activateGui()) return;
@@ -104,6 +106,7 @@ LRESULT CALLBACK messages(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
                 rebind=true;
             }
             auto current=activeBackend();
+            if(coreRebind&&(last!=current||(current!=Backend::Unavailable&&!coreAttached.load())))SetEvent(coreRebind);
             if (last!=current) {
                 last=current;
                 rebind=true;
@@ -145,6 +148,7 @@ LRESULT CALLBACK messages(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
 }
 
 int sendFiles(wchar_t** first,wchar_t** last) {
+    ensureReceiver();
     Job job;
     job.destination=chooseDestination(nullptr);
     if (job.destination.empty()) return 1;
@@ -185,6 +189,9 @@ int receive() {
     sessionNotifications=WTSRegisterSessionNotification(hwnd,NOTIFY_FOR_THIS_SESSION);
     locked=!sessionNotifications || !sessionAvailable();
     SendMessageW(hwnd,WM_APP+1,0,0);
+    Handle rebind(CreateEventW(nullptr,TRUE,FALSE,nullptr));require(rebind);
+    coreRebind=rebind;
+    Handle lease=worker([h=rebind.h]{maintainCoreSession(h,coreAttached);});
     Handle texts,outgoing,drop=worker([hwnd]{tray(hwnd);}),files=worker([]{collectFiles();});
     while (!stopped()) {
         // Each lane waits for work or its existing sender, never both.
@@ -224,11 +231,11 @@ int receive() {
     if (sessionNotifications) WTSUnRegisterSessionNotification(hwnd);
     icon.close();
     DestroyWindow(hwnd);
-    HANDLE workers[6]{};
+    HANDLE workers[7]{};
     DWORD count=0;
-    for (HANDLE h:{drop.h,listener.client.h,outgoing.h,texts.h,reading.h,files.h}) if (h) workers[count++]=h;
+    for (HANDLE h:{lease.h,drop.h,listener.client.h,outgoing.h,texts.h,reading.h,files.h}) if (h) workers[count++]=h;
     if (count && WaitForMultipleObjects(count,workers,TRUE,2500)!=WAIT_OBJECT_0) ExitProcess(0);
-    reading.close();
+    reading.close();coreRebind=nullptr;
     stopping=nullptr;
     return 0;
 }

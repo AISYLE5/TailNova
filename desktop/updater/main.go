@@ -381,32 +381,77 @@ func recoverCore(root string, s Service) error {
 	}
 	return os.Remove(marker)
 }
-func health(root string) error {
-	_, expected, last := loadSeed(filepath.Join(root, "core"))
-	if last != nil {
-		return last
+
+// Check the actual LocalAPI, not just a running service or a signed-in
+// account. version --daemon also works on a freshly installed logged-out node.
+func prepareDaemon(root, target, cli, daemon string) error {
+	for _, path := range []string{cli, daemon} {
+		if path == "" {
+			continue
+		}
+		if info, e := os.Stat(path); e != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("%w: missing %s", missingCore, path)
+		}
 	}
+	if target == "private" {
+		_, _, e := loadSeed(filepath.Join(root, "core"))
+		return e
+	}
+	return nil
+}
+func daemonVersion(output string, expected string) bool {
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "Daemon: ") {
+			continue
+		}
+		version := strings.TrimSpace(strings.TrimPrefix(line, "Daemon: "))
+		if expected != "" {
+			return version == expected
+		}
+		return version != "" && !strings.HasSuffix(version, "-TailNova")
+	}
+	return false
+}
+func waitDaemon(cli, expected string, stillSelected func() error) error {
 	until := time.Now().Add(35 * time.Second)
+	delay := 150 * time.Millisecond
+	var last error
 	for {
-		ctx, c := context.WithTimeout(context.Background(), 3*time.Second)
-		cmd := exec.CommandContext(ctx, filepath.Join(root, "core", files()[0]), "version", "--daemon")
-		var out []byte
-		out, last = cmd.Output()
-		c()
+		ctx, cancel := context.WithTimeout(context.Background(), min(time.Until(until), 3*time.Second))
+		cmd := exec.CommandContext(ctx, cli, "version", "--daemon")
+		out, e := cmd.Output()
+		cancel()
+		if e == nil && daemonVersion(string(out), expected) {
+			return nil
+		}
+		last = e
 		if last == nil {
-			for _, line := range strings.Split(string(out), "\n") {
-				if strings.TrimSpace(line) == "Daemon: "+expected.Version+"-TailNova" {
-					return nil
-				}
-			}
-			last = errors.New("private LocalAPI did not report the expected TailNova daemon version")
+			last = errors.New("LocalAPI did not identify the requested daemon")
 		}
 		if time.Now().After(until) {
 			return last
 		}
-		time.Sleep(400 * time.Millisecond)
+		if stillSelected != nil {
+			if e := stillSelected(); e != nil {
+				return e
+			}
+		}
+		time.Sleep(min(delay, time.Until(until)))
+		delay = min(delay*2, time.Second)
 	}
 }
+func privateHealth(root string, stillSelected func() error) error {
+	_, expected, e := loadSeed(filepath.Join(root, "core"))
+	if e != nil {
+		return e
+	}
+	return waitDaemon(filepath.Join(root, "core", files()[0]), expected.Version+"-TailNova", stillSelected)
+}
+func officialHealth(cli string, stillSelected func() error) error {
+	return waitDaemon(cli, "", stillSelected)
+}
+func health(root string) error       { return privateHealth(root, nil) }
 func update(root, flag string) error { return runUpdate(root, flag, platformService{root}, lockRoot) }
 
 type updateLock func(root string, recovery bool) (func(), error)

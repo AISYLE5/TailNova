@@ -14,7 +14,7 @@ import (
 
 type fixtureUnits struct {
 	prefix    string
-	failCheck bool
+	failCheck string
 }
 
 func (u fixtureUnits) name(k string) string {
@@ -50,8 +50,9 @@ func (u fixtureUnits) change(k string, on bool) error {
 	}
 	return nil
 }
+func (u fixtureUnits) prepare(string) error { return nil }
 func (u fixtureUnits) check(k string) error {
-	if u.failCheck {
+	if u.failCheck == k {
 		return fmt.Errorf("simulated readiness failure")
 	}
 	s, e := u.state(k)
@@ -90,13 +91,13 @@ func TestSystemdUserHandoff(t *testing.T) {
 		}
 	}
 	for _, k := range []string{"official", "private"} {
-		if e := handoff(k, u, false); e != nil {
+		if e := handoff(k, u); e != nil {
 			t.Fatal(e)
 		}
 		verify(k)
 	}
-	u.failCheck = true
-	if e := handoff("official", u, false); e == nil {
+	u.failCheck = "official"
+	if e := handoff("official", u); e == nil {
 		t.Fatal("expected readiness failure")
 	}
 	verify("private")

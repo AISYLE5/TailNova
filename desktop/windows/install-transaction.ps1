@@ -1,6 +1,6 @@
 # Called only by elevated setup; all journal paths are fixed under the protected
 # install root. Duplicating files (including the uninstaller) never stops the core.
-$script:setupFiles=@('TailNova.exe','update-service.ps1','bin\tailnova.exe','core\tailscale.exe','core\tailscaled.exe','core\wintun.dll','core\LICENSE','core\THIRD-PARTY.md','core\WINTUN-LICENSE.txt','core\seed.json','Uninstall.exe')
+$script:setupFiles=@('TailNova.exe','bin\tailnova.exe','core\tailscale.exe','core\tailscaled.exe','core\wintun.dll','core\LICENSE','core\THIRD-PARTY.md','core\WINTUN-LICENSE.txt','core\seed.json','Uninstall.exe')
 function Assert-SetupPath([string]$Path) {
     # Never follow a junction/symlink when writing or cleaning installation files.
     try {$attr=[IO.File]::GetAttributes($Path)}
@@ -53,17 +53,19 @@ function Stop-SetupForRollback([string]$Root,$State) {
     $s=Read-Scm $script:dedicated
     if ($s) {
         if (!(Path-Matches $s (Join-Path $Root 'core\tailscaled.exe') $script:label)) {throw 'TN_OTHER'}
+        Set-Service -Name $script:dedicated -StartupType Disabled
         Stop-Scm $s
         if (!$State.Owned) {Delete-Scm $script:dedicated}
     }
-    if (!$State.Owned) {
-        $other=Read-Scm Tailscale
-        $pf=[Environment]::GetFolderPath('ProgramFiles')
-        Restore-Official $other (Path-Matches $other (Join-Path $pf 'Tailscale\tailscaled.exe') 'Tailscale')
-    }
+
 }
 function Resume-SetupService($State) {
     if (!$State.Owned) {return}
+    if (Official-Selected (Read-Scm Tailscale)) {
+        Set-Service -Name $script:dedicated -StartupType Disabled
+        Stop-Scm (Read-Scm $script:dedicated)
+        return
+    }
     $mode=@{Auto='Automatic';Manual='Manual';Disabled='Disabled'}[[string]$State.Mode]
     if (!$mode) {throw 'Invalid prior service state'}
     Set-Service -Name $script:dedicated -StartupType $mode
@@ -136,7 +138,7 @@ function Invoke-SetupTransaction([string]$Root,[string]$Payload) {
             foreach($name in $script:setupFiles) {
                 Publish-SetupFile (Join-Path $new $name) (Join-Path $Root $name) (Join-Path $prior $name)
             }
-            $installedMode=Invoke-TailNovaCore Start
+            $installedMode=Invoke-TailNovaCore Start $state.Service
             [IO.File]::WriteAllText((Join-Path $work 'committed'),'installed')
         } catch {
             $cause=$_.Exception.Message

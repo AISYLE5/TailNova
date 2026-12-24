@@ -47,54 +47,19 @@ func lockRoot(root string, _ bool) (func(), error) {
 
 type platformService struct{ root string }
 
-func (s platformService) ctl(action string) (string, error) {
-	var path [260]uint16
-	r, _, _ := syscall.NewLazyDLL("kernel32.dll").NewProc("GetSystemDirectoryW").Call(uintptr(unsafe.Pointer(&path[0])), uintptr(len(path)))
-	if r == 0 || r >= uintptr(len(path)) {
-		return "", errors.New("cannot resolve system tools")
-	}
-	ps := filepath.Join(syscall.UTF16ToString(path[:]), "WindowsPowerShell", "v1.0", "powershell.exe")
-	ctx, c := context.WithTimeout(context.Background(), 60*time.Second)
-	defer c()
-	cmd := exec.CommandContext(ctx, ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", filepath.Join(s.root, "update-service.ps1"), action)
-	out, e := cmd.CombinedOutput()
-	if e != nil {
-		return "", fmt.Errorf("TailNova service: %w: %s", e, strings.TrimSpace(string(out)))
-	}
-	return strings.TrimSpace(string(out)), nil
-}
 func (s platformService) active() (bool, error) {
-	v, e := s.ctl("Status")
+	v, e := s.state("private")
 	if e != nil {
 		return false, e
 	}
-	switch v {
-	case "Running":
-		return true, nil
-	case "Stopped":
-		return false, nil
+	if !v.present {
+		return false, missingCore
 	}
-	return false, errors.New("TailNova service busy")
+	return v.running, nil
 }
-func (s platformService) stop() error  { _, e := s.ctl("Stop"); return e }
-func (s platformService) start() error { _, e := s.ctl("Start"); return e }
-func (s platformService) healthy() error {
-	shared, e := guiBackend(s.root)
-	if e != nil {
-		return e
-	}
-	if shared { // Only our passive supervisor should run; do not probe the official API.
-		running, e := s.active()
-		if e != nil {
-			return e
-		}
-		if !running {
-			return errors.New("private supervisor not running")
-		}
-		return nil
-	}
-	return health(s.root)
-}
+func (s platformService) stop() error    { return s.change("private", false) }
+func (s platformService) start() error   { return s.change("private", true) }
+func (s platformService) healthy() error { return s.check("private") }
 
 func msg(s string, flags uint32) uintptr {
 	p, e := syscall.UTF16PtrFromString(s)
@@ -230,50 +195,41 @@ func elevateSwitch(root, target string) int {
 	}
 	return 5
 }
-func (s platformService) state(k string) (unitState, error) {
-	q := "SwitchPrivateStatus"
-	if k == "official" {
-		q = "SwitchOfficialStatus"
-	}
-	v, e := s.ctl(q)
-	if e != nil {
-		return unitState{}, e
-	}
-	switch v {
-	case "Absent":
-		return unitState{}, nil
-	case "Running":
-		return unitState{true, true, true}, nil
-	case "Stopped":
-		return unitState{true, false, true}, nil
-	case "RunningDisabled":
-		return unitState{true, true, false}, nil
-	case "Disabled":
-		return unitState{true, false, false}, nil
-	}
-	return unitState{}, errors.New("service is busy or unverified")
-}
-func (s platformService) change(k string, on bool) error {
-	a := "Stop"
-	if on {
-		a = "Start"
-	}
-	if k == "official" {
-		a = "SwitchOfficial" + a
-	}
-	_, e := s.ctl(a)
-	return e
-}
-func (s platformService) check(k string) error {
-	off, e := guiBackend(s.root)
+func (s platformService) prepare(k string) error {
+	id, e := identity(s.root, k)
 	if e != nil {
 		return e
 	}
-	if off != (k == "official") {
-		return errors.New("active core changed during handoff")
+	return prepareDaemon(s.root, k, filepath.Join(filepath.Dir(id.image), "tailscale.exe"), id.image)
+}
+func (s platformService) check(k string) error {
+	check := func() error {
+		off, e := s.state("official")
+		if e != nil {
+			return e
+		}
+		priv, e := s.state("private")
+		if e != nil {
+			return e
+		}
+		if k == "official" && (!off.running || priv.running || priv.present && priv.startable) || k == "private" && (!priv.running || off.running || off.present && off.startable) {
+			return errors.New("active core changed during handoff")
+		}
+		return nil
 	}
-	if !off {
-		return health(s.root)
+	if e := check(); e != nil {
+		return e
 	}
-	return nil
+	if k == "official" {
+		id, e := identity(s.root, k)
+		if e != nil {
+			return e
+		}
+		if e := officialHealth(filepath.Join(filepath.Dir(id.image), "tailscale.exe"), check); e != nil {
+			return e
+		}
+	} else if e := privateHealth(s.root, check); e != nil {
+		return e
+	}
+	return check()
 }

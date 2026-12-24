@@ -38,7 +38,13 @@ inline Text backendResult(int code){
 }
 inline Text backendAction(bool official){return official?tr(TN_TEXT("切到自带内核"),TN_TEXT("Use bundled core")):tr(TN_TEXT("切到官方内核"),TN_TEXT("Use official core"));}
 inline Text backendName(bool official,bool known=true){if(!known)return tr(TN_TEXT("当前：内核不可用"),TN_TEXT("Current: unavailable"));return official?tr(TN_TEXT("当前：官方 Tailscale"),TN_TEXT("Current: official Tailscale")):tr(TN_TEXT("当前：TailNova 自带内核"),TN_TEXT("Current: bundled TailNova core"));}
-inline Text switchWarning(){return tr(TN_TEXT("会短暂断网；账号独立，不修改系统自启。"),TN_TEXT("Brief disconnect. Separate accounts; startup policy stays unchanged."));}
+inline Text switchWarning(){
+#ifdef _WIN32
+    return tr(TN_TEXT("会短暂断网；账号独立，停用另一内核服务。"),TN_TEXT("Brief disconnect. Separate accounts; the other core service will be disabled."));
+#else
+    return tr(TN_TEXT("会短暂断网；账号独立，不修改系统自启。"),TN_TEXT("Brief disconnect. Separate accounts; startup policy stays unchanged."));
+#endif
+}
 inline Text chooseBackend(){return tr(TN_TEXT("选择内核"),TN_TEXT("Choose core"));}
 inline Text confirmSwitch(){return tr(TN_TEXT("确认切换"),TN_TEXT("Confirm switch"));}
 inline Text switchTarget(bool official){return official?tr(TN_TEXT("官方 Tailscale"),TN_TEXT("Official Tailscale")):
