@@ -34,9 +34,9 @@ Sign in to the same Tailscale account on both devices and keep them online.
 
 ## Shared folders (Taildrive)
 
-On Windows and Linux, open **Shares → My shares → Add folder** to publish a folder. To browse another computer, select **Shared with me → Browse shares**. Mounting is optional. On Android, open **Settings → Taildrive → View shared folders**, then tap a file and choose **Save to phone** to download it. Android does not mount the remote folders in a file manager; it requires the matching rooted ARM64 module.
+On Windows and Linux, open **Shares → My shares → Add folder** to publish a folder. To browse another computer, select **Shared with me → Browse shares**. Mounting is optional. On Android, open **Settings → Taildrive** and copy the WebDAV link (`http://100.100.100.100:8080/`). Add it as WebDAV storage in Material Files. No separate username or password is required; the matching rooted ARM64 module and Taildrive access policy are required. TailNova itself does not browse or manage remote files.
 
-If Taildrive is not enabled, open https://console.tailscale.com/admin/acls/file and merge the Taildrive settings shown in the app into your existing policy. Keep existing network and SSH rules. The example lets devices in the same tailnet read, change, or delete files in folders you explicitly share. TailNova does not request an API token, change the policy for you, or share Downloads automatically. An empty folder list alone does not mean access is disabled.
+If Taildrive is not enabled, open https://console.tailscale.com/admin/acls/file and merge the [Taildrive settings](taildrive/setup.en.md) into your existing policy. Keep existing network and SSH rules. The example lets devices in the same tailnet read, change, or delete files in folders you explicitly share. TailNova does not request an API token, change the policy for you, or share Downloads automatically. An empty folder list alone does not mean access is disabled.
 
 ## Additional features
 
@@ -46,13 +46,17 @@ If Taildrive is not enabled, open https://console.tailscale.com/admin/acls/file 
 - Choose an outgoing interface by destination IPv4 address, protocol, and port. Matching traffic bypasses Tailscale.
 - Configure routing, SSH, and wireless debugging (ADB). Check the status of local services and start or stop them.
 
+### Windows and Linux network settings
+
+The Network page lets you choose or advertise an exit node, allow LAN access while using one, accept Tailscale DNS, advertise or accept subnet routes, block incoming connections, open the admin or DNS console, and copy your IPv4 or IPv6 address. TailNova changes the currently active core only. Advertised routes and exit nodes may require admin approval.
+
 ### Windows
 
-When the official Tailscale service is running, TailNova uses your existing connection and device list. If the service is stopped or not installed, TailNova uses its bundled core instead. Sign in separately the first time you use it.
+Choose the official Tailscale service or the bundled core in Settings. Only the selected service is enabled; stopping it does not start the other service. Switching restores the original official startup policy when needed. The TailNova tray holds the selected core’s normal interactive IPN session, without a separate background process. Sign in separately the first time you use the bundled core.
 
 ### Linux
 
-As on Windows, TailNova uses the official Tailscale connection and device list while its service is running. When the service is stopped or not installed, TailNova uses its bundled core with a separate node identity. Enable autostart to launch the background receiver when you sign in to the desktop.
+TailNova uses the official Tailscale connection and device list while its service is running. When the service is stopped or not installed, TailNova uses its bundled core with a separate node identity. Enable autostart to launch the background receiver when you sign in to the desktop.
 
 ## Acknowledgments
 
