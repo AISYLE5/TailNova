@@ -98,10 +98,10 @@ void receive(std::promise<void>& ready,std::promise<void>* pending=nullptr) {
         return;
     }
     int writes = 0;
-    receiveText(client, tailAdapter(), "127.0.0.1", [&](const string& text) {
+    receiveText(client, tailAdapter(), "127.0.0.1", [&](ClipboardMessage text) {
         ++writes;
-        return text == message;
-    });
+        return text.text == message ? ClipReceipt::Written : ClipReceipt::Rejected;
+    },[]{return !stopped();});
     require(writes == 1);
 }
 } // namespace

@@ -8,7 +8,7 @@
 #include <sys/socket.h>
 
 namespace tn {
-ClipboardListener::ClipboardListener(std::function<bool(const string&)> commit,
+ClipboardListener::ClipboardListener(ClipboardCommit commit,
                                      std::function<void(const string&)> onError)
     : commit(std::move(commit)), onError(std::move(onError)) {}
 
@@ -34,14 +34,14 @@ void ClipboardListener::start() { rebind(); }
 void ClipboardListener::pause() { cancelRetry();closeServer(); }
 
 void ClipboardListener::rebind() {
-    if(stopped_flag||stopped()||locked.load()){rebind({});return;}
+    if(stopped_flag||stopped()){rebind({});return;}
     rebind(tailAdapter());
 }
 
 void ClipboardListener::rebind(const Adapter& current) {
     cancelRetry();
     closeServer();
-    if (stopped_flag || stopped() || locked.load()) return;
+    if (stopped_flag || stopped()) return;
     if (!current.index) return;
     Fd socket(::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, IPPROTO_TCP));
     try {
@@ -114,7 +114,7 @@ gboolean ClipboardListener::onAccept(gint, GIOCondition condition) {
 
 void ClipboardListener::serve(Fd connection, Adapter adapter, string remote) {
     try {
-        receiveText(connection.get(), adapter, remote, commit);
+        receiveText(connection.get(),adapter,remote,commit,[]{return !stopped();});
     } catch (const Error& exc) {
         if (!exc.why.empty()) g_debug("TailNova: rejected clipboard from %s: %s", remote.c_str(), exc.why.c_str());
     } catch (...) {

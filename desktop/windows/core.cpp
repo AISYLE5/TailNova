@@ -87,7 +87,7 @@ string chooseDestination(HWND owner) {
 }
 constexpr UINT trayMessage=WM_APP+6;
 constexpr UINT_PTR sessionRetryTimer=72;
-bool sessionNotifications=false;
+std::atomic_bool sessionNotifications=false;
 HANDLE coreRebind=nullptr,fileRebind=nullptr,driveChanged=nullptr;
 std::atomic_bool coreAttached=false;
 Backend lastBackend=Backend::Unavailable;
@@ -272,7 +272,7 @@ int receive() {
     ProgressWindow progress;receiverProgress=&progress;
     TrayRegistration icon;
     require(icon.open(hwnd,LoadIconW(cls.hInstance,MAKEINTRESOURCEW(101)),trayMessage,title));
-    ClipboardListener listener;
+    ClipboardListener listener([]{return sessionNotifications.load()&&sessionActive()&&!stopped();});
     BackendEvents serviceEvents;
     DrivePublisher drive;require(bool(drive.signal));driveChanged=drive.signal;
     SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(listener.changes.h));

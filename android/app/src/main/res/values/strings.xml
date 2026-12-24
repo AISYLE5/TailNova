@@ -44,6 +44,7 @@
 
 	<!-- send -->
 	<string name="send_files">Choose files</string>
+	<string name="send_folder">Choose folder</string>
 	<string name="send_to">Send to %1$s</string>
 	<string name="send_to_n">Send to %1$d devices</string>
 	<string name="send">Send</string>
@@ -231,13 +232,14 @@
 	<string name="clip_hint">Type or paste text here</string>
 	<string name="clip_send">Send text</string>
 	<string name="clip_paste">Paste</string>
-	<string name="clip_empty">No readable text on the clipboard</string>
-	<string name="clip_choose">Select one online Windows PC on the same account</string>
+	<string name="clip_empty">No readable content on the clipboard</string>
+	<string name="clip_choose">Select one online Android, Windows or Linux device on the same account</string>
 	<string name="clip_queued">Text queued. You can close TailNova.</string>
 	<string name="clip_busy">The text send queue is full. Try again shortly.</string>
-	<string name="clip_failed">Write unconfirmed. Check the PC clipboard and Tailscale TCP port 43821.</string>
+	<string name="clip_failed">Delivery unconfirmed. Check the recipient and Tailscale TCP port 43821.</string>
 	<string name="clip_size">Enter 1 to 262144 UTF-8 bytes without NUL</string>
-	<string name="clip_result">Text copied to the PC clipboard</string>
+	<string name="clip_result">Text copied to the recipient’s clipboard</string>
+	<string name="clip_accepted">Text accepted by the recipient</string>
 	<string name="bypass_title">Bypass rules</string>
 	<string name="bypass_empty_title">No bypass rules yet</string>
 	<string name="bypass_loading">Reading local rules…</string>

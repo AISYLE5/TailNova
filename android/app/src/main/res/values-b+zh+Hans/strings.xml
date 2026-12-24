@@ -44,6 +44,7 @@
 
 	<!-- send -->
 	<string name="send_files">选择文件</string>
+	<string name="send_folder">选择文件夹</string>
 	<string name="send_to">发送到 %1$s</string>
 	<string name="send_to_n">发送到 %1$d 台设备</string>
 	<string name="send">发送</string>
@@ -231,13 +232,14 @@
 	<string name="clip_hint">输入或粘贴多行文本</string>
 	<string name="clip_send">发送文本</string>
 	<string name="clip_paste">粘贴</string>
-	<string name="clip_empty">剪贴板中没有可读取的文本</string>
-	<string name="clip_choose">请选择一台同账号的在线 Windows 电脑</string>
+	<string name="clip_empty">剪贴板中没有可读取的内容</string>
+	<string name="clip_choose">请选择一台同账号的在线 Android、Windows 或 Linux 设备</string>
 	<string name="clip_queued">文本已入队，可以关闭 TailNova。</string>
 	<string name="clip_busy">文本发送队列已满，请稍后再试。</string>
-	<string name="clip_failed">未确认写入，请检查电脑剪贴板和 Tailscale TCP 43821 连接</string>
+	<string name="clip_failed">未确认接收，请检查对方剪贴板和 Tailscale TCP 43821 连接</string>
 	<string name="clip_size">请输入 1 至 262144 字节的 UTF-8 文本，不能含空字符</string>
-	<string name="clip_result">已写入电脑剪贴板</string>
+	<string name="clip_result">已写入对方剪贴板</string>
+	<string name="clip_accepted">对方已接收文本</string>
 	<string name="bypass_title">绕行规则</string>
 	<string name="bypass_empty_title">暂无绕行规则</string>
 	<string name="bypass_loading">正在读取本机绕行规则…</string>

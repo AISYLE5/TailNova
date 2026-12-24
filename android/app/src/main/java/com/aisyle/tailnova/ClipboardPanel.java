@@ -10,16 +10,23 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.function.Supplier;
+import java.util.function.BiConsumer;
+import java.util.List;
+import java.util.ArrayList;
+import android.net.Uri;
 
 final class ClipboardPanel {
 	private final Activity activity;
 	private final Handler ui;
 	private final Supplier<Api.Peer> target;
+	private final BiConsumer<List<Uri>, Boolean> files;
+	private String sharedText;
 
-	ClipboardPanel(Activity activity, Handler ui, Supplier<Api.Peer> target) {
+	ClipboardPanel(Activity activity, Handler ui, Supplier<Api.Peer> target, BiConsumer<List<Uri>, Boolean> files) {
 		this.activity = activity;
 		this.ui = ui;
 		this.target = target;
+		this.files = files;
 	}
 
 	private int dp(int value) { return Ui.dp(activity, value); }
@@ -42,6 +49,10 @@ final class ClipboardPanel {
 			clipInput.setGravity(Gravity.TOP | Gravity.START);
 			clipInput.setPadding(dp(16), dp(12), dp(16), dp(12));
 			clipInput.setHint(R.string.clip_hint);
+		}
+		if (sharedText != null) {
+			clipInput.setText(sharedText);
+			sharedText = null;
 		}
 		if (clipInput.getParent() != null) ((ViewGroup) clipInput.getParent()).removeView(clipInput);
 		clipInput.setTextColor(Theme.text);
@@ -70,10 +81,28 @@ final class ClipboardPanel {
 		panel.addView(buttons);
 	}
 
+	void acceptSharedText(String text) {
+		if (text == null || text.trim().isEmpty()) return;
+		if (!ClipRequest.validText(text)) { toast(activity.getString(R.string.clip_size)); return; }
+		if (clipInput == null) sharedText = text;
+		else { clipInput.setText(text); clipInput.setSelection(text.length()); }
+	}
+
 	private void pasteClipboard() {
 		try {
 			android.content.ClipboardManager manager = activity.getSystemService(android.content.ClipboardManager.class);
 			android.content.ClipData data = manager.getPrimaryClip();
+			if (data != null) {
+				List<Uri> uris = new ArrayList<>();
+				for (int i = 0; i < data.getItemCount(); i++) {
+					Uri uri = data.getItemAt(i).getUri();
+					if (uri != null && "content".equals(uri.getScheme())) uris.add(uri);
+				}
+				if (!uris.isEmpty()) {
+					files.accept(uris, data.getDescription().hasMimeType("image/*"));
+					return;
+				}
+			}
 			CharSequence value = data == null || data.getItemCount() == 0 ? null : data.getItemAt(0).getText();
 			if (value != null && value.length() > 0) {
 				String text = value.toString();
@@ -92,7 +121,7 @@ final class ClipboardPanel {
 	private void sendClipboard() {
 		if (clipSending) return;
 		Api.Peer pc = target.get();
-		if (pc == null || !pc.online || !"windows".equalsIgnoreCase(pc.os)) {
+		if (pc == null || !pc.online || !ClipRequest.clipboardPeer(pc.os)) {
 			toast(activity.getString(R.string.clip_choose));
 			return;
 		}
@@ -104,14 +133,15 @@ final class ClipboardPanel {
 		clipSending = true;
 		new Thread(() -> {
 			try {
-				boolean written = ClipSubmit.send(pc.id, text, () -> ui.post(() -> {
+				int result = ClipSubmit.send(pc.id, text, () -> ui.post(() -> {
 					clipSending = false;
 					toast(activity.getString(R.string.clip_queued));
 				}));
 				ui.post(() -> {
 					if (activity.isDestroyed() || activity.isFinishing()) return;
-					if (written && text.contentEquals(clipInput.getText())) clipInput.setText("");
-					toast(activity.getString(written ? R.string.clip_result : R.string.clip_failed));
+					if (result != ClipSubmit.FAILED && text.contentEquals(clipInput.getText())) clipInput.setText("");
+					toast(activity.getString(result == ClipSubmit.WRITTEN ? R.string.clip_result :
+							result == ClipSubmit.ACCEPTED ? R.string.clip_accepted : R.string.clip_failed));
 				});
 			} catch (Exception error) {
 				ui.post(() -> {

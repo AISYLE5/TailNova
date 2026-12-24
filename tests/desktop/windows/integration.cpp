@@ -20,7 +20,7 @@ std::atomic_int writes = 0;
 
 void sink(HWND, const wstring& value)
 {
-    require(value == L"手机 → Windows\r\n");
+    require(value == (writes.load()==0?L"手机 → Windows\r\n":L"locked two"));
     ++writes;
 }
 
@@ -260,31 +260,31 @@ void testClipboardExchange()
     Handle stop(CreateEventW(nullptr, TRUE, FALSE, nullptr));
     stopping = stop;
     Handle listening(CreateEventW(nullptr, TRUE, FALSE, nullptr));
-    require(listening);
+    Handle sessionChange(CreateEventW(nullptr,FALSE,FALSE,nullptr)), sessionReady(CreateEventW(nullptr,FALSE,FALSE,nullptr));
+    require(listening&&sessionChange&&sessionReady);
     auto thread = worker([&] {
-        ClipboardListener listener;
+        bool active=true;
+        ClipboardListener listener([&]{return active&&!stopped();});
         listener.dispatch(true, nullptr, sink);
         require(listener.server != INVALID_SOCKET);
-        locked = true;
+        locked=true;
         listener.dispatch(true, nullptr, sink);
-        require(listener.server == INVALID_SOCKET && listener.timeout() == INFINITE);
-
-        ClipboardListener other;
-        locked = false;
-        other.dispatch(true, nullptr, sink);
-        require(other.server != INVALID_SOCKET);
-        locked = true;
-        other.dispatch(true, nullptr, sink);
-        locked = false;
+        require(listener.server != INVALID_SOCKET); // a locked active session still listens
+        active=false;
+        listener.dispatch(true,nullptr,sink);
+        require(listener.server==INVALID_SOCKET&&listener.timeout()==INFINITE);
+        active=true;
+        locked=false;
         ResetEvent(listener.changes);
         listener.dispatch(true, nullptr, sink);
         require(listener.server != INVALID_SOCKET && SetEvent(listening));
 
         while (!stopped()) {
-            HANDLE events[] = {stopping, listener.changes, listener.ready()};
-            auto event = WaitForMultipleObjects(3, events, FALSE, listener.timeout());
+            HANDLE events[] = {stopping, listener.changes, listener.ready(),sessionChange};
+            auto event = WaitForMultipleObjects(4, events, FALSE, listener.timeout());
             if (event == 0 || event == WAIT_FAILED) break;
             listener.dispatch(event != 2, nullptr, sink);
+            if(event==3)SetEvent(sessionReady);
         }
         if (listener.client) WaitForSingleObject(listener.client, INFINITE);
     });
@@ -300,6 +300,14 @@ void testClipboardExchange()
     HANDLE startup[] = {listening, thread};
     require(WaitForMultipleObjects(2, startup, FALSE, 5000) == WAIT_OBJECT_0);
     testClipboardAndRouting();
+    locked=true;SetEvent(sessionChange);
+    require(WaitForSingleObject(sessionReady,5000)==WAIT_OBJECT_0);
+    writeFixture(L"locked-ready","ok");
+    require(readFixture(L"locked-delivered")=="ok"&&writes.load()==1);
+    locked=false;SetEvent(sessionChange);
+    require(WaitForSingleObject(sessionReady,5000)==WAIT_OBJECT_0);
+    for(int i=0;i<100&&writes.load()!=2;++i)Sleep(50);
+    require(writes.load()==2);
     require(readFixture(L"finish") == "ok");
     SetEvent(stop);
     require(WaitForSingleObject(thread, INFINITE) == WAIT_OBJECT_0);
@@ -307,7 +315,7 @@ void testClipboardExchange()
     require(GetExitCodeThread(thread, &result) && result == 0);
     stopping = nullptr;
     joined = true;
-    require(writes == 1);
+    require(writes == 2);
 }
 }
 
@@ -346,7 +354,7 @@ Network localStatus(ULONGLONG until)
 
 bool unlocked()
 {
-    return !stopped();
+    return !stopped()&&!locked;
 }
 
 wstring cli()

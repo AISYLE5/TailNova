@@ -69,7 +69,10 @@ NativeString sendPhaseLabel(const SendInfo& s){
     case SendPhase::Confirming:return tr(TN_TEXT("确认中…"),TN_TEXT("Confirming…"));
     case SendPhase::Cancelling:return tr(TN_TEXT("正在取消…"),TN_TEXT("Cancelling…"));
     case SendPhase::Cancelled:return tr(TN_TEXT("已取消"),TN_TEXT("Cancelled"));
-    case SendPhase::Complete:return tr(TN_TEXT("发送完成"),TN_TEXT("Sent"));
+    case SendPhase::Complete:
+        if(s.clipboard==ClipReceipt::Accepted)return tr(TN_TEXT("对方已接收"),TN_TEXT("Accepted by recipient"));
+        if(s.clipboard==ClipReceipt::Written)return tr(TN_TEXT("已写入对方剪贴板"),TN_TEXT("Written to clipboard"));
+        return tr(TN_TEXT("发送完成"),TN_TEXT("Sent"));
     case SendPhase::Failed:return tr(TN_TEXT("发送失败"),TN_TEXT("Send failed"));
     }
     return {};
@@ -158,6 +161,7 @@ void SendProgress::confirmed(size_t n){update([&](SendInfo&s){
     s.confirmed=std::min(n,s.items);
     if(s.confirmed==s.items){s.phase=SendPhase::Confirming;s.speed.reset();}
 });}
+void SendProgress::clipboardResult(ClipReceipt receipt){update([&](SendInfo&s){s.clipboard=receipt;});}
 void SendProgress::complete(){update([](SendInfo&s){
     s.phase=SendPhase::Complete;s.confirmed=s.items;s.current=s.items;s.speed.reset();
     if(s.total&&s.measured)s.sent=*s.total;

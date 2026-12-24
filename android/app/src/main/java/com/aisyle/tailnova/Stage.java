@@ -6,6 +6,15 @@ package com.aisyle.tailnova;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.net.Uri;
+import android.provider.DocumentsContract;
+import android.provider.DocumentsContract.Document;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.database.Cursor;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -24,18 +33,110 @@ final class Stage {
 	static boolean busy(File file) { return active.contains(file); }
 	static void release(File file) { active.remove(file); }
 
-	static File text(Context ctx, String text) throws Exception {
+	// A clipboard image is distinct from an image file chosen in the picker.
+	// Encode that image as a PNG, like the desktop clipboard path.
+	static File image(Context ctx, Uri uri) throws Exception {
+		ContentResolver resolver = ctx.getContentResolver();
+		BitmapFactory.Options bounds = new BitmapFactory.Options();
+		bounds.inJustDecodeBounds = true;
+		try (InputStream in = resolver.openInputStream(uri)) {
+			if (in == null) throw new java.io.IOException();
+			BitmapFactory.decodeStream(in, null, bounds);
+		}
+		if (bounds.outWidth <= 0 || bounds.outHeight <= 0 ||
+				(long) bounds.outWidth * bounds.outHeight > 32L * 1024 * 1024)
+			throw new java.io.IOException("image too large");
 		File dir = new File(ctx.getCacheDir(), "share");
 		if (!dir.mkdirs() && !dir.isDirectory()) throw new java.io.IOException();
-		File file = File.createTempFile("shared-", ".txt", dir);
-		active.add(file);
-		try (OutputStream out = new FileOutputStream(file)) {
-			out.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+		File file = File.createTempFile("Clipboard-", ".png", dir);
+		retain(file);
+		Bitmap bitmap = null;
+		try {
+			try (InputStream in = resolver.openInputStream(uri)) {
+				if (in == null) throw new java.io.IOException();
+				bitmap = BitmapFactory.decodeStream(in);
+			}
+			if (bitmap == null || (long) bitmap.getWidth() * bitmap.getHeight() > 32L * 1024 * 1024)
+				throw new java.io.IOException("invalid image");
+			try (OutputStream out = new FileOutputStream(file)) {
+				if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) throw new java.io.IOException();
+			}
+			if (file.length() <= 0 || file.length() > 64L * 1024 * 1024)
+				throw new java.io.IOException("image too large");
 			return file;
+		} catch (Exception | OutOfMemoryError failure) {
+			release(file);
+			file.delete();
+			throw new java.io.IOException("cannot stage clipboard image", failure);
+		} finally { if (bitmap != null) bitmap.recycle(); }
+	}
+
+	// SAF trees do not have a single byte length. Create one local ZIP before
+	// passing it to the existing sized file-transfer channel, even for one peer.
+	private static File folder(Context ctx, Uri tree, File dir) throws Exception {
+		if (!dir.mkdirs() && !dir.isDirectory()) throw new java.io.IOException();
+		String id = DocumentsContract.getTreeDocumentId(tree);
+		Uri root = DocumentsContract.buildDocumentUriUsingTree(tree, id);
+		String name = zipLeaf(displayName(ctx, root));
+		File file = unique(dir, name + ".zip");
+		retain(file);
+		try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(file))) {
+			addDirectory(ctx.getContentResolver(), tree, id, name + "/", zip,
+					new HashSet<>(), new HashSet<>(), 0);
 		} catch (Exception failure) {
 			release(file);
 			file.delete();
 			throw failure;
+		}
+		return file;
+	}
+
+	private static String zipLeaf(String name) throws java.io.IOException {
+		if (name == null || name.isEmpty() || name.equals(".") || name.equals("..") ||
+				name.endsWith(".") || name.endsWith(" ")) throw new java.io.IOException("invalid folder entry name");
+		for (int i = 0; i < name.length(); i++) {
+			char c = name.charAt(i);
+			if (c < 32 || c == 127 || "/\\\\:*?\"<>|".indexOf(c) >= 0)
+				throw new java.io.IOException("invalid folder entry name");
+		}
+		String stem = name.split("\\.", 2)[0].toLowerCase(java.util.Locale.ROOT);
+		if (stem.matches("con|prn|aux|nul|conin\\$|conout\\$|com[0-9¹²³]|lpt[0-9¹²³]"))
+			throw new java.io.IOException("reserved folder entry name");
+		return name;
+	}
+
+	private static void zipEntry(ZipOutputStream zip, String path, Set<String> paths) throws Exception {
+		String key = (path.endsWith("/") ? path.substring(0, path.length() - 1) : path)
+				.toLowerCase(java.util.Locale.ROOT);
+		if (paths.size() >= 100000 || path.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 65535 ||
+				!paths.add(key)) throw new java.io.IOException("invalid or duplicate folder entry");
+		zip.putNextEntry(new ZipEntry(path));
+	}
+
+	private static void addDirectory(ContentResolver resolver, Uri tree, String id, String path,
+			ZipOutputStream zip, Set<String> directories, Set<String> paths, int depth) throws Exception {
+		if (depth > 128 || !directories.add(id)) throw new java.io.IOException("folder cycle or depth");
+		zipEntry(zip, path, paths);
+		zip.closeEntry();
+		Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id);
+		String[] projection = {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE};
+		try (Cursor rows = resolver.query(children, projection, null, null, null)) {
+			if (rows == null) throw new java.io.IOException("cannot read folder");
+			while (rows.moveToNext()) {
+				String child = rows.getString(0), name = zipLeaf(rows.getString(1)), type = rows.getString(2);
+				if (child == null || child.isEmpty()) throw new java.io.IOException("invalid document ID");
+				if (Document.MIME_TYPE_DIR.equals(type)) {
+					addDirectory(resolver, tree, child, path + name + "/", zip, directories, paths, depth + 1);
+				} else {
+					zipEntry(zip, path + name, paths);
+					Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, child);
+					try (InputStream input = resolver.openInputStream(doc)) {
+						if (input == null) throw new java.io.IOException("cannot read file");
+						copy(input, zip, -1);
+					}
+					zip.closeEntry();
+				}
+			}
 		}
 	}
 
@@ -49,6 +150,7 @@ final class Stage {
 			active.add(shared);
 			return shared;
 		}
+		if (DocumentsContract.isTreeUri(uri) && uri.getPathSegments().size() == 2) return folder(ctx, uri, dir);
 		String name = displayName(ctx, uri);
 		ContentResolver resolver = ctx.getContentResolver();
 		try (android.content.res.AssetFileDescriptor fd = resolver.openAssetFileDescriptor(uri, "r")) {

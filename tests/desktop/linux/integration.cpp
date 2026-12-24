@@ -135,12 +135,12 @@ void clientSendText(string remote, string text, int expectedCode, std::atomic_bo
         return;
     }
     string reply = recvHeader(client.get());
-    if (expectedCode == 204) {
+    if (expectedCode == 204 || expectedCode == 202) {
         require(reply == readyReply);
         require(::send(client.get(), text.data(), text.size(), MSG_NOSIGNAL) == ssize_t(text.size()));
         reply = recvHeader(client.get());
     }
-    ok = expectedCode == 204 ? reply == writtenReply : false;
+    ok = expectedCode == 204 ? reply == writtenReply : expectedCode == 202 && reply == acceptedReply;
 }
 
 void testReceive() {
@@ -148,12 +148,14 @@ void testReceive() {
     std::mutex lock;
     string received;
     std::promise<void> committed;
+    DeferredClipboard pending;
     ClipboardListener listener(
-        [&](const string& text) {
+        [&](ClipboardMessage message) {
+            if(locked.load()){pending.put(std::move(message));return ClipReceipt::Accepted;}
             std::lock_guard guard(lock);
-            received = text;
+            received = std::move(message.text);
             committed.set_value();
-            return true;
+            return ClipReceipt::Written;
         },
         [](const string&) {});
     listener.start();
@@ -172,6 +174,20 @@ void testReceive() {
     require(received == text);
     // Let the GLib listener handle its after-client idle callback.
     driveUntil([] { return false; }, 150);
+
+    locked=true;
+    listener.rebind();
+    for(const string value:{"locked one","locked two"}){
+        std::atomic_bool accepted=false;
+        std::thread client([&]{try{clientSendText(phoneIp,value,202,accepted);}catch(...){}});
+        bool ok=driveUntil([&]{return accepted.load();},5000);
+        client.join();require(ok);
+        driveUntil([]{return false;},150);
+    }
+    require(received==text);
+    auto newest=pending.take();
+    require(newest&&newest->text=="locked two"&&!pending.take());
+    locked=false;
 
     std::atomic_bool rejectedOk = false;
     std::thread second([&] {

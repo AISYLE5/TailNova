@@ -57,7 +57,7 @@ public:
 
     void toast(const string& body, bool error = false);
     void notify(const string& body, const string& heading = title, bool error = false);
-    bool commitClipboard(const string& text);
+    ClipReceipt commitClipboard(ClipboardMessage message);
 
     GtkApplication* app = nullptr;
     SendPicker picker{*this};
@@ -132,6 +132,10 @@ private:
 
     SendQueue queue;
     ClipboardListener listener;
+    // Accessed only from the GLib main thread. Generation prevents an older
+    // deferred write from replacing a newer arrival while validation runs.
+    std::optional<ClipboardMessage> deferredClipboard;
+    uint64_t clipboardGeneration=0;
     std::unique_ptr<NetlinkWatcher> watcher;
     std::unique_ptr<FileCollector> collector;
     std::thread refreshThread;

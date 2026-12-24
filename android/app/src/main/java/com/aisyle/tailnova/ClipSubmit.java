@@ -7,14 +7,15 @@ import java.nio.charset.StandardCharsets;
 final class ClipSubmit {
 	private ClipSubmit() {}
 	static final class Busy extends Exception {}
+	static final int FAILED = 0, WRITTEN = 1, ACCEPTED = 2;
 
-	static boolean send(String target, String text, Runnable queued) throws Exception {
+	static int send(String target, String text, Runnable queued) throws Exception {
 		String id = ClipRequest.newId();
 		ClipRequest request = new ClipRequest(id, target, text);
 		return exchange(id, request, queued);
 	}
 
-	private static boolean exchange(String id, ClipRequest request, Runnable queued) throws Exception {
+	private static int exchange(String id, ClipRequest request, Runnable queued) throws Exception {
 		Process channel = Root.channel(request == null ? Root.Channel.status : Root.Channel.enqueue);
 		java.util.concurrent.ScheduledFuture<?> timeout = Root.after(120_000, channel::destroy);
 		try (BufferedReader reply = new BufferedReader(new InputStreamReader(
@@ -32,12 +33,14 @@ final class ClipSubmit {
 			try {
 				String result = reply.readLine();
 				if (result == null) throw new EOFException();
-				return "done 1".equals(result);
+				if ("done 1".equals(result)) return WRITTEN;
+				if ("done 2".equals(result)) return ACCEPTED;
+				return FAILED;
 			} catch (IOException disconnected) {
 				// Reconnect by ID only. Never submit the same body again.
-				if (request == null) return false;
+				if (request == null) return FAILED;
 				try { return exchange(id, null, null); }
-				catch (Exception unavailable) { return false; }
+				catch (Exception unavailable) { return FAILED; }
 			}
 		} finally {
 			timeout.cancel(false);

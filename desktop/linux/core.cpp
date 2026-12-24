@@ -17,7 +17,7 @@ Core::Core(GtkApplication* app)
       settings(loadSettings()),
       queue([](const Job& job) { if (!stopped()) job.deliver(); },
             [this](const string& why) { sendFailed(why); }),
-      listener([this](const string& text) { return commitClipboard(text); },
+      listener([this](ClipboardMessage message) { return commitClipboard(std::move(message)); },
                [this](const string& why) { notify(why, tr("剪贴板", "Clipboard"), true); }) {
     shortcutText = acceleratorLabel(settings.hotkey);
     if(app)g_object_set_data(G_OBJECT(app),"tn-background-core",this);
@@ -159,6 +159,7 @@ void Core::detachSystemBus(){
 
 void Core::shutdown() {
     if (quitting.exchange(true)) return;
+    deferredClipboard.reset();++clipboardGeneration;
     if(app&&g_object_get_data(G_OBJECT(app),"tn-background-core")==this)
         g_object_set_data(G_OBJECT(app),"tn-background-core",nullptr);
     if(backendTimer){g_source_remove(backendTimer);backendTimer=0;}
@@ -192,6 +193,7 @@ void Core::refresh(bool quiet,bool all) {
 
 void Core::beginBackendSwitch(Backend target){
     switchPending=true;switchTarget=target;++statusEpoch;
+    deferredClipboard.reset();++clipboardGeneration;
     model=ui::Devices::switching(target==Backend::Official);
     picker.close();stopStatusWatch();collector.reset();listener.pause();source=Backend::Unavailable;
     applyNetworkUi();
@@ -305,20 +307,35 @@ void Core::captureClipboard(const string& destination) {
     });
 }
 
-bool Core::commitClipboard(const string& text) {
+ClipReceipt Core::commitClipboard(ClipboardMessage message) {
     struct Commit {
-        string text;
+        ClipboardMessage message;
+        Core* core;
+        std::weak_ptr<int> life;
         Deadline until;
         Fd done=makeEvent();
-        std::atomic_bool cancelled{false},ok{false};
-        explicit Commit(const string& value):text(value),until(nowMs()+5000){}
+        std::atomic_bool cancelled{false};
+        std::atomic<ClipReceipt> result{ClipReceipt::Rejected};
+        Commit(ClipboardMessage value,Core& owner):message(std::move(value)),core(&owner),
+            life(owner.lifetime()),until(nowMs()+5000){}
     };
-    auto commit=std::make_shared<Commit>(text);
+    auto commit=std::make_shared<Commit>(std::move(message),*this);
     g_idle_add_full(G_PRIORITY_DEFAULT_IDLE,+[](gpointer data)->gboolean{
         auto state=*static_cast<std::shared_ptr<Commit>*>(data);
         try{
-            require(!state->cancelled&&unlocked()&&nowMs()<state->until);
-            putClipboard(state->text);state->ok=true;
+            require(state->life.lock()&&!state->cancelled&&!stopped()&&nowMs()<state->until);
+            auto& c=*state->core;
+            require(!c.quitting&&!c.switchPending);
+            if(locked.load()){
+                c.deferredClipboard=std::move(state->message);
+                ++c.clipboardGeneration;
+                state->result=ClipReceipt::Accepted;
+            }else{
+                putClipboard(state->message.text);
+                c.deferredClipboard.reset();
+                ++c.clipboardGeneration;
+                state->result=ClipReceipt::Written;
+            }
         }catch(...){}
         signalEvent(state->done.get());
         return G_SOURCE_REMOVE;
@@ -330,8 +347,10 @@ bool Core::commitClipboard(const string& text) {
         auto remaining=std::max<int64_t>(0,commit->until-nowMs());
         result=::poll(fds,2,int(remaining));
     }while(result<0&&errno==EINTR);
-    if(result<=0||fds[1].revents||!(fds[0].revents&POLLIN)){commit->cancelled=true;return false;}
-    return commit->ok;
+    if(result<=0||fds[1].revents||!(fds[0].revents&POLLIN)){
+        commit->cancelled=true;return ClipReceipt::Rejected;
+    }
+    return commit->result.load();
 }
 
 void Core::updateBackend() {
@@ -347,12 +366,22 @@ void Core::queryBackend(){
     if(quitting||switchPending||backendReading)return;
     if(backendThread.joinable())backendThread.join();
     backendReading=true;auto epoch=statusEpoch;
-    backendThread=std::thread([this,epoch]{
+    auto generation=clipboardGeneration;
+    auto pending=locked.load()?std::optional<ClipboardMessage>{}:std::exchange(deferredClipboard,{});
+    backendThread=std::thread([this,epoch,generation,pending=std::move(pending)]() mutable {
         Backend current=Backend::Unavailable;Adapter adapter;
         try{current=activeBackend();adapter=adapterFor(current);}catch(...){}
-        post([current,adapter=std::move(adapter),epoch](Core& c){
+        // Reuse the existing backend worker; no extra resident thread or polling.
+        if(pending&&!ownsClipboard(*pending))pending.reset();
+        post([current,adapter=std::move(adapter),epoch,generation,pending=std::move(pending)](Core& c) mutable {
             c.backendReading=false;
-            if(!c.switchPending&&epoch==c.statusEpoch)c.applyBackend(current,adapter);
+            if(!c.switchPending&&epoch==c.statusEpoch){
+                c.applyBackend(current,adapter);
+                if(pending&&generation==c.clipboardGeneration){
+                    if(locked.load())c.deferredClipboard=std::move(pending);
+                    else try{putClipboard(pending->text);++c.clipboardGeneration;}catch(...){}
+                }
+            }
             if(std::exchange(c.backendAgain,false))c.updateBackend();
         });
     });
@@ -362,9 +391,10 @@ void Core::applyBackend(Backend current,const Adapter& adapter){
     bool changed=source!=current;
     if(changed){
         ++statusEpoch;source=current;
+        deferredClipboard.reset();++clipboardGeneration;
         stopStatusWatch();startCollector();
     }
-    if(changed||(!locked&&adapter!=listener.binding))listener.rebind(adapter);
+    if(changed||adapter!=listener.binding)listener.rebind(adapter);
     syncStatusWatch();scheduleRefresh();
 }
 
@@ -488,9 +518,7 @@ void Core::shortcutReady(bool available, const string& description) {
 }
 
 void Core::rebindClipboardListener() {
-    if(switchPending)return;
-    if(locked)listener.pause();
-    else updateBackend();
+    if(!switchPending&&!locked)updateBackend();
 }
 
 void Core::notify(const string& body, const string& heading, bool error) {

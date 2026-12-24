@@ -7,10 +7,10 @@ Stream::Stream(SocketId socket, Deadline deadline,SendProgress* task) : fd(socke
 
 void Stream::wait(short events) { waitFd(fd, events, until,progress?progress->cancelEvent():-1); }
 
-void sendConnected(const Adapter& local, const Peer& peer, const string& text, Deadline until,SendProgress* progress) {
+ClipReceipt sendConnected(const Adapter& local, const Peer& peer, const string& text, Deadline until,SendProgress* progress) {
     Fd client(::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, IPPROTO_TCP));
     require(bool(client));
     bindSocket(client.get(), local, 0);
-    Stream(client.get(), until,progress).sendClipboard(peer, text);
+    return Stream(client.get(), until,progress).sendClipboard(peer, text);
 }
 } // namespace tn

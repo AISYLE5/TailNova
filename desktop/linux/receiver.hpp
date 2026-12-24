@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #pragma once
-#include "native.hpp"
+#include "../common/protocol.hpp"
 #include <glib-unix.h>
 #include <mutex>
 #include <thread>
@@ -8,7 +8,7 @@
 namespace tn {
 class ClipboardListener {
 public:
-    ClipboardListener(std::function<bool(const string&)> commit, std::function<void(const string&)> onError);
+    ClipboardListener(ClipboardCommit commit, std::function<void(const string&)> onError);
     ~ClipboardListener();
     void start();
     void rebind();
@@ -28,7 +28,7 @@ private:
     void serve(Fd connection, Adapter adapter, string remote);
     gboolean afterClient();
 
-    std::function<bool(const string&)> commit;
+    ClipboardCommit commit;
     std::function<void(const string&)> onError;
     Fd server;
     guint watch = 0, retryId = 0;

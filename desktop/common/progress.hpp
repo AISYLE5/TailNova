@@ -26,6 +26,7 @@ struct SendInfo {
     uint64_t sent=0;
     std::optional<uint64_t> total;
     bool measured=false;
+    ClipReceipt clipboard=ClipReceipt::Rejected;
     std::optional<uint64_t> speed; // measured bytes per second, never estimated from file size
     bool operator==(const SendInfo&)const=default;
     bool terminal() const {return phase==SendPhase::Complete||phase==SendPhase::Failed||phase==SendPhase::Cancelled;}
@@ -63,6 +64,7 @@ public:
     void bytes(size_t index,uint64_t count,std::optional<uint64_t> size,bool finished,Clock::time_point now=Clock::now());
     void uncertain();
     void confirmed(size_t count);
+    void clipboardResult(ClipReceipt receipt);
     void complete();
     void fail(NativeString reason);
 private:

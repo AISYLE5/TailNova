@@ -37,6 +37,10 @@ public final class ClipRequestTest {
 	}
 
 	public static void main(String[] args) throws Exception {
+		for (String os : new String[]{"android", "Windows", "LINUX"})
+			check(ClipRequest.clipboardPeer(os), "supported peer " + os);
+		for (String os : new String[]{"", "ios", "macos", "other"})
+			check(!ClipRequest.clipboardPeer(os), "unsupported peer " + os);
 		for (String text : new String[]{"中文🌐\r\nline 2", "a".repeat(ClipRequest.LIMIT),
 				"🌐".repeat(ClipRequest.LIMIT / 4), "中".repeat(ClipRequest.LIMIT / 3) + "a"}) {
 			ClipRequest request = roundTrip("pc_1", text);

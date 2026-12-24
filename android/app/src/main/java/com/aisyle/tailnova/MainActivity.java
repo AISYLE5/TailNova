@@ -57,6 +57,7 @@ public class MainActivity extends Activity {
 	private static final String[] TAB_KEYS = { "send", "network", "settings", "system" };
 	private static final String GITHUB_URL = "https://github.com/AISYLE5/TailNova";
 	private static final int REQ_PICK = 1001;
+	private static final int REQ_SEND_FOLDER = 1003;
 	/** SAF tree picker for the Taildrop receive folder. */
 	private static final int REQ_TREE = 1002;
 
@@ -97,7 +98,7 @@ public class MainActivity extends Activity {
 	private final View[] navs = new View[TAB_COUNT];
 	private int currentTab = TAB_SEND;
 
-	private TextView sendBtn;
+	private TextView sendBtn, sendFolderBtn;
 	/** row that offers the software update once a newer build is known. */
 	private View updateRow;
 	private TextView updateTitle;
@@ -357,20 +358,29 @@ public class MainActivity extends Activity {
 	}
 
 	private void addSharedText(String text) {
-		if (text == null || text.trim().isEmpty()) return;
+		clipboard.acceptSharedText(text);
+	}
+
+	private void addClipboardFiles(List<Uri> uris, boolean image) {
+		if (!image) {
+			pendingUris.addAll(uris);
+			buildSend();
+			return;
+		}
 		new Thread(() -> {
-			try {
-				java.io.File file = Stage.text(getApplicationContext(), text);
-				ui.post(() -> {
-					if (isDestroyed() || isFinishing()) { Stage.release(file); return; }
-					pendingUris.add(Uri.fromFile(file));
-					dirty[TAB_SEND] = true;
-					buildVisible();
-				});
-			} catch (Exception error) {
-				ui.post(() -> toast(getString(R.string.send_no_files)));
+			for (Uri uri : uris) {
+				try {
+					java.io.File file = Stage.image(getApplicationContext(), uri);
+					ui.post(() -> {
+						if (isDestroyed() || isFinishing()) { Stage.release(file); file.delete(); return; }
+						pendingUris.add(Uri.fromFile(file));
+						buildSend();
+					});
+				} catch (Exception error) {
+					ui.post(() -> toast(getString(R.string.send_no_files)));
+				}
 			}
-		}, "tailnova-share").start();
+		}, "tailnova-clipboard-image").start();
 	}
 
 	private static int restoreTab(Bundle saved) {
@@ -1064,6 +1074,13 @@ public class MainActivity extends Activity {
 				ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
 		if (!pendingUris.isEmpty()) slp.topMargin = dp(8);
 		content.addView(sendBtn, slp);
+		sendFolderBtn = Ui.tonal(this, getString(R.string.send_folder));
+		sendFolderBtn.setOnClickListener(v -> launchFolderPicker(currentTargets()));
+		Ui.pressable(sendFolderBtn);
+		LinearLayout.LayoutParams folderLp = new LinearLayout.LayoutParams(
+				ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+		folderLp.topMargin = dp(8);
+		content.addView(sendFolderBtn, folderLp);
 		if (signedIn(status)) {
 			clipboard.attach(content);
 		}
@@ -1470,7 +1487,7 @@ public class MainActivity extends Activity {
 	}
 
 	private final ClipboardPanel clipboard = new ClipboardPanel(this, ui, () ->
-			chosen.size() == 1 ? peers.get(chosen.iterator().next()) : null);
+			chosen.size() == 1 ? peers.get(chosen.iterator().next()) : null, this::addClipboardFiles);
 
 	private void onSendPressed() {
 		List<String> to = currentTargets();
@@ -1540,6 +1557,11 @@ public class MainActivity extends Activity {
 		boolean on = signedIn(status) && n > 0;
 		boolean hasFiles = !pendingUris.isEmpty();
 		sendBtn.setEnabled(on);
+		if (sendFolderBtn != null) {
+			sendFolderBtn.setVisibility(hasFiles ? View.GONE : View.VISIBLE);
+			sendFolderBtn.setEnabled(on);
+			sendFolderBtn.setAlpha(on ? 1f : 0.52f);
+		}
 		int foreground = on ? Theme.primary : Theme.onSurfaceVariant;
 		sendBtn.setTextColor(foreground);
 		sendBtn.setBackground(hasFiles ? Ui.primaryButton(this, on) : Ui.groupedRow(this, true, true));
@@ -1581,11 +1603,28 @@ public class MainActivity extends Activity {
 		}
 	}
 
+	private void launchFolderPicker(List<String> ids) {
+		if (ids.isEmpty()) { toast(getString(R.string.pick_a_device)); return; }
+		lastPick.clear();
+		lastPick.addAll(ids);
+		Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+		intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+		try { startActivityForResult(intent, REQ_SEND_FOLDER); }
+		catch (Exception error) { toast(getString(R.string.no_picker)); }
+	}
+
 	@Override
 	protected void onActivityResult(int req, int result, Intent data) {
 		super.onActivityResult(req, result, data);
 		if (req == REQ_TREE) {
 			if (result == RESULT_OK && data != null) adoptReceiveResult(data);
+			return;
+		}
+		if (req == REQ_SEND_FOLDER) {
+			if (result == RESULT_OK && data != null && data.getData() != null && !lastPick.isEmpty()) {
+				dispatch(java.util.Collections.singletonList(data.getData()), new ArrayList<>(lastPick));
+			}
+			lastPick.clear();
 			return;
 		}
 		if (req != REQ_PICK || result != RESULT_OK || data == null) {

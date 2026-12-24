@@ -103,13 +103,15 @@ string Stream::header() {
     }
 }
 
-void Stream::sendClipboard(const Peer& peer, const string& text) {
+ClipReceipt Stream::sendClipboard(const Peer& peer, const string& text) {
     auto target = address(peer.ip, clipPort);
     connectTo(reinterpret_cast<const sockaddr*>(&target), sizeof target);
     sendAll(clipHeader(peer.key, peer.ip, text.size()));
     require(header() == readyReply && unlocked());
     sendAll(text,true);
-    require(header() == (peer.android ? acceptedReply : writtenReply));
+    auto reply=header();
+    require(reply==writtenReply||reply==acceptedReply);
+    return reply==writtenReply?ClipReceipt::Written:ClipReceipt::Accepted;
 }
 
 bool sendText(const string& key, const string& text,SendProgress* progress) {
@@ -124,18 +126,26 @@ bool sendText(const string& key, const string& text,SendProgress* progress) {
     auto local = checkedAdapter(net, *peer);
     if(progress){progress->target(peer->name);progress->file(1,tr(TN_TEXT("剪贴板文字"),TN_TEXT("Clipboard text")),text.size());}
     try {
-        sendConnected(local, *peer, text, until,progress);
+        auto receipt=sendConnected(local,*peer,text,until,progress);
+        if(progress)progress->clipboardResult(receipt);
         return true;
     } catch (const Error&) {
         if (stopped()||(progress&&progress->cancelRequested())) throw;
-        throw Error{tr(TN_TEXT("未确认写入，请核对对方剪贴板和 Tailscale TCP 43821 连接。"),
-                       TN_TEXT("Write unconfirmed. Check the recipient's clipboard and Tailscale TCP port 43821."))};
+        throw Error{tr(TN_TEXT("未确认接收，请核对对方剪贴板和 Tailscale TCP 43821 连接。"),
+                       TN_TEXT("Delivery unconfirmed. Check the recipient and Tailscale TCP port 43821."))};
     }
 }
 
-void receiveText(SocketId fd, const Adapter& binding, const string& remote,
-                 const std::function<bool(const string&)>& commit) {
-    require(validIp(remote) && remote != binding.ip && binding.index && unlocked());
+bool ownsClipboard(const ClipboardMessage& message){
+    try{
+        auto current=status(nowMs()+5000);
+        return current.hasAccount&&current.identity==message.identity&&current.official==message.official;
+    }catch(...){return false;}
+}
+
+void receiveText(SocketId fd,const Adapter& binding,const string& remote,
+                 const ClipboardCommit& commit,const std::function<bool()>& available) {
+    require(validIp(remote) && remote != binding.ip && binding.index && available());
     Stream io(fd, nowMs() + clipTimeoutMs);
     auto header = io.header();
     require(header.starts_with("PUT /clipboard/"));
@@ -156,10 +166,11 @@ void receiveText(SocketId fd, const Adapter& binding, const string& remote,
     require(io.pending.size() == size && validText(io.pending));
     auto current = status(io.until);
     auto peer = current.byAddress(remote);
-    require(connected(current, binding) && current.identity == net.identity &&
-            peer && current.find(sender->key) == peer && tailAdapter() == binding &&
-            unlocked() && nowMs() < io.until);
-    require(commit(io.pending));
-    io.sendAll(writtenReply);
+    require(connected(current,binding) && current.identity==net.identity && current.official==net.official &&
+            peer && current.find(sender->key)==peer && tailAdapter()==binding &&
+            available() && nowMs()<io.until);
+    auto receipt=commit({std::move(io.pending),current.identity,current.official});
+    require(receipt!=ClipReceipt::Rejected);
+    io.sendAll(receipt==ClipReceipt::Written?writtenReply:acceptedReply);
 }
 } // namespace tn

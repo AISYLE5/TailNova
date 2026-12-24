@@ -91,7 +91,7 @@ func (s *service) resolve(target, source string) route {
 		if source != "" && ip != source {
 			continue
 		}
-		if r.self != "" || ip == "" || ip == b.ip || p.UserID != st.Self.UserID || p.ID == st.Self.ID || !desktopClipboardPeer(p.OS) {
+		if r.self != "" || ip == "" || ip == b.ip || p.UserID != st.Self.UserID || p.ID == st.Self.ID || !clipboardPeer(p.OS) {
 			return route{}
 		}
 		r = route{b, fmt.Sprintf("%d:%s", p.UserID, st.Self.ID), fmt.Sprintf("%d:%s", p.UserID, p.ID), ip}
@@ -193,17 +193,17 @@ func (s *service) write(rt route, text []byte, until time.Time) bool {
 	return true
 }
 
-func (s *service) send(j *job) bool {
+func (s *service) send(j *job) receipt {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	rt := s.resolve(j.target, "")
 	if rt.self == "" || binder(ctx, "owner").Run() != nil {
-		return false
+		return failedReceipt
 	}
 	d := net.Dialer{Control: bind, LocalAddr: &net.TCPAddr{IP: net.ParseIP(rt.local.ip)}}
 	c, e := d.DialContext(ctx, "tcp4", rt.remote+":"+port)
 	if e != nil {
-		return false
+		return failedReceipt
 	}
 	defer c.Close()
 	until, _ := ctx.Deadline()

@@ -19,6 +19,10 @@ final class ClipRequest {
 		this.text = text;
 	}
 
+	static boolean clipboardPeer(String os) {
+		return "windows".equalsIgnoreCase(os) || "linux".equalsIgnoreCase(os) || "android".equalsIgnoreCase(os);
+	}
+
 	static String newId() { return UUID.randomUUID().toString().replace("-", ""); }
 
 	// Count UTF-8 bytes without allocating a second copy on the UI thread.

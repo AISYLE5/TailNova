@@ -32,9 +32,9 @@ void Stream::wait(short events) {
         require(!WSAEnumNetworkEvents(fd,socketEvent,&occurred));
     }
 }
-void sendConnected(const Adapter& local, const Peer& peer, const string& text, Deadline until,SendProgress* progress) {
+ClipReceipt sendConnected(const Adapter& local, const Peer& peer, const string& text, Deadline until,SendProgress* progress) {
     Socket client(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));
     bindSocket(client.fd,local,0);
-    Stream(client.fd, until,progress).sendClipboard(peer, text);
+    return Stream(client.fd, until,progress).sendClipboard(peer, text);
 }
 } // namespace tn

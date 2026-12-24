@@ -26,10 +26,10 @@ func nodeID(id string) bool {
 	return true
 }
 
-// Desktop clipboard peers are the official Windows and Linux clients.
-func desktopClipboardPeer(osName string) bool {
+// Clipboard peers supported by TailNova on all three platforms.
+func clipboardPeer(osName string) bool {
 	switch strings.ToLower(osName) {
-	case "windows", "linux":
+	case "windows", "linux", "android":
 		return true
 	default:
 		return false
@@ -63,11 +63,19 @@ func valid(text []byte) bool {
 	return len(text) > 0 && len(text) <= limit && utf8.Valid(text) && bytes.IndexByte(text, 0) < 0
 }
 
+type receipt uint8
+
+const (
+	failedReceipt receipt = iota
+	writtenReceipt
+	acceptedReceipt
+)
+
 type job struct {
 	id, target string
 	text       []byte
 	done       chan struct{}
-	ok         bool
+	result     receipt
 	finished   time.Time
 }
 type queue struct {
@@ -97,10 +105,7 @@ func (q *queue) status(id string) string {
 	if time.Since(j.finished) >= 10*time.Minute {
 		return "unknown"
 	}
-	if j.ok {
-		return "done 1"
-	}
-	return "done 0"
+	return "done " + strconv.Itoa(int(j.result))
 }
 
 // Peek only the bounded metadata. Allocate the payload exactly once, and
@@ -132,7 +137,7 @@ func readFrame(r *bufio.Reader) []byte {
 	return frame
 }
 
-func (q *queue) enqueue(data []byte, send func(*job) bool) string {
+func (q *queue) enqueue(data []byte, send func(*job) receipt) string {
 	if len(data) < 42 || binary.BigEndian.Uint16(data) != 32 {
 		return "invalid"
 	}
@@ -184,12 +189,12 @@ func (q *queue) enqueue(data []byte, send func(*job) bool) string {
 	}
 	return "queued"
 }
-func (q *queue) deliver(j *job, send func(*job) bool) {
+func (q *queue) deliver(j *job, send func(*job) receipt) {
 	for {
-		ok := send(j)
+		result := send(j)
 		q.Lock()
 		j.text = nil
-		j.ok = ok
+		j.result = result
 		j.finished = time.Now()
 		close(j.done)
 		q.pending[0] = nil
@@ -221,13 +226,22 @@ func receiveText(c io.Writer, r *bufio.Reader, h, id, ip string, commit func([]b
 	}
 }
 
-func sendText(c io.ReadWriter, id, ip string, text []byte, authorized func() bool) bool {
+func sendText(c io.ReadWriter, id, ip string, text []byte, authorized func() bool) receipt {
 	r := bufio.NewReader(c)
 	if _, e := io.WriteString(c, clipPrefix(id, ip)+strconv.Itoa(len(text))+"\r\n\r\n"); e != nil || header(r) != ready || !authorized() {
-		return false
+		return failedReceipt
 	}
-	_, e := c.Write(text)
-	return e == nil && header(r) == written
+	if _, e := c.Write(text); e != nil {
+		return failedReceipt
+	}
+	switch header(r) {
+	case written:
+		return writtenReceipt
+	case accepted:
+		return acceptedReceipt
+	default:
+		return failedReceipt
+	}
 }
 
 // Use a fixed window so sustained traffic cannot postpone delivery indefinitely.

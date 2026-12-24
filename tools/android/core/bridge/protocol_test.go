@@ -25,7 +25,14 @@ func TestQueue(t *testing.T) {
 	var q queue
 	gate := make(chan struct{})
 	sent := make(chan string, 8)
-	send := func(j *job) bool { <-gate; sent <- string(j.text); return j.target == "node" }
+	send := func(j *job) receipt {
+		<-gate
+		sent <- string(j.text)
+		if j.target == "node" {
+			return writtenReceipt
+		}
+		return failedReceipt
+	}
 	for i := range 8 {
 		if got := q.enqueue(frame(i, "node", fmt.Sprint(i)), send); got != "queued" {
 			t.Fatalf("enqueue %d: %s", i, got)
@@ -59,6 +66,16 @@ func TestQueue(t *testing.T) {
 	q.Unlock()
 	if q.status(fmt.Sprintf("%032x", 0)) != "unknown" {
 		t.Fatal("expired job still reported")
+	}
+}
+
+func TestReceipts(t *testing.T) {
+	var q queue
+	if got := q.enqueue(frame(1, "node", "hello"), func(*job) receipt { return acceptedReceipt }); got != "queued" {
+		t.Fatal(got)
+	}
+	if got := q.status(fmt.Sprintf("%032x", 1)); got != "done 2" {
+		t.Fatal(got)
 	}
 }
 

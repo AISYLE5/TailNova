@@ -2,6 +2,8 @@
 #pragma once
 #include "native.hpp"
 #include <functional>
+#include <mutex>
+#include <utility>
 
 namespace tn {
 #ifdef _WIN32
@@ -41,14 +43,33 @@ struct Stream {
     void sendAll(string_view data,bool measure=false);
     void fill();
     string header();
-    void sendClipboard(const Peer& peer, const string& text);
+    ClipReceipt sendClipboard(const Peer& peer, const string& text);
 };
 
 sockaddr_in address(const string& ip, unsigned short port);
 void bindSocket(SocketId fd, const Adapter& local, unsigned short port);
-void sendConnected(const Adapter& local, const Peer& peer, const string& text, Deadline until,SendProgress* progress=nullptr);
-void receiveText(SocketId fd, const Adapter& binding, const string& remote,
-                 const std::function<bool(const string&)>& commit);
+ClipReceipt sendConnected(const Adapter& local, const Peer& peer, const string& text, Deadline until,SendProgress* progress=nullptr);
+
+// The peer is authorized before accepting its bytes. Retain the receiving
+// account and core so a pending clipboard cannot cross an account switch.
+struct ClipboardMessage {
+    string text,identity;
+    bool official=false;
+};
+bool ownsClipboard(const ClipboardMessage& message);
+using ClipboardCommit=std::function<ClipReceipt(ClipboardMessage)>;
+void receiveText(SocketId fd,const Adapter& binding,const string& remote,
+                 const ClipboardCommit& commit,const std::function<bool()>& available);
+
+// A clipboard has one current value, not an unbounded clipboard history.
+class DeferredClipboard {
+    std::mutex lock;
+    std::optional<ClipboardMessage> message;
+public:
+    void put(ClipboardMessage value){std::lock_guard guard(lock);message=std::move(value);}
+    void clear(){std::lock_guard guard(lock);message.reset();}
+    std::optional<ClipboardMessage> take(){std::lock_guard guard(lock);return std::exchange(message,{});}
+};
 
 // Both LocalAPI transports ask for an HTTP/1.0 close-delimited response.
 template<class Read>

@@ -3,7 +3,7 @@ package bridge
 
 import "testing"
 
-func TestDesktopClipboardPeer(t *testing.T) {
+func TestClipboardPeer(t *testing.T) {
 	for _, tc := range []struct {
 		os   string
 		want bool
@@ -12,12 +12,13 @@ func TestDesktopClipboardPeer(t *testing.T) {
 		{"Windows", true},
 		{"linux", true},
 		{"LINUX", true},
-		{"android", false},
+		{"android", true},
+		{"ANDROID", true},
 		{"ios", false},
 		{"", false},
 	} {
-		if got := desktopClipboardPeer(tc.os); got != tc.want {
-			t.Errorf("desktopClipboardPeer(%q) = %v, want %v", tc.os, got, tc.want)
+		if got := clipboardPeer(tc.os); got != tc.want {
+			t.Errorf("clipboardPeer(%q) = %v, want %v", tc.os, got, tc.want)
 		}
 	}
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #pragma once
-#include "native.hpp"
+#include "../common/protocol.hpp"
 
 namespace tn {
 using ClipboardSink=void(*)(HWND,const wstring&);
@@ -11,8 +11,11 @@ struct ClipboardListener {
     HANDLE subscription=nullptr;
     SOCKET server=INVALID_SOCKET;
     Adapter local;
+    Backend backend=Backend::Unavailable;
     ULONGLONG retry=0;
-    ClipboardListener();
+    explicit ClipboardListener(std::function<bool()> available);
+    std::function<bool()> available;
+    std::shared_ptr<DeferredClipboard> pending=std::make_shared<DeferredClipboard>();
     ~ClipboardListener();
     DWORD timeout() const;
     HANDLE ready() const { return client?client.h:incoming.h; }

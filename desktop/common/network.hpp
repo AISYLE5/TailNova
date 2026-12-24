@@ -13,6 +13,7 @@ constexpr size_t imageLimit = 64 * 1024 * 1024;
 constexpr size_t headerLimit = 8192;
 constexpr size_t bodyLimit = 32 * 1024 * 1024;
 constexpr unsigned short clipPort = 43821;
+enum class ClipReceipt { Rejected, Written, Accepted };
 inline constexpr char statusRequest[] =
     "GET /localapi/v0/status HTTP/1.0\r\nHost: local-tailscaled.sock\r\nConnection: close\r\n\r\n";
 
