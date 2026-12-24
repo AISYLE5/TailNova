@@ -12,6 +12,7 @@ void randomBytes(unsigned char (&bytes)[16]) {
 }
 
 void runFileCp(const PathList& command, TransferInput input) {
+    if(input.progress)input.progress->checkCancelled();
     TransferOutput output;
     string diagnostic;
     std::exception_ptr writeError;
@@ -38,7 +39,7 @@ void runFileCp(const PathList& command, TransferInput input) {
     int code = child.wait(cancel.get(), nowMs() + transferTimeoutMs, [&](string_view chunk) {
         if (diagnostic.size() < 256) diagnostic.append(chunk.substr(0, 256 - diagnostic.size()));
         output.consume(chunk);
-    });
+    },input.progress?input.progress->cancelEvent():-1);
     if (writer.joinable()) writer.join();
     if (code && diagnostic.find("file access denied") != string::npos)
         throw Error{tr("当前用户没有 Taildrop 文件权限，请检查 Tailscale 操作员设置。",

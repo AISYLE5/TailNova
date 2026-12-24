@@ -11,7 +11,7 @@
 | Android APK | Java 11 语言级别、平台 Views / XML、ART、AAPT2、发布版使用 R8 | 只在界面或系统文件访问需要时运行。前台订阅状态，按节点更新列表。保留分享入口和 DocumentsProvider |
 | Root 生命周期 | NDK C++20、Bionic、RAII、epoll、signalfd、inotify、timerfd | 单线程父进程直接托管 tailscaled，负责启动、停机、崩溃恢复、升级交接。Shell 限于安装、卸载、引导 |
 | Android 系统剪贴板 | 小型 Java DEX、app_process、Android Binder | 按需校验系统状态和写入剪贴板。Go 核心负责网络监听、队列和节点校验 |
-| Windows | C++20、Win32、COM / OLE、Direct2D、DirectWrite、WIC、Winsock | 随包安装 Tailscale 核心及 CLI。GUI 窗口按需创建，后台接收器托管全局快捷键、托盘菜单与拖放、剪贴板监听与自动收件；界面与 Linux 保持一致 |
+| Windows | C++20、Win32、COM / OLE、Direct2D、DirectWrite、WIC、Winsock | 随包安装 Tailscale 核心及 CLI。GUI 窗口按需创建，后台接收器托管全局快捷键、托盘菜单、剪贴板监听与自动收件；界面与 Linux 保持一致 |
 | Linux | C++20、GTK4/libadwaita、GIO/D-Bus、LocalAPI、内置 CLI、zlib | 随包安装 Tailscale 核心及 CLI。单实例客户端在后台监听当前后端的隧道地址和 43821 端口，按需执行传输；XDG 门户管理全局快捷键，StatusNotifierItem 提供托盘菜单 |
 | 网络核心与绕行 | 上游 Go tailscaled、系统 TUN、Linux 策略路由、现有 netmon 与 Taildrop | 在核心内处理网络事件和绕行规则，普通数据包不经过独立代理 |
 
@@ -39,7 +39,7 @@ flowchart TB
     Core <-->|"隧道内 TCP 43821 文本"| LClient
 ```
 
-Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父进程能在核心崩溃后恢复服务，手动停机时尊重用户开关。Windows GUI 窗口按需存在，后台接收器在其生命周期内保持托盘图标、快捷键、剪贴板监听、拖放覆盖层和收件线程；关闭窗口只销毁 GUI，退出或 `--quit` 才停止接收器。Linux 客户端使用 GLib 主循环，发送线程按需启动，队列清空后退出；自动收件保持一个收件线程，剪贴板连接按需处理，netlink 事件驱动接口变化。系统线程池、官方服务、传输任务、临时 Root 命令与系统缓存的 APK 进程另计。
+Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父进程能在核心崩溃后恢复服务，手动停机时尊重用户开关。Windows GUI 窗口按需存在，后台接收器在其生命周期内保持托盘图标、快捷键、剪贴板监听和收件线程；关闭窗口只销毁 GUI，退出或 `--quit` 才停止接收器。Linux 客户端使用 GLib 主循环，发送线程按需启动，队列清空后退出；自动收件保持一个收件线程，剪贴板连接按需处理，netlink 事件驱动接口变化。系统线程池、官方服务、传输任务、临时 Root 命令与系统缓存的 APK 进程另计。
 
 ## 关键路径
 
@@ -72,7 +72,6 @@ Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父�
 
 - [状态查询](../desktop/windows/localapi.cpp)仅访问 TailNova 独立的受保护管道。内置 CLI 用于 Taildrop 文件传输。
 - [后台接收器与托盘](../desktop/windows/core.cpp)由 GUI 启动并按需重建，承载全局快捷键、托盘菜单（打开、发送剪贴板、退出）、剪贴板监听和自动收件。窗口关闭后接收器继续运行，托盘可重新打开窗口。
-- [托盘拖放](../desktop/windows/tray.cpp)只针对 TailNova 自己的托盘图标：平时用 `Shell_NotifyIconGetRect` 定位图标，图标位于溢出区时通过 UI Automation 查找；仅在拖动期间显示置顶透明覆盖窗口并注册 `IDropTarget`，把文件或文本交给同一发送队列。
 - [界面与交互](../desktop/windows/ui.cpp)使用与 Linux 相同的状态栏和设置卡片。设置窗口没有发送按钮；快捷键、托盘或命令行可以直接发起发送。
 - [发送队列](../desktop/windows/queue.cpp)分别管理文件和文本，计入正在发送的任务。[文件夹](../desktop/windows/archive.cpp)以 ZIP 流发送。文本授权、锁屏和超时行为见[剪贴板直传](DEVELOPMENT.md#剪贴板直传)。
 

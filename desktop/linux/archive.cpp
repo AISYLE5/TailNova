@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "../common/zip.hpp"
+#include "../common/progress.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <dirent.h>
@@ -44,7 +45,7 @@ void writeAll(int fd, const void* data, size_t size) {
     }
 }
 
-void enumerateChildren(const string& dir, const string& prefix, vector<Entry>& entries) {
+void enumerateChildren(const string& dir, const string& prefix, vector<Entry>& entries,SendProgress* progress) {
     struct stat current{};
     require(::lstat(dir.c_str(), &current) == 0 && S_ISDIR(current.st_mode),
             tr("文件夹在打包期间发生了变化。", "The folder changed while packing."));
@@ -63,6 +64,7 @@ void enumerateChildren(const string& dir, const string& prefix, vector<Entry>& e
             break;
         }
         require(!stopped(), tr("操作已取消。", "Cancelled."));
+        if(progress)progress->checkCancelled();
         string child = item->d_name;
         if (child == "." || child == "..") continue;
         require(g_utf8_validate(child.data(), gssize(child.size()), nullptr),

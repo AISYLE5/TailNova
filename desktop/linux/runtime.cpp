@@ -30,7 +30,7 @@ int stopFd() {
 bool stopped() { return stopFlag.load(std::memory_order_acquire); }
 bool unlocked() { return !stopped() && !locked.load(std::memory_order_acquire); }
 
-void waitFd(int fd, short events, int64_t until) {
+void waitFd(int fd, short events, int64_t until,int cancel) {
     auto failure = tr("操作已取消或超时。", "Cancelled or timed out.");
     for (;;) {
         require(!stopped(), failure);
@@ -40,13 +40,13 @@ void waitFd(int fd, short events, int64_t until) {
             require(left > 0, failure);
             timeout = int(std::min<int64_t>(left, 60 * 60 * 1000));
         }
-        pollfd fds[2] = {{fd, events, 0}, {stopFd(), POLLIN, 0}};
-        int result = ::poll(fds, 2, timeout);
+        pollfd fds[3] = {{fd, events, 0}, {stopFd(), POLLIN, 0},{cancel,POLLIN,0}};
+        int result = ::poll(fds, 3, timeout);
         if (result < 0) {
             if (errno == EINTR) continue;
             throw Error{failure};
         }
-        require(result > 0 && !stopped() && !fds[1].revents, failure);
+        require(result > 0 && !stopped() && !fds[1].revents && !fds[2].revents, failure);
         if (fds[0].revents & (events | POLLERR | POLLHUP | POLLNVAL)) return;
     }
 }

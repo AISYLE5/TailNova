@@ -25,10 +25,10 @@ struct Folder {
     NativeString name, parent;
     explicit Folder(const NativeString& absolutePath);
     NativeString pathFor(const Entry&) const;
-    void writeTo(OutputPipe pipe) const;
+    void writeTo(OutputPipe pipe,SendProgress* progress=nullptr) const;
 };
 
-void enumerateChildren(const NativeString& dir, const string& prefix, vector<Entry>& entries);
+void enumerateChildren(const NativeString& dir, const string& prefix, vector<Entry>& entries,SendProgress* progress=nullptr);
 void appendEntry(vector<Entry>& entries, const string& prefix, const string& child, bool directory);
 InputFile openEntry(const Folder& folder, Entry& entry);
 size_t readEntry(InputFile& file, unsigned char* data, size_t size);

@@ -72,7 +72,7 @@ ChildProcess::~ChildProcess() {
     while (::waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
 }
 
-int ChildProcess::wait(int cancel, int64_t until, std::function<void(string_view)> consume) {
+int ChildProcess::wait(int cancel, int64_t until, std::function<void(string_view)> consume,int transferCancel) {
     Fd handle(openPidfd(pid));
     auto failure = tr("无法等待子进程退出。", "Cannot wait for the child process.");
     bool cancelling = false;
@@ -87,8 +87,9 @@ int ChildProcess::wait(int cancel, int64_t until, std::function<void(string_view
         // Older kernels lack pidfd_open. Check waitpid only on that path.
         if (pid > 0 && !handle && (timeout < 0 || timeout > 250)) timeout = 250;
         pollfd fds[] = {{handle.get(), POLLIN, 0}, {output.get(), POLLIN, 0},
-                        {cancelling ? -1 : stopFd(), POLLIN, 0}, {cancelling ? -1 : cancel, POLLIN, 0}};
-        int result = ::poll(fds, 4, timeout);
+                        {cancelling ? -1 : stopFd(), POLLIN, 0}, {cancelling ? -1 : cancel, POLLIN, 0},
+                        {cancelling ? -1 : transferCancel, POLLIN, 0}};
+        int result = ::poll(fds, 5, timeout);
         if (result < 0 && errno == EINTR) continue;
         require(result >= 0, failure);
         if (fds[1].revents) {
@@ -110,7 +111,7 @@ int ChildProcess::wait(int cancel, int64_t until, std::function<void(string_view
                 throw Error{failure};
             }
         }
-        if (fds[2].revents || fds[3].revents) {
+        if ((fds[2].revents || fds[3].revents || fds[4].revents)&&(pid>0||output)) {
             if (pid > 0) ::kill(pid, SIGTERM);
             cancelling = true;
             until = nowMs() + 2000;

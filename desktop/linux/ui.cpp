@@ -9,7 +9,6 @@
 
 namespace tn {
 namespace {
-GtkWidget* addCard(GtkWidget* page);
 #include "drive-pane.inc"
 // This provider is installed on TailNova's display only. Do not change the
 // user's GNOME accent, shell, file portal or other applications.
@@ -82,14 +81,27 @@ constexpr auto styleSheet = R"CSS(
 .tn-window switch:checked slider { background-color: @tn_inverse; }
 .tn-window :focus-visible { outline-color: @tn_accent; }
 .tn-window selection { background-color: @tn_accent; color: @tn_inverse; }
-.tn-hero { padding: 4px 2px; }
-.tn-hero-title { font-size: 24px; font-weight: bold; }
-.tn-hero-subtitle { font-size: 13px; }
+.tn-hero { padding: 2px 0 4px; }
+.tn-hero-title { font-size: 25px; font-weight: bold; }
+.tn-hero-subtitle { font-size: 13px; color:@tn_text; }
+.tn-status-strip {padding:7px 12px; border-radius:10px; background-color:@tn_progress_panel;}
+.tn-hero-count {font-size:12px; color:@tn_muted;}
+.tn-group-title {font-size:14px; font-weight:600; color:@tn_muted;}
+.tn-window list.tn-section-card {background-color:@tn_progress_panel; border-radius:14px; border:none; box-shadow:none;}
+.tn-window list.tn-section-card .subtitle {color:@tn_muted; opacity:1;}
+.tn-window list.tn-section-card button {background-color:@tn_bg; border-radius:9px; border-color:@tn_edge;}
+.tn-window list.tn-section-card button:hover {background-color:@tn_hover;}
+.tn-window list.tn-section-card button.tn-primary {background-color:@tn_accent; color:@tn_inverse;}
+.tn-window list.tn-section-card button.tn-primary:disabled {background-color:@tn_control;color:@tn_muted;}
+.tn-window .tn-nav button {border-radius:9px; padding:4px 10px;}
+.tn-window .tn-nav button:checked {background-color:@tn_accent;color:@tn_inverse;}
+.tn-window .tn-global-refresh {border-radius:9px; padding:5px 9px;}
 .tn-dot { font-size: 11px; }
 .tn-dot-online { color: @tn_online; }
 .tn-dot-offline { color: @tn_muted; }
 .tn-dot-error { color: @tn_error; }
 .tn-page list.boxed-list > row { border: none; box-shadow: none; }
+.tn-page list.tn-section-card > row + row {border-top:1px solid @tn_edge;}
 )CSS";
 
 struct AccountWait { GWeakRef window; };
@@ -262,13 +274,13 @@ void installStyle() {
     g_object_unref(provider);
 }
 
-// One rounded card holding several rows, without a section heading.
+// Each shared group uses one native rounded card; row widgets stay intact.
 GtkWidget* addCard(GtkWidget* page) {
     GtkWidget* list = gtk_list_box_new();
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_NONE);
     gtk_widget_add_css_class(list, "boxed-list");
+    gtk_widget_add_css_class(list, "tn-section-card");
     gtk_widget_set_hexpand(list, TRUE);
-    gtk_widget_set_margin_top(list, ui::gap);
     gtk_box_append(GTK_BOX(page), list);
     return list;
 }
@@ -281,11 +293,11 @@ GtkWidget* button(const char* label, GCallback callback, Core* core, const char*
 }
 
 GtkWidget* makeHero(Core& core,ui::Page which) {
-    GtkWidget* hero = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, ui::gap);
+    GtkWidget* hero = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_widget_add_css_class(hero, "tn-hero");
     gtk_widget_set_valign(hero, GTK_ALIGN_CENTER);
 
-    GtkWidget* texts = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    GtkWidget* texts = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_widget_set_hexpand(texts, TRUE);
     gtk_widget_set_valign(texts, GTK_ALIGN_CENTER);
     GtkWidget* heading = gtk_label_new(ui::sections[(int)which].get());
@@ -293,7 +305,8 @@ GtkWidget* makeHero(Core& core,ui::Page which) {
     gtk_widget_add_css_class(heading, "tn-hero-title");
     gtk_box_append(GTK_BOX(texts), heading);
 
-    GtkWidget* status = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget* status = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_add_css_class(status,"tn-status-strip");
     GtkWidget* dot = gtk_label_new("●");
     gtk_widget_add_css_class(dot, "tn-dot");
     gtk_widget_add_css_class(dot, "tn-dot-offline");
@@ -304,6 +317,11 @@ GtkWidget* makeHero(Core& core,ui::Page which) {
     gtk_widget_set_hexpand(subtitle, TRUE);
     gtk_widget_add_css_class(subtitle, "tn-hero-subtitle");
     gtk_box_append(GTK_BOX(status), subtitle);
+    auto count=gtk_label_new(ui::deviceCountLabel(core.model).c_str());
+    gtk_label_set_ellipsize(GTK_LABEL(count),PANGO_ELLIPSIZE_END);
+    gtk_widget_add_css_class(count,"tn-hero-count");
+    gtk_widget_set_visible(count,!core.compactLayout&&core.model.state==ui::State::Connected);
+    gtk_box_append(GTK_BOX(status),count);core.heroCounts.push_back(count);
     gtk_box_append(GTK_BOX(texts), status);
     gtk_box_append(GTK_BOX(hero), texts);
 
@@ -331,6 +349,8 @@ void accountAction(Core& c){
         c.model.signedIn?tr("退出登录","Sign out"):tr("登录账号","Sign in");
     presentAction(c.accountButton,label,c.model.signedIn?"system-log-out-symbolic":"system-users-symbolic",
                   tr("账号","Account"),c.compactLayout);
+    if(!c.model.signedIn&&!c.model.official)gtk_widget_add_css_class(c.accountButton,"tn-primary");
+    else gtk_widget_remove_css_class(c.accountButton,"tn-primary");
 }
 void syncBackendButton(Core& c){
     if(!c.backendRow)return;
@@ -391,14 +411,17 @@ void onSwitchBackend(GtkButton*,gpointer data){
         c.backendNotice.clear();syncBackendButton(c);
     }
 }
-void setCompact(Core& c,bool small,GtkWidget* page){
-    c.compactLayout=small;
+void setNavigationCompact(Core& c,bool small){
     for(auto [key,visible]:{std::pair{"tn-wide-tabs",!small},{"tn-narrow-tabs",small},{"tn-narrow-title",small}}){
         if(auto w=static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(c.window),key)))gtk_widget_set_visible(w,visible);
     }
-
+    if(c.refreshLabel)gtk_widget_set_visible(c.refreshLabel,!small);
+}
+void setCompact(Core& c,bool small,GtkWidget* page){
+    c.compactLayout=small;
     for(auto pane:c.pageBodies){gtk_widget_set_margin_start(pane,small?ui::compactInset:ui::inset);gtk_widget_set_margin_end(pane,small?ui::compactInset:ui::inset);}
     for(auto icon:c.rowIcons)gtk_widget_set_visible(icon,!small);
+    for(auto count:c.heroCounts)gtk_widget_set_visible(count,!small&&c.model.state==ui::State::Connected);
     syncBackendButton(c);
     for(const auto& a:c.adaptiveActions)presentAction(a.widget,a.label,a.icon,a.context,small);
     accountAction(c);
@@ -517,6 +540,11 @@ struct GtkView {
     GtkWidget* list = nullptr;
 
     void header(ui::Page which) { gtk_box_append(GTK_BOX(page), makeHero(core,which)); }
+    void group(const ui::Label& title,int){
+        auto heading=gtk_label_new(title.get());gtk_label_set_xalign(GTK_LABEL(heading),0);
+        gtk_widget_add_css_class(heading,"tn-group-title");gtk_widget_set_margin_top(heading,6);
+        gtk_widget_set_margin_start(heading,2);gtk_box_append(GTK_BOX(page),heading);
+    }
     void card(int, int) { list = addCard(page); }
     void row(const ui::Row& spec, int) {
         GtkWidget* widget = nullptr;
@@ -622,7 +650,11 @@ struct GtkView {
                 "avatar-default-symbolic","computer-symbolic","network-workgroup-symbolic","folder-symbolic",
                 "folder-remote-symbolic","system-shutdown-symbolic","view-refresh-symbolic",
                 "emblem-system-symbolic","input-keyboard-symbolic"};
-            auto icon=gtk_image_new_from_icon_name(ui::networkControl(spec.control)?"network-wired-symbolic":settingsIcons[int(spec.control)]);
+            constexpr const char* networkIcons[]={
+                "network-transmit-receive-symbolic","network-wired-symbolic","network-server-symbolic",
+                "network-transmit-symbolic","go-jump-symbolic","network-receive-symbolic","security-high-symbolic",
+                "emblem-system-symbolic","network-server-symbolic","network-wired-symbolic","network-wired-symbolic"};
+            auto icon=gtk_image_new_from_icon_name(ui::networkControl(spec.control)?networkIcons[int(spec.control)-ui::networkFirst]:settingsIcons[int(spec.control)]);
             gtk_image_set_pixel_size(GTK_IMAGE(icon),18);
             gtk_widget_add_css_class(icon,"dim-label");
             gtk_widget_set_valign(icon,GTK_ALIGN_CENTER);
@@ -646,14 +678,35 @@ void Core::toast(const string& body, bool error) {
     adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(toastOverlay), item);
 }
 
+void Core::syncRefreshUi(){
+    if(!refreshButton)return;
+    gtk_widget_set_sensitive(refreshButton,canGlobalRefresh());
+    // Keep the toolbar width stable; the status strip and sensitivity show work.
+    gtk_widget_set_tooltip_text(refreshButton,refreshing?ui::refreshing.get():ui::refreshAll.get());
+    gtk_accessible_update_property(GTK_ACCESSIBLE(refreshButton),GTK_ACCESSIBLE_PROPERTY_LABEL,
+        refreshing?ui::refreshing.get():ui::refreshAll.get(),-1);
+}
+void Core::refreshAll(){
+    if(!canGlobalRefresh())return;
+    confirmBackend=Backend::Unavailable;
+    if(deviceButton)gtk_menu_button_popdown(GTK_MENU_BUTTON(deviceButton));
+    if(exitButton)gtk_menu_button_popdown(GTK_MENU_BUTTON(exitButton));
+    try{
+        applySettingsUi();refresh(false,true);
+        if(window)if(auto drive=static_cast<DrivePane*>(g_object_get_data(G_OBJECT(window),"tn-sharing-pane")))drive->refresh();
+    }catch(...){refreshing=false;applyNetworkUi();toast(tr("无法刷新，请重试。","Could not refresh. Try again."),true);}
+}
 void Core::applyNetworkUi() {
     if (!window || updatingUi) return;
     updatingUi = true;
+    syncRefreshUi();
     for(auto sub:heroSubtitles)gtk_label_set_text(GTK_LABEL(sub),model.subtitle.c_str());
     for(auto dot:heroDots){
         for(auto css:{"tn-dot-online","tn-dot-offline","tn-dot-error"})gtk_widget_remove_css_class(dot,css);
-        gtk_widget_add_css_class(dot,model.busy()?"tn-dot-offline":model.state==ui::State::Connected?"tn-dot-online":"tn-dot-error");
+        gtk_widget_add_css_class(dot,model.state==ui::State::Connected?"tn-dot-online":model.state==ui::State::Failed?"tn-dot-error":"tn-dot-offline");
     }
+    auto count=ui::deviceCountLabel(model);
+    for(auto w:heroCounts){gtk_label_set_text(GTK_LABEL(w),count.c_str());gtk_widget_set_visible(w,!compactLayout&&!count.empty());}
     if(!model.busy()&&model.backendKnown&&model.serviceReady&&
         ((model.official&&confirmBackend==Backend::Official)||(!model.official&&confirmBackend==Backend::Private)))confirmBackend=Backend::Unavailable;
     syncBackendButton(*this);
@@ -725,18 +778,26 @@ void buildWindow(Core& core,const char* driveHelper) {
     gtk_widget_set_valign(brand,GTK_ALIGN_CENTER);
     adw_header_bar_pack_start(ADW_HEADER_BAR(header),brand);
     g_object_set_data(G_OBJECT(window),"tn-app-logo",brand);
+    core.refreshButton=gtk_button_new();gtk_widget_add_css_class(core.refreshButton,"tn-global-refresh");
+    auto refreshContent=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,5);
+    gtk_box_append(GTK_BOX(refreshContent),gtk_image_new_from_icon_name("view-refresh-symbolic"));
+    core.refreshLabel=gtk_label_new(ui::refreshShort.get());gtk_box_append(GTK_BOX(refreshContent),core.refreshLabel);
+    gtk_button_set_child(GTK_BUTTON(core.refreshButton),refreshContent);
+    g_signal_connect_swapped(core.refreshButton,"clicked",G_CALLBACK(+[](Core* c){c->refreshAll();}),&core);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header),core.refreshButton);
+    g_object_set_data(G_OBJECT(window),"tn-global-refresh",core.refreshButton);
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar), header);
 
     auto* stack=GTK_STACK(gtk_stack_new());gtk_stack_set_hhomogeneous(stack,FALSE);gtk_stack_set_vhomogeneous(stack,FALSE);
     gtk_stack_set_transition_type(stack,GTK_STACK_TRANSITION_TYPE_CROSSFADE);
-    auto* tabs=gtk_stack_switcher_new();gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(tabs),stack);
+    auto* tabs=gtk_stack_switcher_new();gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(tabs),stack);gtk_widget_add_css_class(tabs,"tn-nav");
     // GNOME window controls and the tabs need a wide header.
     // Keep window controls accessible and move navigation below them on narrow windows.
     auto titleBox=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,0),compactTitle=gtk_label_new("TailNova");
     gtk_widget_add_css_class(compactTitle,"heading");gtk_box_append(GTK_BOX(titleBox),compactTitle);gtk_box_append(GTK_BOX(titleBox),tabs);
     adw_header_bar_set_title_widget(ADW_HEADER_BAR(header),titleBox);
     auto narrowTabs=gtk_stack_switcher_new();gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(narrowTabs),stack);
-    gtk_widget_add_css_class(narrowTabs,"tn-narrow-tabs");gtk_widget_set_halign(narrowTabs,GTK_ALIGN_FILL);
+    gtk_widget_add_css_class(narrowTabs,"tn-narrow-tabs");gtk_widget_add_css_class(narrowTabs,"tn-nav");gtk_widget_set_halign(narrowTabs,GTK_ALIGN_FILL);
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar),narrowTabs);
     g_object_set_data(G_OBJECT(window),"tn-wide-tabs",tabs);g_object_set_data(G_OBJECT(window),"tn-narrow-title",compactTitle);
     g_object_set_data(G_OBJECT(window),"tn-narrow-tabs",narrowTabs);
@@ -748,19 +809,19 @@ void buildWindow(Core& core,const char* driveHelper) {
         gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll),GTK_WIDGET(col));
         gtk_stack_add_titled(stack,scroll,id,ui::sections[index].get());
     };
-    core.pageBodies.clear();core.heroDots.clear();core.heroSubtitles.clear();core.rowIcons.clear();
+    core.pageBodies.clear();core.heroDots.clear();core.heroSubtitles.clear();core.heroCounts.clear();core.rowIcons.clear();
     auto group=[&](ui::Page which){
         auto box=gtk_box_new(GTK_ORIENTATION_VERTICAL,9);gtk_widget_add_css_class(box,"tn-page");
         gtk_widget_set_margin_start(box,ui::inset);gtk_widget_set_margin_end(box,ui::inset);
         gtk_widget_set_margin_top(box,12);gtk_widget_set_margin_bottom(box,ui::inset);
         GtkView view{core,box};
-        core.pageBodies.push_back(box);view.header(which);
+        core.pageBodies.push_back(box);
         if(which==ui::Page::Settings)page=box;
-        if(which==ui::Page::Shares){auto shares=DrivePane::create(driveHelper);gtk_box_append(GTK_BOX(box),shares);
+        if(which==ui::Page::Shares){view.header(which);auto shares=DrivePane::create(driveHelper);gtk_box_append(GTK_BOX(box),shares);
             auto ref=static_cast<std::shared_ptr<DrivePane>*>(g_object_get_data(G_OBJECT(shares),"tn-drive"));
-            (*ref)->hero=gtk_widget_get_first_child(box);gtk_widget_set_visible((*ref)->hero,FALSE);
+            (*ref)->hero=gtk_widget_get_first_child(box);
             g_object_set_data(G_OBJECT(window),"tn-sharing-pane",ref->get());return box;}
-        view.card(0,0);for(auto r:ui::rows(which))if(ui::onPage(r.control,which))view.row(r,0);
+        ui::section(view,which);
         return box;
     };
     for(auto which:{ui::Page::Settings,ui::Page::Network,ui::Page::Shares}){
@@ -781,13 +842,25 @@ void buildWindow(Core& core,const char* driveHelper) {
     auto* compact=adw_breakpoint_new(adw_breakpoint_condition_new_length(ADW_BREAKPOINT_CONDITION_MAX_WIDTH,
         ui::compactBelow-1,ADW_LENGTH_UNIT_PX));
     g_signal_connect_object(compact,"apply",G_CALLBACK(+[](AdwBreakpoint*,gpointer p){
-        auto* w=GTK_WIDGET(p);setCompact(*static_cast<Core*>(g_object_get_data(G_OBJECT(w),"tn-core")),true,w);
+        auto* w=GTK_WIDGET(p);auto& c=*static_cast<Core*>(g_object_get_data(G_OBJECT(w),"tn-core"));
+        setCompact(c,true,w);setNavigationCompact(c,true);
     }),G_OBJECT(page),G_CONNECT_DEFAULT);
     g_signal_connect_object(compact,"unapply",G_CALLBACK(+[](AdwBreakpoint*,gpointer p){
-        auto* w=GTK_WIDGET(p);setCompact(*static_cast<Core*>(g_object_get_data(G_OBJECT(w),"tn-core")),false,w);
+        auto* w=GTK_WIDGET(p);auto& c=*static_cast<Core*>(g_object_get_data(G_OBJECT(w),"tn-core"));
+        setCompact(c,false,w);setNavigationCompact(c,false);
     }),G_OBJECT(page),G_CONNECT_DEFAULT);
     adw_application_window_add_breakpoint(ADW_APPLICATION_WINDOW(window),compact);
-    setCompact(core,false,page);
+    auto* navCompact=adw_breakpoint_new(adw_breakpoint_condition_new_and(
+        adw_breakpoint_condition_new_length(ADW_BREAKPOINT_CONDITION_MIN_WIDTH,ui::compactBelow,ADW_LENGTH_UNIT_PX),
+        adw_breakpoint_condition_new_length(ADW_BREAKPOINT_CONDITION_MAX_WIDTH,ui::navCompactBelow-1,ADW_LENGTH_UNIT_PX)));
+    g_signal_connect_object(navCompact,"apply",G_CALLBACK(+[](AdwBreakpoint*,gpointer p){
+        setNavigationCompact(*static_cast<Core*>(g_object_get_data(G_OBJECT(p),"tn-core")),true);
+    }),G_OBJECT(page),G_CONNECT_DEFAULT);
+    g_signal_connect_object(navCompact,"unapply",G_CALLBACK(+[](AdwBreakpoint*,gpointer p){
+        setNavigationCompact(*static_cast<Core*>(g_object_get_data(G_OBJECT(p),"tn-core")),false);
+    }),G_OBJECT(page),G_CONNECT_DEFAULT);
+    adw_application_window_add_breakpoint(ADW_APPLICATION_WINDOW(window),navCompact);
+    setCompact(core,false,page);setNavigationCompact(core,false);
 
     auto* keys=gtk_event_controller_key_new();
     g_signal_connect(keys,"key-pressed",G_CALLBACK(+[](GtkEventControllerKey*,guint key,guint,GdkModifierType mods,gpointer data)->gboolean{
@@ -797,8 +870,9 @@ void buildWindow(Core& core,const char* driveHelper) {
             gtk_stack_set_visible_child_name(stack,ui::pageKeys[key-GDK_KEY_1]);return TRUE;
         }
         if(key!=GDK_KEY_F5)return FALSE;
-        static_cast<Core*>(data)->refresh();return TRUE;
+        static_cast<Core*>(data)->refreshAll();return TRUE;
     }),&core);
+    gtk_event_controller_set_propagation_phase(keys,GTK_PHASE_CAPTURE);
     gtk_widget_add_controller(window,keys);
     guint poll=g_timeout_add_seconds(15,+[](gpointer data)->gboolean{
         auto& c=*static_cast<Core*>(data);

@@ -25,7 +25,7 @@ Sign in to the same Tailscale account on both devices and keep them online.
 
 | Action | Android | Windows | Linux |
 | --- | --- | --- | --- |
-| Send files | Select files in **Send**, or share them to TailNova from another app | Copy files and press your shortcut, or drag them onto the TailNova tray icon | Copy files and press your shortcut, or install `python3-nautilus` to send from the Nautilus context menu |
+| Send files | Select files in **Send**, or share them to TailNova from another app | Copy files and press your shortcut | Copy files and press your shortcut, or install `python3-nautilus` to send from the Nautilus context menu |
 | Send text or images | Enter text in **Send**, or send an image as a file | Copy text or an image and press your shortcut | Copy text or an image and press your shortcut |
 | Choose a recipient | Select a device when sending | Use a default device or choose each time | Use a default device or choose each time |
 | Receive transfers | Even while the screen is locked | Desktop must be unlocked | Desktop must be unlocked |

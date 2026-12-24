@@ -115,6 +115,19 @@ void testDesktopUi() {
         ui::Control::Drive,ui::Control::Autostart,ui::Control::AppUpdate,ui::Control::CoreUpdate,ui::Control::Shortcut};
     static_assert(std::size(ui::settings)==std::size(order));
     for(size_t k=0;k<std::size(order);++k)require(ui::settings[k].control==order[k]);
+    for(auto page:{ui::Page::Settings,ui::Page::Network}){
+        std::set<ui::Control> seen;int last=ui::headerHeight;
+        for(const auto& group:ui::groups(page)){
+            require(!group.controls.empty()&&*group.title.get());
+            for(auto control:group.controls){
+                require(seen.insert(control).second&&control!=ui::Control::Drive&&ui::rowFor(control).control==control);
+                auto y=ui::rowTop(page,control,false);require(y>=last);
+                last=y+ui::rowFor(control).height;
+                require(ui::rowTop(page,control,true)+ui::rowHeight(ui::rowFor(control),true)<=ui::sectionHeight(page,true));
+            }
+        }
+        require(seen.size()==size_t(page==ui::Page::Settings?8:ui::networkCount)&&last<ui::sectionHeight(page,false));
+    }
     auto fresh=ui::Devices::from(parseStatus(R"({"BackendState":"NeedsLogin","Version":"1.106.6-test-build"})"));
     require(fresh.coreVersion==TN_TEXT("1.106.6") && *ui::appVersion());
 
@@ -204,4 +217,38 @@ void testSendProgress(){
         auto n=std::min({size_t(7),size,wire.size()-offset});memcpy(data,wire.data()+offset,n);offset+=n;return n;
     },[&](auto records){++events;if(events==1)require(!records);else require(records&&records->empty());});
     require(events==2);
+
+    // Real rate samples are monotonic, per file and independent of the total.
+    auto speed=book.add(p);
+    require(speed->preparing());
+    speed->file(1,TN_TEXT("a b.txt"),{});
+    auto now=SendProgress::Clock::now();
+    speed->bytes(1,512,{},false,now-std::chrono::seconds(2));
+    require(!speed->snapshot().speed);
+    speed->bytes(1,2560,{},false,now-std::chrono::seconds(1));
+    require(speed->snapshot().speed==2048&&sendSpeed(speed->snapshot())==TN_TEXT("2.0 KiB/s"));
+    speed->bytes(1,2560,{},false,now);
+    require(speed->snapshot().speed==0&&!speed->snapshot().fraction());
+    speed->file(2,TN_TEXT("folder.zip"),{});
+    require(!speed->snapshot().speed&&!speed->snapshot().measured);
+    speed->bytes(2,100,{},false,now-std::chrono::seconds(5));
+    speed->bytes(2,200,{},false,now-std::chrono::seconds(4));
+    require(!speed->snapshot().speed); // stale measurements are not shown
+
+    // Cancel affects exactly the selected ID, including a task waiting in line.
+    auto queued=book.add(p),next=book.add(p);
+    Jobs jobs; jobs.push(Job{p,"peer",queued});jobs.push(Job{p,"peer",next});
+    book.cancel(queued->snapshot().id);
+    require(queued->snapshot().phase==SendPhase::Cancelled&&!queued->preparing());
+    require(!Job{p,"peer",queued}.deliver()); // must not touch the network
+    Job job;require(jobs.pop(job)&&job.progress==next);jobs.finish();require(jobs.empty());
+    book.cancel(speed->snapshot().id);
+    require(speed->snapshot().phase==SendPhase::Cancelling&&speed->cancelRequested()&&!next->cancelRequested());
+    rejects([&]{speed->checkCancelled();});
+    speed->bytes(2,900,{},false); // late watcher events must not undo cancellation
+    require(speed->snapshot().phase==SendPhase::Cancelling);
+    speed->fail({});require(speed->snapshot().phase==SendPhase::Cancelled&&!speed->snapshot().cancellable());
+    book.cancel(speed->snapshot().id);require(speed->snapshot().terminal());
+    next->complete();book.cancel(next->snapshot().id);
+    require(next->snapshot().phase==SendPhase::Complete&&!next->cancelRequested());
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "../../desktop/common/files.hpp"
-#include "../../desktop/common/ui.hpp"
+#include "../../desktop/common/workspace.hpp"
 #include "../../desktop/common/clipboard.hpp"
 #include "queue.hpp"
 #include "transport.hpp"

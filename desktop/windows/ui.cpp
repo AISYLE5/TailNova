@@ -73,18 +73,55 @@ struct Window:Canvas {
     Handle accountProcess,updateProcess,appCheckProcess;
     int offset=0,hover=0,pressed=0,focus=0;
     ui::Page page=ui::Page::Settings;
-    HWND tabs[ui::pageCount]{},clip{},drive{};std::shared_ptr<void> driveState;
+    HWND tabs[ui::pageCount]{},refreshButton{},refreshTip{},clip{},drive{};std::shared_ptr<void> driveState;
+    bool refreshWasBusy=false,refreshWasEnabled=true;
+#ifdef TN_RESIZE_TEST
+    int fixtureRefreshes=0;
+#endif
     HINSTANCE fixtureResources{};bool fixture=false;
     HICON brandIcon=nullptr;int brandPixels=0;
     ~Window(){if(brandIcon)DestroyIcon(brandIcon);}
     int bar=0,driveHeight=660,returnScroll=0,driveViewHeight=-1;bool formLayout=false,guideOnly=false;
 #include "scroll-rail.inc"
+    static constexpr int refreshId=90;
+    bool canRefresh()const{return !coreSwitch&&!query&&!netEdit&&!accountProcess&&!updateProcess&&!networkMenu&&!editing;}
+    void syncRefreshControl(){
+        if(!refreshButton)return;
+        bool enabled=canRefresh(),busy=bool(query);
+        bool changed=enabled!=refreshWasEnabled||busy!=refreshWasBusy;
+        if(enabled!=refreshWasEnabled){refreshWasEnabled=enabled;EnableWindow(refreshButton,enabled);}
+        if(busy!=refreshWasBusy){
+            refreshWasBusy=busy;SetWindowTextW(refreshButton,busy?ui::refreshing.get():ui::refreshAll.get());
+        }
+        if(changed)InvalidateRect(refreshButton,nullptr,FALSE);
+    }
+    void refreshGlobal(){
+        if(!canRefresh())return;
+        closePicker();confirmCore=confirmLogout=false;
+#ifdef TN_RESIZE_TEST
+        if(fixture){++fixtureRefreshes;repaint();return;}
+#endif
+        try{
+            reload(false,true);
+            if(drive)PostMessageW(drive,TN_DRIVE_CHECK,0,0);
+        }catch(...){query.reset();repaint();notify(tr(L"无法刷新，请重试。",L"Could not refresh. Try again."));}
+    }
     void controls(){
         bar=54;
         rail=CreateWindowW(L"SCROLLBAR",tr(L"滚动",L"Scroll"),WS_CHILD|SBS_VERT,0,0,1,1,hwnd,(HMENU)(INT_PTR)79,GetModuleHandleW(nullptr),nullptr);
         if(rail)SetWindowSubclass(rail,railProc,1,(DWORD_PTR)this);
         for(int i=0;i<ui::pageCount;++i)tabs[i]=CreateWindowW(L"BUTTON",ui::sections[i].get(),
             WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,0,0,1,1,hwnd,(HMENU)(INT_PTR)(80+i),GetModuleHandleW(nullptr),nullptr);
+        refreshButton=CreateWindowW(L"BUTTON",ui::refreshAll.get(),WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,
+            0,0,1,1,hwnd,(HMENU)(INT_PTR)refreshId,GetModuleHandleW(nullptr),nullptr);
+        require(refreshButton);
+        refreshTip=CreateWindowExW(WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,WS_POPUP|TTS_ALWAYSTIP|TTS_NOPREFIX,
+            CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
+        if(refreshTip){
+            TOOLINFOW tip{sizeof tip};tip.uFlags=TTF_IDISHWND|TTF_SUBCLASS;tip.hwnd=hwnd;
+            tip.uId=reinterpret_cast<UINT_PTR>(refreshButton);tip.lpszText=const_cast<wchar_t*>(ui::refreshAll.get());
+            SendMessageW(refreshTip,TTM_ADDTOOLW,0,reinterpret_cast<LPARAM>(&tip));
+        }
         clip=CreateWindowExW(WS_EX_CONTROLPARENT,L"STATIC",L"",WS_CHILD|WS_CLIPCHILDREN,0,0,1,1,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
     }
     void place(){
@@ -92,8 +129,14 @@ struct Window:Canvas {
         RECT r{};GetClientRect(hwnd,&r);int top=MulDiv(bar,dpi,96),h=std::max(1,(int)r.bottom-top);
         int railWidth=rail&&total>viewport?MulDiv(14,dpi,96):0;
         if(railWidth)SetWindowPos(rail,HWND_TOP,r.right-railWidth,top,railWidth,h,SWP_NOACTIVATE);
-        int w=std::max(1,(int)r.right-railWidth),tab=std::min(MulDiv(108,dpi,96),w/ui::pageCount),x=(w-ui::pageCount*tab)/2;
-        for(int i=0;i<ui::pageCount;++i)MoveWindow(tabs[i],x+i*tab,MulDiv(7,dpi,96),tab,MulDiv(39,dpi,96),TRUE);
+        int w=std::max(1,(int)r.right-railWidth);
+        int margin=MulDiv(12,dpi,96),refreshWidth=MulDiv(MulDiv(w,96,dpi)>=ui::navCompactBelow?104:38,dpi,96);
+        int refreshX=std::max(margin,w-margin-refreshWidth);
+        MoveWindow(refreshButton,refreshX,MulDiv(8,dpi,96),refreshWidth,MulDiv(38,dpi,96),TRUE);
+        int left=MulDiv(w,96,dpi)>650?MulDiv(164,dpi,96):margin;
+        int space=std::max(3,refreshX-margin-left);
+        int tab=std::min(MulDiv(104,dpi,96),space/ui::pageCount),x=std::clamp((w-ui::pageCount*tab)/2,left,std::max(left,refreshX-margin-ui::pageCount*tab));
+        for(int i=0;i<ui::pageCount;++i)MoveWindow(tabs[i],x+i*tab,MulDiv(8,dpi,96),tab,MulDiv(38,dpi,96),TRUE);
         int head=(formLayout||guideOnly)?0:ui::headerHeight;
         int header=std::max(0,MulDiv(head-scroll,dpi,96));
         int col=std::min(w,MulDiv(ui::pageWidthLimit(page),dpi,96));
@@ -123,27 +166,31 @@ struct Window:Canvas {
             ShowWindow(drive,SW_SHOWNOACTIVATE);
         }
         confirmCore=false;confirmLogout=false;closePicker();cancelEdit();focus=hover=pressed=0;scroll=0;page=next;
-        ShowWindow(clip,page==ui::Page::Shares?SW_SHOWNOACTIVATE:SW_HIDE);
-        if(page==ui::Page::Shares&&!fixture)PostMessageW(drive,TN_DRIVE_CHECK,0,0);
+        if(page!=ui::Page::Shares)ShowWindow(clip,SW_HIDE);
         if(page==ui::Page::Network&&!fixture)reload(true);
         RECT r{};GetClientRect(hwnd,&r);
-        SendMessageW(hwnd,WM_SIZE,0,MAKELPARAM(r.right,r.bottom));SetFocus(hwnd);
+        SendMessageW(hwnd,WM_SIZE,0,MAKELPARAM(r.right,r.bottom));
+        // Complete the page's layout before exposing child controls.
+        if(page==ui::Page::Shares){ShowWindow(clip,SW_SHOWNOACTIVATE);if(!fixture)PostMessageW(drive,TN_DRIVE_CHECK,0,0);}
+        SetFocus(hwnd);
         for(auto t:tabs)InvalidateRect(t,nullptr,TRUE);
         repaint();
     }
     bool navDraw(DRAWITEMSTRUCT* a){
-        if(!a||a->CtlID<80||a->CtlID>=80+ui::pageCount)return false;
+        if(!a||(a->CtlID!=refreshId&&(a->CtlID<80||a->CtlID>=80+ui::pageCount)))return false;
         begin(a->hDC,a->rcItem,float(dpi));dc->SetTransform(D2D1::Matrix3x2F::Identity());
         auto d=dc->GetSize();float w=d.width,h=d.height;dc->Clear(D2D1::ColorF(c.bg));
-        bool selected=(int)page==(int)a->CtlID-80;
-        if(selected||(a->itemState&ODS_SELECTED))box({3,3,w-3,h-3},(h-6)/2,c.tint);
+        bool refresh=a->CtlID==refreshId,selected=!refresh&&int(page)==int(a->CtlID)-80;
+        bool down=a->itemState&ODS_SELECTED,disabled=a->itemState&ODS_DISABLED;
+        unsigned bg=selected?c.button:down?c.tint:c.panel,fg=selected?c.onButton:disabled?c.muted:refresh?c.ink:c.muted;
+        box({2,2,w-2,h-2},9,bg,contrastMode()?c.line:0);
         if(desktopFocusCue(a->hwndItem,a->itemState))
-            dc->DrawRoundedRectangle(D2D1::RoundedRect({3,2,w-3,h-2},8,8),paint(c.ink),1.2f);
-        unsigned fg=selected?c.ink:c.muted;
-        if(a->CtlID==80)text(L"\uE713",{w/2-38,0,w/2-13,h},fg,Symbol,true);
-        else if(a->CtlID==80+(int)ui::Page::Network)text(L"\uE774",{w/2-38,0,w/2-13,h},fg,Symbol,true);
-        else folder(w/2-34,h/2-9,fg);
-        text(ui::sections[a->CtlID-80].get(),{w/2-12,0,w-6,h},fg,selected?Medium:Body);
+            dc->DrawRoundedRectangle(D2D1::RoundedRect({2,2,w-2,h-2},9,9),paint(c.ink),1.2f);
+        if(refresh){
+            bool wide=w>=84;
+            text(L"\uE72C",{wide?7.f:0.f,0,wide?29.f:w,h},fg,Symbol,true);
+            if(wide)text(query?ui::refreshing.get():ui::refreshShort.get(),{29,0,w-5,h},fg,Small,true);
+        }else text(ui::sections[a->CtlID-80].get(),{4,0,w-4,h},fg,selected?Medium:Body,true);
         if(FAILED(dc->EndDraw()))dc.Reset();
         return true;
     }
@@ -152,11 +199,11 @@ struct Window:Canvas {
     Rect deviceBounds{},keyBounds{},backendBounds{};
     float origin=0,right=0,pad=ui::inset,labelX=ui::inset+18;
     bool compact=false;
-    int total=ui::contentHeight;
+    int total=ui::sectionHeight(ui::Page::Settings,false),cardTop=ui::headerHeight;
     int visiblePickerRows() const {
         return std::min(rowCount(),std::clamp((viewport-20)/itemHeight,1,pickerRows));
     }
-    int scroll=0,viewport=ui::contentHeight,wheel=0;
+    int scroll=0,viewport=ui::sectionHeight(ui::Page::Settings,false),wheel=0;
     void scrollTo(int position) {
         int next=std::clamp(position,0,std::max(0,total-viewport));
         if (scroll==next) return;
@@ -192,7 +239,7 @@ struct Window:Canvas {
         recvPath=wide(receiveDir());
         code=hotkey();
     }
-    void repaint() { InvalidateRect(hwnd,nullptr,FALSE); }
+    void repaint() { syncRefreshControl();InvalidateRect(hwnd,nullptr,FALSE); }
     void theme() {
         dark=isDark();
         BOOL d=dark;
@@ -207,13 +254,15 @@ struct Window:Canvas {
             DwmSetWindowAttribute(hwnd,35,&bg,sizeof bg); // DWMWA_CAPTION_COLOR
             DwmSetWindowAttribute(hwnd,36,&fg,sizeof fg); // DWMWA_TEXT_COLOR
         }
+        for(auto t:tabs)if(t)InvalidateRect(t,nullptr,FALSE);
+        if(refreshButton)InvalidateRect(refreshButton,nullptr,FALSE);
         repaint();
     }
-    void reload(bool quiet=false) {
+    void reload(bool quiet=false,bool all=false) {
         if(coreSwitch || query || netEdit || (quiet && (editing || open || accountProcess || networkMenu)))return;
-        if(!quiet){open=false;readSettings();model={};}
+        if(!quiet){open=false;readSettings();model={};if(all)model.subtitle=ui::refreshing.get();}
         query=std::make_shared<Result>();
-        query->withPrefs=page==ui::Page::Network;
+        query->withPrefs=all||page==ui::Page::Network;
         worker([q=query,w=hwnd] {
             q->model=ui::Devices::load(q->withPrefs);
             q->ready=true;
@@ -349,7 +398,7 @@ struct Window:Canvas {
         unsigned ink=!enabled?c.muted:primary?c.onButton:flat?c.accent:c.ink;
         if (primary && enabled && focus==id) box({r.left-3,r.top-3,r.right+3,r.bottom+3},12,c.bg,c.accent);
         if(!primary&&!flat)fill=hot?c.tint:c.bg;
-        box(r,(r.bottom-r.top)/2,fill,enabled&&focus==id?c.accent:contrastMode()?c.line:0);
+        box(r,9,fill,enabled&&focus==id?c.accent:contrastMode()?c.line:0);
         text(s,r,ink,style,true);
     }
     void toggle(Rect r,bool on) {
@@ -357,19 +406,25 @@ struct Window:Canvas {
         float cx=on?r.right-11:r.left+11;
         box({cx-8,r.top+3,cx+8,r.bottom-3},8,on?c.onButton:c.panel,on?0:c.muted);
     }
-    void header() {
-        text(ui::sections[(int)page].get(),{pad,16,right,46},c.ink,Title);
-        box({pad,53,pad+6,59},3,model.busy()?c.muted:model.state==ui::State::Connected?c.good:c.bad);
-        text(model.subtitle,{pad+14,48,right,70},c.muted,Small);
+    void header(ui::Page which) {
+        text(ui::sections[(int)which].get(),{pad,10,right,43},c.ink,Title);
+        box({pad,48,right,82},10,c.panel,contrastMode()?c.line:0);
+        auto dot=model.state==ui::State::Connected?c.good:model.state==ui::State::Failed?c.bad:c.muted;
+        box({pad+12,61,pad+20,69},4,dot);
+        auto count=compact?wstring{}:ui::deviceCountLabel(model);
+        text(model.subtitle,{pad+28,48,count.empty()?right-12:right-150,82},c.ink,Small);
+        if(!count.empty())text(count,{right-150,48,right-12,82},c.muted,Small,false,true);
     }
-    // Individual settings are flat, independently rounded surfaces. The shared
-    // geometry still drives focus order, keyboard navigation and resize behavior.
-    void card(float,float) {}
+    void group(const ui::Label& title,int y){
+        text(title.get(),{pad+2,float(y),right,float(y+ui::groupTitleHeight-4)},c.muted,Medium);
+    }
+    void card(int y,int height){cardTop=y;box({pad,float(y),right,float(y+height)},14,c.panel,contrastMode()?c.line:0);}
     void rowIcon(ui::Control control,float y,int height){
         constexpr const wchar_t* glyphs[]={L"\uE77B",L"\uE950",L"\uE772",L"\uE8B7",L"\uE72D",L"\uE7E8",L"\uE895",L"\uE713",L"\uE765"};
+        constexpr const wchar_t* networkSymbols[]={L"\uE774",L"\uE772",L"\uE774",L"\uE72D",L"\uE950",L"\uE72D",L"\uE72E",L"\uE713",L"\uE774",L"\uE950",L"\uE950"};
         float x=pad+12,cy=y+height/2.f;
         if(control==ui::Control::Folder)folder(x+6,cy-9,c.muted);
-        else text(ui::networkControl(control)?L"\uE774":glyphs[(int)control],{x,cy-15,x+30,cy+15},c.muted,Symbol,true);
+        else text(ui::networkControl(control)?networkSymbols[int(control)-ui::networkFirst]:glyphs[(int)control],{x,cy-15,x+30,cy+15},c.muted,Symbol,true);
     }
     void networkRow(const ui::Row& spec,float y){
         auto control=spec.control;int id=networkId+int(control)-ui::networkFirst;
@@ -388,7 +443,7 @@ struct Window:Canvas {
             return;
         }
         if(!compact)rowIcon(control,y,spec.height);
-        Rect action=compact?Rect{labelX,y+51,right-16,y+86}:Rect{right-130,y+11,right-16,y+47};
+        Rect action=compact?Rect{labelX,y+51,right-16,y+86}:Rect{right-16-ui::actionWidth,y+11,right-16,y+47};
         float end=compact?right-16:action.left-12;
         wstring sub,caption;
         switch(control){
@@ -408,7 +463,7 @@ struct Window:Canvas {
     }
     void row(const ui::Row& spec,float y) {
         const auto label=spec.label.get();
-        box({pad,y+2,right,y+spec.height-2},15,c.panel,contrastMode()?c.line:0);
+        if(y>cardTop)line(labelX,y,right-16,y,c.line);
         if(ui::networkControl(spec.control)){networkRow(spec,y);return;}
         if(spec.control==ui::Control::Autostart){
             if(hover==autostartId)box({pad+6,y+2,right-6,y+spec.height-2},10,c.tint);
@@ -420,7 +475,7 @@ struct Window:Canvas {
         if(!compact)rowIcon(spec.control,y,spec.height);
         // The label and action share a row at normal widths. On a narrow
         // window the entire text lane is available, with the same action below.
-        Rect action=compact?Rect{labelX,y+51,right-16,y+86}:Rect{right-130,y+11,right-16,y+47};
+        Rect action=compact?Rect{labelX,y+51,right-16,y+86}:Rect{right-16-ui::actionWidth,y+11,right-16,y+47};
         const float end=compact?right-16:action.left-12;
         const wchar_t* caption=L"";wstring sub;int id=0;bool enabled=true,primary=false,bad=false;
         switch(spec.control){
@@ -510,13 +565,14 @@ struct Window:Canvas {
         pad=compact?ui::compactInset:ui::inset;
         right=pageWidth-pad;labelX=pad+(compact?14:54);
         dc->SetTransform(D2D1::Matrix3x2F::Translation(origin,float(bar-scroll)));
-        if(page==ui::Page::Shares){if(!formLayout&&!guideOnly)header();}else ui::section(*this,page,compact);
+        if(page==ui::Page::Shares){if(!formLayout&&!guideOnly)header(page);}else ui::section(*this,page,compact);
         if (open && !model.busy()) picker();
-        bool showBrand=bar&&width>625;
+        bool showBrand=bar&&width>650;
         if(bar){
             dc->SetTransform(D2D1::Matrix3x2F::Identity());
             dc->FillRectangle({0,0,width,float(bar)},paint(c.bg));
             if(showBrand)text(L"TailNova",{54,0,155,float(bar)},c.ink,Heading);
+            line(0,float(bar)-.5f,width,float(bar)-.5f,c.line);
         }
         if(FAILED(dc->EndDraw())){dc.Reset();return;}
         if(showBrand){
@@ -695,7 +751,7 @@ struct Window:Canvas {
             repaint();
             return true;
         }
-        if(k==VK_F5){reload();return true;}
+        if(k==VK_F5){refreshGlobal();return true;}
         if(!open && (k==VK_PRIOR||k==VK_NEXT||k==VK_HOME||k==VK_END)){
             scrollTo(k==VK_HOME?0:k==VK_END?total:scroll+(k==VK_NEXT?viewport:-viewport));
             return true;
@@ -731,7 +787,9 @@ struct Window:Canvas {
         switch (msg) {
         case WM_CREATE: controls();return 0;
         case WM_DRAWITEM:if(navDraw((DRAWITEMSTRUCT*)lp))return TRUE;break;
-        case WM_COMMAND:if(LOWORD(wp)>=80&&LOWORD(wp)<80+ui::pageCount){switchPage((ui::Page)(LOWORD(wp)-80));return 0;}break;
+        case WM_COMMAND:
+            if(LOWORD(wp)==refreshId&&HIWORD(wp)==BN_CLICKED){refreshGlobal();return 0;}
+            if(LOWORD(wp)>=80&&LOWORD(wp)<80+ui::pageCount){switchPage((ui::Page)(LOWORD(wp)-80));return 0;}break;
         case WM_GETMINMAXINFO: {
             auto size=windowSize(ui::minWidth,ui::minHeight,dpi);
             size.cx+=GetSystemMetricsForDpi(SM_CXVSCROLL,dpi);
@@ -763,12 +821,8 @@ struct Window:Canvas {
             if(formLayout)driveHeight=std::max(formMin,viewport);
             total=page==ui::Page::Shares?((formLayout||guideOnly)?0:ui::headerHeight)+driveHeight:bodyHeight();
             if(open){
-                int y=ui::headerHeight;
-                for(auto row:ui::settings)if(ui::onPage(row.control,page)){
-                    auto ht=ui::rowHeight(row,compact);
-                    if(row.control==ui::Control::Device){deviceBounds.top=float(y);deviceBounds.bottom=float(y+ht);break;}
-                    y+=ht;
-                }
+                int y=ui::rowTop(page,ui::Control::Device,compact);
+                deviceBounds.top=float(y);deviceBounds.bottom=float(y+ui::rowHeight(ui::rowFor(ui::Control::Device),compact));
                 int top=int(deviceBounds.bottom)+4,end=top+8+visiblePickerRows()*itemHeight;
                 total=std::max(total,end+4);
                 int item=focus>=firstId?focus-firstId:model.selected;
@@ -942,6 +996,7 @@ void dialog() {
             if (msg.message==WM_QUIT) break;
         } else if (GetMessageW(&msg,nullptr,0,0)<=0) break;
         desktopInputCue(state.hwnd,msg.message);
+        if(msg.message==WM_KEYDOWN&&msg.wParam==VK_F5&&!state.editing&&(msg.hwnd==hwnd||IsChild(hwnd,msg.hwnd))){state.refreshGlobal();continue;}
         if(msg.message==WM_KEYDOWN && GetKeyState(VK_CONTROL)<0 && msg.wParam>=49 && msg.wParam<49+ui::pageCount){
             state.switchPage((ui::Page)(msg.wParam-49));continue;}
         if(state.page==ui::Page::Shares&&state.drive&&IsDialogMessageW(state.drive,&msg))continue;
@@ -996,8 +1051,14 @@ void verifyWindowResize() {
     s.dpi=GetDpiForWindow(wnd);ShowWindow(wnd,SW_SHOWNOACTIVATE);
     require(s.page==ui::Page::Settings && !GetDlgItem(wnd,80+ui::pageCount));
     SendMessageW(wnd,WM_COMMAND,80+ui::pageCount,0);require(s.page==ui::Page::Settings);
-    SendMessageW(s.tabs[(int)ui::Page::Network],BM_CLICK,0,0);require(s.page==ui::Page::Network);
-    SendMessageW(s.tabs[(int)ui::Page::Shares],BM_CLICK,0,0);
+    require(s.refreshButton&&IsWindowVisible(s.refreshButton)&&IsWindowEnabled(s.refreshButton));
+    auto refresh=[&]{
+        int before=s.fixtureRefreshes;SendMessageW(s.refreshButton,BM_CLICK,0,0);
+        require(s.fixtureRefreshes==before+1&&s.key(VK_F5)&&s.fixtureRefreshes==before+2);
+    };
+    refresh();
+    SendMessageW(s.tabs[(int)ui::Page::Network],BM_CLICK,0,0);require(s.page==ui::Page::Network);refresh();
+    SendMessageW(s.tabs[(int)ui::Page::Shares],BM_CLICK,0,0);refresh();
     auto embedded=s.drive;require(embedded && GetAncestor(embedded,GA_ROOT)==wnd && IsWindowVisible(embedded));
     SendMessageW(s.tabs[0],BM_CLICK,0,0);require(!IsWindowVisible(embedded)&&s.page==ui::Page::Settings);
     s.model.state=ui::State::Offline;s.model.backendKnown=s.model.serviceReady=true;s.model.official=false;s.action(backendId);require(s.confirmCore && s.wantOfficial && !s.coreSwitch);
@@ -1020,7 +1081,8 @@ void verifyWindowResize() {
         s.switching(true);
         require(s.model.busy()&&!s.model.signedIn&&s.model.devices.empty()&&s.model.ipv4.empty()&&!s.model.prefs&&!s.query);
         s.reload();s.loaded();s.switchPage(ui::Page::Shares);
-        require(!s.query&&s.page==ui::Page::Settings&&!s.networkAvailable()&&!IsWindowEnabled(s.tabs[(int)ui::Page::Shares]));
+        require(!s.query&&s.page==ui::Page::Settings&&!s.networkAvailable()&&!IsWindowEnabled(s.tabs[(int)ui::Page::Shares])&&!IsWindowEnabled(s.refreshButton));
+        int before=s.fixtureRefreshes;s.refreshGlobal();require(s.fixtureRefreshes==before);
         s.coreSwitch->code=8;s.coreSwitch->ready=true;s.switchLoaded();
         require(!s.coreSwitch&&IsWindowEnabled(s.tabs[(int)ui::Page::Shares])&&s.coreNotice==ui::backendResult(8));
         s.coreNotice.clear();s.model=std::move(old);
@@ -1049,12 +1111,14 @@ void verifyWindowResize() {
     if(GetEnvironmentVariableW(L"TN_TEST_WORKSPACE_PREVIEW",previewDir,32768)){
         auto sz=windowSize(840,630,GetDpiForWindow(wnd));SetWindowPos(wnd,nullptr,0,0,sz.cx,sz.cy,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOMOVE);
         const bool responsive=GetEnvironmentVariableW(L"TN_TEST_REFLOW",nullptr,0)!=0;
-        for(int shot=0;shot<(responsive?10:4);++shot){
-            if(shot>=4){
+        for(int shot=0;shot<(responsive?11:5);++shot){
+            bool networkShot=shot==(responsive?10:4);
+            if(networkShot){auto dim=windowSize(840,630,GetDpiForWindow(wnd));SetWindowPos(wnd,nullptr,0,0,dim.cx,dim.cy,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOMOVE);}
+            else if(shot>=4){
                 auto width=shot>=8?820:(shot%2)?1100:320, height=shot>=8?650:(shot%2)?740:570;
                 auto dim=windowSize(width,height,GetDpiForWindow(wnd));SetWindowPos(wnd,nullptr,0,0,dim.cx,dim.cy,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOMOVE);
             }
-            s.switchPage((shot==0||shot==4||shot==5)?ui::Page::Settings:ui::Page::Shares);
+            s.switchPage(networkShot?ui::Page::Network:(shot==0||shot==4||shot==5)?ui::Page::Settings:ui::Page::Shares);
             if(shot>=4)s.scrollTo(0);
             if(shot==8){
                 desktopInputCue(wnd,WM_LBUTTONDOWN);
@@ -1063,8 +1127,8 @@ void verifyWindowResize() {
                 auto mount=GetDlgItem(s.drive,TD_MAP_LABEL);SetFocus(mount);SendMessageW(mount,BM_CLICK,0,0);
                 MSG m{};while(PeekMessageW(&m,wnd,TN_DRIVE_REMEASURE,TN_DRIVE_REMEASURE,PM_REMOVE))DispatchMessageW(&m);
             }
-            if(shot==4)SendMessageW(s.drive,TN_DRIVE_FIXTURE_POLICY,3,0);
-            if(shot==1||shot==4)SendMessageW(s.drive,TN_DRIVE_FIXTURE_ROWS,shot==1,0);
+            if(shot==4&&!networkShot)SendMessageW(s.drive,TN_DRIVE_FIXTURE_POLICY,3,0);
+            if(shot==1||(shot==4&&!networkShot))SendMessageW(s.drive,TN_DRIVE_FIXTURE_ROWS,shot==1,0);
             if(shot==1)require(!IsWindowVisible(GetDlgItem(s.drive,TD_POLICY))&&!IsWindowVisible(GetDlgItem(s.drive,TD_CONSOLE)));
             if(shot==2||shot==3||shot==9){
                 SendMessageW(s.drive,TN_DRIVE_FIXTURE_POLICY,0,0);
@@ -1089,7 +1153,7 @@ void verifyWindowResize() {
             auto prev=SelectObject(dc,bitmap);require(PrintWindow(wnd,dc,PW_CLIENTONLY));
             SelectObject(dc,prev);DeleteDC(dc);ReleaseDC(wnd,screen);
             Payload png;png.bitmap={bitmap,[](void* p){DeleteObject(p);}};encodeImage(png);
-            wstring file=wstring(previewDir)+wchar_t(92)+L"Windows-"+std::to_wstring(shot)+L".png";
+            wstring file=wstring(previewDir)+wchar_t(92)+(networkShot?L"Windows-network.png":L"Windows-"+std::to_wstring(shot)+L".png");
             Handle f(CreateFileW(file.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr));require(f);writeAll(f,png.png.data(),png.png.size());
         }
         SendMessageW(s.drive,TN_DRIVE_FIXTURE_POLICY,3,0);s.switchPage(ui::Page::Settings);
@@ -1138,6 +1202,9 @@ void verifyWindowResize() {
                 require(ok);
             };
             if(dim.cx<=320||dim.cx>=560)check(s.compact==(dim.cx<ui::compactBelow),"breakpoint");
+            RECT global{},nav{};GetWindowRect(s.refreshButton,&global);MapWindowPoints(nullptr,wnd,(POINT*)&global,2);
+            GetWindowRect(s.tabs[ui::pageCount-1],&nav);MapWindowPoints(nullptr,wnd,(POINT*)&nav,2);
+            check(IsWindowVisible(s.refreshButton)&&global.left>=nav.right&&global.right<=r.right&&global.bottom<=MulDiv(s.bar,s.dpi,96),"global refresh bounds");
             s.scrollTo(0);s.draw(dc,r);
             for(const auto& a:s.hits)check(a.r.left>=s.pad && a.r.right<=s.right && a.r.right>a.r.left,"action width");
             auto it=std::find_if(s.hits.begin(),s.hits.end(),[](auto& a){return a.id==peerId;});
@@ -1171,7 +1238,7 @@ void preview(HDC h,RECT r,UINT dpi,bool dark) {
     Window w;
     w.dpi=dpi; w.dark=dark; w.c=palette(dark);
     w.compact=MulDiv(r.right-r.left,96,dpi)<ui::compactBelow;
-    w.total=ui::pageHeight(w.compact); w.viewport=MulDiv(r.bottom-r.top,96,dpi);
+    w.total=ui::sectionHeight(ui::Page::Settings,w.compact); w.viewport=MulDiv(r.bottom-r.top,96,dpi);
     w.startOn=true;
     w.recvPath=L"C:\\Users\\Public\\Downloads\\TailNova";
     Network net;

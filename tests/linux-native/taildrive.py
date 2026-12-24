@@ -47,7 +47,7 @@ for caps,blocked in [(None,True),(set(),True),({"drive:access"},False)]:
         d.main()
         assert browse.called!=blocked
         assert choose.call_args.args[1]==""
-        if blocked:assert choose.call_args.args==("setup","",[])
+        if blocked:assert choose.call_args.args==("unavailable" if caps is None else "setup","",[])
         external.assert_not_called()
 with patch.object(d.os,"getuid",return_value=1000),patch.object(d,"local_snapshot",return_value=(None,None,{},"",None)),patch.object(d,"ask",side_effect=["console",None]),patch.object(d,"backend") as service,patch.object(d,"shell") as external:
     d.main();external.assert_called_once_with(["/usr/bin/gio","open","https://console.tailscale.com/admin/acls/file"]);service.assert_not_called()
@@ -65,8 +65,10 @@ for changed_scope,changed_path in [(True,False),(False,True),(False,False)]:
 print("PASS share selection and changed folder/account")
 
 # The policy, not whether a directory has been published, selects the workspace.
-for caps,mode in ((set(),"setup"),(None,"setup"),({"drive:access"},"workspace-remote"),
+for caps,mode in ((set(),"setup"),(None,"unavailable"),({"drive:access"},"workspace-remote"),
                   ({"drive:share"},"workspace-local"),({"drive:access","drive:share"},"workspace")):
     with patch.object(d.os,"getuid",return_value=1000),patch.object(d,"local_snapshot",return_value=("private","fixture",{},"",caps)),patch.object(d,"ask",return_value=None) as ask:
         d.main();assert ask.call_args.args[0]==mode
-print("PASS Taildrive capabilities independent of the number of shared folders")
+with patch.object(d.os,"getuid",return_value=1000),patch.object(d,"local_snapshot",side_effect=ValueError("Temporary read failure")),patch.object(d,"ask",return_value=None) as ask:
+    d.main();ask.assert_called_once_with("unavailable","",[])
+print("PASS Taildrive capabilities and transient read errors do not select setup")

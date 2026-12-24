@@ -190,7 +190,7 @@ int show(HWND owner,POINT pt,const Rows& rows){
         c.lpszClassName=L"TailNova.Flyout";return RegisterClassW(&c)!=0||GetLastError()==ERROR_CLASS_ALREADY_EXISTS;}();
     if(!registered)return 0;
     Host state;
-    // May be invoked from a hotkey, the message-only receiver, or a tray drop.
+    // May be invoked from a hotkey, the tray menu, or a command-line send.
     // Host the native menu on a real top-level window on the anchor monitor.
     HWND host=CreateWindowExW(WS_EX_TOOLWINDOW,L"TailNova.Flyout",L"",WS_POPUP,pt.x,pt.y,0,0,
         owner&&GetParent(owner)!=HWND_MESSAGE?owner:nullptr,nullptr,instance,&state);

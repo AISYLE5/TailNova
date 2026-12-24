@@ -15,10 +15,17 @@ add_executable(tailnova-backend backend.cpp)
 target_compile_definitions(tailnova-backend PRIVATE TAILNOVA_BACKEND_TOOL)
 target_link_libraries(tailnova-backend PRIVATE PkgConfig::GIO)
 
-add_library(bridge STATIC send-picker.cpp backend.cpp)
+add_library(bridge STATIC send-picker.cpp backend.cpp tray.cpp)
 target_include_directories(bridge PUBLIC .)
 target_compile_options(bridge PRIVATE -Wall -Wextra -Wpedantic -Wno-unused-parameter)
 target_link_libraries(bridge PUBLIC PkgConfig::GTK4 PkgConfig::ADW PkgConfig::ZLIB)
+# X11 permits native notification placement/stacking; Wayland intentionally
+# leaves them to the compositor. No new required dependency for Wayland builds.
+pkg_check_modules(X11 QUIET IMPORTED_TARGET x11)
+if(X11_FOUND)
+    target_compile_definitions(bridge PRIVATE TN_PROGRESS_X11)
+    target_link_libraries(bridge PRIVATE PkgConfig::X11)
+endif()
 
 add_executable(TailNova main.cpp)
 target_link_libraries(TailNova PRIVATE bridge)

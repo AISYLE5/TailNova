@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 #include "zip.hpp"
+#include "progress.hpp"
 
 namespace tn {
 constexpr unsigned transferTimeoutMs = 3600000;
@@ -14,10 +15,12 @@ struct TransferInput {
     const Folder* folder = nullptr;
     const string* png = nullptr;
     bool official = false; // Pin each batch to the same backend that authenticated the destination.
+    SendProgress* progress = nullptr;
 
     explicit operator bool() const { return folder || png; }
     void writeTo(OutputPipe pipe) const {
-        if (folder) folder->writeTo(pipe);
+        if(progress)progress->checkCancelled();
+        if (folder) folder->writeTo(pipe,progress);
         else writeAll(pipe, png->data(), png->size());
     }
 };

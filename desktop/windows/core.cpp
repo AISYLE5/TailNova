@@ -5,7 +5,6 @@
 #include "queue.hpp"
 #include "receiver.hpp"
 #include "shortcuts.hpp"
-#include "tray.hpp"
 #include "tray-registration.hpp"
 #include "progress-window.hpp"
 #include "transport.hpp"
@@ -20,18 +19,20 @@ Handle reading;
 std::optional<Payload> captured;
 HWND readingOwner=nullptr;
 ProgressWindow* receiverProgress=nullptr;
-void send(Job& job) {
+bool send(Job& job) {
     try{
-        if(job.progress)job.progress->preparing();
+        if(job.progress&&!job.progress->preparing()){job.progress->fail({});return false;}
         auto& item=job.item;
         require(unlocked());
         if(!item.png.empty()||item.bitmap)encodeImage(item);
-        job.deliver();
+        return job.deliver();
     }catch(const Error& e){
-        if(job.progress)job.progress->fail(e.hasMessage()?e.why:ui::transferFailed.get());
+        if(job.progress){job.progress->fail(e.hasMessage()?e.why:ui::transferFailed.get());
+            if(job.progress->snapshot().phase==SendPhase::Cancelled)return false;}
         throw;
     }catch(...){
-        if(job.progress)job.progress->fail(ui::transferFailed.get());
+        if(job.progress){job.progress->fail(ui::transferFailed.get());
+            if(job.progress->snapshot().phase==SendPhase::Cancelled)return false;}
         throw;
     }
 }
@@ -168,7 +169,7 @@ int sendFiles(wchar_t** first,wchar_t** last) {
     ProgressWindow progress(true);
     job.progress=progress.add(job.item);
     Handle sending=worker([job=std::move(job)]() mutable {
-        try{check(OleInitialize(nullptr));Finally ole{[]{OleUninitialize();}};send(job);}
+        try{check(OleInitialize(nullptr));Finally ole{[]{OleUninitialize();}};require(send(job));}
         catch(...){if(job.progress)job.progress->fail(ui::transferFailed.get());throw;}
     });
     DWORD code=1;bool done=false;
@@ -185,7 +186,7 @@ int sendFiles(wchar_t** first,wchar_t** last) {
     return code?1:0;
 }
 
-void enqueue(Payload item,HWND owner) {
+static void enqueue(Payload item,HWND owner) {
     require(unlocked());
     routeSnapshot(std::move(item),[&]{return chooseDestination(owner);},[](Job job){
         if(!unlocked())return;
@@ -226,15 +227,15 @@ int receive() {
     Handle rebind(CreateEventW(nullptr,TRUE,FALSE,nullptr));require(rebind);
     coreRebind=rebind;
     Handle lease=worker([h=rebind.h]{maintainCoreSession(h,coreAttached);});
-    Handle texts,outgoing,drop=worker([hwnd]{tray(hwnd);}),files=worker([]{collectFiles();});
+    Handle texts,outgoing,files=worker([]{collectFiles();});
     while (!stopped()) {
         // Each lane waits for work or its existing sender, never both.
-        HANDLE events[]={stopping,drop,listener.changes,outgoing?outgoing.h:queue(false).ready.h,
+        HANDLE events[]={stopping,listener.changes,outgoing?outgoing.h:queue(false).ready.h,
             texts?texts.h:queue(true).ready.h,listener.ready(),reading.h};
-        DWORD result=MsgWaitForMultipleObjectsEx(reading?7:6,events,listener.timeout(),QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+        DWORD result=MsgWaitForMultipleObjectsEx(reading?6:5,events,listener.timeout(),QS_ALLINPUT,MWMO_INPUTAVAILABLE);
         if (result==WAIT_OBJECT_0 || result==WAIT_FAILED) break;
-        if (result==3 || result==4) {
-            bool text=result==4;
+        if (result==2 || result==3) {
+            bool text=result==3;
             auto& active=text?texts:outgoing;
             if (!active) active=worker([text]{sender(text);});
             else {
@@ -244,17 +245,14 @@ int receive() {
                 }
                 active.close();
             }
-        } else if (result==2 || result==5 || result==WAIT_TIMEOUT) {
-            listener.dispatch(result!=5,hwnd,putClipboard);
-        } else if (result==6 && reading) {
+        } else if (result==1 || result==4 || result==WAIT_TIMEOUT) {
+            listener.dispatch(result!=4,hwnd,putClipboard);
+        } else if (result==5 && reading) {
             // Keep reading set during the modal picker to guard against reentry.
             Finally clear{[&]{captured.reset();reading.close();}};
             try { if (captured && unlocked()) enqueue(std::move(*captured),readingOwner); }
             catch (Error& e) { if (!stopped()) notify(e.why); }
             catch (...) { if (!stopped()) notify(nullptr); }
-        } else if (result==1) {
-            if (WaitForSingleObject(stop,1000)==WAIT_OBJECT_0) break;
-            drop=worker([hwnd]{tray(hwnd);});
         }
         MSG msg;
         while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
@@ -265,9 +263,9 @@ int receive() {
     if (sessionNotifications) WTSUnRegisterSessionNotification(hwnd);
     icon.close();
     DestroyWindow(hwnd);
-    HANDLE workers[7]{};
+    HANDLE workers[6]{};
     DWORD count=0;
-    for (HANDLE h:{lease.h,drop.h,listener.client.h,outgoing.h,texts.h,reading.h,files.h}) if (h) workers[count++]=h;
+    for (HANDLE h:{lease.h,listener.client.h,outgoing.h,texts.h,reading.h,files.h}) if (h) workers[count++]=h;
     if (count && WaitForMultipleObjects(count,workers,TRUE,2500)!=WAIT_OBJECT_0) ExitProcess(0);
     reading.close();receiverProgress=nullptr;coreRebind=nullptr;
     stopping=nullptr;

@@ -70,7 +70,7 @@ void resetRuntime();
 Fd makeEvent();
 void signalEvent(int fd);
 int stopFd();
-void waitFd(int fd, short events, int64_t until = 0);
+void waitFd(int fd, short events, int64_t until = 0,int cancel=-1);
 
 inline const string& utf8(const string& s) { return s; }
 inline const string& nativeString(const string& s) { return s; }

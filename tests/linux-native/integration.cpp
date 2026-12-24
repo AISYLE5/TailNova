@@ -96,6 +96,10 @@ int mockCli(int argc, char** argv) {
             std::fputs("Access denied: file access denied\n", stderr);
             return 1;
         }
+        for(int i=3;i<argc;++i)if(string(argv[i]).ends_with("/cancel-input.bin")){
+            std::ofstream(root+"/cancel-started")<<"ok";
+            for(;;)::pause();
+        }
         // More than a pipe buffer. The sender must drain output while writing stdin.
         string progress(256 * 1024, '.');
         if (std::fwrite(progress.data(), 1, progress.size(), stdout) != progress.size()) return 2;
@@ -297,6 +301,16 @@ void testTransfers() {
             pngPath = fixture + "/" + entry;
     }
     require(!pngPath.empty() && readFile(pngPath) == item.png);
+
+    // Cancel the actual in-flight CLI, not just its progress row.
+    auto path=fixture+"/cancel-input.bin";std::ofstream(path)<<"fixture";
+    Payload cancelItem;cancelItem.paths={path};
+    auto cancel=progressBook.add(cancelItem);
+    auto transfer=std::async(std::launch::async,[&]{return Job{cancelItem,"123:desktop",cancel}.deliver();});
+    require(waitFile(fixture+"/cancel-started",5000));
+    progressBook.cancel(cancel->snapshot().id);
+    require(transfer.wait_for(std::chrono::seconds(3))==std::future_status::ready&&!transfer.get());
+    require(cancel->snapshot().phase==SendPhase::Cancelled);
 
     // The CLI can close stdin before the writer finishes a large image.
     item.paths.clear();

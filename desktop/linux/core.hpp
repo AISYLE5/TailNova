@@ -19,7 +19,12 @@ public:
 
     void start();
     void shutdown();
-    void refresh(bool quiet=false);
+    void refresh(bool quiet=false,bool all=false);
+    void refreshAll();
+    bool canGlobalRefresh()const {
+        return !refreshing&&!networkPending&&!switchPending&&!accountPending&&!coreUpdatePending&&!networkDialog&&!switchDialog&&!quitting;
+    }
+    void syncRefreshUi();
     void beginBackendSwitch(Backend target);
     void finishBackendSwitch();
     void applySettingsUi();
@@ -63,7 +68,8 @@ public:
     GtkWidget* toastOverlay = nullptr;
     GtkWidget* heroSubtitle = nullptr;
     GtkWidget* heroDot = nullptr;
-    vector<GtkWidget*> pageBodies, heroDots, heroSubtitles, rowIcons;
+    GtkWidget *refreshButton=nullptr,*refreshLabel=nullptr;
+    vector<GtkWidget*> pageBodies, heroDots, heroSubtitles, heroCounts, rowIcons;
     GtkWidget *backendRow=nullptr,*backendButton=nullptr,*backendCancel=nullptr;
     Backend confirmBackend=Backend::Unavailable;
     bool switchPending=false,switchDialog=false,coreUpdatePending=false;

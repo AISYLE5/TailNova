@@ -3,7 +3,9 @@
 // interaction in the current stack page (also works on native Wayland).
 struct DrivePane:std::enable_shared_from_this<DrivePane> {
     GtkWidget *root{},*body{},*entry{},*localList{};
-    GtkWidget *hero{};bool homeFrame=false,onlyGuide=false,canShare=false,canAccess=false;guint recheck=0;
+    GtkWidget *hero{};bool homeFrame=false,onlyGuide=false,unavailableFrame=false,canShare=false,canAccess=false;guint recheck=0;
+    string issue;
+    bool stable()const{return homeFrame||onlyGuide||unavailableFrame;}
     ui::ShareArea area=ui::ShareArea::Local;
     vector<string> snapshot;
     GSubprocess *process{};GDataInputStream *input{};GCancellable *cancel=g_cancellable_new();
@@ -16,12 +18,28 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
         gtk_box_append(b,w);return w;
     }
     void clear(){entry=localList=nullptr;while(auto w=gtk_widget_get_first_child(body))gtk_box_remove(GTK_BOX(body),w);}
+    void loading(const char* message){
+        homeFrame=onlyGuide=unavailableFrame=false;clear();if(hero)gtk_widget_set_visible(hero,TRUE);
+        label(GTK_BOX(body),message,"dim-label");
+    }
+    void unavailable(const char* message){
+        canShare=canAccess=false;snapshot.clear();
+        if(unavailableFrame&&issue==message&&gtk_widget_get_first_child(body))return;
+        issue=message;loading(issue.c_str());unavailableFrame=true;
+        auto b=gtk_button_new_with_label(tr("重试","Try again"));gtk_widget_set_halign(b,GTK_ALIGN_START);
+        gtk_box_append(GTK_BOX(body),b);g_signal_connect_swapped(b,"clicked",G_CALLBACK(+[](DrivePane* p){p->refresh();}),this);
+    }
     void problem(const char* message){
         if(closed)return;
-        if(onlyGuide){pending=false;g_clear_object(&input);g_clear_object(&process);guide();return;}
-        pending=false;clear();label(GTK_BOX(body),message,"dim-label");
-        auto b=gtk_button_new_with_label(tr("重新打开","Try again"));gtk_widget_set_halign(b,GTK_ALIGN_START);
-        gtk_box_append(GTK_BOX(body),b);g_signal_connect_swapped(b,"clicked",G_CALLBACK(+[](DrivePane* p){p->start();}),this);
+        pending=false;if(process)g_subprocess_force_exit(process);
+        g_clear_object(&input);g_clear_object(&process);unavailable(message);
+    }
+    // Global refresh updates an already-open sharing workspace without losing
+    // an in-progress rename, mount, or confirmation form.
+    void refresh(){
+        if(closed||suspended)return;
+        if(!process){if(gtk_widget_get_mapped(root))start();return;}
+        if(pending&&stable())send("refresh");
     }
     void send(const char* value){
         if(closed || suspended || !pending || !process)return;
@@ -31,7 +49,10 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
         if(!g_output_stream_write_all(g_subprocess_get_stdin_pipe(process),line.data(),line.size(),nullptr,cancel,&e)){
             problem(e?e->message:"Taildrive");g_clear_error(&e);return;
         }
-        if(!onlyGuide){clear();label(GTK_BOX(body),tr("正在读取…","Loading…"),"dim-label");}read();
+        // A read-only refresh must not replace an already confirmed page with
+        // a guide or loading frame. Keep it until the helper supplies a result.
+        if(!value||strcmp(value,"refresh")||!stable())loading(tr("正在读取…","Loading…"));
+        read();
     }
     GtkWidget* action(const string& title,const string& reply,const char* icon=nullptr,GtkWidget* card=nullptr,const char* subtitle=nullptr){
         auto b=gtk_button_new();auto box=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,12);
@@ -90,7 +111,7 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
         gtk_widget_add_controller(row,GTK_EVENT_CONTROLLER(right));
     }
     void home(){
-        clear();homeFrame=true;onlyGuide=false;if(hero)gtk_widget_set_visible(hero,TRUE);
+        clear();homeFrame=true;onlyGuide=unavailableFrame=false;if(hero)gtk_widget_set_visible(hero,TRUE);
         if(!canShare)area=ui::ShareArea::Remote;else if(!canAccess)area=ui::ShareArea::Local;
         const bool local=area==ui::ShareArea::Local;
         auto nav=GTK_BOX(gtk_box_new(GTK_ORIENTATION_HORIZONTAL,4));gtk_widget_set_margin_bottom(GTK_WIDGET(nav),8);gtk_box_append(GTK_BOX(body),GTK_WIDGET(nav));
@@ -99,10 +120,6 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
             gtk_accessible_update_state(GTK_ACCESSIBLE(w),GTK_ACCESSIBLE_STATE_PRESSED,(w==a)==local,-1);}
         gtk_widget_add_css_class(local?a:b,"tn-current");
         gtk_widget_set_visible(a,canShare);gtk_widget_set_visible(b,canAccess);
-        auto spring=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,0);gtk_widget_set_hexpand(spring,TRUE);gtk_box_append(nav,spring);
-        auto refresh=small(nav,ui::share::refresh.get(),"refresh");
-        gtk_button_set_icon_name(GTK_BUTTON(refresh),"view-refresh-symbolic");gtk_widget_set_tooltip_text(refresh,ui::share::refresh.get());
-        gtk_accessible_update_property(GTK_ACCESSIBLE(refresh),GTK_ACCESSIBLE_PROPERTY_LABEL,ui::share::refresh.get(),-1);
         if(!snapshot[1].empty())label(GTK_BOX(body),snapshot[1].c_str(),"dim-label");
         if(local){
             auto bar=GTK_BOX(gtk_box_new(GTK_ORIENTATION_HORIZONTAL,8));gtk_box_append(GTK_BOX(body),GTK_WIDGET(bar));
@@ -127,7 +144,7 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
     }
     void guide(){
         if(onlyGuide&&gtk_widget_get_first_child(body))return;
-        clear();homeFrame=false;onlyGuide=true;if(hero)gtk_widget_set_visible(hero,FALSE);
+        clear();homeFrame=unavailableFrame=false;onlyGuide=true;if(hero)gtk_widget_set_visible(hero,FALSE);
         label(GTK_BOX(body),ui::share::setupNote.get());
         address();policyCode();
     }
@@ -153,10 +170,14 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
         bool workspace=type=="workspace"||type=="workspace-local"||type=="workspace-remote";
         if(fields.empty() || (workspace?(fields.size()<3||fields.size()%2!=1):fields.size()>515)){problem(tr("无法读取共享页面。","Invalid sharing page."));return;}
         pending=true;
-        homeFrame=false;
-        if(type=="setup"){canShare=canAccess=false;guide();return;}
-        clear();
-        if(workspace){canShare=type!="workspace-remote";canAccess=type!="workspace-local";snapshot=std::move(fields);home();return;}
+        if(type=="setup"){canShare=canAccess=false;snapshot.clear();guide();return;}
+        if(type=="unavailable"){unavailable(ui::share::permissionsUnknown.get());return;}
+        if(workspace){
+            const bool share=type!="workspace-remote",access=type!="workspace-local";
+            if(homeFrame&&canShare==share&&canAccess==access&&snapshot==fields&&gtk_widget_get_first_child(body))return;
+            canShare=share;canAccess=access;snapshot=std::move(fields);home();return;
+        }
+        homeFrame=onlyGuide=unavailableFrame=false;clear();if(hero)gtk_widget_set_visible(hero,TRUE);
         label(GTK_BOX(body),fields[0].c_str(),"heading");
         if(type=="menu"){
             for(size_t i=1;i<fields.size();++i)action(fields[i],std::to_string(i-1));
@@ -185,8 +206,7 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
         suspended=true;pending=false;
         if(process)g_subprocess_force_exit(process);
         g_clear_object(&input);g_clear_object(&process);
-        onlyGuide=homeFrame=false;canShare=canAccess=false;snapshot.clear();clear();
-        label(GTK_BOX(body),tr("正在切换内核…","Switching core…"),"dim-label");
+        canShare=canAccess=false;snapshot.clear();loading(tr("正在切换内核…","Switching core…"));
     }
     void resumeAfterSwitch(){
         suspended=false;
@@ -196,7 +216,7 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
         if(closed||suspended)return;
         if(process)g_subprocess_force_exit(process);
         g_clear_object(&input);g_clear_object(&process);
-        if(!onlyGuide)clear();
+        pending=false;if(!stable())loading(ui::share::checking.get());
         GError* e=nullptr;process=g_subprocess_new(GSubprocessFlags(G_SUBPROCESS_FLAGS_STDIN_PIPE|G_SUBPROCESS_FLAGS_STDOUT_PIPE),&e,
                    "/usr/bin/python3",helper.c_str(),nullptr);
         if(!process){problem(e?e->message:"Taildrive");g_clear_error(&e);return;}
@@ -205,15 +225,15 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
     static GtkWidget* create(const char* helper){
         auto p=std::make_shared<DrivePane>();auto root=gtk_box_new(GTK_ORIENTATION_VERTICAL,12);p->root=root;p->helper=helper;
         p->body=gtk_box_new(GTK_ORIENTATION_VERTICAL,8);gtk_box_append(GTK_BOX(root),p->body);
-        p->guide();
+        p->loading(ui::share::checking.get());
         p->recheck=g_timeout_add_seconds(8,+[](gpointer data)->gboolean{
             auto s=static_cast<DrivePane*>(data);auto window=gtk_widget_get_root(s->root);
-            if(!s->suspended && s->onlyGuide && gtk_widget_get_mapped(s->root) && GTK_IS_WINDOW(window) && gtk_window_is_active(GTK_WINDOW(window))){
-                if(!s->process)s->start();else if(s->pending)s->send("refresh");
+            if(!s->suspended && (s->onlyGuide||s->unavailableFrame) && gtk_widget_get_mapped(s->root) && GTK_IS_WINDOW(window) && gtk_window_is_active(GTK_WINDOW(window))){
+                s->refresh();
             }return G_SOURCE_CONTINUE;},p.get());
         auto hold=new std::shared_ptr<DrivePane>(p);
         g_object_set_data_full(G_OBJECT(root),"tn-drive",hold,[](gpointer d){auto ref=static_cast<std::shared_ptr<DrivePane>*>(d);(*ref)->stop();delete ref;});
-        g_signal_connect(root,"map",G_CALLBACK(+[](GtkWidget*,gpointer data){auto s=static_cast<DrivePane*>(data);if(!s->process)s->start();else if(s->pending&&(s->onlyGuide||s->homeFrame))s->send("refresh");}),p.get());
+        g_signal_connect(root,"map",G_CALLBACK(+[](GtkWidget*,gpointer data){static_cast<DrivePane*>(data)->refresh();}),p.get());
         return root;
     }
 };

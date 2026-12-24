@@ -2,33 +2,36 @@
 #include "progress-window.hpp"
 #include "visual.hpp"
 #include <dwmapi.h>
-#include <oleacc.h>
 
 namespace tn {
 namespace {
 constexpr UINT updateMessage=WM_APP+30;
-constexpr UINT_PTR hideTimer=1;
-constexpr int widthDip=420,rowHeight=102,headHeight=68;
+constexpr UINT_PTR hideTimer=1,speedTimer=2;
+constexpr int widthDip=400,rowHeight=82,headHeight=44;
+constexpr int dismissId=100,cancelId=101;
 }
 struct ProgressWindow::View {
     ProgressBook& book;
-    HWND hwnd{};
+    HWND hwnd{},dismiss{};
+    std::map<uint64_t,HWND> buttons;
     struct Dispatch{std::atomic_bool pending=false,reveal=false;std::atomic<HWND> hwnd=nullptr;};
     std::shared_ptr<Dispatch> dispatch=std::make_shared<Dispatch>();
     std::unique_ptr<visual::Canvas> canvas;
     UINT dpi=96;
     bool manual=false,standalone=false;
-    DWORD extended=WS_EX_TOOLWINDOW;
+    DWORD extended=0,style=0;
     ProgressListing listing;
     explicit View(ProgressBook& b,bool direct):book(b),standalone(direct){
-        extended=standalone?WS_EX_APPWINDOW:WS_EX_TOOLWINDOW;
+        extended=WS_EX_TOPMOST|(standalone?WS_EX_APPWINDOW:WS_EX_TOOLWINDOW);
+        style=WS_POPUP|WS_BORDER|WS_CLIPCHILDREN|(standalone?WS_SYSMENU|WS_MINIMIZEBOX:0);
         WNDCLASSW cls{};cls.lpfnWndProc=proc;cls.hInstance=GetModuleHandleW(nullptr);
         cls.lpszClassName=L"TailNova.SendProgress";cls.hIcon=LoadIconW(cls.hInstance,MAKEINTRESOURCEW(101));
         cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);
         require(RegisterClassW(&cls)||GetLastError()==ERROR_CLASS_ALREADY_EXISTS);
         hwnd=CreateWindowExW(extended,cls.lpszClassName,tr(L"发送进度",L"Send progress"),
-            WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|(standalone?WS_MINIMIZEBOX:0),0,0,1,1,nullptr,nullptr,cls.hInstance,this);
+            style,0,0,1,1,nullptr,nullptr,cls.hInstance,this);
         require(hwnd);
+        dismiss=button(tr(L"隐藏",L"Hide"),dismissId);
         dispatch->hwnd=hwnd;std::weak_ptr<Dispatch> weak=dispatch;
         book.onChange([weak](bool show){
             if(auto d=weak.lock()){
@@ -40,74 +43,119 @@ struct ProgressWindow::View {
         });
     }
     ~View(){book.onChange({});dispatch->hwnd=nullptr;if(hwnd)DestroyWindow(hwnd);}
+    HWND button(const wchar_t* label,int id){
+        auto w=CreateWindowExW(0,L"BUTTON",label,WS_CHILD|WS_TABSTOP|BS_OWNERDRAW,
+            0,0,0,0,hwnd,reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
+        require(w);return w;
+    }
     void theme(){
         BOOL dark=visual::isDark();
         DwmSetWindowAttribute(hwnd,20,&dark,sizeof dark);
         DWORD corner=2;DwmSetWindowAttribute(hwnd,33,&corner,sizeof corner);
     }
+    int px(int dip) const{return MulDiv(dip,dpi,96);}
     void resize(bool opening){
         dpi=GetDpiForWindow(hwnd);
         POINT at{};GetCursorPos(&at);
         if(!opening){RECT r{};GetWindowRect(hwnd,&r);at={r.left,r.top};}
         auto monitor=MonitorFromPoint(at,MONITOR_DEFAULTTONEAREST);
-        MONITORINFO info{sizeof info};GetMonitorInfoW(monitor,&info);
-        int room=MulDiv(info.rcWork.bottom-info.rcWork.top,96,dpi)-headHeight-70;
+        MONITORINFO info{sizeof info};require(GetMonitorInfoW(monitor,&info));
+        int room=MulDiv(info.rcWork.bottom-info.rcWork.top,96,dpi)-headHeight-42;
         size_t limit=size_t(std::clamp(room/rowHeight,1,4));
-        if(listing.rows.size()>limit)listing=book.listing(limit);
-        auto hDip=headHeight+std::max(1,int(listing.rows.size()))*rowHeight+14;
-        RECT r{0,0,MulDiv(widthDip,dpi,96),MulDiv(hDip,dpi,96)};
-        AdjustWindowRectExForDpi(&r,WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|(standalone?WS_MINIMIZEBOX:0),FALSE,extended,dpi);
-        int w=r.right-r.left,h=r.bottom-r.top,margin=MulDiv(18,dpi,96);
-        int x=opening?info.rcWork.right-w-margin:int(at.x),y=opening?info.rcWork.bottom-h-margin:int(at.y);
-        x=std::max(int(info.rcWork.left),std::min(x,int(info.rcWork.right)-w));
-        y=std::max(int(info.rcWork.top),std::min(y,int(info.rcWork.bottom)-h));
-        SetWindowPos(hwnd,HWND_TOP,x,y,w,h,SWP_NOACTIVATE|(opening?SWP_SHOWWINDOW:SWP_NOZORDER));
+        listing=book.listing(limit,manual);
+        auto hDip=headHeight+std::max(1,int(listing.rows.size()))*rowHeight+6;
+        int width=std::max(1,std::min(widthDip,MulDiv(info.rcWork.right-info.rcWork.left,96,dpi)-24));
+        RECT r{0,0,px(width),px(hDip)};
+        AdjustWindowRectExForDpi(&r,style,FALSE,extended,dpi);
+        int w=r.right-r.left,h=r.bottom-r.top,margin=px(14);
+        int x=std::max(int(info.rcWork.left),int(info.rcWork.right)-w-margin);
+        int y=std::max(int(info.rcWork.top),int(info.rcWork.bottom)-h-margin);
+        SetWindowPos(hwnd,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|(opening?SWP_SHOWWINDOW:SWP_NOZORDER));
+    }
+    void placeButtons(){
+        RECT area{};GetClientRect(hwnd,&area);
+        auto place=[&](HWND w,int right,int y,int width,int height){
+            SetWindowPos(w,nullptr,area.right-px(right+width),px(y),px(width),px(height),SWP_NOZORDER|SWP_NOACTIVATE|SWP_SHOWWINDOW);
+            InvalidateRect(w,nullptr,FALSE);
+        };
+        place(dismiss,12,8,51,27);
+        for(auto it=buttons.begin();it!=buttons.end();){
+            auto found=std::find_if(listing.rows.begin(),listing.rows.end(),[&](const SendInfo& row){return row.id==it->first&&row.cancellable();});
+            if(found==listing.rows.end()){DestroyWindow(it->second);it=buttons.erase(it);}else ++it;
+        }
+        for(size_t i=0;i<listing.rows.size();++i){
+            auto& row=listing.rows[i];if(!row.cancellable())continue;
+            auto found=buttons.find(row.id);
+            if(found==buttons.end())found=buttons.emplace(row.id,button(tr(L"取消",L"Cancel"),cancelId)).first;
+            place(found->second,22,headHeight+int(i)*rowHeight+4,58,26);
+        }
+    }
+    void hide(){
+        KillTimer(hwnd,hideTimer);KillTimer(hwnd,speedTimer);
+        if(standalone&&(listing.active||listing.queued)){ShowWindow(hwnd,SW_MINIMIZE);return;}
+        ShowWindow(hwnd,SW_HIDE);
     }
     void update(bool reveal,bool requested=false){
-        listing=book.listing();
+        listing=book.listing(4,manual||requested);
         if(requested)manual=true;
         if(reveal&&!requested)manual=false;
-        KillTimer(hwnd,hideTimer);
+        KillTimer(hwnd,hideTimer);KillTimer(hwnd,speedTimer);
         bool shown=IsWindowVisible(hwnd);
         if((reveal||requested)&&!locked){
             if(!shown){theme();resize(true);shown=true;}
+            else if(requested&&IsIconic(hwnd))ShowWindow(hwnd,SW_RESTORE);
         }
         if(!shown)return;
-        resize(false);
-        auto title=wstring(tr(L"发送进度",L"Send progress"));
-        if(!listing.rows.empty())title+=L" · "+sendPhaseLabel(listing.rows.front());
-        SetWindowTextW(hwnd,title.c_str());
-        InvalidateRect(hwnd,nullptr,FALSE);
+        if(!IsIconic(hwnd)){resize(false);placeButtons();InvalidateRect(hwnd,nullptr,FALSE);}
+        if(requested&&!locked)SetForegroundWindow(hwnd);
         if(!manual&&!listing.active&&!listing.queued&&!listing.failed&&!listing.rows.empty())SetTimer(hwnd,hideTimer,2600,nullptr);
+        if(std::any_of(listing.rows.begin(),listing.rows.end(),[](const SendInfo& row){return row.speed.has_value();}))
+            SetTimer(hwnd,speedTimer,1000,nullptr);
+    }
+    void drawButton(DRAWITEMSTRUCT& item){
+        if(!canvas)canvas=std::make_unique<visual::Canvas>();
+        auto& cv=*canvas;auto c=visual::palette(visual::isDark());
+        cv.begin(item.hDC,item.rcItem,float(dpi));cv.dc->SetTransform(D2D1::Matrix3x2F::Identity());
+        auto bg=item.CtlID==dismissId?c.bg:c.panel;cv.dc->Clear(D2D1::ColorF(bg));
+        float w=float(item.rcItem.right-item.rcItem.left)*96.f/dpi,h=float(item.rcItem.bottom-item.rcItem.top)*96.f/dpi;
+        cv.box({1,1,w-1,h-1},6,item.itemState&ODS_SELECTED?c.line:c.tint,
+            item.itemState&ODS_FOCUS?c.ink:0);
+        wchar_t caption[32]{};GetWindowTextW(item.hwndItem,caption,32);
+        cv.text(caption,{2,1,w-2,h-1},c.ink,visual::Canvas::Small,true);
+        if(FAILED(cv.dc->EndDraw()))cv.dc.Reset();
     }
     void draw(HDC dc,RECT r){
         if(!canvas)canvas=std::make_unique<visual::Canvas>();
         auto& cv=*canvas;auto c=visual::palette(visual::isDark());cv.begin(dc,r,float(dpi));
         cv.dc->SetTransform(D2D1::Matrix3x2F::Identity());cv.dc->Clear(D2D1::ColorF(c.bg));
         float right=float(r.right-r.left)*96.f/dpi;
-        cv.text(tr(L"发送进度",L"Send progress"),{18,9,right-18,39},c.ink,visual::Canvas::Title);
+        cv.text(tr(L"发送进度",L"Send progress"),{14,4,132,40},c.ink,visual::Canvas::Medium);
         wstring summary;
         if(listing.active||listing.queued){
-            summary=std::to_wstring(listing.active)+tr(L" 个发送中",L" sending")+
-                L" · "+std::to_wstring(listing.queued)+tr(L" 个等待",L" queued");
-            if(listing.hidden)summary+=L" · "+std::to_wstring(listing.hidden)+tr(L" 个未展开",L" more");
-        }else summary=listing.rows.empty()?tr(L"暂无发送任务",L"No sends yet"):tr(L"最近发送",L"Recent sends");
-        cv.text(summary,{18,39,right-18,64},c.muted,visual::Canvas::Small);
+            summary=std::to_wstring(listing.active)+tr(L" 发送中",L" sending")+
+                L" · "+std::to_wstring(listing.queued)+tr(L" 等待",L" queued");
+            if(listing.hidden)summary+=L" · +"+std::to_wstring(listing.hidden);
+        }else summary=listing.rows.empty()?tr(L"暂无任务",L"No sends"):tr(L"最近发送",L"Recent sends");
+        cv.text(summary,{132,4,right-70,40},c.muted,visual::Canvas::Small,false,true);
         float y=headHeight;
         for(auto& row:listing.rows){
-            cv.box({14,y,right-14,y+rowHeight-6},12,c.panel);
+            cv.box({12,y,right-12,y+rowHeight-6},10,c.panel);
             auto name=row.file.empty()?row.label:row.file;
-            cv.text(name,{26,y+5,right-118,y+26},c.ink,visual::Canvas::Medium);
-            cv.text(sendPhaseLabel(row),{right-118,y+5,right-25,y+26},
-                row.phase==SendPhase::Failed?c.bad:row.phase==SendPhase::Complete?c.good:c.muted,visual::Canvas::Small,false,true);
-            cv.text(row.target.empty()?row.label:row.target,{26,y+26,right-26,y+46},c.muted,visual::Canvas::Small);
+            float edge=row.cancellable()?right-86:right-22;
+            cv.text(name,{22,y+3,edge,y+25},c.ink,visual::Canvas::Medium);
+            auto state=sendPhaseLabel(row);
+            if(!row.target.empty())state=row.target+L" · "+state;
+            auto color=row.phase==SendPhase::Failed?c.bad:row.phase==SendPhase::Complete?c.good:c.muted;
+            cv.text(state,{22,y+25,right-22,y+43},color,visual::Canvas::Small);
             auto fraction=row.fraction();
-            if(fraction)cv.box({26,y+50,right-26,y+57},3.5f,c.line);
+            cv.box({22,y+45,right-22,y+51},3,c.line);
             if(fraction&&*fraction>0){
-                float x=26+float(*fraction)*(right-52);
-                cv.box({26,y+50,x,y+57},3.5f,row.phase==SendPhase::Complete?c.good:c.accent);
+                float x=22+float(*fraction)*(right-44);
+                cv.box({22,y+45,x,y+51},3,row.phase==SendPhase::Complete?c.good:c.accent);
             }
-            cv.text(sendDetail(row),{26,y+60,right-26,y+88},row.phase==SendPhase::Failed?c.bad:c.muted,visual::Canvas::Small);
+            auto speed=sendSpeed(row);
+            cv.text(sendDetail(row),{22,y+52,speed.empty()?right-22:right-124,y+74},color,visual::Canvas::Small);
+            if(!speed.empty())cv.text(speed,{right-120,y+52,right-22,y+74},c.ink,visual::Canvas::Small,false,true);
             y+=rowHeight;
         }
         if(FAILED(cv.dc->EndDraw()))cv.dc.Reset();
@@ -118,11 +166,23 @@ struct ProgressWindow::View {
         if(self)try{
             switch(m){
             case updateMessage:self->dispatch->pending=false;self->update(self->dispatch->reveal.exchange(false));return 0;
-            case WM_CLOSE:
-                if(self->standalone&&(self->listing.active||self->listing.queued)){ShowWindow(w,SW_MINIMIZE);return 0;}
-                KillTimer(w,hideTimer);ShowWindow(w,SW_HIDE);return 0;
-            case WM_TIMER:if(wp==hideTimer){KillTimer(w,hideTimer);ShowWindow(w,SW_HIDE);return 0;}break;
-            case WM_DPICHANGED:self->dpi=HIWORD(wp);if(IsWindowVisible(w))self->resize(false);return 0;
+            case WM_COMMAND:
+                if(HIWORD(wp)==BN_CLICKED){
+                    if(reinterpret_cast<HWND>(lp)==self->dismiss){self->hide();return 0;}
+                    for(auto [id,button]:self->buttons)if(button==reinterpret_cast<HWND>(lp)){
+                        self->book.cancel(id);return 0;
+                    }
+                }
+                break;
+            case WM_DRAWITEM:if(wp==dismissId||wp==cancelId){self->drawButton(*reinterpret_cast<DRAWITEMSTRUCT*>(lp));return TRUE;}break;
+            case WM_CLOSE:self->hide();return 0;
+            case WM_TIMER:
+                if(wp==hideTimer){self->hide();return 0;}
+                if(wp==speedTimer){self->update(false);return 0;}break;
+            case WM_SIZE:
+                if(wp==SIZE_RESTORED&&self->hwnd&&IsWindowVisible(w)){self->placeButtons();InvalidateRect(w,nullptr,FALSE);}
+                break;
+            case WM_DPICHANGED:self->dpi=HIWORD(wp);if(IsWindowVisible(w)&&!IsIconic(w)){self->resize(false);self->placeButtons();}return 0;
             case WM_THEMECHANGED:case WM_SETTINGCHANGE:self->theme();InvalidateRect(w,nullptr,FALSE);return 0;
             case WM_ERASEBKGND:return 1;
             case WM_PRINTCLIENT:{RECT r{};GetClientRect(w,&r);if(!IsRectEmpty(&r))self->draw((HDC)wp,r);return 0;}
@@ -144,10 +204,15 @@ void verifyProgressWindow(){
     ProgressWindow progress;
     Payload item;item.paths={L"安装包.apk",L"照片.zip"};
     auto task=progress.add(item);task->preparing();task->target(L"Pixel 9 Pro");
-    task->file(1,L"安装包.apk",128*1024*1024);task->bytes(1,48*1024*1024,128*1024*1024,false);
+    task->file(1,L"安装包.apk",128*1024*1024);
+    auto now=SendProgress::Clock::now();
+    task->bytes(1,40*1024*1024,128*1024*1024,false,now-std::chrono::seconds(1));
+    task->bytes(1,48*1024*1024,128*1024*1024,false,now);
     progress.show();require(progress.visible());
     auto w=progress.view->hwnd;
-    RedrawWindow(w,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW);
+    require((GetWindowLongPtrW(w,GWL_STYLE)&WS_POPUP)&&(GetWindowLongPtrW(w,GWL_EXSTYLE)&WS_EX_TOPMOST));
+    require(task->snapshot().speed==8*1024*1024);
+    RedrawWindow(w,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_ALLCHILDREN);
     wchar_t preview[32768]{};
     if(GetEnvironmentVariableW(L"TN_TEST_WORKSPACE_PREVIEW",preview,32768)){
         RECT r{};GetClientRect(w,&r);HDC screen=GetDC(w),dc=CreateCompatibleDC(screen);
@@ -160,7 +225,10 @@ void verifyProgressWindow(){
     }
     SendMessageW(w,WM_CLOSE,0,0);require(!progress.visible()&&task->snapshot().phase==SendPhase::Sending);
     progress.show();require(progress.visible()&&task->snapshot().fraction()==0.375);
-    task->complete();progress.view->update(false);require(task->snapshot().terminal());
+    auto cancel=progress.view->buttons.at(task->snapshot().id);
+    SendMessageW(cancel,BM_CLICK,0,0);require(task->snapshot().phase==SendPhase::Cancelling);
+    task->fail({});progress.view->update(false);
+    require(task->snapshot().phase==SendPhase::Cancelled&&progress.view->buttons.empty());
     SendMessageW(w,WM_CLOSE,0,0);
 }
 #endif

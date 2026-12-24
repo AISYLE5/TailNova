@@ -18,8 +18,8 @@ void SendQueue::finish() {
 bool SendQueue::pop(Job& job) {
     AcquireSRWLockExclusive(&lock);
     Finally unlock{[&]{ReleaseSRWLockExclusive(&lock);}};
-    if (!jobs.pop(job)) return false;
+    bool found=jobs.pop(job);
     if (jobs.empty()) ResetEvent(ready);
-    return true;
+    return found;
 }
 } // namespace tn

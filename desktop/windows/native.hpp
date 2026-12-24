@@ -100,11 +100,9 @@ inline wstring nativeString(const string& s) { return wide(s); }
 inline bool validUtf8(string_view s) {
     return MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),int(s.size()),nullptr,0)>0;
 }
-void enqueue(Payload,HWND owner=nullptr);
 void notify(const wchar_t*);
 using ClipboardObject=HRESULT (WINAPI*)(IDataObject**);
 void encodeImage(Payload&);
-Payload extract(IDataObject*);
 void putClipboard(HWND,const wstring&);
 string defaultPeer();
 void setPeer(const string&);

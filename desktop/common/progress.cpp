@@ -66,13 +66,16 @@ NativeString sendPhaseLabel(const SendInfo& s){
     case SendPhase::Queued:return tr(TN_TEXT("等待发送"),TN_TEXT("Queued"));
     case SendPhase::Preparing:return tr(TN_TEXT("正在准备…"),TN_TEXT("Preparing…"));
     case SendPhase::Sending:return tr(TN_TEXT("正在发送…"),TN_TEXT("Sending…"));
-    case SendPhase::Confirming:return tr(TN_TEXT("等待完成确认…"),TN_TEXT("Waiting for confirmation…"));
+    case SendPhase::Confirming:return tr(TN_TEXT("确认中…"),TN_TEXT("Confirming…"));
+    case SendPhase::Cancelling:return tr(TN_TEXT("正在取消…"),TN_TEXT("Cancelling…"));
+    case SendPhase::Cancelled:return tr(TN_TEXT("已取消"),TN_TEXT("Cancelled"));
     case SendPhase::Complete:return tr(TN_TEXT("发送完成"),TN_TEXT("Sent"));
     case SendPhase::Failed:return tr(TN_TEXT("发送失败"),TN_TEXT("Send failed"));
     }
     return {};
 }
 NativeString sendDetail(const SendInfo& s){
+    if(s.phase==SendPhase::Cancelled)return s.error.empty()?tr(TN_TEXT("未开始传输"),TN_TEXT("Not started")):s.error;
     if(s.phase==SendPhase::Failed&&!s.error.empty())return s.error;
     NativeString detail;
     if(s.items>1){
@@ -85,39 +88,87 @@ NativeString sendDetail(const SendInfo& s){
         if(s.total){
             detail+=TN_TEXT(" / ")+bytesLabel(*s.total);
             if(*s.total)detail+=TN_TEXT(" · ")+number(uint64_t(std::min(100.,100.*double(s.sent)/double(*s.total))))+TN_TEXT("%");
-        }else detail+=tr(TN_TEXT(" 已发送（总大小未知）"),TN_TEXT(" sent (total unknown)"));
+        }else detail+=tr(TN_TEXT(" 已发送 · 总量未知"),TN_TEXT(" sent (size unknown)"));
     }else if(s.phase==SendPhase::Sending){
         if(!detail.empty())detail+=TN_TEXT(" · ");
         detail+=tr(TN_TEXT("等待字节进度"),TN_TEXT("Waiting for byte progress"));
     }
     return detail;
 }
-void SendProgress::preparing(){update([](SendInfo&s){s.phase=SendPhase::Preparing;});}
+NativeString sendSpeed(const SendInfo& s){
+    if(s.phase!=SendPhase::Sending)return {};
+    return s.speed?bytesLabel(*s.speed)+TN_TEXT("/s"):TN_TEXT("—");
+}
+SendProgress::SendProgress(uint64_t id,NativeString label,size_t items,std::function<void()> wake)
+    :wake(std::move(wake)){
+    require(bool(cancel));info.id=id;info.label=std::move(label);info.items=items;
+}
+SendInfo SendProgress::snapshot() const {
+    std::lock_guard guard(lock);auto copy=info;
+    if(sampleAt&&Clock::now()-*sampleAt>=std::chrono::seconds(3))copy.speed.reset();
+    return copy;
+}
+bool SendProgress::preparing(){
+    bool begun=false;
+    update([&](SendInfo& s){if(s.phase==SendPhase::Queued)s.phase=SendPhase::Preparing;begun=true;});
+    return begun;
+}
+void SendProgress::requestCancel(){
+    {
+        std::lock_guard guard(lock);
+        if(!info.cancellable())return;
+        bool queued=info.phase==SendPhase::Queued;
+        info.phase=queued?SendPhase::Cancelled:SendPhase::Cancelling;
+        info.speed.reset();
+        cancelFlag.store(true,std::memory_order_release);
+#ifdef _WIN32
+        SetEvent(cancel);
+#else
+        signalEvent(cancel.get());
+#endif
+    }
+    notify();
+}
 void SendProgress::target(NativeString t){update([&](SendInfo&s){s.target=std::move(t);});}
 void SendProgress::file(size_t i,NativeString n,std::optional<uint64_t> size){
     update([&](SendInfo&s){
         s.current=std::clamp(i,size_t(1),s.items);s.file=std::move(n);
-        s.sent=0;s.total=size;s.measured=false;s.phase=SendPhase::Sending;
+        s.sent=0;s.total=size;s.measured=false;s.speed.reset();s.phase=SendPhase::Sending;
+        sampleAt.reset();sampleBytes=0;
     });
 }
-void SendProgress::bytes(size_t i,uint64_t count,std::optional<uint64_t> size,bool finished){
+void SendProgress::bytes(size_t i,uint64_t count,std::optional<uint64_t> size,bool finished,Clock::time_point now){
     update([&](SendInfo&s){
         if(i!=s.current)return;
         s.measured=true;s.total=size;s.sent=std::max(s.sent,count);
         if(size)s.sent=std::min(s.sent,*size);
+        if(!sampleAt||s.sent<sampleBytes||now<*sampleAt){
+            s.speed.reset();sampleAt=now;sampleBytes=s.sent;
+        }else if(auto elapsed=now-*sampleAt;elapsed>=std::chrono::milliseconds(200)){
+            auto rate=static_cast<long double>(s.sent-sampleBytes)/std::chrono::duration<long double>(elapsed).count();
+            s.speed=rate>=UINT64_MAX?UINT64_MAX:uint64_t(rate);
+            sampleAt=now;sampleBytes=s.sent;
+        }
         s.phase=(finished||(size&&s.sent>=*size))?SendPhase::Confirming:SendPhase::Sending;
+        if(s.phase!=SendPhase::Sending)s.speed.reset();
     });
 }
-void SendProgress::uncertain(){update([](SendInfo&s){s.measured=false;});}
+void SendProgress::uncertain(){update([&](SendInfo&s){s.measured=false;s.speed.reset();sampleAt.reset();});}
 void SendProgress::confirmed(size_t n){update([&](SendInfo&s){
     s.confirmed=std::min(n,s.items);
-    if(s.confirmed==s.items)s.phase=SendPhase::Confirming;
+    if(s.confirmed==s.items){s.phase=SendPhase::Confirming;s.speed.reset();}
 });}
 void SendProgress::complete(){update([](SendInfo&s){
-    s.phase=SendPhase::Complete;s.confirmed=s.items;s.current=s.items;
+    s.phase=SendPhase::Complete;s.confirmed=s.items;s.current=s.items;s.speed.reset();
     if(s.total&&s.measured)s.sent=*s.total;
-});}
-void SendProgress::fail(NativeString why){update([&](SendInfo&s){s.phase=SendPhase::Failed;s.error=std::move(why);});}
+},true);}
+void SendProgress::fail(NativeString why){update([&](SendInfo&s){
+    s.speed.reset();
+    if(s.phase==SendPhase::Cancelling){
+        s.phase=SendPhase::Cancelled;
+        s.error=tr(TN_TEXT("请核对对方已收到的项目"),TN_TEXT("Check items already received"));
+    }else{s.phase=SendPhase::Failed;s.error=std::move(why);}
+},true);}
 void ProgressBook::State::notify(bool show){
     std::function<void(bool)> cb;{std::lock_guard guard(lock);cb=wake;}
     if(cb)try{cb(show);}catch(...){}
@@ -131,7 +182,9 @@ std::shared_ptr<SendProgress> ProgressBook::add(const Payload& p){
     if(p.bitmap&&p.png.empty())++items;
 #endif
     std::weak_ptr<State> weak=state;
-    auto entry=std::make_shared<SendProgress>(sendItemLabel(p),std::max(size_t(1),items),[weak]{
+    uint64_t id;
+    {std::lock_guard guard(state->lock);id=++state->nextId;}
+    auto entry=std::make_shared<SendProgress>(id,sendItemLabel(p),std::max(size_t(1),items),[weak]{
         if(auto data=weak.lock())data->notify(false);
     });
     {
@@ -147,7 +200,15 @@ std::shared_ptr<SendProgress> ProgressBook::add(const Payload& p){
     state->notify(true);
     return entry;
 }
-ProgressListing ProgressBook::listing(size_t limit) const{
+void ProgressBook::cancel(uint64_t id){
+    std::shared_ptr<SendProgress> entry;
+    {
+        std::lock_guard guard(state->lock);
+        for(auto& p:state->entries)if(p->snapshot().id==id){entry=p;break;}
+    }
+    if(entry)entry->requestCancel();
+}
+ProgressListing ProgressBook::listing(size_t limit,bool history) const{
     vector<std::shared_ptr<SendProgress>> entries;
     {std::lock_guard guard(state->lock);entries=state->entries;}
     vector<SendInfo> running,queued,finished;
@@ -162,7 +223,8 @@ ProgressListing ProgressBook::listing(size_t limit) const{
     auto add=[&](const SendInfo& s){if(v.rows.size()<limit)v.rows.push_back(s);};
     for(auto& s:running)add(s);
     for(auto& s:queued)add(s);
-    for(auto it=finished.rbegin();it!=finished.rend();++it)add(*it);
+    if(history)for(auto it=finished.rbegin();it!=finished.rend();++it)add(*it);
+    else if(running.empty()&&queued.empty()&&!finished.empty())add(finished.back());
     // Omitted completed history is not another active transfer.
     auto shown=std::count_if(v.rows.begin(),v.rows.end(),[](const SendInfo& s){return !s.terminal();});
     v.hidden=v.active+v.queued-size_t(shown);

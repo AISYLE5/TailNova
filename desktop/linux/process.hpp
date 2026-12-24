@@ -12,7 +12,7 @@ struct ChildProcess {
         : input(std::move(input)), output(std::move(output)), pid(pid) {}
     ChildProcess(const ChildProcess&) = delete;
     ~ChildProcess();
-    int wait(int cancel, int64_t until = 0, std::function<void(string_view)> consume = {});
+    int wait(int cancel, int64_t until = 0, std::function<void(string_view)> consume = {},int transferCancel=-1);
 };
 
 // Only the requested standard streams are connected to the child.

@@ -35,7 +35,6 @@ target_sources(bridge PRIVATE
     core.cpp
     ui.cpp
     shortcuts.cpp
-    tray.cpp
     app.cpp)
 
 target_sources(bridge PRIVATE

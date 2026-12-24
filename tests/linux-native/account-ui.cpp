@@ -1,5 +1,6 @@
 // Run under a disposable GTK display; never exercise a real account action.
 #include "../../desktop/linux/core.hpp"
+#include "../../desktop/common/workspace.hpp"
 #include "../../desktop/linux/tray.hpp"
 #include <adwaita.h>
 #include <cassert>
@@ -93,7 +94,7 @@ static void resizeWindow(tn::Core& c){
     auto* win=GTK_WIDGET(c.window);
     auto* scroll=gtk_widget_get_ancestor(c.accountRow,GTK_TYPE_SCROLLED_WINDOW);
     assert(scroll);
-    for(auto size:{std::pair{320,245},std::pair{900,600},std::pair{300,450},std::pair{560,620}}){
+    for(auto size:{std::pair{320,245},std::pair{900,600},std::pair{480,450},std::pair{300,450},std::pair{560,620}}){
         gtk_window_set_default_size(c.window,size.first,size.second);
         bool small=size.first<tn::ui::compactBelow;
         for(int i=0;i<150;++i){
@@ -113,13 +114,17 @@ static void resizeWindow(tn::Core& c){
         assert(gtk_widget_get_width(c.toastOverlay)<=gtk_widget_get_width(win)+2);
         auto compactTabs=GTK_WIDGET(g_object_get_data(G_OBJECT(win),"tn-narrow-tabs"));
         auto wideTabs=GTK_WIDGET(g_object_get_data(G_OBJECT(win),"tn-wide-tabs"));
-        auto barsReady=[&]{return gtk_widget_get_mapped(small?compactTabs:wideTabs)&&!gtk_widget_get_mapped(small?wideTabs:compactTabs);};
+        bool narrowNav=gtk_widget_get_width(win)<tn::ui::navCompactBelow;
+        auto barsReady=[&]{return gtk_widget_get_mapped(narrowNav?compactTabs:wideTabs)&&!gtk_widget_get_mapped(narrowNav?wideTabs:compactTabs);};
         // Adwaita can finish mapping the toolbar during a later animation frame.
         for(int i=0;i<100&&!barsReady();++i){while(g_main_context_iteration(nullptr,FALSE)){}g_usleep(8000);}
         if(!barsReady())fprintf(stderr,"tabs %dx%d actual=%dx%d compact=%d narrow=%d/%d wide=%d/%d win=%d\n",size.first,size.second,
                 gtk_widget_get_width(win),gtk_widget_get_height(win),int(c.compactLayout),gtk_widget_get_visible(compactTabs),gtk_widget_get_mapped(compactTabs),
                 gtk_widget_get_visible(wideTabs),gtk_widget_get_mapped(wideTabs),gtk_widget_get_mapped(win));
         assert(barsReady());
+        graphene_rect_t refresh{};assert(gtk_widget_get_mapped(c.refreshButton)&&gtk_widget_compute_bounds(c.refreshButton,win,&refresh));
+        assert(refresh.origin.x>=0&&refresh.origin.x+refresh.size.width<=gtk_widget_get_width(win)+1);
+        assert(gtk_widget_get_visible(c.refreshLabel)==!narrowNav);
         assert((gtk_menu_button_get_icon_name(GTK_MENU_BUTTON(c.deviceButton))!=nullptr)==small);
         assert((gtk_button_get_icon_name(GTK_BUTTON(c.accountButton))!=nullptr)==small);
         for(auto icon:c.rowIcons)assert(gtk_widget_get_visible(icon)==!small);
@@ -145,8 +150,27 @@ int main(int argc,char** argv){
         tn::Core preview(app);tn::buildWindow(preview,g_getenv("TN_TEST_DRIVE_HELPER"));
         gtk_window_present(preview.window);auto stack=GTK_STACK(g_object_get_data(G_OBJECT(preview.window),"tn-workspace-stack"));
         gtk_stack_set_visible_child_name(stack,"shares");
+        if(g_getenv("TN_TEST_UNAVAILABLE")){
+            auto page=gtk_stack_get_visible_child(stack);
+            auto findLabel=[&](auto&& self,GtkWidget* w,const char* label)->GtkWidget*{
+                if(GTK_IS_LABEL(w)&&!strcmp(gtk_label_get_text(GTK_LABEL(w)),label))return w;
+                for(auto c=gtk_widget_get_first_child(w);c;c=gtk_widget_get_next_sibling(c))if(auto f=self(self,c,label))return f;
+                return nullptr;
+            };
+            for(int n=0;n<100&&!findLabel(findLabel,page,tn::ui::share::permissionsUnknown.get());++n){
+                while(g_main_context_iteration(nullptr,FALSE)){}g_usleep(8000);
+                assert(!findLabel(findLabel,page,tn::ui::share::policyUrl));
+            }
+            assert(findLabel(findLabel,page,tn::ui::share::permissionsUnknown.get()));
+            gtk_stack_set_visible_child_name(stack,"settings");gtk_stack_set_visible_child_name(stack,"shares");
+            for(int n=0;n<45;++n){while(g_main_context_iteration(nullptr,FALSE)){}g_usleep(8000);
+                assert(findLabel(findLabel,page,tn::ui::share::permissionsUnknown.get())&&!findLabel(findLabel,page,tn::ui::share::policyUrl));}
+            preview.shutdown();gtk_window_destroy(preview.window);g_object_unref(app);return 0;
+        }
         if(g_getenv("TN_TEST_SETUP_ONLY")){
-            gtk_window_set_default_size(preview.window,820,650);savePage(preview.window,"setup-only-zh");
+            gtk_window_set_default_size(preview.window,820,650);
+            for(int n=0;n<45;++n){while(g_main_context_iteration(nullptr,FALSE)){}g_usleep(8000);}
+            savePage(preview.window,"setup-only-zh");
             auto page=gtk_stack_get_visible_child(stack);int json=0,explanation=0,actions=0;
             auto inspect=[&](auto&& self,GtkWidget* w)->void{
                 if(!gtk_widget_get_visible(w))return;
@@ -194,7 +218,10 @@ int main(int argc,char** argv){
     { // Real progress UI with synthetic transfer bytes, no Tailnet access.
         tn::ProgressWindow progress(app);tn::Payload item;item.paths={"安装包.apk","照片.zip"};
         auto task=progress.add(item);task->preparing();task->target("Pixel 9 Pro");
-        task->file(1,"安装包.apk",128*1024*1024);task->bytes(1,48*1024*1024,128*1024*1024,false);
+        task->file(1,"安装包.apk",128*1024*1024);
+        auto now=tn::SendProgress::Clock::now();
+        task->bytes(1,40*1024*1024,128*1024*1024,false,now-std::chrono::seconds(1));
+        task->bytes(1,48*1024*1024,128*1024*1024,false,now);
         progress.show();GtkWindow* window=nullptr;
         auto getWindow=[&]{
             for(auto w=gtk_application_get_windows(app);w;w=w->next){
@@ -203,7 +230,8 @@ int main(int argc,char** argv){
             }
             return static_cast<GtkWindow*>(nullptr);
         };
-        window=getWindow();assert(window&&gtk_widget_get_visible(GTK_WIDGET(window)));
+        window=getWindow();assert(window&&gtk_widget_get_visible(GTK_WIDGET(window))&&!gtk_window_get_decorated(window));
+        assert(task->snapshot().speed==8*1024*1024);
         auto findBar=[&](auto&& self,GtkWidget* w)->GtkProgressBar*{
             if(GTK_IS_PROGRESS_BAR(w))return GTK_PROGRESS_BAR(w);
             for(auto child=gtk_widget_get_first_child(w);child;child=gtk_widget_get_next_sibling(child))
@@ -214,24 +242,38 @@ int main(int argc,char** argv){
         savePage(window,"send-progress");
         gtk_window_close(window);assert(!gtk_widget_get_visible(GTK_WIDGET(window))&&task->snapshot().phase==tn::SendPhase::Sending);
         progress.show();assert(gtk_widget_get_visible(GTK_WIDGET(window)));
-        task->complete();
+        auto findCancel=[&](auto&& self,GtkWidget* w)->GtkWidget*{
+            if(GTK_IS_BUTTON(w)&&g_strcmp0(gtk_button_get_label(GTK_BUTTON(w)),"Cancel")==0)return w;
+            for(auto c=gtk_widget_get_first_child(w);c;c=gtk_widget_get_next_sibling(c))
+                if(auto button=self(self,c))return button;
+            return nullptr;
+        };
+        auto cancel=findCancel(findCancel,GTK_WIDGET(window));assert(cancel&&gtk_widget_get_visible(cancel));
+        g_signal_emit_by_name(cancel,"clicked");assert(task->snapshot().phase==tn::SendPhase::Cancelling);
+        task->fail({});assert(task->snapshot().phase==tn::SendPhase::Cancelled);
     }
-    auto* settings=gtk_widget_get_parent(core.accountRow);
-    std::vector<std::string> titles;
-    for(auto* row=gtk_widget_get_first_child(settings);row;row=gtk_widget_get_next_sibling(row)){
-        if(!ADW_IS_PREFERENCES_ROW(row))continue;
-        titles.emplace_back(adw_preferences_row_get_title(ADW_PREFERENCES_ROW(row)));
-        if(titles.back()=="TailNova version"){
-            assert(updateButton(row));
-            assert(std::string(adw_action_row_get_subtitle(ADW_ACTION_ROW(row)))==tn::ui::appVersion());
+    auto* settings=core.pageBodies.front();
+    std::vector<std::string> titles,groups;
+    for(auto* child=gtk_widget_get_first_child(settings);child;child=gtk_widget_get_next_sibling(child)){
+        if(GTK_IS_LABEL(child)&&gtk_widget_has_css_class(child,"tn-group-title"))groups.emplace_back(gtk_label_get_text(GTK_LABEL(child)));
+        if(!GTK_IS_LIST_BOX(child))continue;
+        assert(gtk_widget_has_css_class(child,"tn-section-card"));
+        for(auto* row=gtk_widget_get_first_child(child);row;row=gtk_widget_get_next_sibling(row)){
+            if(!ADW_IS_PREFERENCES_ROW(row))continue;
+            titles.emplace_back(adw_preferences_row_get_title(ADW_PREFERENCES_ROW(row)));
+            if(titles.back()=="TailNova version"){
+                assert(updateButton(row));assert(std::string(adw_action_row_get_subtitle(ADW_ACTION_ROW(row)))==tn::ui::appVersion());
+            }
+            if(titles.back()=="Tailscale core")assert(row==core.coreVersionRow && !gtk_widget_get_sensitive(core.coreUpdateButton));
         }
-        if(titles.back()=="Tailscale core")assert(row==core.coreVersionRow && !gtk_widget_get_sensitive(core.coreUpdateButton));
     }
-    assert((titles==std::vector<std::string>{"Account","Connection backend","Default sending device","Receive folder","Start at boot","TailNova version","Tailscale core","Set shortcut"}));
+    assert((groups==std::vector<std::string>{"Account & connection","Clipboard & files","Application & updates"}));
+    assert((titles==std::vector<std::string>{"Account","Connection backend","Default sending device","Receive folder","Set shortcut","Start at boot","TailNova version","Tailscale core"}));
     assert(core.rowIcons.size()==titles.size()+tn::ui::networkCount);
     for(auto icon:core.rowIcons)assert(GTK_IS_IMAGE(icon)&&strcmp(gtk_image_get_icon_name(GTK_IMAGE(icon)),"tailnova"));
     assert(GTK_IS_MENU_BUTTON(core.deviceButton) && std::string(gtk_menu_button_get_label(GTK_MENU_BUTTON(core.deviceButton)))=="Select");
-    assert(gtk_widget_get_next_sibling(settings)==nullptr); // no bottom send card or button
+    assert(GTK_IS_LIST_BOX(gtk_widget_get_last_child(settings))); // no bottom send card or button
+    assert(core.refreshButton&&GTK_IS_BUTTON(core.refreshButton));
     auto net=tn::parseStatus(R"({"BackendState":"NeedsLogin","Version":"1.106.6-test-build"})");
     core.model=tn::ui::Devices::from(net);core.applyNetworkUi();
     assert(std::string(adw_action_row_get_subtitle(ADW_ACTION_ROW(core.coreVersionRow)))=="1.106.6");
@@ -246,7 +288,8 @@ int main(int argc,char** argv){
         core.beginBackendSwitch(tn::Backend::Official);
         assert(core.switchPending&&core.model.busy()&&!core.model.signedIn&&core.model.devices.empty()&&core.model.ipv4.empty()&&!core.model.prefs);
         assert(!core.networkAvailable()&&!gtk_widget_get_sensitive(core.backendButton)&&!gtk_widget_get_sensitive(core.accountButton)&&!gtk_widget_get_sensitive(core.deviceButton)&&!gtk_widget_get_sensitive(core.coreUpdateButton));
-        core.refresh();assert(!core.refreshing);
+        core.refresh();assert(!core.refreshing&&!gtk_widget_get_sensitive(core.refreshButton));
+        core.refreshAll();assert(!core.refreshing);
         // Keep fixture entirely offline: don't invoke the real switching helper.
         core.switchPending=false;core.switchTarget=tn::Backend::Unavailable;core.model=std::move(saved);core.applyNetworkUi();
     }
@@ -273,7 +316,7 @@ int main(int argc,char** argv){
     assert(ADW_IS_ACTION_ROW(core.shortcutRow) && gtk_widget_get_visible(core.shortcutRow));
     // Verify selecting a synthetic destination by its stable key, and that
     // tray/hotkey sending can still open a chooser without a main send button.
-    core.model.state=tn::ui::State::Connected;core.model.devices={{"42:one","Fixture device"}};
+    core.model.state=tn::ui::State::Connected;core.model.subtitle="Connected · 100.64.0.1";core.model.devices={{"42:one","Fixture device"}};
     core.applyNetworkUi();
     assert(gtk_widget_activate_action(core.deviceButton,"device.choose","s","42:one"));
     assert(core.settings.defaultPeer=="42:one" && core.model.selected==1);
@@ -291,6 +334,19 @@ int main(int argc,char** argv){
     auto windowCount=g_list_model_get_n_items(gtk_window_get_toplevels());
     assert(!gtk_stack_get_child_by_name(stack,"transfer") && !strcmp(gtk_stack_get_visible_child_name(stack),"settings"));
     assert(gtk_widget_is_ancestor(core.deviceButton,gtk_stack_get_visible_child(stack)) && gtk_widget_is_ancestor(core.receiveDirRow,gtk_stack_get_visible_child(stack)));
+    // The toolbar is outside the pages. Verify actual button dispatch and the
+    // busy/disabled state while the asynchronous read-only refresh runs.
+    auto globalRefresh=[&]{
+        auto saved=core.model;auto peer=core.settings.defaultPeer;
+        auto settle=[&]{for(int i=0;i<1500&&core.refreshing;++i){while(g_main_context_iteration(nullptr,FALSE)){}g_usleep(8000);}assert(!core.refreshing);};
+        settle();
+        assert(gtk_widget_get_mapped(core.refreshButton)&&gtk_widget_get_sensitive(core.refreshButton));
+        g_signal_emit_by_name(core.refreshButton,"clicked");
+        assert(core.refreshing&&!gtk_widget_get_sensitive(core.refreshButton)&&core.model.busy());
+        settle();assert(core.settings.defaultPeer==peer&&gtk_widget_get_sensitive(core.refreshButton));
+        core.model=std::move(saved);core.applyNetworkUi();
+    };
+    globalRefresh();
     gtk_stack_set_visible_child_name(stack,"shares");
     auto frame=[&](auto&& self,GtkWidget* w,const char* needle)->GtkWidget*{
         if(GTK_IS_LABEL(w)&&!strcmp(gtk_label_get_text(GTK_LABEL(w)),needle))return w;
@@ -298,6 +354,8 @@ int main(int argc,char** argv){
         return nullptr;
     };
     if(g_getenv("TN_TEST_DRIVE_HELPER")){
+        auto sharingPage=gtk_stack_get_visible_child(stack);
+        assert(frame(frame,sharingPage,tn::ui::share::checking.get())&&!frame(frame,sharingPage,tn::ui::share::policyUrl));
         auto lookup=[&](const char* label){GtkWidget* hit=nullptr;for(int j=0;j<250&&!hit;++j){
             while(g_main_context_iteration(nullptr,FALSE)){}hit=frame(frame,gtk_stack_get_visible_child(stack),label);g_usleep(8000);}if(!hit)fprintf(stderr,"missing GTK action: %s\n",label);assert(hit);return hit;};
         lookup("My shares");
@@ -314,7 +372,15 @@ int main(int argc,char** argv){
                !frame(frame,page,"https://console.tailscale.com/admin/acls/file"));
         assert(g_list_model_get_n_items(gtk_window_get_toplevels())==windowCount);
         auto click=[&](const char* label){auto b=gtk_widget_get_ancestor(lookup(label),GTK_TYPE_BUTTON);assert(b);g_signal_emit_by_name(b,"clicked");};
-        lookup("My shares");lookup("fixture");auto addButton=gtk_widget_get_ancestor(lookup("Add folder"),GTK_TYPE_BUTTON);
+        lookup("My shares");auto stable=lookup("fixture");g_object_ref(stable);
+        for(int pass=0;pass<3;++pass){
+            gtk_stack_set_visible_child_name(stack,"settings");gtk_stack_set_visible_child_name(stack,"shares");
+            for(int n=0;n<45;++n){while(g_main_context_iteration(nullptr,FALSE)){}g_usleep(8000);
+                assert(frame(frame,sharingPage,"fixture")==stable&&!frame(frame,sharingPage,tn::ui::share::policyUrl));}
+        }
+        globalRefresh();for(int n=0;n<45;++n){while(g_main_context_iteration(nullptr,FALSE)){}g_usleep(8000);
+            assert(frame(frame,sharingPage,"fixture")==stable&&!frame(frame,sharingPage,tn::ui::share::policyUrl));}
+        g_object_unref(stable);auto addButton=gtk_widget_get_ancestor(lookup("Add folder"),GTK_TYPE_BUTTON);
         assert(addButton && gtk_widget_get_width(addButton)>0 && gtk_widget_get_width(addButton)<180 && gtk_widget_get_height(addButton)<48);
         auto contents=gtk_stack_get_visible_child(stack);
         gtk_window_set_default_size(core.window,320,430);
@@ -332,6 +398,7 @@ int main(int argc,char** argv){
             return nullptr;};
         auto menu=more(more,entry);assert(menu);gtk_menu_button_popup(menu);
         click("Rename");lookup("Share name: lowercase letters, digits, spaces, underscores or parentheses");
+        globalRefresh();lookup("Share name: lowercase letters, digits, spaces, underscores or parentheses"); // unsaved form survives
         click("Cancel and go back");lookup("fixture");savePage(core.window,"shares");
         click("Shared with me");lookup("Browse shares");click("Mount options");
         lookup("Mount at an empty directory");click("Cancel and go back");
@@ -340,6 +407,13 @@ int main(int argc,char** argv){
     assert(g_list_model_get_n_items(gtk_window_get_toplevels())==windowCount);
     gtk_stack_set_visible_child_name(stack,"settings");
     savePage(core.window,"settings");
+    if(g_getenv("TN_TEST_WORKSPACE_PREVIEW")){
+        auto saved=core.model;core.refreshing=true;gtk_stack_set_visible_child_name(stack,"network");
+        tn::Network n;n.online=true;n.hasAccount=true;n.identity="42:fixture";n.backend="Running";n.pc="100.64.0.1";n.ipv6="fd7a:115c:a1e0::1";
+        n.peers.push_back({"42:one","100.64.0.2","Fixture device"});n.prefs=tn::NetworkPrefs{};
+        core.refreshing=false;core.model=tn::ui::Devices::from(std::move(n));core.applyNetworkUi();savePage(core.window,"network");
+        core.refreshing=true;gtk_stack_set_visible_child_name(stack,"settings");core.refreshing=false;core.model=std::move(saved);core.applyNetworkUi();
+    }
     resizeWindow(core);
     if(argc==2 && std::string(argv[1])=="--resize-only"){
         core.shutdown();gtk_window_destroy(core.window);g_object_unref(app);

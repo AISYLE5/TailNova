@@ -60,7 +60,7 @@ void closeSocket(SocketId fd) {
 #endif
 }
 
-void receive(std::promise<void>& ready) {
+void receive(std::promise<void>& ready,std::promise<void>* pending=nullptr) {
     receiving = true;
     SocketId server = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     require(server != SocketId(-1));
@@ -85,6 +85,21 @@ void receive(std::promise<void>& ready) {
     require(client != SocketId(-1));
     Finally done{[&] { closeSocket(client); }};
     require(addr.sin_addr.s_addr == htonl(INADDR_LOOPBACK));
+    if(pending){
+        // Read only the request header. The sender must cancel while waiting for
+        // permission to transmit the clipboard body, and close the connection.
+        Stream io(client,nowMs()+clipTimeoutMs);
+        require(io.header()==clipHeader("42:b","127.0.0.2",message.size()));
+        pending->set_value();
+        fd_set readable,errors;
+        FD_ZERO(&readable);FD_SET(client,&readable);
+        FD_ZERO(&errors);FD_SET(client,&errors);
+        timeval timeout{4,0};
+        require(select(int(client+1),&readable,nullptr,&errors,&timeout)>0);
+        char byte;
+        require(::recv(client,&byte,1,0)<=0); // close/reset is cancellation, never a body
+        return;
+    }
     int writes = 0;
     receiveText(client, tailAdapter(), "127.0.0.1", [&](const string& text) {
         ++writes;
@@ -115,8 +130,29 @@ int main(int argc, char** argv) {
                 require(listening.wait_for(std::chrono::seconds(3)) == std::future_status::ready);
                 listening.get();
             }
-            require(sendText("42:b", message));
+            ProgressBook book;Payload item;item.text=message;
+            auto task=book.add(item);task->preparing();
+            require(sendText("42:b",message,task.get()));
+            task->complete();
+            require(task->snapshot().sent==message.size()&&task->snapshot().measured&&task->snapshot().phase==SendPhase::Complete);
             if (receiver.valid()) receiver.get();
+            if(mode.empty()){
+                std::promise<void> listening,request;
+                auto ready=listening.get_future(),arrived=request.get_future();
+                auto peer=std::async(std::launch::async,[&]{receive(listening,&request);});
+                require(ready.wait_for(std::chrono::seconds(3))==std::future_status::ready);
+                auto cancel=book.add(item);cancel->preparing();
+                auto sender=std::async(std::launch::async,[&]{
+                    try{sendText("42:b",message,cancel.get());cancel->complete();return true;}
+                    catch(...){cancel->fail({});return false;}
+                });
+                require(arrived.wait_for(std::chrono::seconds(3))==std::future_status::ready);
+                book.cancel(cancel->snapshot().id);
+                require(sender.wait_for(std::chrono::seconds(3))==std::future_status::ready&&!sender.get());
+                require(cancel->snapshot().phase==SendPhase::Cancelled);
+                peer.get();
+                puts("ok: cancel closes the pending clipboard connection without sending the body");
+            }
         }
         puts("PASS desktop-transfer");
         return 0;

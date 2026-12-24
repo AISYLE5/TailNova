@@ -4,7 +4,6 @@
 #include <iphlpapi.h>
 #include "queue.hpp"
 #include "receiver.hpp"
-#include "tray.hpp"
 #include <cstdio>
 
 using namespace tn;
@@ -13,7 +12,6 @@ namespace {
 wstring root;
 const string desktop = "127.0.0.4";
 const string key = "123:phone";
-SendQueue pending;
 std::atomic_int writes = 0;
 
 void sink(HWND, const wstring& value)
@@ -81,6 +79,9 @@ int mock(int argc, wchar_t** argv)
     }
     if (name.empty()) {
         require(argc == 7);
+        if(wstring(argv[5])==root+L"\\cancel-input.bin"){
+            writeFixture(L"cancel-started","ok");Sleep(15000);writeFixture(L"cancel-unexpected","ok");return 0;
+        }
         if (wstring(argv[5]) == root + L"\\test & 安装包.apk") {
             require(readFixture(L"test & 安装包.apk") == "fake apk");
             writeFixture(L"apk-ok", "ok");
@@ -192,7 +193,7 @@ void testClipboardAndRouting()
     require(progress->snapshot().phase==SendPhase::Complete&&progress->snapshot().confirmed==1);
     require(readFixture(L"apk-ok") == "ok" && readFixture(L"test & 安装包.apk") == "fake apk");
 
-    // Multiple dropped paths are preserved in order.
+    // Multiple copied paths are preserved in order.
     const auto folder = root + L"\\测试目录";
     wstring multiple = apk;
     multiple.push_back(L'\0');
@@ -243,7 +244,6 @@ void testClipboardAndRouting()
     clipboardFixture = makeDataObject(CF_UNICODETEXT, L"folder preview");
     check(clipboardFixture->SetData(&shellFormat,&shellMedium,TRUE));
     addBytes(clipboardFixture.Get(),pngFormat,png.data(),png.size());
-    require(supportsTrayDrop(shellData.Get()) && supportsTrayDrop(clipboardFixture.Get()));
     auto selectedFolder=capture();
     require(selectedFolder.item.paths==PathList{folder} && selectedFolder.item.png.empty(),
             L"Shell folder was sent as its thumbnail");
@@ -266,7 +266,6 @@ void testClipboardAndRouting()
     wcscpy_s(desc.fgd[0].cFileName,L"fixture.txt");
     addBytes(clipboardFixture.Get(),RegisterClipboardFormatW(L"FileGroupDescriptorW"),&desc,sizeof desc);
     addBytes(clipboardFixture.Get(),pngFormat,png.data(),png.size());
-    require(!supportsTrayDrop(clipboardFixture.Get()));
     bool virtualRejected=false;
     try { (void)capture(); } catch (Error&) { virtualRejected=true; }
     require(virtualRejected);
@@ -284,25 +283,6 @@ void testClipboardAndRouting()
 
     // Sending to an offline/missing default fails without another attempt.
     require(!sendText("123:missing", utf8(text)));
-
-    // The own-tray drop target accepts files and text only inside its slot.
-    const RECT slot{0, 0, 100, 100};
-    auto draggedText = makeDataObject(CF_UNICODETEXT, L"拖入 TailNova 托盘");
-    require(supportsTrayDrop(draggedText.Get()) && !supportsTrayDrop(nullptr));
-    // A tiny relocation of the verified icon is OK if the same pointer is
-    // still in both exact slots; a neighbour and a move-only source are not.
-    const RECT shifted{2, 0, 102, 100};
-    DWORD effect = dispatchDrop(draggedText.Get(), slot, shifted, {50, 50}, DROPEFFECT_COPY);
-    require(effect == DROPEFFECT_COPY);
-    Job dragged;
-    require(pending.pop(dragged) && dragged.destination == key
-            && dragged.item.text == utf8(L"拖入 TailNova 托盘"));
-    pending.finish();
-    require(dispatchDrop(draggedText.Get(), slot, slot, {150, 50}, DROPEFFECT_COPY) == DROPEFFECT_NONE);
-    require(dispatchDrop(draggedText.Get(), slot, shifted, {1, 50}, DROPEFFECT_COPY) == DROPEFFECT_NONE);
-    require(dispatchDrop(draggedText.Get(), slot, slot, {50, 50}, DROPEFFECT_MOVE) == DROPEFFECT_NONE);
-    auto draggedFile = makeDataObject(CF_HDROP, apk);
-    require(supportsTrayDrop(draggedFile.Get()) && extract(draggedFile.Get()).paths == PathList{apk});
 }
 
 void testClipboardExchange()
@@ -398,11 +378,6 @@ Adapter tailAdapter()
     return {"127.0.0.1", index};
 }
 
-void enqueue(Payload item, HWND)
-{
-    pending.push({std::move(item), key});
-}
-
 string receiveDir() { return "C:\\Temp\\TailNovaReceived"; }
 
 void notify(const wchar_t*) {}
@@ -462,6 +437,17 @@ int wmain(int argc, wchar_t** argv)
         testClipboardExchange();
         puts("ok: clipboard capture, routing and Taildrop");
 
+        step="cancel active Taildrop";
+        writeFixture(L"cancel-input.bin","fixture");Payload cancelItem;cancelItem.paths={root+L"\\cancel-input.bin"};
+        ProgressBook book;auto progress=book.add(cancelItem);
+        auto cancelled=worker([&]{require(!Job{cancelItem,"123:desktop",progress}.deliver());});
+        require(readFixture(L"cancel-started")=="ok");
+        book.cancel(progress->snapshot().id);
+        DWORD cancelCode=1;
+        require(WaitForSingleObject(cancelled,3000)==WAIT_OBJECT_0&&GetExitCodeThread(cancelled,&cancelCode)&&cancelCode==0);
+        require(progress->snapshot().phase==SendPhase::Cancelled);
+        require(GetFileAttributesW((root+L"\\cancel-unexpected").c_str())==INVALID_FILE_ATTRIBUTES);
+        puts("ok: cancel releases only the active Taildrop process");
 
         puts("PASS windows-native-integration");
         return 0;

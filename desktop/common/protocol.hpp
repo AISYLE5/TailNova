@@ -29,11 +29,16 @@ struct Stream {
     SocketId fd;
     Deadline until;
     string pending;
-    Stream(SocketId socket, Deadline deadline);
+    SendProgress* progress;
+#ifdef _WIN32
+    Handle socketEvent;
+    ~Stream();
+#endif
+    Stream(SocketId socket, Deadline deadline,SendProgress* task=nullptr);
     void wait(short events);
     void connectTo(const sockaddr* addr, socklen_t length);
     size_t read(char* data, int size);
-    void sendAll(string_view data);
+    void sendAll(string_view data,bool measure=false);
     void fill();
     string header();
     void sendClipboard(const Peer& peer, const string& text);
@@ -41,7 +46,7 @@ struct Stream {
 
 sockaddr_in address(const string& ip, unsigned short port);
 void bindSocket(SocketId fd, const Adapter& local, unsigned short port);
-void sendConnected(const Adapter& local, const Peer& peer, const string& text, Deadline until);
+void sendConnected(const Adapter& local, const Peer& peer, const string& text, Deadline until,SendProgress* progress=nullptr);
 void receiveText(SocketId fd, const Adapter& binding, const string& remote,
                  const std::function<bool(const string&)>& commit);
 

@@ -5,8 +5,13 @@ spec=spec_from_file_location("drive",Path(__file__).resolve().parents[2]/"deskto
 d=module_from_spec(spec);spec.loader.exec_module(d)
 d.backend=lambda:"private"
 d.identity=lambda kind:"fixture"
-import os
-d.capabilities=lambda *args:set() if os.environ.get("TN_TEST_SETUP_ONLY") else {"drive:share","drive:access"}
+import os,time
+def caps(*args):
+    # Deliberately slow status reads so UI tests observe the pending frame.
+    time.sleep(0.12)
+    if os.getenv("TN_TEST_UNAVAILABLE"):return None
+    return set() if os.environ.get("TN_TEST_SETUP_ONLY") else {"drive:share","drive:access"}
+d.capabilities=caps
 def drive(kind,cmd,*args,**kw):
     assert cmd=="list"
     items=[("photos","/home/demo/Pictures","demo"),("projects","/home/demo/Projects","demo")] if os.getenv("TN_TEST_FOLDERS_PREVIEW") else [("fixture","/demo/FixtureShare","user")]

@@ -172,15 +172,9 @@ void putClipboard(HWND hwnd,const wstring& text) {
     put(RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"),&zero,sizeof zero);
     put(CF_UNICODETEXT,text.c_str(),(text.size()+1)*2);
 }
-Payload extract(IDataObject* object) {
-    if (auto selected=filePayload(object,false)) return std::move(*selected);
-    for (UINT f:{CF_UNICODETEXT,CF_TEXT})
-        if (auto payload=fromObject(object,f)) return std::move(*payload);
-    throw Error{tr(L"没有可发送的文件或文字。",L"Drag files or text to send.")};
-}
 Payload captureClipboardPayload(ClipboardObject getClipboard) {
-    // Explorer and editors can publish delayed OLE formats. Use the same
-    // IDataObject reader as drag-and-drop rather than requesting raw handles first.
+    // Explorer and editors can publish delayed OLE formats. Read the
+    // IDataObject before falling back to raw clipboard handles.
     ComPtr<IDataObject> object;
     for (int i=0;i<6;++i) {
         auto result=getClipboard(object.ReleaseAndGetAddressOf());

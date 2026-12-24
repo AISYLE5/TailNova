@@ -97,6 +97,7 @@ wstring command(Backend kind, const PathList &parts) {
 }
 struct Share {
     wstring name, line, path;
+    bool operator==(const Share&)const=default;
 };
 vector<Share> parse(const wstring &src) {
     std::wistringstream in(src);
@@ -498,6 +499,7 @@ INT_PTR inlineForm(HINSTANCE module,int resource,HWND parent,DLGPROC proc,LPARAM
         MSG m{};auto result=GetMessageW(&m,nullptr,0,0);
         if(result<=0){if(!result)PostQuitMessage((int)m.wParam);break;}
         desktopInputCue(GetAncestor(parent,GA_ROOT),m.message);
+        if(m.message==WM_KEYDOWN&&m.wParam==VK_F5){SendMessageW(GetAncestor(parent,GA_ROOT),WM_KEYDOWN,VK_F5,m.lParam);continue;}
         if(m.message==WM_KEYDOWN&&GetKeyState(VK_CONTROL)<0&&m.wParam>=49&&m.wParam<49+ui::pageCount){SendMessageW(GetAncestor(parent,GA_ROOT),WM_COMMAND,80+m.wParam-49,0);continue;}
         if(!IsDialogMessageW(f,&m)){TranslateMessage(&m);DispatchMessageW(&m);}
     }
@@ -620,7 +622,8 @@ struct Result {
 struct State {
     bool fixture = false, capsKnown = false, mayShare = false, mayAccess = false;
     ULONGLONG lastCheck=0;
-    bool guide() const {return !capsKnown || (!mayShare&&!mayAccess);}
+    bool guide() const {return capsKnown && !mayShare && !mayAccess;}
+    bool workspace() const {return capsKnown && (mayShare || mayAccess);}
     Look look;
     HINSTANCE resources{};
     SIZE size{}, outer{};
@@ -665,23 +668,38 @@ void layout(HWND h,State &s) {
     RECT area{},unit{0,0,1000,1000};GetClientRect(h,&area);MapDialogRect(h,&unit);
     if(!unit.right||!unit.bottom)return;
     int width=MulDiv(area.right,1000,unit.right);
-    if(!s.guide()){if(!s.mayShare)s.look.remote=true;else if(!s.mayAccess)s.look.remote=false;}
+    if(s.workspace()){if(!s.mayShare)s.look.remote=true;else if(!s.mayAccess)s.look.remote=false;}
     bool wide=width>=402,remote=s.look.remote,has=!s.shares.empty();s.look.wide=wide;
     bool narrow=MulDiv(area.right,96,GetDpiForWindow(h))<440;
     int insetPx=MulDiv(narrow?12:24,GetDpiForWindow(h),96);
     int x=MulDiv(insetPx,1000,unit.right),body=std::max(60,width-2*x),end=x+body;
-    int setup;
+    int setup;bool changed=false;
     auto put=[&](int id,int l,int t,int w,int ht){RECT r{l,t,l+w,t+ht};MapDialogRect(h,&r);
         auto child=GetDlgItem(h,id);RECT old{};GetWindowRect(child,&old);MapWindowPoints(nullptr,h,(POINT*)&old,2);
-        if(!EqualRect(&old,&r))SetWindowPos(child,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,
-            SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS|SWP_NOREDRAW);};
-    auto show=[&](int id,bool visible){auto child=GetDlgItem(h,id);if(bool(GetWindowLongPtrW(child,GWL_STYLE)&WS_VISIBLE)!=visible)
-        SetWindowPos(child,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOREDRAW|
-            (visible?SWP_SHOWWINDOW:SWP_HIDEWINDOW));};
+        if(!EqualRect(&old,&r)){changed=true;SetWindowPos(child,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,
+            SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS|SWP_NOREDRAW);}};
+    auto show=[&](int id,bool visible){auto child=GetDlgItem(h,id);if(bool(GetWindowLongPtrW(child,GWL_STYLE)&WS_VISIBLE)!=visible){
+        changed=true;SetWindowPos(child,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOREDRAW|
+            (visible?SWP_SHOWWINDOW:SWP_HIDEWINDOW));}};
     bool guide=s.guide();bool prior=GetPropW(h,L"TailNova.SetupOnly")!=nullptr;
-    if(guide)SetPropW(h,L"TailNova.SetupOnly",(HANDLE)1);else RemovePropW(h,L"TailNova.SetupOnly");
+    if(guide!=prior){if(guide)SetPropW(h,L"TailNova.SetupOnly",(HANDLE)1);else RemovePropW(h,L"TailNova.SetupOnly");}
     show(TD_SETUP_NOTE,guide);show(TD_CONSOLE,guide);
     const auto dpi=GetDpiForWindow(h);
+    auto finishLayout=[&](int height){
+        if(prior!=guide || (int)(INT_PTR)GetPropW(h,L"TailNova.DriveHeight")!=height){
+            SetPropW(h,L"TailNova.DriveHeight",(HANDLE)(INT_PTR)height);
+            PostMessageW(GetAncestor(h,GA_ROOT),TN_DRIVE_REMEASURE,0,0);
+        }
+        if(changed)RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
+    };
+    // Unknown permissions (including the first check) are not a denied policy.
+    if(!s.capsKnown){
+        for(HWND child=GetWindow(h,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT))
+            show(GetDlgCtrlID(child),GetDlgCtrlID(child)==TD_MESSAGE);
+        int notice=MulDiv(MulDiv(narrow?78:54,dpi,96),1000,unit.bottom);
+        put(TD_MESSAGE,x,8,body,notice);RECT ext{0,0,1,notice+16};MapDialogRect(h,&ext);
+        finishLayout(MulDiv(ext.bottom,96,dpi));return;
+    }
     // Allow the literal address to wrap at the narrowest window sizes.
     auto urlHeight=MulDiv(MulDiv(narrow?52:34,dpi,96),1000,unit.bottom);
     if(guide){
@@ -702,18 +720,14 @@ void layout(HWND h,State &s) {
         int visible=MulDiv(std::max(1L,frame.bottom-MulDiv(54,dpi,96)),1000,unit.bottom);
         int codeH=std::max(95,visible-y-10);put(TD_POLICY,x,y,body,codeH);
         RECT ext{0,0,1,y+codeH+10};MapDialogRect(h,&ext);int height=MulDiv(ext.bottom,96,dpi);
-        if(!prior || (int)(INT_PTR)GetPropW(h,L"TailNova.DriveHeight")!=height){
-            SetPropW(h,L"TailNova.DriveHeight",(HANDLE)(INT_PTR)height);
-            PostMessageW(GetAncestor(h,GA_ROOT),TN_DRIVE_REMEASURE,0,0);
-        }
-        RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);return;
+        finishLayout(height);return;
     }
-    for(int id:{TD_REFRESH,TD_TITLE,TD_MESSAGE})show(id,true);
+    for(int id:{TD_TITLE,TD_MESSAGE})show(id,true);
     for(int id:{TD_RULE,TD_INTRO,TD_CONSOLE,TD_POLICY})show(id,false);
     show(TD_LOCAL_TAB,s.mayShare);show(TD_REMOTE_TAB,s.mayAccess);
     for(int id:{TD_RAIL_CAP,TD_KICKER,TD_PRODUCT,IDCANCEL})show(id,false);
-    int refresh=narrow?std::min(25,body/6):std::min(52,body/4),half=std::min(94,(body-refresh-8)/2);
-    put(TD_LOCAL_TAB,x,2,half,25);put(TD_REMOTE_TAB,s.mayShare?x+half+3:x,2,half,25);put(TD_REFRESH,end-refresh,2,refresh,25);
+    int half=std::min(94,(body-3)/2);
+    put(TD_LOCAL_TAB,x,2,half,25);put(TD_REMOTE_TAB,s.mayShare?x+half+3:x,2,half,25);
     const auto dx=[&](int n){return MulDiv(MulDiv(n,dpi,96),1000,unit.right);};
     const auto dy=[&](int n){return MulDiv(MulDiv(n,dpi,96),1000,unit.bottom);};
     const int bh=dy(36),gap=dy(8),buttonW=std::min(body,dx(chinese?122:142)),mountW=std::min(body,dx(chinese?126:150));
@@ -742,17 +756,13 @@ void layout(HWND h,State &s) {
     int notice=narrow?31:17;put(TD_MESSAGE,x,y+2,body,notice);
     RECT extent{0,0,1,y+notice+7};MapDialogRect(h,&extent);
     int dip=MulDiv(extent.bottom,96,GetDpiForWindow(h));
-    if(prior || (int)(INT_PTR)GetPropW(h,L"TailNova.DriveHeight")!=dip){
-        SetPropW(h,L"TailNova.DriveHeight",(HANDLE)(INT_PTR)dip);
-        auto parent=GetAncestor(h,GA_ROOT);if(parent!=h)PostMessageW(parent,TN_DRIVE_REMEASURE,0,0);
-    }
-    // Child pixels must not be copied into the gap left behind on collapse.
-    // Repaint the background and all child windows after the final geometry is known.
-    RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
+    // Only changed geometry/visibility needs a full repaint, especially when
+    // the setup guide is already visible and a background check completes.
+    finishLayout(dip);
 
 }
 void busy(HWND h, bool yes) {
-    for (int id : {TD_REFRESH, TD_MOUNT, TD_OPEN, TD_UNMOUNT, TD_LIST, TD_DRIVES})
+    for (int id : {TD_MOUNT, TD_OPEN, TD_UNMOUNT, TD_LIST, TD_DRIVES})
         EnableWindow(GetDlgItem(h, id), !yes);
     bool selected = SendDlgItemMessageW(h, TD_LIST, LB_GETCURSEL, 0, 0) != LB_ERR;
     for (int id : {TD_RENAME, TD_REMOVE})
@@ -767,7 +777,7 @@ void run(HWND h, State &s, int action, wstring old = {}, wstring name = {}, wstr
     auto shown = s.shown;
     auto shownScope = s.scope;
     busy(h, true);
-    set(h, TD_MESSAGE, tr(L"处理中…", L"Working…"));
+    set(h, TD_MESSAGE, action==TD_REFRESH&&!s.capsKnown?ui::share::checking.get():tr(L"处理中…", L"Working…"));
     std::thread([=] {
         try {
             auto kind = activeBackend();
@@ -953,7 +963,6 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
                                        {TD_SHARE, L"选择文件夹…"},
                                        {TD_RENAME, L"重命名"},
                                        {TD_REMOVE, L"停止共享"},
-                                       {TD_REFRESH, L"刷新"},
                                        {TD_INTRO, L"首次设置"},
                                        {TD_CONSOLE,ui::share::policyUrl},
                                        {TD_NETWORK, L"浏览其他设备"},
@@ -964,10 +973,11 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
                     set(h, id, txt);
             }
             for(auto [id, label]: {std::pair<int,ui::Label>{TD_LOCAL_TAB,ui::share::local},{TD_REMOTE_TAB,ui::share::remote},
-                {TD_REFRESH,ui::share::refresh},{TD_SHARE,ui::share::add},{TD_OPEN,ui::share::browse},{TD_MAP_LABEL,ui::share::mounts},
+                {TD_SHARE,ui::share::add},{TD_OPEN,ui::share::browse},{TD_MAP_LABEL,ui::share::mounts},
                 {TD_RENAME,ui::share::rename},{TD_REMOVE,ui::share::stop},{TD_INTRO,ui::share::firstRun}})set(h,id,label.get());
             set(h,TD_CONSOLE,ui::share::policyUrl);set(h,TD_NET_HINT,ui::share::networkHint.get());set(h,TD_EMPTY,ui::share::noFolders.get());
             createPolicyEditor(h);set(h,TD_POLICY,policyText().c_str());
+            if(!s->capsKnown)set(h,TD_MESSAGE,ui::share::checking.get());
             SetWindowSubclass(GetDlgItem(h,TD_LIST),folderKeys,1,0);
             SetWindowSubclass(GetDlgItem(h,TD_POLICY),policyKeys,1,0);
             RECT rc;
@@ -995,7 +1005,6 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (m == WM_SIZE) {
             if(auto f=(HWND)GetPropW(h,activeForm)){sizeForm(h,f);return TRUE;}
             layout(h, *s);
-            InvalidateRect(h,nullptr,TRUE);
             return TRUE;
         }
         if (m == WM_GETMINMAXINFO && s->outer.cx) {
@@ -1016,7 +1025,7 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             s->capsKnown=true;s->mayAccess=bool(wp&1);s->mayShare=bool(wp&2);layout(h,*s);return TRUE;
         }
 #endif
-        if(m==TN_DRIVE_CHECK || (m==WM_TIMER && !s->job && !s->fixture && s->guide() && GetTickCount64()-s->lastCheck>8000 &&
+        if(m==TN_DRIVE_CHECK || (m==WM_TIMER && !s->job && !s->fixture && !s->workspace() && GetTickCount64()-s->lastCheck>8000 &&
                 IsWindowVisible(h) && GetForegroundWindow()==GetAncestor(h,GA_ROOT))){
             if(!s->fixture && !s->job && !GetPropW(h,activeForm))run(h,*s,TD_REFRESH);
             return TRUE;
@@ -1027,7 +1036,7 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
                 s->capsKnown = r->capsKnown;
                 s->mayShare = r->share;
                 s->mayAccess = r->access;
-                if(!s->guide()){if(!s->mayShare)s->look.remote=true;else if(!s->mayAccess)s->look.remote=false;
+                if(s->workspace()){if(!s->mayShare)s->look.remote=true;else if(!s->mayAccess)s->look.remote=false;
                     set(h,TD_TITLE,s->look.remote?ui::share::networkFolders.get():ui::share::folders.get());}
                 s->shown = r->kind;
                 s->scope = r->scope;
@@ -1036,16 +1045,15 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
                         ? tr(L"本机尚未开通共享访问。",
                              L"Shared folder access is not enabled on this PC.")
                         : ui::share::networkHint.get());
-                s->shares.clear();
-                SendDlgItemMessageW(h, TD_LIST, LB_RESETCONTENT, 0, 0);
-                if (r->listed) {
-                    s->shares = std::move(r->shares);
-                    for (auto &e : s->shares)
-                        SendDlgItemMessageW(h, TD_LIST, LB_ADDSTRING, 0, (LPARAM)e.line.c_str());
+                if(!r->listed)r->shares.clear();
+                if(s->shares!=r->shares){
+                    s->shares=std::move(r->shares);
+                    SendDlgItemMessageW(h,TD_LIST,LB_RESETCONTENT,0,0);
+                    for(auto& e:s->shares)SendDlgItemMessageW(h,TD_LIST,LB_ADDSTRING,0,(LPARAM)e.line.c_str());
+                    InvalidateRect(GetDlgItem(h,TD_LIST),nullptr,TRUE);
                 }
             }
             busy(h, false);
-            layout(h,*s);
             if (r->reading && !r->listed)
                 set(h, TD_EMPTY,
                     r->capsKnown && !r->share
@@ -1054,7 +1062,8 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             else if (r->listed)
                 set(h, TD_EMPTY, ui::share::noFolders.get());
             drives(h,*s);
-            set(h, TD_MESSAGE, r->note.c_str());
+            set(h, TD_MESSAGE, r->reading&&!s->capsKnown?ui::share::permissionsUnknown.get():r->note.c_str());
+            layout(h,*s);
             if (!r->openPath.empty() && (INT_PTR)ShellExecuteW(h, L"open", r->openPath.c_str(), nullptr,
                                                                nullptr, SW_SHOWNORMAL) <= 32)
                 set(h, TD_MESSAGE, tr(L"无法打开 Taildrive。", L"Could not open Taildrive."));
@@ -1075,15 +1084,14 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (m != WM_COMMAND)
             return s->look.paint(h, m, wp, lp);
         if (LOWORD(wp) == TD_LOCAL_TAB || LOWORD(wp) == TD_REMOTE_TAB) {
-            if(s->guide() || (LOWORD(wp)==TD_LOCAL_TAB?!s->mayShare:!s->mayAccess))return TRUE;
+            if(!s->workspace() || (LOWORD(wp)==TD_LOCAL_TAB?!s->mayShare:!s->mayAccess))return TRUE;
             s->look.remote = LOWORD(wp) == TD_REMOTE_TAB;
             set(h,TD_TITLE,s->look.remote?ui::share::networkFolders.get():ui::share::folders.get());
             layout(h,*s);
-            RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
             return TRUE;
         }
         if(LOWORD(wp)==TD_MAP_LABEL){
-            if(s->guide()||!s->mayAccess)return TRUE;
+            if(!s->workspace()||!s->mayAccess)return TRUE;
             s->look.mounts=!s->look.mounts;layout(h,*s);InvalidateRect(GetDlgItem(h,TD_MAP_LABEL),nullptr,TRUE);return TRUE;
         }
         if (LOWORD(wp) == TD_CONSOLE) {
@@ -1243,13 +1251,31 @@ void testTaildriveManager(const wstring &fixture) {
     }
     DestroyWindow(browse);
     State s;
-    s.fixture = true;s.capsKnown=s.mayAccess=s.mayShare=true;
+    s.fixture = true;
     s.resources = (HINSTANCE)module;
     HWND h = CreateDialogParamW(module, MAKEINTRESOURCEW(TD_DIALOG), fixtureHost, dialog, (LPARAM)&s);
     require(h);
     Finally finish{[&] { DestroyWindow(h); }};
     HWND policy=GetDlgItem(h,TD_POLICY);
     require(GetDlgItem(h,TD_CONSOLE) && policy);
+    auto childShown=[&](int id){return (GetWindowLongPtrW(GetDlgItem(h,id),GWL_STYLE)&WS_VISIBLE)!=0;};
+    auto noGuide=[&]{require(!childShown(TD_POLICY)&&!childShown(TD_SETUP_NOTE)&&!childShown(TD_CONSOLE)&&!GetPropW(h,L"TailNova.SetupOnly"));};
+    auto notice=[&]{wchar_t b[256]{};GetDlgItemTextW(h,TD_MESSAGE,b,256);return wstring(b);};
+    // Exercise actual completion and layout messages without a live backend.
+    noGuide();require(childShown(TD_MESSAGE)&&!childShown(TD_SHARE)&&notice()==ui::share::checking.get());
+    auto complete=[&](bool known,bool publish,bool access){
+        s.job=std::make_shared<Result>();s.job->reading=true;s.job->capsKnown=known;
+        s.job->share=publish;s.job->access=access;s.job->listed=known&&publish;s.job->done=true;
+        SendMessageW(h,WM_TIMER,1,0);require(!s.job);
+    };
+    complete(true,true,true);noGuide();require(childShown(TD_SHARE));
+    for(int pass=0;pass<3;++pass){
+        SendMessageW(h,WM_SIZE,0,0);noGuide();complete(true,true,true);noGuide();
+    }
+    complete(false,false,false);noGuide();require(childShown(TD_MESSAGE)&&!childShown(TD_SHARE)&&notice()==ui::share::permissionsUnknown.get());
+    complete(true,false,false);require(childShown(TD_POLICY)&&childShown(TD_CONSOLE)&&GetPropW(h,L"TailNova.SetupOnly"));
+    ValidateRect(h,nullptr);layout(h,s);RECT dirty{};require(!GetUpdateRect(h,&dirty,FALSE));
+    complete(true,true,true);noGuide();require(childShown(TD_SHARE));
     wchar_t txt[4096]{},cls[32]{};GetWindowTextW(policy,txt,4096);GetClassNameW(policy,cls,32);
     auto style=GetWindowLongPtrW(policy,GWL_STYLE);
     require(isPolicyRich(policy) && (style&ES_READONLY) && (style&ES_MULTILINE) &&
@@ -1404,7 +1430,7 @@ void testTaildriveManager(const wstring &fixture) {
         // Exercise the actual read-only refresh path against an explicitly opted-in
         // local daemon; never click Map/Open, start a service or change a share.
         auto current = driveState(activeBackend());
-        SendDlgItemMessageW(h, TD_REFRESH, BM_CLICK, 0, 0);
+        SendMessageW(h,WM_COMMAND,TD_REFRESH,0);
         require(bool(s.job));
         auto deadline = GetTickCount64() + 20000;
         while (!s.job->done && GetTickCount64() < deadline)

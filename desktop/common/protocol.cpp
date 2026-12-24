@@ -51,6 +51,7 @@ void bindSocket(SocketId fd, const Adapter& local, unsigned short port) {
 }
 
 void Stream::connectTo(const sockaddr* addr, socklen_t length) {
+    if(progress)progress->checkCancelled();
     if (::connect(fd, addr, length) == 0) return;
     require(connecting());
     wait(POLLOUT);
@@ -59,13 +60,16 @@ void Stream::connectTo(const sockaddr* addr, socklen_t length) {
     require(!getsockopt(fd, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &size) && !error);
 }
 
-void Stream::sendAll(string_view data) {
+void Stream::sendAll(string_view data,bool measure) {
+    size_t total=data.size();
+    if(measure&&progress)progress->bytes(1,0,total,false);
     while (!data.empty()) {
         wait(POLLOUT);
         auto n = ::send(fd, data.data(), int(data.size()), sendFlags);
         if (n < 0 && wouldBlock()) continue;
         require(n > 0);
         data.remove_prefix(size_t(n));
+        if(measure&&progress)progress->bytes(1,total-data.size(),total,data.empty());
     }
 }
 
@@ -104,24 +108,26 @@ void Stream::sendClipboard(const Peer& peer, const string& text) {
     connectTo(reinterpret_cast<const sockaddr*>(&target), sizeof target);
     sendAll(clipHeader(peer.key, peer.ip, text.size()));
     require(header() == readyReply && unlocked());
-    sendAll(text);
+    sendAll(text,true);
     require(header() == (peer.android ? acceptedReply : writtenReply));
 }
 
 bool sendText(const string& key, const string& text,SendProgress* progress) {
     require(validText(text), invalidText());
     if (key.empty()) return false;
+    if(progress)progress->checkCancelled();
     auto until = nowMs() + clipTimeoutMs;
     auto net = status(until);
+    if(progress)progress->checkCancelled();
     auto peer = net.find(key);
     if (!peer) return false;
     auto local = checkedAdapter(net, *peer);
     if(progress){progress->target(peer->name);progress->file(1,tr(TN_TEXT("剪贴板文字"),TN_TEXT("Clipboard text")),text.size());}
     try {
-        sendConnected(local, *peer, text, until);
+        sendConnected(local, *peer, text, until,progress);
         return true;
     } catch (const Error&) {
-        if (stopped()) throw;
+        if (stopped()||(progress&&progress->cancelRequested())) throw;
         throw Error{tr(TN_TEXT("未确认写入，请核对对方剪贴板和 Tailscale TCP 43821 连接。"),
                        TN_TEXT("Write unconfirmed. Check the recipient's clipboard and Tailscale TCP port 43821."))};
     }

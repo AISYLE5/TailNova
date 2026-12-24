@@ -8,17 +8,27 @@
 #include <thread>
 #include <set>
 #include <map>
+#include <chrono>
+#include <atomic>
 
 namespace tn {
-enum class SendPhase { Queued, Preparing, Sending, Confirming, Complete, Failed };
+enum class SendPhase { Queued, Preparing, Sending, Confirming, Cancelling, Complete, Failed, Cancelled };
+#ifdef _WIN32
+using WatchCancel=HANDLE;
+#else
+using WatchCancel=int;
+#endif
 struct SendInfo {
+    uint64_t id=0;
     SendPhase phase=SendPhase::Queued;
     NativeString label,target,file,error;
     size_t items=1,current=1,confirmed=0;
     uint64_t sent=0;
     std::optional<uint64_t> total;
     bool measured=false;
-    bool terminal() const {return phase==SendPhase::Complete||phase==SendPhase::Failed;}
+    std::optional<uint64_t> speed; // measured bytes per second, never estimated from file size
+    bool terminal() const {return phase==SendPhase::Complete||phase==SendPhase::Failed||phase==SendPhase::Cancelled;}
+    bool cancellable() const {return !terminal()&&phase!=SendPhase::Cancelling;}
     std::optional<double> fraction() const {
         if(phase==SendPhase::Complete)return 1.;
         if(!measured||!total||!*total)return {};
@@ -27,29 +37,49 @@ struct SendInfo {
 };
 NativeString sendPhaseLabel(const SendInfo&);
 NativeString sendDetail(const SendInfo&);
+NativeString sendSpeed(const SendInfo&);
 NativeString sendItemLabel(const Payload&);
 NativeString fileLeaf(NativeView path);
 
 class SendProgress {
 public:
-    SendProgress(NativeString label,size_t items,std::function<void()> wake)
-        :wake(std::move(wake)){info.label=std::move(label);info.items=items;}
-    SendInfo snapshot() const { std::lock_guard guard(lock);return info; }
-    void preparing();
+    using Clock=std::chrono::steady_clock;
+    SendProgress(uint64_t id,NativeString label,size_t items,std::function<void()> wake);
+    SendInfo snapshot() const;
+    bool preparing();
+    void requestCancel();
+    bool cancelRequested() const {return cancelFlag.load(std::memory_order_acquire);}
+    void checkCancelled() const {
+        require(!cancelRequested(),tr(TN_TEXT("操作已取消。"),TN_TEXT("Cancelled.")));
+    }
+#ifdef _WIN32
+    WatchCancel cancelEvent() const {return cancel.h;}
+#else
+    WatchCancel cancelEvent() const {return cancel.get();}
+#endif
     void target(NativeString value);
     void file(size_t index,NativeString name,std::optional<uint64_t> size={});
-    void bytes(size_t index,uint64_t count,std::optional<uint64_t> size,bool finished);
+    void bytes(size_t index,uint64_t count,std::optional<uint64_t> size,bool finished,Clock::time_point now=Clock::now());
     void uncertain();
     void confirmed(size_t count);
     void complete();
     void fail(NativeString reason);
 private:
-    template<class Fn> void update(Fn fn) {
-        {std::lock_guard guard(lock);if(info.terminal())return;fn(info);}
-        if(wake)try{wake();}catch(...){}
+    template<class Fn> void update(Fn fn,bool finishing=false) {
+        {std::lock_guard guard(lock);if(info.terminal()||(!finishing&&info.phase==SendPhase::Cancelling))return;fn(info);}
+        notify();
     }
+    void notify() {if(wake)try{wake();}catch(...){}}
     mutable std::mutex lock;
     SendInfo info;
+    std::optional<Clock::time_point> sampleAt;
+    uint64_t sampleBytes=0;
+    std::atomic_bool cancelFlag=false;
+#ifdef _WIN32
+    Handle cancel{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
+#else
+    Fd cancel=makeEvent();
+#endif
     std::function<void()> wake;
 };
 
@@ -63,6 +93,7 @@ class ProgressBook {
     struct State {
         std::mutex lock;
         vector<std::shared_ptr<SendProgress>> entries;
+        uint64_t nextId=0;
         std::function<void(bool)> wake;
         void notify(bool show);
     };
@@ -70,7 +101,8 @@ class ProgressBook {
 public:
     void onChange(std::function<void(bool)> wake);
     std::shared_ptr<SendProgress> add(const Payload&);
-    ProgressListing listing(size_t limit=4) const;
+    ProgressListing listing(size_t limit=4,bool history=true) const;
+    void cancel(uint64_t id);
 };
 
 // Native daemon IPN notifications supply real byte counts. A missing or
@@ -83,11 +115,6 @@ struct OutgoingTransfer {
     bool finished=false;
 };
 std::optional<vector<OutgoingTransfer>> parseOutgoingFiles(string_view json);
-#ifdef _WIN32
-using WatchCancel=HANDLE;
-#else
-using WatchCancel=int;
-#endif
 using OutgoingConsumer=std::function<void(std::optional<vector<OutgoingTransfer>>)>;
 void watchOutgoing(bool official,WatchCancel cancel,const OutgoingConsumer& consume);
 // InitialState (2) forces a subscription acknowledgement even when the

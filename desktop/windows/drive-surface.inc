@@ -31,8 +31,6 @@ struct DriveSurface {
             g.dc->DrawRoundedRectangle(D2D1::RoundedRect({x+a,y+b,x+c,y+d},rad,rad),g.paint(ink),1.55f);};
         if(id==TD_LOCAL_TAB){rect(1,2,17,13,2);line(9,13,9,16);line(5,16,13,16);}
         else if(id==TD_REMOTE_TAB){rect(1,1,12,10,2);rect(8,8,18,17,2);}
-        else if(id==TD_REFRESH){g.dc->DrawEllipse(D2D1::Ellipse({x+9,y+9},6,6),g.paint(ink),1.5f);
-            line(14,2,14,7);line(14,7,9,7);}
         else if(id==TD_CONSOLE){line(4,14,14,4);line(7,4,14,4);line(14,4,14,11);}
         else if(id==TD_MAP_LABEL){rect(1,4,17,15,3);line(4,11,14,11);}
         else if(id==TD_SHARE){line(3,9,15,9);line(9,3,9,15);}
@@ -99,9 +97,6 @@ struct DriveSurface {
         }else if(id==TD_MAP_LABEL){
             pict(id,3,middle-9,mut);text(label,{30,0,w-25,h},fg,Body);
             float cy=middle+(mounts?2:-2);g.line(w-17,cy,w-12,cy+(mounts?-5:5),mut,1.4f);g.line(w-12,cy+(mounts?-5:5),w-7,cy,mut,1.4f);
-        }else if(id==TD_REFRESH){
-            if(down)g.box({1,1,w-1,h-1},(h-2)/2,soft);
-            if(w<66)pict(id,w/2-9,middle-9,mut);else{pict(id,6,middle-9,mut);text(label,{32,0,w,h},mut,Body);}
         }else {
             g.box({1,1,w-1,h-1},(h-2)/2,down?c.tint:c.panel);
             text(label,{7,0,w-7,h},disabled?mut:fg,Body,false,DWRITE_TEXT_ALIGNMENT_CENTER);

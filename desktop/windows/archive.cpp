@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "../common/zip.hpp"
+#include "../common/progress.hpp"
 #include <shlwapi.h>
 
 namespace tn {
@@ -32,7 +33,7 @@ Folder::Folder(const wstring& path) {
     name=root+L".zip";
     parent=path.substr(0,path.size()-root.size());
 }
-void enumerateChildren(const wstring& dir, const string& prefix, vector<Entry>& entries) {
+void enumerateChildren(const wstring& dir, const string& prefix, vector<Entry>& entries,SendProgress* progress) {
     require(!stopped() && (attributes(dir)&FILE_ATTRIBUTE_DIRECTORY));
     WIN32_FIND_DATAW fd{};
     auto h=FindFirstFileW((dir+L"\\*").c_str(),&fd);
@@ -41,6 +42,7 @@ void enumerateChildren(const wstring& dir, const string& prefix, vector<Entry>& 
     Finally done{[&]{FindClose(h);}};
     do {
         require(!stopped());
+        if(progress)progress->checkCancelled();
         wstring child=fd.cFileName;
         if (child==L"." || child==L"..") continue;
         require(!(fd.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT),

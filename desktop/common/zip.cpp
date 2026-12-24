@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "zip.hpp"
+#include "progress.hpp"
 #include <algorithm>
 #include <bit>
 #include <zlib.h>
@@ -110,15 +111,20 @@ NativeString Folder::pathFor(const Entry& entry) const {
     return path;
 }
 
-void Folder::writeTo(OutputPipe fd) const {
+void Folder::writeTo(OutputPipe fd,SendProgress* progress) const {
+    auto checkCancel=[&]{
+        require(!stopped(),tr(TN_TEXT("操作已取消。"),TN_TEXT("Cancelled.")));
+        if(progress)progress->checkCancelled();
+    };
+    checkCancel();
     vector<Entry> entries;
     appendEntry(entries, "", utf8(name.substr(0, name.size() - 4)), true);
     for (size_t i = 0; i < entries.size(); ++i) {
         if (!entries[i].directory) continue;
-        require(!stopped());
+        checkCancel();
         // Appending children can reallocate the vector.
         auto prefix = entries[i].name;
-        enumerateChildren(pathFor(entries[i]), prefix, entries);
+        enumerateChildren(pathFor(entries[i]), prefix, entries,progress);
     }
     Sink out{fd};
     z_stream z{};
@@ -127,7 +133,7 @@ void Folder::writeTo(OutputPipe fd) const {
     Finally done{[&] { deflateEnd(&z); }};
     vector<unsigned char> input(65536), buffer(65536);
     for (auto& e : entries) {
-        require(!stopped(), tr(TN_TEXT("操作已取消。"), TN_TEXT("Cancelled.")));
+        checkCancel();
         auto file = openEntry(*this, e);
         e.offset = out.pos;
         e.crc = 0;
@@ -138,7 +144,7 @@ void Folder::writeTo(OutputPipe fd) const {
         require(deflateReset(&z) == Z_OK, tr(TN_TEXT("无法压缩文件夹。"), TN_TEXT("Cannot compress the folder.")));
         uint64_t begin = out.pos, total = 0;
         for (;;) {
-            require(!stopped(), tr(TN_TEXT("操作已取消。"), TN_TEXT("Cancelled.")));
+            checkCancel();
             size_t count = readEntry(file, input.data(), input.size());
             total += uint64_t(count);
             require(total <= e.size, tr(TN_TEXT("文件在打包期间发生了变化。"), TN_TEXT("A file changed while packing.")));
@@ -169,7 +175,8 @@ void Folder::writeTo(OutputPipe fd) const {
         out.flush();
     }
     auto start = out.pos;
-    for (const auto& e : entries) out.entry(e, true);
+    for (const auto& e : entries){checkCancel();out.entry(e,true);}
+    checkCancel();
     out.finish(entries.size(), start);
 }
 } // namespace tn

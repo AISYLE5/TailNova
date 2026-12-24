@@ -25,7 +25,11 @@ inline constexpr Label transferFailed{
 // Logical units. The window may grow beyond the centered content column.
 constexpr int defaultWidth = 560, compactBelow = 440, minWidth = 280, minHeight = 180, maxPageWidth = 760;
 constexpr int compactInset = 12;
-constexpr int inset = 24, gap = 12, headerHeight = 84;
+constexpr int inset = 24, gap = 12, headerHeight = 94;
+constexpr int navCompactBelow = 540, groupTitleHeight = 27, groupGap = 16, actionWidth = 134;
+inline constexpr Label refreshAll{TN_TEXT("刷新全部（F5）"),TN_TEXT("Refresh all (F5)")};
+inline constexpr Label refreshShort{TN_TEXT("刷新"),TN_TEXT("Refresh")};
+inline constexpr Label refreshing{TN_TEXT("正在刷新…"),TN_TEXT("Refreshing…")};
 enum class Control { Account, Backend, Device, Folder, Drive, Autostart, AppUpdate, CoreUpdate, Shortcut,
     ExitNode, ExitLAN, AcceptDNS, AdvertiseRoutes, AdvertiseExit, AcceptRoutes, ShieldsUp, AdminConsole, DNSConsole, IPv4, IPv6 };
 inline constexpr int networkFirst=int(Control::ExitNode), networkCount=int(Control::IPv6)-networkFirst+1;
@@ -79,37 +83,9 @@ constexpr Row networkRows[] = {
     {Control::IPv6, {TN_TEXT("本机 IPv6 地址"),TN_TEXT("This device's IPv6")}, 60},
 };
 static_assert(std::size(networkRows)==networkCount);
-constexpr int cardHeight(const auto& rows) {
-    int height = 0;
-    for (const auto& row : rows) height += row.height;
-    return height;
-}
-constexpr int contentHeight = headerHeight + cardHeight(settings) + 16;
-
 // GTK negotiates row heights with the theme. Direct2D uses logical pixels.
 constexpr int rowHeight(const Row& row, bool compact) {
     return compact && row.control != Control::Autostart ? (networkToggle(row.control)?76:96) : row.height;
-}
-constexpr int pageHeight(bool compact) {
-    int h=headerHeight+16;
-    for(const auto& row:settings) h+=rowHeight(row,compact);
-    return h;
-}
-template<class View> void layout(View& view, bool compact=false) {
-    view.header();
-    int y = headerHeight;
-    auto card = [&](const auto& rows) {
-        int height=0;
-        for(const auto& row:rows)height+=rowHeight(row,compact);
-        view.card(y,height);
-        for (auto row : rows) {
-            row.height=rowHeight(row,compact);
-            view.row(row, y);
-            y += row.height;
-        }
-        y += gap;
-    };
-    card(settings);
 }
 
 enum TrayAction { Open = 1, Send, Separator, Quit, Progress };

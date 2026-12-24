@@ -31,13 +31,17 @@ wstring commandLine(const PathList& args) {
     return command;
 }
 void call(wstring args,DWORD timeout,TransferInput input={},bool discard=false) {
+    if(input.progress)input.progress->checkCancelled();
     auto path=input.official?known(FOLDERID_ProgramFilesX64)+L"\\Tailscale\\tailscale.exe":cli();
     auto [inputPipe,outputPipe,process,job]=launch(path,std::move(args),discard,true);
     TransferOutput output;
     Handle reader,writer;
     Finally join{[&] {
         job.close(); // end the wrapper and private CLI before draining inherited pipes
-        if (writer) WaitForSingleObject(writer,INFINITE);
+        if (writer){
+            if(input.progress&&input.progress->cancelRequested())CancelSynchronousIo(writer);
+            WaitForSingleObject(writer,INFINITE);
+        }
         if (reader) WaitForSingleObject(reader,INFINITE);
     }};
     if (!discard) reader=worker([&] {
@@ -58,8 +62,11 @@ void call(wstring args,DWORD timeout,TransferInput input={},bool discard=false) 
             inputPipe.close();
         });
     } else inputPipe.close();
-    HANDLE wait[]={process,stopping};
-    require(WaitForMultipleObjects(stopping?2:1,wait,FALSE,timeout)==WAIT_OBJECT_0);
+    HANDLE wait[]={process,nullptr,nullptr};
+    DWORD count=1;
+    if(input.progress)wait[count++]=input.progress->cancelEvent();
+    if(stopping)wait[count++]=stopping;
+    require(WaitForMultipleObjects(count,wait,FALSE,timeout)==WAIT_OBJECT_0);
     DWORD code=1;
     require(GetExitCodeProcess(process,&code) && code==0);
     for (HANDLE h:{writer.h,reader.h})

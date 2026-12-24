@@ -176,9 +176,11 @@ def main():
         fields=[note,message,*[t for n in names for t in (n,current[n][0])]]
         can_share="drive:share" in (caps or ())
         can_access="drive:access" in (caps or ())
-        mode=("workspace" if can_access and can_share else "workspace-local" if can_share else
-              "workspace-remote" if can_access else "setup")
-        action=ask(mode,"",fields if mode!="setup" else [])
+        # A missing capability map or failed status query is not proof that
+        # Taildrive is disabled. Only an explicit capability map can show setup.
+        mode=("unavailable" if caps is None else "workspace" if can_access and can_share else
+              "workspace-local" if can_share else "workspace-remote" if can_access else "setup")
+        action=ask(mode,"",fields if mode.startswith("workspace") else [])
         note=""
         if action is None:return
         if action=="refresh":continue
@@ -191,7 +193,7 @@ def main():
             elif action not in ("add","browse","advanced","console"):continue
             if action=="console":
                 shell(["/usr/bin/gio","open",CONSOLE]);continue
-            if mode=="setup":continue
+            if mode in ("setup","unavailable"):continue
             if action=="advanced":
                 action=menu(tr("挂载与断开","Mounts and connections"),[("mount",tr("挂载到空目录","Mount at an empty directory")),("open",tr("打开已挂载目录","Open a mounted directory")),("unmount",tr("断开挂载","Disconnect a mount"))])
                 if not action:continue

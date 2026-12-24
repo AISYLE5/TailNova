@@ -32,6 +32,7 @@ bool sendFiles(const Payload& item, const string& key,std::shared_ptr<SendProgre
     vector<Batch> batches;
     size_t used = 0;
     for (const auto& raw : item.paths) {
+        if(progress)progress->checkCancelled();
         auto [path, directory] = inspectPath(raw);
         if (directory) {
             auto& batch=batches.emplace_back();
@@ -59,7 +60,9 @@ bool sendFiles(const Payload& item, const string& key,std::shared_ptr<SendProgre
     std::unique_ptr<OutgoingWatch> watcher;
     string identity;bool official=false;size_t confirmed=0;
     for (auto& batch : batches) {
+        if(progress)progress->checkCancelled();
         auto net = status();
+        if(progress)progress->checkCancelled();
         auto peer = net.find(key);
         // Do not redirect a partially delivered selection to another device.
         if (!peer && &batch == &batches.front()) return false;
@@ -84,12 +87,13 @@ bool sendFiles(const Payload& item, const string& key,std::shared_ptr<SendProgre
         }
         batch.args.push_back(nativeString(peer->ip + ":"));
         try {
-            runFileCp(batch.args, {batch.folder.get(), batch.png, net.official});
+            if(progress)progress->checkCancelled();
+            runFileCp(batch.args, {batch.folder.get(), batch.png, net.official,progress.get()});
             confirmed+=batch.items.size();
             if(watcher)watcher->finish(confirmed);
             else if(progress)progress->confirmed(confirmed);
         } catch (const Error& error) {
-            if (stopped() || error.hasMessage()) throw;
+            if (stopped() || (progress&&progress->cancelRequested()) || error.hasMessage()) throw;
             throw Error{tr(TN_TEXT("Taildrop 未完成传输。请先核对对方已收到的项目，再重试。"),
                            TN_TEXT("Taildrop did not finish. Check what the recipient received before retrying."))};
         }

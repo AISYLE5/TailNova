@@ -57,12 +57,13 @@ void Core::shutdown() {
     queue.stop();
 }
 
-void Core::refresh(bool quiet) {
+void Core::refresh(bool quiet,bool all) {
     if (refreshing || switchPending || networkPending || quitting) return;
     if (refreshThread.joinable()) refreshThread.join();
     refreshing = true;
-    bool withPrefs=networkPage;
-    if(!quiet){model={};applyNetworkUi();}
+    bool withPrefs=all||networkPage;
+    if(!quiet){model={};if(all)model.subtitle=ui::refreshing.get();applyNetworkUi();}
+    else syncRefreshUi();
     auto epoch=statusEpoch;
     refreshThread = std::thread([this,withPrefs,epoch] {
         struct Result { Core* self; ui::Devices model; bool withPrefs; uint64_t epoch; };
