@@ -88,5 +88,122 @@
       "var localClient = local.Client{\n\tUseSocketOnly: true,\n\tSocket: paths.DefaultTailscaledSocket(),",
       1
     ]
+  ],
+  "ipn/ipnlocal/local.go": [
+    [
+      "\tmask      ipn.NotifyWatchOpt // watch options for this session",
+      "\tmask      ipn.NotifyWatchOpt // watch options for this session\n\tdriveProfileValid bool // private drive registrations are bound to this profile",
+      1
+    ],
+    [
+      "\tnotifyWatchers    map[string]*watchSession // by session ID",
+      "\tnotifyWatchers    map[string]*watchSession // by session ID\n\tdriveServerSession string // session owning private drive file server, under mu",
+      1
+    ],
+    [
+      "\t\tmask:      mask,\n\t}",
+      "\t\tmask:      mask,\n\t\tdriveProfileValid: true,\n\t}",
+      1
+    ],
+    [
+      "\t\tdelete(b.notifyWatchers, sessionID)\n\t\tb.mu.Unlock()",
+      "\t\tdelete(b.notifyWatchers, sessionID)\n\t\tb.tailnovaClearDriveSessionLocked(sessionID)\n\t\tb.mu.Unlock()",
+      1
+    ],
+    [
+      "\tdelete(b.notifyWatchers, sess.sessionID)\n\tdrainWatchSessionLocked(sess)",
+      "\tdelete(b.notifyWatchers, sess.sessionID)\n\tb.tailnovaClearDriveSessionLocked(sess.sessionID)\n\tdrainWatchSessionLocked(sess)",
+      1
+    ],
+    [
+      "\tsess.suspended = true\n\tdrainWatchSessionLocked(sess)",
+      "\tsess.suspended = true\n\tsess.driveProfileValid = false\n\tb.tailnovaClearDriveSessionLocked(sess.sessionID)\n\tdrainWatchSessionLocked(sess)",
+      1
+    ],
+    [
+      "\tb.closeDiskCacheLocked()\n\t// IPN bus watchers may drop",
+      "\tb.closeDiskCacheLocked()\n\t// Do not expose an old profile's file server through a new profile.\n\tb.tailnovaClearDriveSessionLocked(b.driveServerSession)\n\tif fs, ok := b.sys.DriveForRemote.GetOK(); ok {\n\t\tfs.SetShares(nil)\n\t}\n\t// IPN bus watchers may drop",
+      1
+    ],
+    [
+      "\tfor _, sess := range b.notifyWatchers {\n\t\tsess.lastSentUserProfile = nil\n\t\tsess.lastSentSelf = tailcfg.NodeView{}\n\t}",
+      "\tfor _, sess := range b.notifyWatchers {\n\t\tsess.lastSentUserProfile = nil\n\t\tsess.lastSentSelf = tailcfg.NodeView{}\n\t\tsess.driveProfileValid = false\n\t}",
+      1
+    ],
+    [
+      "\tb.state = state\n\tfor _, f :=",
+      "\tb.state = state\n\tif state != ipn.Running {\n\t\tb.tailnovaClearDriveSessionLocked(b.driveServerSession)\n\t}\n\tfor _, f :=",
+      1
+    ]
+  ],
+  "ipn/ipnlocal/drive.go": [
+    [
+      "\t\"errors\"",
+      "\t\"encoding/hex\"\n\t\"errors\"",
+      1
+    ],
+    [
+      "\t\"slices\"",
+      "\t\"slices\"\n\t\"strings\"",
+      1
+    ],
+    [
+      "\t\"tailscale.com/ipn\"",
+      "\t\"tailscale.com/ipn\"\n\t\"tailscale.com/ipn/ipnauth\"",
+      1
+    ],
+    [
+      "func setNetMapLockedDrive(b *LocalBackend) {\n\tb.driveNotifyCurrentSharesLocked()",
+      "func setNetMapLockedDrive(b *LocalBackend) {\n\tif !b.DriveSharingEnabled() {\n\t\tb.tailnovaClearDriveSessionLocked(b.driveServerSession)\n\t}\n\tb.driveNotifyCurrentSharesLocked()",
+      1
+    ],
+    [
+      "func (b *LocalBackend) DriveSetServerAddr(addr string) error {\n\tfs, ok := b.sys.DriveForRemote.GetOK()\n\tif !ok {\n\t\treturn drive.ErrDriveNotEnabled\n\t}\n\n\tfs.SetFileServerAddr(addr)\n\treturn nil\n}",
+      "func (b *LocalBackend) DriveSetServerAddr(addr, sessionID, identity string, actor ipnauth.Actor) error {\n\tb.mu.Lock()\n\tdefer b.mu.Unlock()\n\tsess := b.notifyWatchers[sessionID]\n\tself := b.currentNode().Self()\n\tif !tailnovaDriveSessionValid(sess, actor) || b.state != ipn.Running ||\n\t\t!b.DriveSharingEnabled() || !self.Valid() || self.StableID() == \"\" || self.User() == 0 ||\n\t\tidentity != string(self.StableID())+\"/\"+self.User().String() ||\n\t\tb.pm.CurrentPrefs().DriveShares().Len() == 0 ||\n\t\t(b.driveServerSession != \"\" && b.driveServerSession != sessionID) {\n\t\treturn errors.New(\"private drive registration denied\")\n\t}\n\ttoken, endpoint, valid := strings.Cut(addr, \"|\")\n\tip, err := netip.ParseAddrPort(endpoint)\n\tif !valid || err != nil || ip.Addr() != netip.MustParseAddr(\"127.0.0.1\") || ip.Port() == 0 || len(token) != 64 {\n\t\treturn errors.New(\"invalid private drive server address\")\n\t}\n\tif _, err := hex.DecodeString(token); err != nil {\n\t\treturn errors.New(\"invalid private drive server token\")\n\t}\n\tfs, ok := b.sys.DriveForRemote.GetOK()\n\tif !ok {\n\t\treturn drive.ErrDriveNotEnabled\n\t}\n\tfs.SetFileServerAddr(addr)\n\tb.driveServerSession = sessionID\n\treturn nil\n}\n\nfunc tailnovaDriveSessionValid(sess *watchSession, actor ipnauth.Actor) bool {\n\tconst required = ipn.NotifyInitialDriveShares | ipn.NotifyInitialState\n\treturn sess != nil && sess.driveProfileValid && sess.ctx.Err() == nil && !sess.suspended &&\n\t\tsess.mask&required == required && sess.owner != nil && actor != nil &&\n\t\t!sess.owner.IsLocalSystem() && !actor.IsLocalSystem() &&\n\t\tactor.UserID() != \"\" && sess.owner.UserID() == actor.UserID()\n}\n\n// b.mu must be held. A delayed close can only revoke its own registration.\nfunc (b *LocalBackend) tailnovaClearDriveSessionLocked(sessionID string) {\n\tif sessionID == \"\" || b.driveServerSession != sessionID {\n\t\treturn\n\t}\n\tif fs, ok := b.sys.DriveForRemote.GetOK(); ok {\n\t\tfs.SetFileServerAddr(\"\")\n\t}\n\tb.driveServerSession = \"\"\n\tif sess := b.notifyWatchers[sessionID]; sess != nil {\n\t\tsess.driveProfileValid = false\n\t}\n}",
+      1
+    ]
+  ],
+  "ipn/localapi/localapi_drive.go": [
+    [
+      "\tb, err := io.ReadAll(r.Body)\n\tif err != nil {\n\t\thttp.Error(w, err.Error(), http.StatusBadRequest)\n\t\treturn\n\t}\n\n\th.b.DriveSetServerAddr(string(b))\n\tw.WriteHeader(http.StatusCreated)",
+      "\tb, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 128))\n\tif err != nil {\n\t\thttp.Error(w, \"invalid private drive address\", http.StatusBadRequest)\n\t\treturn\n\t}\n\tif err := h.b.DriveSetServerAddr(string(b), r.Header.Get(\"X-TailNova-Drive-Session\"), r.Header.Get(\"X-TailNova-Drive-Identity\"), h.Actor); err != nil {\n\t\thttp.Error(w, \"private drive registration denied\", http.StatusForbidden)\n\t\treturn\n\t}\n\tw.WriteHeader(http.StatusCreated)",
+      1
+    ]
+  ],
+  "drive/driveimpl/remote_impl.go": [
+    [
+      "func (s *FileSystemForRemote) buildChild(share *drive.Share) *compositedav.Child {\n\tgetTokenAndAddr",
+      "func (s *FileSystemForRemote) buildChild(share *drive.Share) *compositedav.Child {\n\toriginalShare := share\n\tgetTokenAndAddr",
+      1
+    ],
+    [
+      "\t\tif !shareFound {\n\t\t\treturn \"\", \"\", fmt.Errorf(\"unknown share %v\", shareName)",
+      "\t\tif !shareFound || share != originalShare {\n\t\t\treturn \"\", \"\", fmt.Errorf(\"unknown or changed share %v\", shareName)",
+      1
+    ]
+  ],
+  "ipn/ipnlocal/peerapi_drive.go": [
+    [
+      "import (\n\t\"net/http\"",
+      "import (\n\t\"context\"\n\t\"net/http\"",
+      1
+    ],
+    [
+      "\th := hi.(*peerAPIHandler)\n\n\th.logfv1",
+      "\th := hi.(*peerAPIHandler)\n\tnode := h.ps.b.currentNode()\n\tself := node.Self()\n\tif !self.Valid() || self.Key() != h.selfNode.Key() || node.Context().Err() != nil {\n\t\thttp.Error(w, \"profile changed\", http.StatusForbidden)\n\t\treturn\n\t}\n\tctx, cancel := context.WithCancel(r.Context())\n\tdefer cancel()\n\tstop := context.AfterFunc(node.Context(), cancel)\n\tdefer stop()\n\tr = r.WithContext(ctx)\n\n\th.logfv1",
+      1
+    ],
+    [
+      "\tr.URL.Path = strings.TrimPrefix(r.URL.Path, taildrivePrefix)\n\tfs.ServeHTTPWithPerms",
+      "\tif node != h.ps.b.currentNode() || node.Context().Err() != nil {\n\t\thttp.Error(w, \"profile changed\", http.StatusForbidden)\n\t\treturn\n\t}\n\tr.URL.Path = strings.TrimPrefix(r.URL.Path, taildrivePrefix)\n\tfs.ServeHTTPWithPerms",
+      1
+    ]
+  ],
+  "ipn/ipnlocal/local_test.go": [
+    [
+      "func inRemove(ip netip.Addr) bool {",
+      "// TailNova private drive registration: entirely synthetic profiles, actors and\n// file-server endpoint. No SCM service or real filesystem server is accessed.\ntype tailnovaDriveTestRemote struct {\n\taddr string\n\tsawClear bool\n}\nfunc (f *tailnovaDriveTestRemote) SetFileServerAddr(addr string) { f.addr = addr }\nfunc (f *tailnovaDriveTestRemote) SetShares(shares []*drive.Share) { if len(shares)==0 { f.sawClear=true } }\nfunc (f *tailnovaDriveTestRemote) ServeHTTPWithPerms(drive.Permissions, http.ResponseWriter, *http.Request) {}\nfunc (f *tailnovaDriveTestRemote) Close() error { return nil }\n\nfunc TestTailNovaDriveProfileRegistration(t *testing.T) {\n\tsys:=tsd.NewSystemWithBus(eventbustest.NewBus(t))\n\tfs:=new(tailnovaDriveTestRemote)\n\tsys.Set(driveremoteAsInterface(fs))\n\tb:=newTestLocalBackendWithSys(t,sys)\n\tctx,cancel:=context.WithCancel(t.Context())\n\tdefer cancel()\n\tactor:=&ipnauth.TestActor{UID:\"S-1-5-21-fixture\"}\n\tother:=&ipnauth.TestActor{UID:\"S-1-5-21-other\"}\n\tconst mask=ipn.NotifyInitialState|ipn.NotifyInitialDriveShares\n\told:= &watchSession{sessionID:\"old\",ctx:ctx,owner:actor,mask:mask,driveProfileValid:true,ch:make(chan *ipn.Notify,100)}\n\tfresh:= &watchSession{sessionID:\"new\",ctx:t.Context(),owner:actor,mask:mask,driveProfileValid:true,ch:make(chan *ipn.Notify,100)}\n\tidentity := func(stable tailcfg.StableNodeID) string { return string(stable)+\"/\"+tailcfg.UserID(42).String() }\n\tsetProfile := func(id tailcfg.StableNodeID) {\n\t\tb.mu.Lock()\n\t\tdefer b.mu.Unlock()\n\t\tprefs:=b.pm.CurrentPrefs().AsStruct()\n\t\tprefs.WantRunning=false\n\t\tprefs.DriveShares=[]*drive.Share{{Name:\"same\",Path:\"C:\\\\fixture\"}}\n\t\tif err:=b.pm.setPrefsNoPermCheck(prefs.View());err!=nil { t.Fatal(err) }\n\t\tb.currentNode().SetNetMap(&netmap.NetworkMap{AllCaps:set.Of(nodecap.TaildriveShare),SelfNode:(&tailcfg.Node{\n\t\t\tStableID:id,User:42,CapMap:tailcfg.NodeCapMap{nodecap.TaildriveShare:nil},\n\t\t}).View()})\n\t\tb.state=ipn.Running\n\t}\n\tsetProfile(\"first\")\n\tb.mu.Lock()\n\tmak.Set(&b.notifyWatchers,old.sessionID,old)\n\tb.mu.Unlock()\n\taddr:=strings.Repeat(\"a\",64)+\"|127.0.0.1:12345\"\n\tassertDenied:=func(session,identity string,a ipnauth.Actor){\n\t\tt.Helper()\n\t\tif b.DriveSetServerAddr(addr,session,identity,a)==nil {t.Fatal(\"unsafe registration accepted\")}\n\t}\n\tassertDenied(\"\",identity(\"first\"),actor)\n\tassertDenied(\"old\",identity(\"first\"),other)\n\tassertDenied(\"old\",identity(\"wrong\"),actor)\n\tif err:=b.DriveSetServerAddr(addr,\"old\",identity(\"first\"),actor);err!=nil{t.Fatal(err)}\n\tb.mu.Lock()\n\tif fs.addr!=addr || b.driveServerSession!=\"old\"{b.mu.Unlock();t.Fatal(\"address not bound\")}\n\tfs.sawClear=false\n\tif err:=b.resetForProfileChangeLocked();err!=nil{b.mu.Unlock();t.Fatal(err)}\n\tif fs.addr!=\"\" || b.driveServerSession!=\"\" || !fs.sawClear || old.driveProfileValid {\n\t\tb.mu.Unlock();t.Fatal(\"reset left old registration or shares usable\")\n\t}\n\tmak.Set(&b.notifyWatchers,fresh.sessionID,fresh)\n\tb.mu.Unlock()\n\tsetProfile(\"second\")\n\tassertDenied(\"old\",identity(\"first\"),actor)\n\tassertDenied(\"old\",identity(\"second\"),actor)\n\tassertDenied(\"new\",identity(\"first\"),actor)\n\tif err:=b.DriveSetServerAddr(addr,\"new\",identity(\"second\"),actor);err!=nil{t.Fatal(err)}\n\tb.mu.Lock()\n\tb.tailnovaClearDriveSessionLocked(\"old\")\n\tif fs.addr!=addr || b.driveServerSession!=\"new\"{b.mu.Unlock();t.Fatal(\"old session cleared replacement\")}\n\tb.tailnovaClearDriveSessionLocked(\"new\")\n\tif fs.addr!=\"\" || b.driveServerSession!=\"\"{b.mu.Unlock();t.Fatal(\"owner exit did not clear\")}\n\tb.mu.Unlock()\n\tassertDenied(\"new\",identity(\"second\"),actor)\n}\n\n// Explicit conversion ensures the fake is installed in tsd's drive subsystem.\nfunc driveremoteAsInterface(f *tailnovaDriveTestRemote) drive.FileSystemForRemote { return f }\n\nfunc inRemove(ip netip.Addr) bool {",
+      1
+    ]
   ]
 }

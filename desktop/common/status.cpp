@@ -3,6 +3,7 @@
 #include "progress.hpp"
 #include "files.hpp"
 #include "drive.hpp"
+#include "status-events.hpp"
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -248,11 +249,27 @@ template<class Match> bool relevantNotification(string_view json,Match match){
     return changed;
 }
 }
-bool sessionNotification(string_view json){
-    return relevantNotification(json,[](string_view k){
-        return k=="State"||k=="SessionID"||k=="SelfChange"||k=="Prefs"||k=="ErrMessage";
+ReceiverNotification receiverNotification(string_view json){
+    require(!json.empty()&&json.size()<=bodyLimit&&validUtf8(json));
+    ReceiverNotification out;
+    Reader r{json};
+    r.object([&](const string& key){
+        r.peek();const auto start=r.p;r.skip();
+        const auto value=json.substr(start,r.p-start);
+        if(value=="null"||value=="\"\"")return;
+        if(key=="State"||key=="SessionID"||key=="SelfChange"||key=="Prefs"||key=="ErrMessage")out.session=true;
+        // ipn.Running is 6 in the pinned core; other states must not start a file server.
+        if(key=="State")out.running=value=="6";
+        if(key=="DriveShares"){
+            // null/omitted is not an update; [] explicitly withdraws all shares.
+            Reader shares{value};require(shares.take('['));
+            out.publishing=!shares.take(']');
+        }
     });
+    require(json.find_first_not_of(" \t\r\n",r.p)==string_view::npos);
+    return out;
 }
+bool sessionNotification(string_view json){return receiverNotification(json).session;}
 bool shareNotification(string_view json){
     return relevantNotification(json,[](string_view k){
         return k=="State"||k=="SelfChange"||k=="Prefs"||k=="DriveShares"||
@@ -572,6 +589,31 @@ string normalizeSubnetRoutes(string_view value) {
     for(auto& route:routes){if(!joined.empty())joined+=',';joined+=route;}
     return joined;
 }
+string normalizeBypassRoutes(string_view value){
+    auto fail=tr(TN_TEXT("请输入最多 16 条 IPv4 地址或规范 CIDR 网段；以逗号分隔，留空清除。"),
+                 TN_TEXT("Enter at most 16 IPv4 addresses or canonical CIDRs, comma-separated; leave blank to clear."));
+    require(value.size()<=4096,fail);value=trim(value);if(value.empty())return {};
+    std::set<string> routes;unsigned count=0;
+    for(;;){
+        auto comma=value.find(',');auto token=trim(value.substr(0,comma));
+        require(++count<=16&&!token.empty()&&token.find(':')==token.npos,fail);
+        auto slash=token.find('/');string ip(token.substr(0,slash));in_addr addr{};
+        require(parseIp(ip,addr),fail);
+        unsigned bits=32;
+        if(slash!=token.npos){
+            auto start=token.data()+slash+1,last=token.data()+token.size();
+            auto parsed=std::from_chars(start,last,bits);
+            require(parsed.ec==std::errc{}&&parsed.ptr==last&&bits>0&&bits<=32,fail);
+        }
+        uint32_t host=ntohl(addr.s_addr),mask=UINT32_MAX<<(32-bits);
+        require((host&mask)==host,fail);
+        char text[INET_ADDRSTRLEN]{};require(inet_ntop(AF_INET,&addr,text,sizeof text)!=nullptr,fail);
+        routes.insert(string(text)+"/"+std::to_string(bits));
+        if(comma==value.npos)break;
+        value.remove_prefix(comma+1);
+    }
+    string out;for(auto& route:routes){if(!out.empty())out+=',';out+=route;}return out;
+}
 NetworkPrefs parseNetworkPrefs(string_view json){
     require(!json.empty()&&validUtf8(json));
     Reader r{json};NetworkPrefs prefs;unsigned flags=0;bool v4=false,v6=false;
@@ -583,6 +625,16 @@ NetworkPrefs parseNetworkPrefs(string_view json){
         else if(name=="ExitNodeID"){prefs.exitID=r.str();require(prefs.exitID.empty()||validNodeId(prefs.exitID));}
         else if(name=="ExitNodeIP"){prefs.exitIP=r.str();require(prefs.exitIP.empty()||validIp(prefs.exitIP)||validIpv6(prefs.exitIP));}
         else if(name=="AutoExitNode"){prefs.autoExit=r.str();}
+        else if(name=="TailNovaBypassRoutes"){
+            require(!prefs.bypassRoutes);prefs.bypassRoutes=string{};
+            if(r.peek()!='['){require(r.primitive()=="null");return;}
+            r.take('[');if(r.take(']'))return;
+            unsigned count=0;do{
+                auto entry=r.str();require(++count<=16&&!entry.empty()&&entry.find(',')==string::npos);
+                if(!prefs.bypassRoutes->empty())*prefs.bypassRoutes+=',';
+                *prefs.bypassRoutes+=entry;
+            }while(r.take(','));require(r.take(']'));
+        }
         else if(name=="AdvertiseRoutes"){
             flags|=16;
             if(r.peek()!='['){require(r.primitive()=="null");return;}
@@ -599,13 +651,16 @@ NetworkPrefs parseNetworkPrefs(string_view json){
     require(flags==31&&r.s.find_first_not_of(" \t\r\n",r.p)==string::npos,
             TN_TEXT("Tailscale 配置数据无效。"));
     prefs.routes=normalizeSubnetRoutes(prefs.routes);
+    if(prefs.bypassRoutes)prefs.bypassRoutes=normalizeBypassRoutes(*prefs.bypassRoutes);
     prefs.advertiseExit=v4&&v6;
     return prefs;
 }
 
 NetworkPrefs localNetworkPrefs(bool official,Deadline until){
     static constexpr auto request="GET /localapi/v0/prefs HTTP/1.0\r\nHost: local-tailscaled.sock\r\nConnection: close\r\n\r\n";
-    return parseNetworkPrefs(localRequest(official,request,until));
+    auto prefs=parseNetworkPrefs(localRequest(official,request,until));
+    if(official)prefs.bypassRoutes.reset();
+    return prefs;
 }
 
 string networkSetArgument(const Network& net,NetworkSetting setting,const string& value){
@@ -615,6 +670,10 @@ string networkSetArgument(const Network& net,NetworkSetting setting,const string
         for(auto& node:net.exitNodes)if(node.id==value){require(!chosen);chosen=&node;}
         require(chosen&&(validIp(chosen->address())||validIpv6(chosen->address())),tr(TN_TEXT("出口节点已不可用，请刷新重试。"),TN_TEXT("Exit node unavailable. Refresh and try again.")));
         return "--exit-node="+chosen->address();
+    }
+    if(setting==NetworkSetting::BypassRoutes){
+        require(!net.official&&net.prefs&&net.prefs->bypassRoutes,tr(TN_TEXT("当前内核不支持绕行规则。"),TN_TEXT("Bypass rules are not supported by this core.")));
+        return "--tailnova-bypass-routes="+normalizeBypassRoutes(value);
     }
     if(setting==NetworkSetting::AdvertiseRoutes)return "--advertise-routes="+normalizeSubnetRoutes(value);
     require(value=="true"||value=="false");
@@ -634,16 +693,21 @@ Network editNetwork(bool official,const string& identity,NetworkSetting setting,
     auto same=[&](const Network& n){require(n.official==official&&n.hasAccount&&!identity.empty()&&n.identity==identity,
         tr(TN_TEXT("内核或账号已切换，请刷新重试。"),TN_TEXT("Backend or account changed. Refresh and try again.")));};
     auto before=status();same(before);
+    if(setting==NetworkSetting::BypassRoutes){
+        require(!official);before.prefs=localNetworkPrefs(official,nowMs()+5000);same(status());
+    }
     auto flag=networkSetArgument(before,setting,value);
     runNetworkSet(official,identity,flag);
     auto after=status();same(after);
     after.prefs=localNetworkPrefs(official,nowMs()+5000);
+    if(setting==NetworkSetting::BypassRoutes)same(status());
     const auto& p=*after.prefs;
     bool applied=false;
     if(setting==NetworkSetting::ExitNode){
         applied=value.empty()?!p.usingExit():(p.autoExit.empty()&&(p.exitID==value||
             (!p.exitIP.empty()&&flag=="--exit-node="+p.exitIP)));
-    }else if(setting==NetworkSetting::AdvertiseRoutes)applied=p.routes==normalizeSubnetRoutes(value);
+    }else if(setting==NetworkSetting::BypassRoutes)applied=!official&&p.bypassRoutes&&*p.bypassRoutes==normalizeBypassRoutes(value);
+    else if(setting==NetworkSetting::AdvertiseRoutes)applied=p.routes==normalizeSubnetRoutes(value);
     else applied=p.enabled(setting)==(value=="true");
     require(applied,tr(TN_TEXT("内核尚未确认设置，请刷新重试。"),TN_TEXT("The core has not confirmed the setting. Refresh and try again.")));
     return after;

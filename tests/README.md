@@ -1,6 +1,6 @@
 # TailNova 测试指南
 
-所有独立测试、平台夹具及验收脚本集中在 `tests/`。默认测试不安装应用、不登录尾网、不修改真实服务、账户、共享目录或桌面设置。测试使用回环连接、合成数据、临时目录及隔离的系统接口。需要真实安装、挂载或网络命名空间的验收测试必须显式运行。
+所有独立测试、平台夹具及验收脚本集中在 `tests/`。默认测试不安装应用、不登录尾网、不修改真实服务、账户、共享目录或桌面设置。测试使用回环连接、合成数据、临时目录及隔离的系统接口。需要真实安装或网络命名空间的验收测试必须显式运行。
 
 ## 统一入口
 
@@ -18,6 +18,7 @@ python tests/run.py all
 | `android` | JVM 与 Android API 34 SDK 测试、Go bridge；Linux 额外运行模块脚本和原生 Guard 夹具。Windows 明确报告 Linux 专属项跳过。 |
 | `android-runtime` | Linux 专属的模块脚本和 Guard 测试，需 C++20 g++；不需要 JDK/SDK。 |
 | `desktop` | 本机 Windows 或 Linux 原生构建、协议、UI、共享、隔离安装/服务夹具与 Go updater；Windows 还运行原生 Go bridge 互操作。 |
+| `desktop-core` | 锁定 Tailscale 核心的精确 overlay 及隔离 Go 测试（PC IPv4 绕行、Windows Taildrive 账号/会话注册）；需要已缓存的 Go 模块和工具链，不操作实际网络。亦包含在 `desktop` 和 `all`。 |
 | `packaging` | Python 离线打包、缓存清理安全性、校验清单、包布局和 Taildrive 教程验证。无需预构建产物。 |
 | `artifacts` | 只读检查 `dist/` 当前版本全部七个安装包、ZIP 内容、Android 模块/独立 APK 一致性、实际 ARM64 ELF 和平台/聚合 SHA256 清单；若存在核心候选归档，一并验证它与完整模块。缺少或不匹配即失败，不触发构建。 |
 | `all`（默认） | 本机所有安全源码测试组（不含 `artifacts` 和真实设备验收），需要相应 JDK、SDK、Go 与桌面构建依赖。 |
@@ -40,7 +41,8 @@ python tests/run.py all
  │  ├─ common/               两端 C++ 共享断言、模拟 LocalAPI、传输和数据夹具
  │  ├─ windows/              Windows 原生、安装器及 Shell 测试
  │  ├─ linux/                Linux 原生、GTK、服务切换及共享测试
- │  └─ taildrive/            公共策略教程及真实上游 WebDAV 夹具
+ │  ├─ taildrive/            公共策略教程及真实上游 WebDAV 夹具
+ │  └─ core-bypass/          私有核心绕行与 Taildrive 会话安全测试
  └─ packaging/              发布、校验清单、缓存与核心种子/制品测试
 ```
 
@@ -62,5 +64,5 @@ Android 应用生产目录不再存放 JVM/SDK 测试代码。Go 的 `*_test.go`
 - `python tests/run.py artifacts` 检查当前七件制品；Android 完整包可在 Linux 以 `bash tests/android/install.sh dist/TailNova-<version>-full.zip` 在临时目录模拟安装，不接触真实设备。`python tests/android/check_core.py dist --module dist/TailNova-<version>-full.zip --seed build/seed-bin/tailscaled-arm64` 独立只读复核 Android 核心候选元数据、SHA256、tar 成员安全性、ELF/ABI 与内嵌核心一致性。
 - `python tests/desktop/windows/package-arch.py amd64 dist/TailNova-<version>-amd64.exe`（也支持 `arm64`）深入比对已有 NSIS 载荷、GUI、CLI、daemon、Wintun 和种子；不触发编译或安装。Windows Shell/安装器真实 UI 仅在 [专用 Windows 试验机](desktop/windows/README.md) 显式启用。
 - `python3 tests/packaging/desktop-core-smoke.py dist/TailNova-<version>-amd64.deb` 静态核对 Debian 包和实际 ELF；`arm64` 包也可静态核对。`--vm-daemon` 另行启动包内同架构 daemon 的私有 userspace socket（无登录或修改网卡），只在专用 Linux VM 使用。
-- [Taildrive 专项](desktop/taildrive/README.md) 包含无需联网的上游原生 WebDAV 测试和显式 FUSE 挂载验收。挂载必须由普通用户在独立网络及挂载命名空间、专用 VM 中操作合成文件。
+- [Taildrive 专项](desktop/taildrive/README.md) 包含无需联网的上游原生 WebDAV 测试及 WebDAV 地址复制和共享管理回归。
 - Android 绕行内核的实际规则验收须在隔离网络命名空间内，设置 `TN_NETNS=1` 并指定私有 `TN_TEST_DIR`；测试复核命名空间。正式发布前仍应使用专用的已登录测试设备完成锁屏/解锁、重启、核心切换、真实文件/文本传输及授权回归。

@@ -14,15 +14,25 @@ import android.widget.TextView;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** The editor opens from the Bypass tab and returns there on Android Back. */
+/** Standalone bypass rule manager and editor, independent of daemon status. */
 public final class BypassActivity extends Activity {
 	private static final String INDEX = "index";
 	private static final String SNAPSHOT = "snapshot";
+	private static final String LIST = "list";
+	private BypassScreen list;
+
+	static void openList(Activity activity) {
+		start(activity, new Intent(activity, BypassActivity.class).putExtra(LIST, true));
+	}
+
+	static void open(Activity activity, int index, JSONObject snapshot) {
+		start(activity, new Intent(activity, BypassActivity.class).putExtra(INDEX, index)
+				.putExtra(SNAPSHOT, snapshot.toString()));
+	}
 
 	@SuppressWarnings("deprecation")
-	static void open(Activity activity, int index, JSONObject snapshot) {
-		activity.startActivity(new Intent(activity, BypassActivity.class).putExtra(INDEX, index)
-				.putExtra(SNAPSHOT, snapshot.toString()));
+	private static void start(Activity activity, Intent intent) {
+		activity.startActivity(intent);
 		if (Build.VERSION.SDK_INT < 34) {
 			activity.overridePendingTransition(R.anim.editor_enter, R.anim.editor_hold);
 		}
@@ -35,20 +45,24 @@ public final class BypassActivity extends Activity {
 	@Override protected void onCreate(Bundle saved) {
 		super.onCreate(saved);
 		Theme.apply(this);
-		String raw = getIntent().getStringExtra(SNAPSHOT);
-		if (raw == null) {
-			finish();
-			return;
-		}
-		JSONObject snapshot;
-		try {
-			snapshot = new JSONObject(raw);
-		} catch (JSONException e) {
-			finish();
-			return;
+		boolean managing = getIntent().getBooleanExtra(LIST, false);
+		JSONObject snapshot = null;
+		if (!managing) {
+			String raw = getIntent().getStringExtra(SNAPSHOT);
+			if (raw == null) {
+				finish();
+				return;
+			}
+			try {
+				snapshot = new JSONObject(raw);
+			} catch (JSONException e) {
+				finish();
+				return;
+			}
 		}
 		int index = getIntent().getIntExtra(INDEX, -1);
-		setTitle(index < 0 ? R.string.bypass_add : R.string.bypass_edit_title);
+		setTitle(managing ? R.string.bypass_title
+				: index < 0 ? R.string.bypass_add : R.string.bypass_edit_title);
 		LinearLayout page = new LinearLayout(this);
 		page.setOrientation(LinearLayout.VERTICAL);
 		page.setBackgroundColor(Theme.surface);
@@ -64,6 +78,11 @@ public final class BypassActivity extends Activity {
 		title.setTypeface(null, android.graphics.Typeface.BOLD);
 		title.setPadding(dp(6), 0, dp(6), 0);
 		bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+		if (managing) {
+			ImageView reload = icon(R.drawable.ic_refresh, R.string.refresh);
+			reload.setOnClickListener(v -> list.load());
+			bar.addView(reload);
+		}
 		page.addView(bar);
 
 		ScrollView scroll = new ScrollView(this);
@@ -73,19 +92,28 @@ public final class BypassActivity extends Activity {
 		rows.setOrientation(LinearLayout.VERTICAL);
 		scroll.addView(rows);
 		page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-		TextView save = Ui.button(this, getString(R.string.bypass_save), true);
-		LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(54));
-		lp.setMargins(dp(20), dp(12), dp(20), dp(16));
-		page.addView(save, lp);
-		if (!BypassScreen.mountEditor(this, rows, save, snapshot, index)) {
-			finish();
-			return;
+		if (managing) {
+			list = BypassScreen.mountList(this, rows);
+		} else {
+			TextView save = Ui.button(this, getString(R.string.bypass_save), true);
+			LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(54));
+			lp.setMargins(dp(20), dp(12), dp(20), dp(16));
+			page.addView(save, lp);
+			if (!BypassScreen.mountEditor(this, rows, save, snapshot, index)) {
+				finish();
+				return;
+			}
 		}
 		setContentView(page);
 		if (Build.VERSION.SDK_INT >= 34) {
 			overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, R.anim.editor_enter, R.anim.editor_hold);
 			overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, R.anim.editor_hold, R.anim.editor_exit);
 		}
+	}
+
+	@Override protected void onResume() {
+		super.onResume();
+		if (list != null) list.load();
 	}
 
 	@SuppressWarnings("deprecation")

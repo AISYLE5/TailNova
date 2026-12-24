@@ -5,14 +5,17 @@ import subprocess
 import sys
 import tarfile
 
-REQUIRED = {".", "usr", "usr/lib/tailnova", "usr/share/nautilus-python",
-            "usr/share/nautilus-python/extensions", "usr/lib/systemd/system"}
+REQUIRED = {".", "usr", "usr/bin", "usr/lib/tailnova", "usr/lib/tailnova/core",
+            "usr/share/applications", "usr/lib/systemd/system"}
+REMOVED_EXTENSION_DIR = "usr/share/nautilus-python"
 
 def check_stream(stream):
     seen = set()
     with tarfile.open(fileobj=stream, mode="r|") as tar:
         for member in tar:
             name = member.name.removeprefix("./").rstrip("/") or "."
+            if name == REMOVED_EXTENSION_DIR or name.startswith(REMOVED_EXTENSION_DIR + "/"):
+                raise ValueError("Removed file-manager extension remains in DEB: " + name)
             if not member.isdir() or not (name in {".", "usr"} or name.startswith("usr/")):
                 continue
             seen.add(name)

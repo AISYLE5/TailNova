@@ -31,8 +31,7 @@ install -d "$stage/DEBIAN" \
     "$stage/usr/lib/tailnova" \
     "$stage/usr/share/applications" \
     "$stage/usr/share/icons/hicolor/512x512/apps" \
-    "$stage/usr/share/doc/tailnova" \
-    "$stage/usr/share/nautilus-python/extensions"
+    "$stage/usr/share/doc/tailnova"
 install -d "$stage/usr/lib/tailnova/core" "$stage/usr/lib/systemd/system"
 for file in tailscale tailscaled; do
     install -m 0755 "$seed/$file" "$stage/usr/lib/tailnova/core/$file"
@@ -53,8 +52,6 @@ install -m 0644 "$root/desktop/linux/org.aisyle.TailNova.desktop" \
     "$stage/usr/share/applications/org.aisyle.TailNova.desktop"
 install -m 0644 "$root/desktop/linux/tailnova.png" \
     "$stage/usr/share/icons/hicolor/512x512/apps/tailnova.png"
-install -m 0644 "$root/desktop/linux/nautilus-taildrop.py" \
-    "$stage/usr/share/nautilus-python/extensions/tailnova-nautilus.py"
 install -m 0644 "$root/LICENSE" "$stage/usr/share/doc/tailnova/copyright"
 # Keep RelWithDebInfo in build/ for diagnostics; only release copies are
 # stripped. Use the target toolchain even during cross packaging.
@@ -87,8 +84,8 @@ Architecture: $arch
 Maintainer: AISYLE5 <aisyle5@users.noreply.github.com>
 Homepage: https://github.com/AISYLE5/TailNova
 Installed-Size: $installed_kb
-Depends: python3, python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, zenity, pkexec | policykit-1, libglib2.0-bin, init-system-helpers, systemd (>= 249), ca-certificates, iproute2, iptables, ${runtime_deps}
-Recommends: rclone, fuse3, gnome-shell-extension-appindicator, nautilus, python3-nautilus
+Depends: python3, zenity, pkexec | policykit-1, libglib2.0-bin, init-system-helpers, systemd (>= 249), ca-certificates, iproute2, iptables, ${runtime_deps}
+Recommends: gnome-shell-extension-appindicator
 Description: Tailscale clipboard and Taildrop companion for Linux desktops
  Shares clipboard text directly over Tailscale with rooted Android devices,
  receives and sends files and folders through Taildrop, and can run in the

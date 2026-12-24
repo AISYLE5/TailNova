@@ -121,8 +121,12 @@ void watchOutgoing(bool official,WatchCancel cancel,const OutgoingConsumer& cons
 // LocalAPI request is active. Status and transfer requests alone would repeatedly
 // disconnect the profile between requests. Hold an ordinary, read-only IPN
 // watch in the existing tray process, just like the upstream interactive client.
-void maintainCoreSession(HANDLE rebind,std::atomic_bool& attached,HANDLE fileChanged){
+void maintainCoreSession(HANDLE rebind,std::atomic_bool& attached,HANDLE fileChanged,
+                         const std::function<void(bool)>& publishing){
     constexpr string_view watch="GET /localapi/v0/watch-ipn-bus?mask=18 HTTP/1.0\r\nHost: local-tailscaled.sock\r\nConnection: close\r\n\r\n";
+    // The private core needs its own current-user FileServer only while sharing.
+    // Request the initial share snapshot; the official GUI owns its file server.
+    constexpr string_view privateWatch="GET /localapi/v0/watch-ipn-bus?mask=50 HTTP/1.0\r\nHost: local-tailscaled.sock\r\nConnection: close\r\n\r\n";
     DWORD retry=500;
     HANDLE waits[]={stopping,rebind};
     while(!stopped()){
@@ -133,9 +137,9 @@ void maintainCoreSession(HANDLE rebind,std::atomic_bool& attached,HANDLE fileCha
             if(source!=Backend::Unavailable){
                 auto pipe=openLocal(source==Backend::Official,true);
                 Handle event(CreateEventW(nullptr,TRUE,FALSE,nullptr));require(event);
-                string request(watch);
+                string request(source==Backend::Private?privateWatch:watch);
                 require(transfer(pipe,event,request.data(),DWORD(request.size()),true,nowMs()+2000,rebind)==request.size());
-                bool ready=false;
+                bool ready=false,running=false,sharing=false;
                 const auto until=nowMs()+5000;
                 // Keep the profile lease minimal; only relevant account/state
                 // notifications wake the native receiver. No peer/progress polling.
@@ -143,10 +147,17 @@ void maintainCoreSession(HANDLE rebind,std::atomic_bool& attached,HANDLE fileCha
                     return transfer(pipe,event,data,size,false,ready?0:until,rebind);
                 },[&](string_view json){
                     if(!ready){ready=true;attached=true;retry=500;}
-                    if(fileChanged&&sessionNotification(json))SetEvent(fileChanged);
+                    auto change=receiverNotification(json);
+                    if(fileChanged&&change.session)SetEvent(fileChanged);
+                    if(source==Backend::Private&&(change.running||change.publishing)){
+                        if(change.running)running=*change.running;
+                        if(change.publishing)sharing=*change.publishing;
+                        publishing(running&&sharing);
+                    }
                 });
             }
         }catch(...){}
+        publishing(false);
         attached=false;
         if(stopped())break;
         auto delay=source==Backend::Unavailable?INFINITE:retry;

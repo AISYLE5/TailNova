@@ -10,21 +10,13 @@ import subprocess
 import http.client
 import socket
 from pathlib import Path
-from urllib.parse import quote
 
-BASE = "http://100.100.100.100:8080"
-DEV = "TailNova-Taildrive"
-RCLONE = "/usr/bin/rclone"
 BACKEND = "/usr/lib/tailnova/tailnova-backend"
 SOCKETS = {"official": "/run/tailscale/tailscaled.sock", "private": "/run/tailnova-core/tailscaled.sock"}
 ZH = os.getenv("LC_ALL", os.getenv("LC_MESSAGES", os.getenv("LANG", ""))).lower().startswith("zh")
 def tr(zh, en): return zh if ZH else en
 def shell(args, timeout=20):
-    env=None
-    if args[0]==RCLONE:
-        # Do not send credentials from an unrelated rclone config or a proxy.
-        env={k:v for k,v in os.environ.items() if not k.startswith("RCLONE_") and k.lower() not in ("http_proxy","https_proxy","all_proxy")}
-    try: p = subprocess.run(args,env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, text=True, errors="replace")
+    try: p = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, text=True, errors="replace")
     except (OSError, subprocess.TimeoutExpired) as e: raise ValueError(str(e)) from e
     if p.returncode: raise ValueError((p.stdout.strip() or tr("操作失败","Operation failed"))[:1200])
     return p.stdout.rstrip("\r\n")
@@ -52,13 +44,6 @@ def dialog(*args):
 
 def info(text):ask("info",text)
 def confirm(text):return ask("confirm",text)=="yes"
-def menu(title,choices):
-    if not choices:return None
-    answer=ask("menu",title,[label for _,label in choices])
-    if answer is None:return None
-    if not answer.isascii() or not answer.isdecimal() or int(answer)>=len(choices):raise ValueError("Invalid menu choice")
-    return choices[int(answer)][0]
-
 def backend():
     kind=shell([BACKEND]).strip()
     if kind not in SOCKETS:raise ValueError(tr("当前网络服务不可用。","Network service unavailable."))
@@ -123,9 +108,6 @@ def checked_state(kind=None,scope=None,permission=None):
         raise ValueError(tr("无法确认本机 Taildrive 所需权限。","Required Taildrive permission is not confirmed."))
     return current,identity,caps
 
-def identity(kind):
-    return checked_state(kind,permission="drive:access")[1]
-
 SHARES_PATH="/localapi/v0/drive/shares"
 
 def shares(raw):
@@ -172,65 +154,7 @@ def share_name():
     n=dialog("--entry","--text="+tr("共享名称：小写英文字母、数字、空格、下划线或括号","Share name: lowercase letters, digits, spaces, underscores or parentheses"))
     if n is not None and not good_name(n):raise ValueError(tr("名称格式无效。","Invalid share name."))
     return n
-def unesc(s):return re.sub(r"\\([0-7]{3})",lambda m:chr(int(m[1],8)),s)
-def ownmounts(content):
-    out={}
-    for row in content.splitlines():
-        pre,sep,post=row.partition(" - "); a,b=pre.split(),post.split()
-        if not sep or len(a)<5 or len(b)<2:continue
-        typ,src=b[0],unesc(b[1])
-        if (typ=="fuse.rclone" and src==DEV) or (typ in ("davfs","davfs2","fuse","fuse.davfs","fuse.davfs2") and src.rstrip("/")==BASE):
-            out[unesc(a[4])]=(typ,a[0],a[2])  # reject replacement mounts, even of the same type
-    return out
-def permitted_fstab(content,target):
-    for line in content.splitlines():
-        f=line.strip().split()
-        if len(f)>=4 and f[0].rstrip("/")==BASE and unesc(f[1])==target and f[2] in ("davfs","davfs2") and {"user","users"}.intersection(f[3].split(",")):return True
-    return False
-def mounts():return ownmounts(Path("/proc/self/mountinfo").read_text())
-def mount(kind,scope):
-    checked_state(kind,scope,"drive:access")
-    folder=dialog("--file-selection","--directory","--filename="+str(Path.home())+"/","--title="+tr("选择空的挂载目录","Choose an empty mount directory"))
-    if not folder:return
-    p=Path(folder).resolve(strict=True);target=str(p)
-    if not p.is_dir() or p.is_mount() or any(p.iterdir()) or p.stat().st_uid!=os.getuid():raise ValueError(tr("请选择当前用户拥有的空目录。","Choose an empty directory owned by your user."))
-    if not confirm(tr("将整个 Taildrive 挂载到：","Mount the entire Taildrive at:")+"\n"+target):return
-    checked_state(kind,scope,"drive:access")
-    if Path("/etc/fstab").exists() and permitted_fstab(Path("/etc/fstab").read_text(),target):shell(["/usr/bin/mount","--",target],30)
-    elif Path(RCLONE).is_file() and Path("/dev/fuse").exists():
-        shell([RCLONE,"mount",":webdav:",target,"--config","/dev/null","--webdav-url",BASE,"--webdav-vendor","other","--devname",DEV,"--daemon","--vfs-cache-mode","off"],65)
-    else:raise ValueError(tr("需要可用的 rclone 和 FUSE，或管理员预先配置的 davfs2 用户挂载项。未更改系统设置。","Install rclone and FUSE, or ask an administrator to configure a davfs2 user mount. No system settings were changed."))
-    if target not in mounts():raise ValueError(tr("系统尚未确认挂载。","The system has not confirmed the mount."))
-    info(tr("已挂载到：","Mounted at:")+" "+target)
 CONSOLE="https://console.tailscale.com/admin/acls/file"
-def browse(kind,scope):
-    path=[]
-    with subprocess.Popen(["/usr/lib/tailnova/tailnova-update","--tailnova-drive-folders","zh" if ZH else "en"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,encoding="utf-8",text=True) as p:
-        try:
-            def line():
-                s=p.stdout.readline(8192)
-                if not s.endswith("\n"):raise ValueError(tr("未能读取共享目录。","Could not read shared folders."))
-                return s.rstrip("\r\n")
-            while True:
-                k,n=line().split();n=int(n)
-                if not 0<=n<=512:raise ValueError("Invalid folder list")
-                label=line();opts=[line() for _ in range(n)]
-                if identity(kind)!=scope:raise ValueError(tr("账号已切换，请刷新。","Account changed. Refresh first."))
-                if k in ("empty","error"):info(label);return
-                if k=="open":
-                    if len(path)!=3 or label!="/"+"/".join(path):raise ValueError("Invalid folder selection")
-                    shell(["/usr/bin/gio","open","dav://100.100.100.100:8080"+quote(label,safe="/")+"/"]);return
-                if k!="list":raise ValueError("Invalid folder list")
-                options=([(str(i),str(i+1)+".  "+v) for i,v in enumerate(opts)])
-                if path: options.append(("back",tr("← 返回","← Back")))
-                v=menu(label,options)
-                if v is None:return
-                if v=="back" and path:path.pop()
-                elif v.isdigit() and 0<=int(v)<len(opts):path.append(opts[int(v)])
-                else:return
-                p.stdin.write(v+"\n");p.stdin.flush()
-        finally:
-            if p.poll() is None:p.kill()
 
 def local_snapshot():
     """One state read and one shares read, with scope checked before displaying rows."""
@@ -270,34 +194,11 @@ def main():
                 action,_,index=action.partition(":")
                 if action not in ("rename","stop") or not index.isascii() or not index.isdecimal() or int(index)>=len(names):continue
                 selected=names[int(index)]
-            elif action not in ("add","browse","advanced","console"):continue
+            elif action not in ("add","console"):continue
             if action=="console":
                 shell(["/usr/bin/gio","open",CONSOLE]);continue
-            if mode in ("setup","unavailable"):continue
-            publishing=action in ("add","rename","stop")
-            kind,scope,caps=checked_state(shown_kind,shown_scope,"drive:share" if publishing else "drive:access")
-            if action=="advanced":
-                action=menu(tr("挂载与断开","Mounts and connections"),[("mount",tr("挂载到空目录","Mount at an empty directory")),("open",tr("打开已挂载目录","Open a mounted directory")),("unmount",tr("断开挂载","Disconnect a mount"))])
-                if not action:continue
-            if action in ("open","unmount"):
-                checked_state(kind,scope,"drive:access")
-                found=mounts()
-                if not found:info(tr("没有 Taildrive 挂载。","No Taildrive mounts."));continue
-                p=menu(tr("选择挂载目录","Choose a mount"),[(k,k) for k in found])
-                if p not in found:continue
-                if action=="open":
-                    checked_state(kind,scope,"drive:access");subprocess.Popen(["/usr/bin/gio","open",Path(p).as_uri()]);continue
-                if not confirm(tr("仅卸载本机挂载，不会停止远端共享：","Unmount locally without stopping the remote share:")+"\n"+p):continue
-                checked_state(kind,scope,"drive:access")
-                if mounts().get(p)!=found[p]:raise ValueError(tr("挂载已变更。","Mount changed."))
-                if found[p][0]=="fuse.rclone":
-                    prog=next((str(x) for x in (Path("/usr/bin/fusermount3"),Path("/usr/bin/fusermount")) if x.is_file()),None)
-                    if not prog:raise ValueError("fusermount is unavailable")
-                    shell([prog,"-u","--",p])
-                else:shell(["/usr/bin/umount","--",p])
-                continue
-            if action=="browse":browse(kind,scope);continue
-            if action=="mount":mount(kind,scope);continue
+            if not can_share:continue
+            kind,scope,caps=checked_state(shown_kind,shown_scope,"drive:share")
             if action=="add":
                 folder=dialog("--file-selection","--directory","--title="+tr("选择要共享的目录","Choose a directory to share"))
                 if not folder:continue

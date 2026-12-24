@@ -20,7 +20,8 @@
 namespace tn {
 enum class Backend { Private, Official, Unavailable };
 Backend activeBackend();
-void maintainCoreSession(HANDLE rebind,std::atomic_bool& attached,HANDLE fileChanged);
+void maintainCoreSession(HANDLE rebind,std::atomic_bool& attached,HANDLE fileChanged,
+                         const std::function<void(bool)>& publishing);
 void watchStatusEvents(HANDLE cancel,const std::function<void(StatusEvent,bool)>& notify);
 using std::wstring;
 using Microsoft::WRL::ComPtr;
@@ -116,6 +117,7 @@ void setReceiveDir(const string& dir);
 void ensureReceiver();
 void dialog();
 bool sessionAvailable();
+bool sessionActive();
 wstring executablePath();
 bool activateGui();
 constexpr UINT setupQuitMessage=WM_APP+93;

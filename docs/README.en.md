@@ -25,7 +25,7 @@ Sign in to the same Tailscale account on both devices and keep them online.
 
 | Action | Android | Windows | Linux |
 | --- | --- | --- | --- |
-| Send files | Select files in **Send**, or share them to TailNova from another app | Copy files and press your shortcut | Copy files and press your shortcut, or install `python3-nautilus` to send from the Nautilus context menu |
+| Send files | Select files in **Send**, or share them to TailNova from another app | Copy files and press your shortcut | Copy files and press your shortcut |
 | Send text or images | Enter text in **Send**, or send an image as a file | Copy text or an image and press your shortcut | Copy text or an image and press your shortcut |
 | Choose a recipient | Select a device when sending | Use a default device or choose each time | Use a default device or choose each time |
 | Receive transfers | Even while the screen is locked | Desktop must be unlocked | Desktop must be unlocked |
@@ -34,7 +34,9 @@ Sign in to the same Tailscale account on both devices and keep them online.
 
 ## Shared folders (Taildrive)
 
-On Windows and Linux, open **Shares → My shares → Add folder** to publish a folder. To browse another computer, select **Shared with me → Browse shares**. Mounting is optional. On Android, open **Settings → Taildrive** and copy the WebDAV link (`http://100.100.100.100:8080/`). Add it as WebDAV storage in Material Files. No separate username or password is required; the matching rooted ARM64 module and Taildrive access policy are required. TailNova itself does not browse or manage remote files.
+On Windows and Linux, open **Shares → My shares → Add folder** to publish a folder and select **Shared with me → Copy WebDAV address** to access another device with your own WebDAV client. On Android, open **Settings → Taildrive** and copy the same WebDAV address (`http://100.100.100.100:8080/`); use a client such as Material Files. TailNova does not browse, map or mount remote folders. No separate username or password is required; a working Taildrive policy and, on Android, the matching rooted ARM64 module are required.
+
+With the bundled Windows core, keep the TailNova tray running in your signed-in user session to serve shares. Closing the settings window or locking the screen does not stop sharing.
 
 If Taildrive is not enabled, open https://console.tailscale.com/admin/acls/file and merge the [Taildrive settings](taildrive/setup.en.md) into your existing policy. Keep existing network and SSH rules. The example lets devices in the same tailnet read, change, or delete files in folders you explicitly share. TailNova does not request an API token, change the policy for you, or share Downloads automatically. An empty folder list alone does not mean access is disabled.
 
@@ -43,10 +45,12 @@ If Taildrive is not enabled, open https://console.tailscale.com/admin/acls/file 
 ### Android
 
 - Incoming files go to the `TailNova` subfolder of Downloads by default. Choose another folder in Settings. Upgrading does not move existing files.
-- Choose an outgoing interface by destination IPv4 address, protocol, and port. Matching traffic bypasses Tailscale.
+- Open **Network → Bypass rules** to choose an outgoing interface by destination IPv4, protocol and port.
 - Configure routing, SSH, and wireless debugging (ADB). Check the status of local services and start or stop them.
 
 ### Windows and Linux network settings
+
+**Network → Bypass rules** supports up to 16 destination IPv4 addresses/CIDRs using the bundled core with an exit node. Permitted matching traffic uses system routing. Desktop does not offer port, domain or app-level routing; the official core does not support these custom rules.
 
 The Network page lets you choose or advertise an exit node, allow LAN access while using one, accept Tailscale DNS, advertise or accept subnet routes, block incoming connections, open the admin or DNS console, and copy your IPv4 or IPv6 address. TailNova changes the currently active core only. Advertised routes and exit nodes may require admin approval.
 

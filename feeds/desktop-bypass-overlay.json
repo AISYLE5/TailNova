@@ -1,0 +1,163 @@
+{
+  "ipn/prefs.go": [
+    [
+      "\tAdvertiseRoutes []netip.Prefix",
+      "\tAdvertiseRoutes []netip.Prefix\n\t// TailNovaBypassRoutes are private desktop exit-node exclusions.\n\tTailNovaBypassRoutes []netip.Prefix",
+      1
+    ],
+    [
+      "\tAdvertiseRoutesSet            bool",
+      "\tTailNovaBypassRoutesSet       bool `json:\",omitempty\"`\n\tAdvertiseRoutesSet            bool",
+      1
+    ],
+    [
+      "\t\tslices.Equal(p.AdvertiseRoutes, p2.AdvertiseRoutes) &&",
+      "\t\tslices.Equal(p.AdvertiseRoutes, p2.AdvertiseRoutes) &&\n\t\tslices.Equal(p.TailNovaBypassRoutes, p2.TailNovaBypassRoutes) &&",
+      1
+    ]
+  ],
+  "ipn/ipn_view.go": [
+    [
+      "\tAdvertiseRoutes            []netip.Prefix",
+      "\tAdvertiseRoutes            []netip.Prefix\n\tTailNovaBypassRoutes       []netip.Prefix",
+      1
+    ],
+    [
+      "func (v PrefsView) AdvertiseRoutes() views.Slice[netip.Prefix] {",
+      "func (v PrefsView) TailNovaBypassRoutes() views.Slice[netip.Prefix] {\n\treturn views.SliceOf(v.ж.TailNovaBypassRoutes)\n}\n\nfunc (v PrefsView) AdvertiseRoutes() views.Slice[netip.Prefix] {",
+      1
+    ]
+  ],
+  "ipn/ipn_clone.go": [
+    [
+      "\tAdvertiseRoutes            []netip.Prefix",
+      "\tAdvertiseRoutes            []netip.Prefix\n\tTailNovaBypassRoutes       []netip.Prefix",
+      1
+    ],
+    [
+      "\tdst.AdvertiseRoutes = append(src.AdvertiseRoutes[:0:0], src.AdvertiseRoutes...)",
+      "\tdst.AdvertiseRoutes = append(src.AdvertiseRoutes[:0:0], src.AdvertiseRoutes...)\n\tdst.TailNovaBypassRoutes = append(src.TailNovaBypassRoutes[:0:0], src.TailNovaBypassRoutes...)",
+      1
+    ]
+  ],
+  "cmd/tailscale/cli/set.go": [
+    [
+      "\texitNodeAllowLANAccess     bool",
+      "\texitNodeAllowLANAccess     bool\n\ttailnovaBypassRoutes       string",
+      1
+    ],
+    [
+      "\tsetf.BoolVar(&setArgs.exitNodeAllowLANAccess,",
+      "\tif goos == \"windows\" || goos == \"linux\" {\n\tsetf.StringVar(&setArgs.tailnovaBypassRoutes, \"tailnova-bypass-routes\", \"\", \"private desktop exit-node IPv4 CIDR exclusions (comma-separated; empty clears)\")\n\t}\n\tsetf.BoolVar(&setArgs.exitNodeAllowLANAccess,",
+      1
+    ],
+    [
+      "\tif maskedPrefs.IsEmpty() {",
+      "\tif maskedPrefs.TailNovaBypassRoutesSet && setArgs.tailnovaBypassRoutes != \"\" {\n\t\tfor _, value := range strings.Split(setArgs.tailnovaBypassRoutes, \",\") {\n\t\t\tprefix, err := netip.ParsePrefix(value)\n\t\t\tif err != nil { return fmt.Errorf(\"invalid bypass CIDR %q: %w\", value, err) }\n\t\t\tmaskedPrefs.TailNovaBypassRoutes = append(maskedPrefs.TailNovaBypassRoutes, prefix)\n\t\t}\n\t}\n\tif maskedPrefs.IsEmpty() {",
+      1
+    ]
+  ],
+  "ipn/ipnlocal/local.go": [
+    [
+      "\tvar errs []error\n\tif p.Hostname",
+      "\tvar errs []error\n\tif err := tailnovaValidateBypass(p.TailNovaBypassRoutes); err != nil { errs = append(errs, err) }\n\tif p.Hostname",
+      1
+    ],
+    [
+      "\tp1.ApplyEdits(mp)\n\n\tif err := b.checkPrefsLocked(p1);",
+      "\tp1.ApplyEdits(mp)\n\n\tif mp.TailNovaBypassRoutesSet && len(p1.TailNovaBypassRoutes) != 0 {\n\t\tif err := b.tailnovaCheckBypassLocked(p1.TailNovaBypassRoutes); err != nil { return ipn.PrefsView{}, err }\n\t}\n\tif err := b.checkPrefsLocked(p1);",
+      1
+    ],
+    [
+      "prefs.ExitNodeID() != \"\" && prefs.ExitNodeAllowLANAccess() {",
+      "(prefs.ExitNodeID() != \"\" || prefs.ExitNodeIP().IsValid()) && (prefs.ExitNodeAllowLANAccess() || prefs.TailNovaBypassRoutes().Len() != 0) {",
+      1
+    ],
+    [
+      "\t\t\t\trs.Routes = append(rs.Routes, externalIPs...)",
+      "\t\t\t\trs.TailNovaForcedLANRoutes = slices.Clone(externalIPs)",
+      1
+    ],
+    [
+      "\treturn rs\n}\n\nfunc unmapIPPrefix",
+      "\tif (runtime.GOOS == \"windows\" || runtime.GOOS == \"linux\") && prefs.WantRunning() && (prefs.ExitNodeID() != \"\" || prefs.ExitNodeIP().IsValid()) {\n\t\trs.TailNovaBypassRoutes = b.tailnovaEffectiveBypassLocked(prefs.TailNovaBypassRoutes().AsSlice(), nm)\n\t\trs.TailNovaBypassRoutes = tailnovaFilterBypass(rs.TailNovaBypassRoutes, rs.Routes)\n\t}\n\t// Keep generated anti-LAN routes separate from authoritative accepted routes.\n\t// Drop exact overlaps so the protected route cannot be rewritten by a bypass.\n\trs.TailNovaForcedLANRoutes = slices.DeleteFunc(rs.TailNovaForcedLANRoutes, func(p netip.Prefix) bool { return slices.Contains(rs.Routes, p) })\n\trs.Routes = append(rs.Routes, rs.TailNovaForcedLANRoutes...)\n\treturn rs\n}\n\nfunc unmapIPPrefix",
+      1
+    ],
+    [
+      "\tif prefs, anyChange := b.reconcilePrefs(); anyChange {\n\t\tb.logf(\"syspolicy: changed profile prefs: %v\", prefs.Pretty())\n\t}",
+      "\tif prefs, anyChange := b.reconcilePrefs(); anyChange {\n\t\tb.logf(\"syspolicy: changed profile prefs: %v\", prefs.Pretty())\n} else if prefs.TailNovaBypassRoutes().Len() != 0 && policy.HasChangedAnyOf(pkey.ExitNodeID, pkey.ExitNodeIP) {\n\t\t// A policy can mandate the same already-selected exit node without changing prefs.\n\t\tb.goTracker.Go(b.authReconfig)\n\t}",
+      1
+    ]
+  ],
+  "wgengine/router/router.go": [
+    [
+      "\tLocalRoutes []netip.Prefix",
+      "\tLocalRoutes []netip.Prefix\n\n\tTailNovaBypassRoutes []netip.Prefix\n\tTailNovaForcedLANRoutes []netip.Prefix",
+      1
+    ],
+    [
+      "\tc2.LocalRoutes = slices.Clone(c.LocalRoutes)",
+      "\tc2.LocalRoutes = slices.Clone(c.LocalRoutes)\n\tc2.TailNovaBypassRoutes = slices.Clone(c.TailNovaBypassRoutes)\n\tc2.TailNovaForcedLANRoutes = slices.Clone(c.TailNovaForcedLANRoutes)",
+      1
+    ]
+  ],
+  "wgengine/router/router_test.go": [
+    [
+      "\"LocalAddrs\", \"Routes\", \"LocalRoutes\", \"NewMTU\",",
+      "\"LocalAddrs\", \"Routes\", \"LocalRoutes\", \"TailNovaBypassRoutes\", \"TailNovaForcedLANRoutes\", \"NewMTU\",",
+      1
+    ]
+  ],
+  "wgengine/router/osrouter/router_windows.go": [
+    [
+      "r.firewall.set(localAddrs, cfg.Routes, cfg.LocalRoutes)",
+      "r.firewall.set(localAddrs, cfg.Routes, cfg.TailNovaLocalRoutes())",
+      1
+    ]
+  ],
+  "wgengine/router/osrouter/ifconfig_windows.go": [
+    [
+      "\tfor _, route := range cfg.Routes {",
+      "\tfor _, route := range cfg.Routes {\n\t\tif route.Bits() == 0 {\n\t\t\tif route.Addr().Is4() { foundDefault4 = ipif4 != nil } else { foundDefault6 = ipif6 != nil }\n\t\t}\n\t}\n\tfor _, route := range cfg.TailNovaSystemRoutes(true) {",
+      1
+    ]
+  ],
+  "wgengine/router/osrouter/router_linux.go": [
+    [
+      "\tnewLocalRoutes, err := cidrDiff(\"localRoute\", r.localRoutes, cfg.LocalRoutes,",
+      "\tif len(cfg.TailNovaBypassRoutes) != 0 && !r.ipRuleAvailable {\n\t\terrs = append(errs, errors.New(\"TailNova bypass unavailable: kernel policy routing is disabled\"))\n\t\tcfg = cfg.Clone()\n\t\tcfg.TailNovaBypassRoutes = nil\n\t}\n\tlocalRoutes, systemRoutes := cfg.TailNovaLocalRoutes(), cfg.TailNovaSystemRoutes(false)\n\tif err := router.TailNovaPrepareRouteSwaps(r.localRoutes, r.routes, localRoutes, systemRoutes, r.delThrowRoute, r.delRoute); err != nil {\n\t\treturn errors.Join(append(errs, err)...)\n\t}\n\tnewLocalRoutes, err := cidrDiff(\"localRoute\", r.localRoutes, cfg.TailNovaLocalRoutes(),",
+      1
+    ],
+    [
+      "cidrDiff(\"route\", r.routes, cfg.Routes,",
+      "cidrDiff(\"route\", r.routes, systemRoutes,",
+      1
+    ]
+  ],
+  "cmd/tailscale/cli/up.go": [
+    [
+      "\taddPrefFlagMapping(\"exit-node-allow-lan-access\", \"ExitNodeAllowLANAccess\")",
+      "\taddPrefFlagMapping(\"exit-node-allow-lan-access\", \"ExitNodeAllowLANAccess\")\n\taddPrefFlagMapping(\"tailnova-bypass-routes\", \"TailNovaBypassRoutes\")",
+      1
+    ],
+    [
+      "\t\tapplyImplicitPrefs(prefs, curPrefs, env)",
+      "\t\tapplyImplicitPrefs(prefs, curPrefs, env)\n\t\tif !env.upArgs.forceReauth && (prefs.ControlURL == curPrefs.ControlURL || (ipn.IsLoginServerSynonym(curPrefs.ControlURL) && ipn.IsLoginServerSynonym(prefs.ControlURL))) {\n\t\t\tprefs.TailNovaBypassRoutes = append([]netip.Prefix(nil), curPrefs.TailNovaBypassRoutes...)\n\t\t}",
+      1
+    ]
+  ],
+  "cmd/tailscale/cli/get.go": [
+    [
+      "\tcase \"exit-node-allow-lan-access\":\n\t\treturn prefs.ExitNodeAllowLANAccess",
+      "\tcase \"exit-node-allow-lan-access\":\n\t\treturn prefs.ExitNodeAllowLANAccess\n\tcase \"tailnova-bypass-routes\":\n\t\tvar values []string\n\t\tfor _, p := range prefs.TailNovaBypassRoutes { values = append(values, p.String()) }\n\t\treturn strings.Join(values, \",\")",
+      1
+    ]
+  ],
+  "ipn/prefs_test.go": [
+    [
+      "\t\t\"AdvertiseRoutes\",",
+      "\t\t\"AdvertiseRoutes\",\n\t\t\"TailNovaBypassRoutes\",",
+      1
+    ]
+  ]
+}

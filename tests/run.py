@@ -16,7 +16,8 @@ SUITES = {
     "quick": "Python fixtures, Android JVM and host Go tests; no SDK or native desktop build",
     "android": "Android JVM/SDK, host Go bridge and Linux-only module/guard tests",
     "android-runtime": "Linux-only module script and native guard fixtures (no JDK/SDK)",
-    "desktop": "Current platform's native, UI, protocol, installer-fixture and updater tests",
+    "desktop": "Current platform's native, UI, protocol, installer-fixture, updater and core tests",
+    "desktop-core": "Pinned private-core overlay and synthetic Go routing/authorization tests",
     "packaging": "Portable Python packaging, cache, checksum and policy fixtures; no build",
     "artifacts": "Validate existing dist formats, ZIP contents and SHA256; no build",
     "all": "All safe source test suites for this host; excludes artifacts and real-machine tests",
@@ -31,7 +32,7 @@ def safe_environment():
     # real state or disable assertions/omit cases in the default suites.
     for key in ("TN_NATIVE_TEST", "TN_NATIVE_DIR", "TN_NATIVE_FIXTURE", "TN_NETNS", "TN_TEST_DIR",
                 "TN_TEST_INSTALLED_SCM", "TN_TEST_SWITCH_USER_UNITS", "TAILNOVA_TEST_ARCHIVE",
-                "TAILNOVA_TEST_REAL_MOUNT", "PYTHONOPTIMIZE", "GOOS", "GOARCH", "GOFLAGS", "CGO_ENABLED"):
+                "PYTHONOPTIMIZE", "GOOS", "GOARCH", "GOFLAGS", "CGO_ENABLED"):
         env.pop(key, None)
     env["GOWORK"] = "off"
     return env
@@ -112,6 +113,15 @@ def desktop(env, no_build):
         raise RuntimeError("Native desktop tests support Windows and Linux only")
 
 
+def desktop_core(env):
+    platform = "windows" if WINDOWS else "linux" if LINUX else None
+    if platform is None:
+        raise RuntimeError("Desktop core tests support Windows and Linux only")
+    env = dict(env)
+    env["GO"] = executable("go", env.get("GO"), ROOT / "build/toolchain/go/bin" / ("go.exe" if WINDOWS else "go"))
+    python_test("desktop/core-bypass/check.py", env, "--system", platform, "--go-test", "--cli-build")
+
+
 def artifacts(env):
     python_test("packaging/test.py", env, "artifacts")
     version = next((line.split("=", 1)[1].strip() for line in
@@ -131,7 +141,7 @@ def artifacts(env):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
-                                     epilog="Real-machine installer, mount, namespace and release smoke tests are explicit opt-in; see tests/README.md.")
+                                     epilog="Real-machine installer, namespace and release smoke tests are explicit opt-in; see tests/README.md.")
     parser.add_argument("suite", nargs="?", choices=SUITES, default="all")
     parser.add_argument("--list", action="store_true", help="List test suites and requirements")
     parser.add_argument("--no-build", action="store_true", help="Use existing native binaries (desktop/all only)")
@@ -166,6 +176,8 @@ def main():
             android_runtime(env)
         if args.suite in ("desktop", "all"):
             desktop(env, args.no_build)
+        if args.suite in ("desktop", "desktop-core", "all"):
+            desktop_core(env)
         if args.suite == "artifacts":
             artifacts(env)
     except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:

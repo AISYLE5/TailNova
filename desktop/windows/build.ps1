@@ -56,4 +56,9 @@ if ($Arch -eq "arm64") {
 }
 if (!(Test-Path "$build/build.ninja")) { $options+=@("--fresh") }
 cmake -G Ninja -S $PSScriptRoot -B $build -DCMAKE_BUILD_TYPE=MinSizeRel "-DNATIVE_TESTS:BOOL=$($Tests.IsPresent)" @options
-cmake --build $build --parallel 5
+# Match the Linux build's opt-in concurrency limit (useful on a busy desktop).
+$jobs=5
+if ($env:TAILNOVA_JOBS) {
+    if (![int]::TryParse($env:TAILNOVA_JOBS,[ref]$jobs) -or $jobs -lt 1 -or $jobs -gt 128) { throw "Invalid TAILNOVA_JOBS" }
+}
+cmake --build $build --parallel $jobs

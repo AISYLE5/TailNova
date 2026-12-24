@@ -238,7 +238,7 @@
 	<string name="clip_failed">Write unconfirmed. Check the PC clipboard and Tailscale TCP port 43821.</string>
 	<string name="clip_size">Enter 1 to 262144 UTF-8 bytes without NUL</string>
 	<string name="clip_result">Text copied to the PC clipboard</string>
-	<string name="bypass_title">Custom bypass rules</string>
+	<string name="bypass_title">Bypass rules</string>
 	<string name="bypass_empty_title">No bypass rules yet</string>
 	<string name="bypass_loading">Reading local rules…</string>
 	<string name="bypass_read_failed">Could not load bypass rules</string>

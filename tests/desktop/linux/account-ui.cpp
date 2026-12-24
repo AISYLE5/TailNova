@@ -213,7 +213,7 @@ int main(int argc,char** argv){
             if(GTK_IS_BUTTON(w)){auto name=gtk_button_get_label(GTK_BUTTON(w));if(name && !strcmp(name,"共享给我的"))return w;}
             for(auto c=gtk_widget_get_first_child(w);c;c=gtk_widget_get_next_sibling(c))if(auto b=self(self,c))return b;return nullptr;};
         auto tab=remote(remote,page);assert(tab);g_signal_emit_by_name(tab,"clicked");gtk_adjustment_set_value(scroll,0);
-        savePage(preview.window,"compact-browse-zh");
+        savePage(preview.window,"compact-webdav-zh");
         preview.shutdown();assert(!preview.window);g_object_unref(app);return 0;
     }
     tn::Core core(app);tn::buildWindow(core,g_getenv("TN_TEST_DRIVE_HELPER"));assert(updateButton(GTK_WIDGET(core.window)));
@@ -313,6 +313,17 @@ int main(int argc,char** argv){
         assert(g_menu_model_get_n_items(gtk_menu_button_get_menu_model(GTK_MENU_BUTTON(core.exitButton)))==2);
         for(auto control:{tn::ui::Control::IPv4,tn::ui::Control::IPv6,tn::ui::Control::AdminConsole,tn::ui::Control::DNSConsole})
             assert(gtk_widget_get_sensitive(core.networkActions[int(control)-tn::ui::networkFirst]));
+        auto bypass=core.networkActions[int(tn::ui::Control::BypassRoutes)-tn::ui::networkFirst];
+        assert(!gtk_widget_get_sensitive(bypass)); // older core: field absent
+        core.model.prefs->bypassRoutes="192.0.2.1/32";core.applyNetworkUi();
+        assert(gtk_widget_get_sensitive(bypass)); // preconfigure without an exit; no claim of activation
+        assert(core.model.bypassLabel().find(tn::ui::noExit.get())!=std::string::npos||core.model.bypassLabel().find("No exit")!=std::string::npos||core.model.bypassLabel().find("no exit")!=std::string::npos);
+        core.model.prefs->exitID="exit";core.applyNetworkUi();
+        assert(gtk_widget_get_sensitive(bypass));
+        assert(std::string(adw_action_row_get_subtitle(ADW_ACTION_ROW(row(tn::ui::Control::BypassRoutes))))==core.model.bypassLabel());
+        core.model.official=true;core.applyNetworkUi();assert(!gtk_widget_get_sensitive(bypass));
+        core.model.official=false;core.model.prefs->bypassRoutes="";core.applyNetworkUi();
+        assert(gtk_widget_get_sensitive(bypass)); // empty list is supported and clearable
         core.model=std::move(saved);core.applyNetworkUi();
     }
     assert(ADW_IS_ACTION_ROW(core.shortcutRow) && gtk_widget_get_visible(core.shortcutRow));
@@ -327,6 +338,30 @@ int main(int argc,char** argv){
     gtk_window_present(core.window);
     while(g_main_context_iteration(nullptr,FALSE)){}
     auto stack=GTK_STACK(g_object_get_data(G_OBJECT(core.window),"tn-workspace-stack"));assert(stack);
+    // Exercise the actual editor without dispatching any privileged network set.
+    {
+        auto saved=core.model;
+        tn::Network fixture;fixture.online=true;fixture.hasAccount=true;fixture.identity="42:fixture";fixture.backend="Running";
+        fixture.prefs=tn::NetworkPrefs{};fixture.prefs->bypassRoutes="192.0.2.1/32";
+        core.model=tn::ui::Devices::from(std::move(fixture));core.applyNetworkUi();
+        auto edit=core.networkActions[int(tn::ui::Control::BypassRoutes)-tn::ui::networkFirst];
+        assert(gtk_widget_get_sensitive(edit));g_signal_emit_by_name(edit,"clicked");assert(core.networkDialog);
+        auto windows=gtk_window_get_toplevels();AdwMessageDialog* dialog=nullptr;
+        for(guint i=0;i<g_list_model_get_n_items(windows);++i){
+            auto* w=GTK_WINDOW(g_list_model_get_item(windows,i));
+            if(ADW_IS_MESSAGE_DIALOG(w)&&gtk_window_get_transient_for(w)==core.window)dialog=ADW_MESSAGE_DIALOG(w);
+            else g_object_unref(w);
+            if(dialog)break;
+        }
+        assert(dialog);auto entry=adw_message_dialog_get_extra_child(dialog);assert(GTK_IS_ENTRY(entry));
+        assert(!strcmp(gtk_editable_get_text(GTK_EDITABLE(entry)),"192.0.2.1/32"));
+        gtk_editable_set_text(GTK_EDITABLE(entry),"192.0.2.1:443");
+        adw_message_dialog_response(dialog,"save");
+        assert(!core.networkDialog&&!core.networkPending&&*core.model.prefs->bypassRoutes=="192.0.2.1/32");
+        g_object_unref(dialog);tn::gtkFixture::drain();
+        core.model=std::move(saved);core.applyNetworkUi();
+    }
+
     auto visibleTab=gtk_widget_get_ancestor(gtk_stack_get_visible_child(stack),GTK_TYPE_WINDOW);assert(visibleTab==GTK_WIDGET(core.window));
     auto switcher=[&](auto&& self,GtkWidget* w)->GtkWidget*{
         if(GTK_IS_STACK_SWITCHER(w))return w;
@@ -422,9 +457,18 @@ int main(int argc,char** argv){
         lookup("Share name: lowercase letters, digits, spaces, underscores or parentheses");
         assert(edit(edit,sharingPage)==originalEntry&&!strcmp(gtk_editable_get_text(GTK_EDITABLE(originalEntry)),"unsaved fixture rename"));
         click("Cancel and go back");lookup("fixture");savePage(core.window,"shares");
-        click("Shared with me");lookup("Browse shares");click("Mount options");
-        lookup("Mount at an empty directory");click("Cancel and go back");
-        lookup("Browse shares");click("My shares");lookup("fixture");
+        click("Shared with me");lookup("http://100.100.100.100:8080/");
+        click(tn::ui::share::copyWebdav.get());
+        std::string copied;bool copiedDone=false;
+        std::pair<std::string*,bool*> copyResult{&copied,&copiedDone};
+        gdk_clipboard_read_text_async(gtk_widget_get_clipboard(sharingPage),nullptr,+[](GObject* source,GAsyncResult* result,gpointer data){
+            auto* value=static_cast<std::pair<std::string*,bool*>*>(data);
+            GError* err=nullptr;auto* text=gdk_clipboard_read_text_finish(GDK_CLIPBOARD(source),result,&err);
+            assert(!err&&text);*value->first=text;*value->second=true;g_free(text);
+        },&copyResult);
+        assert(tn::gtkFixture::wait([&]{return copiedDone;})&&copied=="http://100.100.100.100:8080/");
+        assert(!frame(frame,sharingPage,"Browse shares")&&!frame(frame,sharingPage,"Mount options"));
+        click("My shares");lookup("fixture");
     }
     assert(g_list_model_get_n_items(gtk_window_get_toplevels())==windowCount);
     gtk_stack_set_visible_child_name(stack,"settings");

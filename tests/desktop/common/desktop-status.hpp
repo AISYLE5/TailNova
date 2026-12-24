@@ -16,6 +16,17 @@ inline void testLocalStatus() {
     auto shareOnly=caps(R"({"drive:share":[]})"); require(!shareOnly.driveAccess && shareOnly.driveShare);
     auto missing=caps("null"); require(!missing.driveCapsKnown && !missing.driveShare && !missing.driveAccess);
 
+    // The receiver only starts a user file server for a real, nonempty share
+    // snapshot. Unrelated events and null must not revoke an active snapshot.
+    auto initial=receiverNotification(R"({"State":6,"DriveShares":[{"name":"folder","path":"D:\\folder"}]})");
+    require(initial.session&&initial.running==true&&initial.publishing==true);
+    require(receiverNotification(R"({"State":4})").running==false);
+    auto cleared=receiverNotification(R"({"DriveShares":[]})");
+    require(!cleared.session&&cleared.publishing==false);
+    require(!receiverNotification(R"({"DriveShares":null,"OutgoingFiles":[]})").publishing);
+    require(!receiverNotification(R"({"OutgoingFiles":[{"Name":"DriveShares"}]})").publishing);
+    rejects([]{receiverNotification(R"({"DriveShares":{}})");});
+
     auto waiting=parseWaitingFiles(R"([{"Name":"test% 文.txt","Size":4},{"Name":"zero","Size":0}])");
     require(waiting.size()==2&&waiting[0].size==4&&waiting[1].size==0);
     require(parseWaitingFiles("null").empty()&&parseWaitingFiles("[]").empty());
@@ -128,6 +139,28 @@ inline void testNetworkPreferences() {
     auto model=ui::Devices::from(net);
     require(model.networkEditable()&&model.ipv4=="100.64.0.1"&&model.ipv6=="fd7a:115c:a1e0::1");
     require(model.exitLabel().find(TN_TEXT("router"))!=NativeString::npos&&model.routeLabel()==nativeString(prefs.routes));
+    const string base=R"({"RouteAll":false,"ShieldsUp":false,"CorpDNS":true,"ExitNodeAllowLANAccess":false,"ExitNodeID":"","ExitNodeIP":"","AdvertiseRoutes":null)";
+    auto withBypass=[&](string_view value){return parseNetworkPrefs(base+",\"TailNovaBypassRoutes\":"+string(value)+"}");};
+    require(!parseNetworkPrefs(base+"}").bypassRoutes);
+    require(withBypass("null").bypassRoutes==string{}&&withBypass("[]").bypassRoutes==string{});
+    auto bypass=withBypass(R"(["192.0.2.1/32","198.51.100.0/24"])" );
+    require(bypass.bypassRoutes=="192.0.2.1/32,198.51.100.0/24");
+    require(normalizeBypassRoutes(" 198.51.100.0/24,192.0.2.1,192.0.2.1/32 ")==*bypass.bypassRoutes);
+    require(normalizeBypassRoutes(" ").empty());
+    for(auto bad:{"0.0.0.0/0","::/32","192.0.2.1/24","192.0.2.1:80","example.com","192.0.2.1,","192.0.2.1 --shields-up=true","192.0.2.1/33"})
+        rejects([&]{normalizeBypassRoutes(bad);});
+    string many="192.0.2.1";for(int i=0;i<16;++i)many+=",192.0.2.2";
+    rejects([&]{normalizeBypassRoutes(many);});
+    rejects([&]{withBypass(R"(["192.0.2.1,192.0.2.2"])" );});
+    rejects([&]{withBypass("false");});
+    require(!model.bypassEditable());
+    rejects([&]{networkSetArgument(net,NetworkSetting::BypassRoutes,"192.0.2.1");});
+    net.prefs=bypass;
+    require(networkSetArgument(net,NetworkSetting::BypassRoutes,"192.0.2.1")=="--tailnova-bypass-routes=192.0.2.1/32");
+    require(networkSetArgument(net,NetworkSetting::BypassRoutes,"")=="--tailnova-bypass-routes=");
+    model=ui::Devices::from(net);require(model.bypassEditable()&&model.bypassLabel().find(TN_TEXT("2"))!=NativeString::npos);
+    net.official=true;model=ui::Devices::from(net);require(!model.bypassEditable());
+    rejects([&]{networkSetArgument(net,NetworkSetting::BypassRoutes,"192.0.2.1");});
     auto onlyV6=parseStatus(R"({"BackendState":"Running","Self":{"ID":"v6","UserID":42,"Online":true,"TailscaleIPs":["fd7a:115c:a1e0::6"]}})");
     require(onlyV6.hasAccount&&!onlyV6.online&&onlyV6.pc.empty()&&onlyV6.ipv6=="fd7a:115c:a1e0::6");
 }

@@ -90,9 +90,8 @@ public class MainActivity extends Activity {
 	private final PeerAdapter peerAdapter = new PeerAdapter();
 	private int footerCount = -1;
 	private boolean footerSignedIn;
-	private LinearLayout pNetwork, networkPrefs, pBypass;
+	private LinearLayout pNetwork, networkPrefs;
 	private boolean preferencePending;
-	private BypassScreen bypassScreen;
 	private LinearLayout pSettings;
 	private LinearLayout pSystem;
 	private final View[] navs = new View[TAB_COUNT];
@@ -167,8 +166,9 @@ public class MainActivity extends Activity {
 		networkPrefs = col();
 		pNetwork.addView(networkPrefs);
 		note(networkPrefs, getString(R.string.loading));
-		pBypass = col();
-		pNetwork.addView(pBypass);
+		// Local rules remain accessible even when the daemon status is unavailable.
+		action(group(pNetwork, null), R.drawable.ic_route, getString(R.string.bypass_title),
+				null, v -> BypassActivity.openList(this));
 		pSettings = findViewById(R.id.pSettings);
 		pSystem = findViewById(R.id.pSystem);
 		styleChrome();
@@ -312,7 +312,6 @@ public class MainActivity extends Activity {
 		super.onResume();
 		resumed = true;
 		schedulePagePreparation();
-		refreshVisibleBypass();
 		monitor.start();
 	}
 
@@ -406,7 +405,6 @@ public class MainActivity extends Activity {
 		navBar.select(n, motion);
 		pageHost.showPage(this, pages, n, motion ? Integer.compare(n, prev) : 0);
 
-		if (n == TAB_NETWORK && (moved || bypassScreen == null)) refreshVisibleBypass();
 		buildVisible();
 	}
 
@@ -773,15 +771,7 @@ public class MainActivity extends Activity {
 		}
 	}
 
-	private void refreshVisibleBypass() {
-		if (currentTab != TAB_NETWORK) return;
-		// These rules are local. They do not depend on the Tailscale status snapshot.
-		if (bypassScreen == null) bypassScreen = BypassScreen.mountList(this, pBypass);
-		bypassScreen.load();
-	}
-
 	private void manualRefresh() {
-		refreshVisibleBypass();
 		refresh();
 	}
 

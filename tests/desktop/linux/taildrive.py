@@ -4,7 +4,6 @@ from pathlib import Path
 from unittest.mock import patch
 import tempfile
 import json
-from io import StringIO
 from fixture_support import load_taildrive, offline
 
 d = load_taildrive()
@@ -12,7 +11,6 @@ d = load_taildrive()
 # A missing patch must fail, never connect to the production socket or CLI.
 real_local_request = d.local_request
 d.shell = d.local_request = offline
-base=d.BASE
 assert d.good_name("share (2026)") and not d.good_name("../private")
 assert d.shares(b'[{"name":"a b 24","path":"/tmp/\\u8def\\u5f84","who":"user"}]')=={"a b 24":("/tmp/路径","user")}
 assert d.shares(b"null")=={} and d.shares(b"[]")=={}
@@ -20,12 +18,6 @@ for invalid in [b'{}',b'[{"name":"a","path":"/","who":null}]',b'[{"name":"a","pa
     try:d.shares(invalid)
     except ValueError:pass
     else:raise AssertionError("invalid share response accepted")
-raw=f"10 4 0:22 / /home/me/My\\040Drive rw - fuse.rclone {d.DEV} rw\n11 4 0:24 / /unrelated rw - fuse.rclone other rw\n12 4 0:25 / /dav rw - fuse {base}/ rw\n13 4 0:26 / /foreign rw - fuse http://example.org rw\n"
-assert d.ownmounts(raw)=={"/home/me/My Drive":("fuse.rclone","10","0:22"),"/dav":("fuse","12","0:25")}
-assert d.permitted_fstab(f"{base} /home/me/My\\040Drive davfs user,noauto 0 0","/home/me/My Drive")
-assert not d.permitted_fstab(f"{base} /mnt/x davfs defaults 0 0","/mnt/x")
-assert not d.permitted_fstab("http://other /mnt/x davfs user 0 0","/mnt/x")
-
 def user():
     return patch.object(d.os,"getuid",return_value=1000,create=True)
 
@@ -98,32 +90,15 @@ if d.os.name!="nt":
         assert requests[0][0]=="GET /localapi/v0/drive/shares HTTP/1.1"
         assert requests[0][1]["host"]=="local-tailscaled.sock"
         assert requests[1][0]=="PUT /localapi/v0/drive/shares HTTP/1.1" and json.loads(requests[1][2])["name"]=="new"
-print("PASS Linux Taildrive LocalAPI, scoped actions and mount ownership")
+print("PASS Linux Taildrive LocalAPI and scoped actions")
 
-class LocalList:
-    def __init__(self,frames):
-        self.stdin=StringIO();self.stdout=StringIO(frames)
-    def __enter__(self):return self
-    def __exit__(self,*args):pass
-    def poll(self):return 0
-
-for frames,selections,opened in [
-    ("list 1\nNetwork\nnet\nlist 1\nComputer\npc\nlist 1\nFolder\nmovie films\nopen 0\n/net/pc/movie films\n",["0","0","0"],True),
-    ("empty 0\nNo visible shares\n",[],False),("error 0\nAccess denied\n",[],False)]:
-    with patch.object(d.subprocess,"Popen",return_value=LocalList(frames)),patch.object(d,"identity",return_value="1:n1"),patch.object(d,"menu",side_effect=selections),patch.object(d,"info"),patch.object(d,"shell") as call:
-        d.browse("private","1:n1")
-        if opened:call.assert_called_once_with(["/usr/bin/gio","open","dav://100.100.100.100:8080/net/pc/movie%20films/"])
-        else:call.assert_not_called()
-for caps,blocked in [(None,True),(set(),True),({"drive:access"},False)]:
-    with user(),patch.object(d,"local_snapshot",return_value=("official","1:n1",{},"",caps)),patch.object(d,"ask",side_effect=["browse",None]) as choose,patch.object(d,"checked_state",return_value=state("official",caps=caps)),patch.object(d,"shell") as external,patch.object(d,"browse") as browse:
-        d.main()
-        assert browse.called!=blocked
-        assert choose.call_args.args[1]==""
-        if blocked:assert choose.call_args.args==("unavailable" if caps is None else "setup","",[])
-        external.assert_not_called()
+# Removed legacy remote actions are rejected without backend or subprocess calls.
+for action in ("browse", "advanced", "mount", "open", "unmount"):
+    with user(),patch.object(d,"local_snapshot",return_value=("official","1:n1",{},"",{"drive:access","drive:share"})),patch.object(d,"ask",side_effect=[action,None]),patch.object(d,"checked_state") as state_check,patch.object(d,"shell") as external:
+        d.main();state_check.assert_not_called();external.assert_not_called()
 with user(),patch.object(d,"local_snapshot",return_value=(None,None,{},"",None)),patch.object(d,"ask",side_effect=["console",None]),patch.object(d,"backend") as service,patch.object(d,"shell") as external:
     d.main();external.assert_called_once_with(["/usr/bin/gio","open","https://console.tailscale.com/admin/acls/file"]);service.assert_not_called()
-print("PASS Linux browse, scoped actions, inline setup and explicit console navigation")
+print("PASS Linux retired remote actions, inline setup and explicit console navigation")
 
 # A row cannot be altered after its path or access username changes.
 shown={"sample":("/old","user")}

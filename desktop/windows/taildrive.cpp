@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "modern-prompt.hpp"
-#include "process.hpp"
 #include "../common/workspace.hpp"
 #include "../common/drive.hpp"
 #include "../common/local_http.hpp"
@@ -17,13 +16,10 @@
 #include <uxtheme.h>
 #include <memory>
 #include <shobjidl.h>
-#include <sstream>
 #include <thread>
-#include <winnetwk.h>
 
 namespace tn {
 namespace {
-constexpr wchar_t rootUNC[] = LR"(\\100.100.100.100@8080\DavWWWRoot)";
 wstring msg(const wchar_t *zh, const wchar_t *en) { return tr(zh, en); }
 void fail(wstring error) { throw error; }
 wstring osError(DWORD code) {
@@ -61,17 +57,6 @@ void editShare(Backend kind,int action,const wstring& old,const wstring& name,co
     }else {method="DELETE";body=utf8(old);}
     localRequest(kind==Backend::Official,localHttpRequest(method,driveSharesPath,body),nowMs()+5000,expected);
 }
-bool isTaildriveRoot(wstring unc) {
-    while (!unc.empty() && unc.back() == L'\\')
-        unc.pop_back();
-    return !_wcsicmp(unc.c_str(), rootUNC) || !_wcsicmp(unc.c_str(), LR"(\\100.100.100.100@8080)");
-}
-bool owned(const wstring &d) {
-    wchar_t b[512];
-    DWORD n = 512;
-    return WNetGetConnectionW(d.c_str(), b, &n) == NO_ERROR && isTaildriveRoot(b);
-}
-bool letter(const wstring &d) { return d.size() == 2 && d[0] >= L'A' && d[0] <= L'Z' && d[1] == L':'; }
 wstring localFolder(HWND w) {
     ComPtr<IFileOpenDialog> f;
     check(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f)));
@@ -118,97 +103,6 @@ void requireDrive(const Network &n, bool publishing) {
     if (publishing ? !n.driveShare : !n.driveAccess)
         fail(denied(publishing));
 }
-// SCM enforces the current user's local permissions. Do not change startup type,
-// bypass a disabled service, or elevate the full application.
-void requestWebClientStart(HWND owner) {
-    // The only elevated command is a fixed Windows service start. No user text,
-    // environment-provided executable, shell, or token enters this path.
-    wchar_t dir[MAX_PATH]{};
-    auto len = GetSystemDirectoryW(dir, MAX_PATH);
-    if (!len || len >= MAX_PATH)
-        fail(msg(L"无法定位 Windows 系统目录。", L"Cannot locate the Windows system directory."));
-    wstring path = wstring(dir) + L"\\sc.exe";
-    if (modernPrompt(
-            owner,
-            tr(L"映射网络盘需要启动 Windows WebClient 服务。是否请求 Windows 管理员确认？不会改变启动类型。",
-               L"Mapping this drive requires starting Windows WebClient. Ask Windows for administrator "
-               L"approval? Its startup type will not change."),
-            L"TailNova · WebClient", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
-        fail(msg(L"未启动 WebClient。", L"WebClient was not started."));
-    auto hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    if (FAILED(hr) && hr != RPC_E_CHANGED_MODE)
-        fail(osError(hr));
-    Finally com{[&] {
-        if (SUCCEEDED(hr))
-            CoUninitialize();
-    }};
-    SHELLEXECUTEINFOW ex{sizeof(ex)};
-    ex.hwnd = owner;
-    ex.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
-    ex.lpVerb = L"runas";
-    ex.lpFile = path.c_str();
-    ex.lpParameters = L"start WebClient";
-    ex.lpDirectory = dir;
-    ex.nShow = SW_HIDE;
-    if (!ShellExecuteExW(&ex)) {
-        auto error = GetLastError();
-        fail(osError(error));
-    }
-    if (!ex.hProcess)
-        fail(msg(L"未收到 WebClient 启动结果。", L"No result from WebClient service start."));
-    Handle proc(ex.hProcess);
-    if (WaitForSingleObject(proc, 10000) != WAIT_OBJECT_0)
-        fail(msg(L"WebClient 启动超时。", L"WebClient service start timed out."));
-    DWORD ec;
-    if (!GetExitCodeProcess(proc, &ec))
-        fail(osError(GetLastError()));
-    if (ec && ec != ERROR_SERVICE_ALREADY_RUNNING)
-        fail(osError(ec));
-}
-void webClient(HWND owner) {
-    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
-    if (!scm)
-        fail(osError(GetLastError()));
-    Finally closeScm{[&] { CloseServiceHandle(scm); }};
-    SC_HANDLE query = OpenServiceW(scm, L"WebClient", SERVICE_QUERY_STATUS);
-    if (!query)
-        fail(msg(L"无法查询 Windows WebClient：", L"Cannot query Windows WebClient: ") +
-             osError(GetLastError()));
-    Finally closeQuery{[&] { CloseServiceHandle(query); }};
-    SERVICE_STATUS state{};
-    auto read = [&] {
-        if (!QueryServiceStatus(query, &state))
-            fail(osError(GetLastError()));
-        return state.dwCurrentState;
-    };
-    if (read() == SERVICE_RUNNING)
-        return;
-    if (state.dwCurrentState == SERVICE_STOPPED) {
-        SC_HANDLE start = OpenServiceW(scm, L"WebClient", SERVICE_START);
-        if (!start) {
-            auto e = GetLastError();
-            if (e != ERROR_ACCESS_DENIED)
-                fail(osError(e));
-            requestWebClientStart(owner);
-        } else {
-            Finally closeStart{[&] { CloseServiceHandle(start); }};
-            if (!StartServiceW(start, 0, nullptr)) {
-                auto e = GetLastError();
-                if (e == ERROR_ACCESS_DENIED)
-                    requestWebClientStart(owner);
-                else if (e != ERROR_SERVICE_ALREADY_RUNNING)
-                    fail(osError(e));
-            }
-        }
-    }
-    auto end = GetTickCount64() + 5000;
-    while (read() == SERVICE_START_PENDING && GetTickCount64() < end)
-        Sleep(100);
-    if (state.dwCurrentState != SERVICE_RUNNING)
-        fail(msg(L"WebClient 尚未运行，请检查系统服务后重试。",
-                 L"WebClient is not running. Check Windows services and retry."));
-}
-
 #include "drive-surface.inc"
 // Use the system RichEdit renderer for per-range colours. Keep the resource's
 // plain read-only edit in place if the system component cannot be loaded.
@@ -266,12 +160,12 @@ void modernField(HWND w,bool contrast){
     }
     if(!contrast)shapeField(w);
     int id=GetDlgCtrlID(w),gap=MulDiv(12,GetDpiForWindow(w),96);
-    if(id==TD_NAME || id==TD_POLICY)SendMessageW(w,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(gap,gap));
+    if(id==TD_NAME || id==TD_POLICY || id==TD_WEBDAV_URL)SendMessageW(w,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(gap,gap));
 }
 struct Look {
     visual::Color c = visual::day;
     HFONT body{}, heading{}, title{},mono{};
-    bool remote = false, wide = false, mounts = false;
+    bool remote = false, wide = false;
     std::unique_ptr<DriveSurface> surface;
     bool noHardware=false;
     bool hc = false;
@@ -288,7 +182,7 @@ struct Look {
         BOOL dark = !hc && (previewMode < 0 ? visual::isDark() : previewMode != 0);
         c=visual::palette(dark!=FALSE);
         DwmSetWindowAttribute(h,20,&dark,sizeof dark);
-        for(int id:{TD_LIST,TD_ITEMS,TD_NAME,TD_POLICY})if(HWND field=GetDlgItem(h,id)){
+        for(int id:{TD_LIST,TD_WEBDAV_URL,TD_NAME,TD_POLICY})if(HWND field=GetDlgItem(h,id)){
             SetWindowTheme(field,hc?nullptr:dark?L"DarkMode_Explorer":L"Explorer",nullptr);
             modernField(field,hc);
         }
@@ -325,7 +219,7 @@ struct Look {
             if (p && !hc && !noHardware && (p->CtlType==ODT_STATIC || p->CtlType==ODT_BUTTON)) {
                 try {
                     if (!surface) surface=std::make_unique<DriveSurface>();
-                    surface->draw(h,*p,c,remote,mounts);
+                    surface->draw(h,*p,c,remote);
                     return TRUE;
                 } catch (...) { surface.reset(); noHardware=true; } // Keep native/remote-session fallback usable.
             }
@@ -375,7 +269,7 @@ struct Look {
                     RECT line{r.left,r.bottom-std::max(2,MulDiv(2,GetDpiForWindow(h),96)),r.right,r.bottom};
                     FillRect(dc,&line,mark); DeleteObject(mark);
                 } else if (!hc) fg=rgb(c.muted);
-            } else if(p->CtlID!=TD_MAP_LABEL || hc) RoundRect(dc, r.left, r.top, r.right, r.bottom, radius, radius);
+            } else RoundRect(dc, r.left, r.top, r.right, r.bottom, radius, radius);
             SetBkMode(dc, TRANSPARENT);
             SetTextColor(dc, fg);
             wchar_t text[120]{};
@@ -391,7 +285,7 @@ struct Look {
         if (!hc && (m == WM_CTLCOLORDLG || m == WM_CTLCOLORSTATIC || m == WM_CTLCOLORLISTBOX ||
                     m == WM_CTLCOLOREDIT)) {
             int id = lp ? GetDlgCtrlID((HWND)lp) : 0;
-            bool field = m==WM_CTLCOLOREDIT || id==TD_NAME || id==TD_POLICY;
+            bool field = m==WM_CTLCOLOREDIT || id==TD_NAME || id==TD_POLICY || id==TD_WEBDAV_URL;
             auto dc = (HDC)wp;
             COLORREF bg = rgb(field ? c.panel : c.bg);
             SetTextColor(dc, rgb(id == TD_INTRO ? c.accent : id == TD_HINT || id == TD_NET_HINT || id == TD_EMPTY ? c.muted : c.ink));
@@ -469,7 +363,6 @@ LRESULT CALLBACK policyKeys(HWND w,UINT m,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_
     if(m==WM_NCDESTROY)RemoveWindowSubclass(w,policyKeys,id);
     return DefSubclassProc(w,m,wp,lp);
 }
-#include "drive-folders.inc"
 struct NameForm {
     wstring path, name;
     bool rename;
@@ -547,7 +440,6 @@ struct Result {
     vector<Share> shares;
     wstring note;
     bool listed = false, reading = false, capsKnown = false, access = false, share = false;
-    wstring openPath;
 };
 struct State {
     bool pageVisible=false;
@@ -561,38 +453,12 @@ struct State {
     string scope;
     Backend shown = Backend::Unavailable;
     vector<Share> shares;
-    vector<wstring> letters;
+    void (*copyText)(HWND,const wstring&)=putClipboard;
     std::shared_ptr<Result> job;
 };
 void set(HWND h, int id, const wchar_t *text) {
     SetDlgItemTextW(h, id, text);
     InvalidateRect(GetDlgItem(h,id),nullptr,FALSE);
-}
-void drives(HWND h, State &s) {
-    wchar_t previous[80]{}; GetDlgItemTextW(h, TD_DRIVES,previous,80);
-    wstring current=wstring(previous).substr(0,2);
-    s.letters.clear(); int keep=-1, oursIndex=-1, preferred=-1; DWORD used=GetLogicalDrives();
-    for(int i=3;i<26;++i){
-        wstring d(1,wchar_t(L'A'+i));d+=L':';bool mine=owned(d);
-        if(!mine && (used&(1u<<i)))continue;
-        int idx=(int)s.letters.size();
-        s.letters.push_back(d+(mine?msg(L" · 已挂载",L" · mounted"):L""));
-        if(d==current)keep=idx;
-        if(mine && oursIndex<0)oursIndex=idx;
-        if(i==19)preferred=idx;
-    }
-    int index=keep>=0?keep:oursIndex>=0?oursIndex:preferred>=0?preferred:0;
-    set(h,TD_DRIVES,s.letters.empty()?tr(L"无可用盘符",L"No letters"):s.letters[index].c_str());
-}
-void chooseLetter(HWND h,State &s){
-    if(!s.fixture)drives(h,s);
-    if(s.letters.empty())return;
-    flyout::Rows options;
-    wchar_t selected[80]{};GetDlgItemTextW(h,TD_DRIVES,selected,80);
-    for(size_t i=0;i<s.letters.size();++i)options.push_back({UINT(i+1),s.letters[i]==selected?flyout::Kind::Checked:flyout::Kind::Drive,s.letters[i],L""});
-    RECT box{};GetWindowRect(GetDlgItem(h,TD_DRIVES),&box);
-    int pick=flyout::show(h,{box.left,box.bottom},options);
-    if(pick>0 && (size_t)pick<=s.letters.size())set(h,TD_DRIVES,s.letters[pick-1].c_str());
 }
 void layout(HWND h,State &s) {
     if(!s.size.cx)return;
@@ -661,13 +527,11 @@ void layout(HWND h,State &s) {
     put(TD_LOCAL_TAB,x,2,half,25);put(TD_REMOTE_TAB,s.mayShare?x+half+3:x,2,half,25);
     const auto dx=[&](int n){return MulDiv(MulDiv(n,dpi,96),1000,unit.right);};
     const auto dy=[&](int n){return MulDiv(MulDiv(n,dpi,96),1000,unit.bottom);};
-    const int bh=dy(36),gap=dy(8),buttonW=std::min(body,dx(chinese?122:142)),mountW=std::min(body,dx(chinese?126:150));
+    const int bh=dy(36),gap=dy(8),buttonW=std::min(body,dx(chinese?122:142));
     const int titleY=2+25+dy(12);
     show(TD_OWN,false);show(TD_NETWORK,false);show(TD_HINT,false);show(TD_NET_HINT,remote);
-    show(TD_EMPTY,!remote&&!has);show(TD_LIST,!remote&&has);show(TD_SHARE,!remote);show(TD_OPEN,remote);
-    show(TD_RENAME,false);show(TD_REMOVE,false);show(TD_MAP_LABEL,remote);
-    const bool advanced=remote&&s.look.mounts;
-    for(int id:{TD_DRIVES,TD_MOUNT,TD_UNMOUNT})show(id,advanced);
+    show(TD_EMPTY,!remote&&!has);show(TD_LIST,!remote&&has);show(TD_SHARE,!remote);show(TD_WEBDAV_URL,remote);show(TD_COPY_WEBDAV,remote);
+    show(TD_RENAME,false);show(TD_REMOVE,false);
     put(TD_TITLE,x,titleY,remote?body:std::max(1,body-buttonW-gap),bh);
     put(TD_SHARE,end-buttonW,titleY,buttonW,bh);
     const int contentTop=titleY+bh+gap;
@@ -677,12 +541,12 @@ void layout(HWND h,State &s) {
     int wanted=std::max(1,(int)std::min<size_t>(s.shares.size(),5))*dy(57)+2;
     int listHeight=std::max(dy(57),std::min(wanted,std::max(dy(57),MulDiv(view.bottom,1000,unit.bottom)/2)));
     put(TD_LIST,x,contentTop,body,listHeight);put(TD_EMPTY,x,contentTop,body,dy(72));
-    const int netHintH=dy(narrow?38:23),browseY=contentTop+netHintH+gap;
-    put(TD_NET_HINT,x,contentTop,body,netHintH);put(TD_OPEN,x,browseY,buttonW,bh);
-    const int disclosureY=browseY+bh+gap;put(TD_MAP_LABEL,x,disclosureY,mountW,bh);
-    int slot=std::min(76,(body-8)/3),toolsY=disclosureY+bh+gap;
-    put(TD_DRIVES,x,toolsY,slot,21);put(TD_MOUNT,x+slot+4,toolsY,slot,21);put(TD_UNMOUNT,x+2*(slot+4),toolsY,slot,21);
-    setup=(remote?(advanced?toolsY+21:disclosureY+bh):contentTop+(has?listHeight:dy(72)))+gap;
+    const int remoteLabelH=dy(24),addressY=contentTop+remoteLabelH;
+    put(TD_NET_HINT,x,contentTop,body,remoteLabelH);
+    put(TD_WEBDAV_URL,x,addressY,body,bh);
+    const int copyY=addressY+bh+gap;
+    put(TD_COPY_WEBDAV,x,copyY,std::min(body,dx(chinese?145:175)),bh);
+    setup=(remote?copyY+bh:contentTop+(has?listHeight:dy(72)))+gap;
     int y=setup;
     int notice=narrow?31:17;put(TD_MESSAGE,x,y+2,body,notice);
     RECT extent{0,0,1,y+notice+7};MapDialogRect(h,&extent);
@@ -693,14 +557,14 @@ void layout(HWND h,State &s) {
 
 }
 void busy(HWND h, bool yes) {
-    for (int id : {TD_MOUNT, TD_OPEN, TD_UNMOUNT, TD_LIST, TD_DRIVES})
+    for (int id : {TD_COPY_WEBDAV, TD_LIST})
         EnableWindow(GetDlgItem(h, id), !yes);
     bool selected = SendDlgItemMessageW(h, TD_LIST, LB_GETCURSEL, 0, 0) != LB_ERR;
     for (int id : {TD_RENAME, TD_REMOVE})
         EnableWindow(GetDlgItem(h, id), !yes && selected);
 }
 void run(HWND h, State &s, int action, wstring old = {}, wstring name = {}, wstring path = {},
-         wstring d = {},wstring expectedRow = {}) {
+         wstring expectedRow = {}) {
     if (s.job)
         return;
     auto r = s.job = std::make_shared<Result>();
@@ -716,82 +580,42 @@ void run(HWND h, State &s, int action, wstring old = {}, wstring name = {}, wstr
         try {
             auto kind = activeBackend();
             r->kind = kind;
-            if (action == TD_OPEN || action == TD_MOUNT || action == TD_UNMOUNT) {
-                if (action != TD_OPEN && !letter(d))
-                    fail(msg(L"请选择盘符。", L"Choose a drive letter."));
-                if (action != TD_UNMOUNT) {
-                    auto n = driveState(kind);
-                    if (kind != shown || n.identity != shownScope)
-                        fail(msg(L"服务已切换，请刷新。", L"Backend changed. Refresh first."));
-                    requireDrive(n, false);
-                    webClient(h);
-                    auto fresh=driveState(kind);requireDrive(fresh,false);
-                    if (fresh.identity != shownScope)
-                        fail(msg(L"账号已切换，请刷新。", L"Account changed. Refresh first."));
-                    if (action == TD_OPEN) {
-                        if (path.rfind(wstring(rootUNC) + L"\\", 0) != 0)
-                            fail(msg(L"请选择共享文件夹。", L"Select a shared folder."));
-                        r->openPath = path;
-                        return;
-                    }
-                    if (owned(d) || (GetLogicalDrives() & (1u << (d[0] - L'A'))))
-                        fail(msg(L"盘符已占用。", L"Drive letter is already in use."));
-                    NETRESOURCEW resource{};
-                    resource.dwType = RESOURCETYPE_DISK;
-                    resource.lpLocalName = (wchar_t *)d.c_str();
-                    resource.lpRemoteName = (wchar_t *)rootUNC;
-                    DWORD e = WNetAddConnection2W(&resource, nullptr, nullptr, CONNECT_TEMPORARY);
-                    if (e)
-                        fail(msg(L"无法挂载，请检查 Windows WebClient 与 Taildrive 策略。",
-                                 L"Cannot mount. Check Windows WebClient and Taildrive policy.") +
-                             L"\n" + osError(e));
-                } else {
-                    if (!owned(d))
-                        fail(msg(L"不是 Taildrive 挂载。", L"This is not a Taildrive mount."));
-                    DWORD e = WNetCancelConnection2W(d.c_str(), 0, FALSE);
-                    if (e)
-                        fail(osError(e));
+            r->reading = true;
+            auto n = driveState(kind);
+            r->scope = n.identity;
+            r->capsKnown = n.driveCapsKnown;
+            r->access = n.driveAccess;
+            r->share = n.driveShare;
+            if(action==TD_REFRESH && (!n.driveCapsKnown||!n.driveShare)){return;}
+            requireDrive(n,true);
+            if (action != TD_REFRESH) {
+                if (kind != shown || r->scope != shownScope)
+                    fail(msg(L"服务已切换，请刷新。", L"Backend changed. Refresh first."));
+                auto before = listedShares(kind);
+                bool exists = false;
+                for (auto &e : before) {
+                    if (e.name == old && e.line==expectedRow)
+                        exists = true;
+                    if ((action == TD_SHARE || action == TD_RENAME) && e.name == name)
+                        fail(msg(L"共享名已被使用。", L"That share name is already in use."));
                 }
-                r->note =
-                    action == TD_MOUNT ? msg(L"已挂载：", L"Mounted: ") + d : msg(L"已卸载。", L"Unmounted.");
-            } else {
-                r->reading = true;
-                auto n = driveState(kind);
-                r->scope = n.identity;
-                r->capsKnown = n.driveCapsKnown;
-                r->access = n.driveAccess;
-                r->share = n.driveShare;
-                if(action==TD_REFRESH && (!n.driveCapsKnown||!n.driveShare)){return;}
-                requireDrive(n,true);
-                if (action != TD_REFRESH) {
-                    if (kind != shown || r->scope != shownScope)
-                        fail(msg(L"服务已切换，请刷新。", L"Backend changed. Refresh first."));
-                    auto before = listedShares(kind);
-                    bool exists = false;
-                    for (auto &e : before) {
-                        if (e.name == old && e.line==expectedRow)
-                            exists = true;
-                        if ((action == TD_SHARE || action == TD_RENAME) && e.name == name)
-                            fail(msg(L"共享名已被使用。", L"That share name is already in use."));
-                    }
-                    if (action != TD_SHARE && !exists)
-                        fail(msg(L"共享已不存在。", L"Share no longer exists."));
-                    auto fresh=driveState(kind);requireDrive(fresh,true);
-                    if (fresh.identity != shownScope)
-                        fail(msg(L"账号已切换，请刷新。", L"Account changed. Refresh first."));
-                    editShare(kind,action,old,name,path);
-                }
-                r->shares = listedShares(kind);
-                auto final=driveState(kind);
-                if (final.identity!=r->scope||!final.driveCapsKnown||!final.driveShare){r->capsKnown=r->access=r->share=false;r->scope.clear();
-                    fail(msg(L"账号或权限已切换，请刷新。",L"Account or permissions changed. Refresh first."));}
-                r->access=final.driveAccess;
-                r->listed = true;
-                r->note = (kind == Backend::Official ? msg(L"官方 Tailscale", L"Official Tailscale")
-                                                     : msg(L"自带内核", L"Bundled core")) +
-                          L" · " + std::to_wstring(r->shares.size()) +
-                          msg(L" 个我共享的文件夹", L" local shares");
+                if (action != TD_SHARE && !exists)
+                    fail(msg(L"共享已不存在。", L"Share no longer exists."));
+                auto fresh=driveState(kind);requireDrive(fresh,true);
+                if (fresh.identity != shownScope)
+                    fail(msg(L"账号已切换，请刷新。", L"Account changed. Refresh first."));
+                editShare(kind,action,old,name,path);
             }
+            r->shares = listedShares(kind);
+            auto final=driveState(kind);
+            if (final.identity!=r->scope||!final.driveCapsKnown||!final.driveShare){r->capsKnown=r->access=r->share=false;r->scope.clear();
+                fail(msg(L"账号或权限已切换，请刷新。",L"Account or permissions changed. Refresh first."));}
+            r->access=final.driveAccess;
+            r->listed = true;
+            r->note = (kind == Backend::Official ? msg(L"官方 Tailscale", L"Official Tailscale")
+                                                 : msg(L"自带内核", L"Bundled core")) +
+                      L" · " + std::to_wstring(r->shares.size()) +
+                      msg(L" 个我共享的文件夹", L" local shares");
         } catch (const wstring &e) {
             r->note = e;
         } catch (...) {
@@ -840,7 +664,7 @@ void drawFolder(HWND h,State& s,const DRAWITEMSTRUCT& d){
     if(!s.look.hc&&!s.look.noHardware&&d.itemID<s.shares.size())try{
         if(!s.look.surface)s.look.surface=std::make_unique<DriveSurface>();
         auto& item=s.shares[d.itemID];
-        s.look.surface->fileRow(h,d,s.look.c,item.name,item.path,true);return;
+        s.look.surface->fileRow(h,d,s.look.c,item.name,item.path);return;
     }catch(...){s.look.surface.reset();s.look.noHardware=true;}
     HDC dc=d.hDC;int saved=SaveDC(dc);const RECT r=d.rcItem;auto px=[&](int n){return MulDiv(n,GetDpiForWindow(h),96);};
     bool sel=d.itemState&ODS_SELECTED,hc=s.look.hc;auto c=s.look.c;
@@ -886,26 +710,21 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
                 for (auto [id, txt] : {std::pair<int, const wchar_t *>{TD_OWN, L"本机共享目录"},
                                        {TD_TITLE, ui::share::folders.get()},
                                        {TD_LOCAL_TAB, L"我共享的"}, {TD_REMOTE_TAB, L"共享给我的"},
-                                       {TD_MAP_LABEL, L"网络驱动器选项"},
                                        {TD_HINT, L"只有你主动选择的目录才会出现在这里。"},
                                        {TD_EMPTY, L"尚未共享任何文件夹"},
-                                       {TD_NET_HINT, L"点「浏览共享」选择电脑和文件夹。映射盘符是可选操作。"},
                                        {TD_SHARE, L"选择文件夹…"},
                                        {TD_RENAME, L"重命名"},
                                        {TD_REMOVE, L"停止共享"},
                                        {TD_INTRO, L"首次设置"},
                                        {TD_CONSOLE,ui::share::policyUrl},
                                        {TD_NETWORK, L"浏览其他设备"},
-                                       {TD_MOUNT, L"映射盘符"},
-                                       {TD_OPEN, L"浏览共享"},
-                                       {TD_UNMOUNT, L"断开映射"},
                                        {IDCANCEL, L"关闭"}})
                     set(h, id, txt);
             }
             for(auto [id, label]: {std::pair<int,ui::Label>{TD_LOCAL_TAB,ui::share::local},{TD_REMOTE_TAB,ui::share::remote},
-                {TD_SHARE,ui::share::add},{TD_OPEN,ui::share::browse},{TD_MAP_LABEL,ui::share::mounts},
+                {TD_SHARE,ui::share::add},{TD_COPY_WEBDAV,ui::share::copyWebdav},
                 {TD_RENAME,ui::share::rename},{TD_REMOVE,ui::share::stop},{TD_INTRO,ui::share::firstRun}})set(h,id,label.get());
-            set(h,TD_CONSOLE,ui::share::policyUrl);set(h,TD_NET_HINT,ui::share::networkHint.get());set(h,TD_EMPTY,ui::share::noFolders.get());
+            set(h,TD_CONSOLE,ui::share::policyUrl);set(h,TD_NET_HINT,tr(L"WebDAV 地址",L"WebDAV address"));set(h,TD_WEBDAV_URL,ui::share::webdavAddress);set(h,TD_EMPTY,ui::share::noFolders.get());
             createPolicyEditor(h);set(h,TD_POLICY,policyText().c_str());
             if(!s->capsKnown)set(h,TD_MESSAGE,ui::share::checking.get());
             SetWindowSubclass(GetDlgItem(h,TD_LIST),folderKeys,1,0);
@@ -971,14 +790,14 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
                 s->mayShare = r->share;
                 s->mayAccess = r->access;
                 if(s->workspace()){if(!s->mayShare)s->look.remote=true;else if(!s->mayAccess)s->look.remote=false;
-                    set(h,TD_TITLE,s->look.remote?ui::share::networkFolders.get():ui::share::folders.get());}
+                    set(h,TD_TITLE,s->look.remote?ui::share::remote.get():ui::share::folders.get());}
                 s->shown = r->kind;
                 s->scope = r->scope;
                 set(h, TD_NET_HINT,
                     r->capsKnown && !r->access
                         ? tr(L"本机尚未开通共享访问。",
                              L"Shared folder access is not enabled on this PC.")
-                        : ui::share::networkHint.get());
+                        : tr(L"WebDAV 地址",L"WebDAV address"));
                 if(!r->listed)r->shares.clear();
                 if(s->shares!=r->shares){
                     s->shares=std::move(r->shares);
@@ -995,13 +814,9 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
                         : tr(L"无法读取我共享的文件夹", L"Could not load local shares"));
             else if (r->listed)
                 set(h, TD_EMPTY, ui::share::noFolders.get());
-            if(!s->fixture&&s->pageVisible&&s->workspace()&&s->look.remote&&s->look.mounts)drives(h,*s);
             set(h, TD_MESSAGE, r->reading&&!s->capsKnown?ui::share::permissionsUnknown.get():r->note.c_str());
             layout(h,*s);
             if(!s->fixture&&s->pageVisible&&!s->workspace()&&IsWindowVisible(h))SetTimer(h,1,8000,nullptr);
-            if (!r->openPath.empty() && (INT_PTR)ShellExecuteW(h, L"open", r->openPath.c_str(), nullptr,
-                                                               nullptr, SW_SHOWNORMAL) <= 32)
-                set(h, TD_MESSAGE, tr(L"无法打开 Taildrive。", L"Could not open Taildrive."));
             return TRUE;
         }
         if (m == WM_CLOSE || (m == WM_COMMAND && LOWORD(wp) == IDCANCEL)) {
@@ -1021,16 +836,9 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (LOWORD(wp) == TD_LOCAL_TAB || LOWORD(wp) == TD_REMOTE_TAB) {
             if(!s->workspace() || (LOWORD(wp)==TD_LOCAL_TAB?!s->mayShare:!s->mayAccess))return TRUE;
             s->look.remote = LOWORD(wp) == TD_REMOTE_TAB;
-            if(!s->fixture&&s->look.remote&&s->look.mounts)drives(h,*s);
-            set(h,TD_TITLE,s->look.remote?ui::share::networkFolders.get():ui::share::folders.get());
+            set(h,TD_TITLE,s->look.remote?ui::share::remote.get():ui::share::folders.get());
             layout(h,*s);
             return TRUE;
-        }
-        if(LOWORD(wp)==TD_MAP_LABEL){
-            if(!s->workspace()||!s->mayAccess)return TRUE;
-            s->look.mounts=!s->look.mounts;
-            if(!s->fixture&&s->look.mounts)drives(h,*s);
-            layout(h,*s);InvalidateRect(GetDlgItem(h,TD_MAP_LABEL),nullptr,TRUE);return TRUE;
         }
         if (LOWORD(wp) == TD_CONSOLE) {
             if ((INT_PTR)ShellExecuteW(h, L"open", ui::share::policyUrl, nullptr, nullptr, SW_SHOWNORMAL) <= 32)
@@ -1040,7 +848,6 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (s->job && LOWORD(wp) != TD_SHARE)
             return FALSE;
         int id = LOWORD(wp);
-        if(id==TD_DRIVES){chooseLetter(h,*s);return TRUE;}
         int idx = (int)SendDlgItemMessageW(h, TD_LIST, LB_GETCURSEL, 0, 0);
         wstring old = idx >= 0 && idx < (int)s->shares.size() ? s->shares[idx].name : L"";
         if (id == TD_LIST && HIWORD(wp) == LBN_SELCHANGE) {
@@ -1048,9 +855,14 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             return TRUE;
         }
         const bool localAction=id==TD_SHARE||id==TD_RENAME||id==TD_REMOVE;
-        const bool remoteAction=id==TD_OPEN||id==TD_MOUNT||id==TD_UNMOUNT;
+        const bool remoteAction=id==TD_COPY_WEBDAV;
         if((localAction&&(!s->capsKnown||!s->mayShare))||(remoteAction&&(!s->capsKnown||!s->mayAccess))){
             set(h,TD_MESSAGE,denied(localAction).c_str());return TRUE;
+        }
+        if(remoteAction){
+            s->copyText(h,ui::share::webdavAddress);
+            set(h,TD_MESSAGE,tr(L"WebDAV 地址已复制。",L"WebDAV address copied."));
+            return TRUE;
         }
         if (id == TD_REFRESH) {
             run(h, *s, id);
@@ -1093,27 +905,7 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
                 if(inlineForm(s->resources,TD_EDIT,h,editName,(LPARAM)&form)!=IDOK)return TRUE;
                 if(s->job||observed.empty()||s->scope!=observed)fail(msg(L"连接已变化，请刷新。",L"Connection changed. Refresh first."));
             }
-            run(h, *s, id, old, n, p,L"",expectedRow);
-            return TRUE;
-        }
-        if (id == TD_MOUNT || id == TD_UNMOUNT || id == TD_OPEN) {
-            wchar_t b[80]{};
-            GetDlgItemTextW(h, TD_DRIVES, b, 80);
-            wstring d = wstring(b).substr(0, 2);
-            wstring selected;
-            if (id == TD_OPEN) {
-                if (s->scope.empty())
-                    fail(msg(L"请先连接网络，再点刷新。", L"Connect to your network, then refresh."));
-                BrowseForm bform{s->shown, s->scope};
-                auto result =
-                    inlineForm(s->resources,TD_BROWSE,h,browseView, (LPARAM)&bform);
-                if (result == -1)
-                    fail(osError(GetLastError()));
-                if (result != IDOK || bform.selected.empty())
-                    return TRUE;
-                selected = bform.selected;
-            }
-            run(h, *s, id, L"", L"", selected, d);
+            run(h, *s, id, old, n, p,expectedRow);
             return TRUE;
         }
     } catch (const wstring &e) {
@@ -1128,7 +920,7 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 #define require(test) do{if(!(test)){std::fprintf(stderr,"Taildrive fixture failed at line %d: %s\n",__LINE__,#test);::tn::require(false);}}while(0)
 void testTaildriveManager(const wstring &fixture) {
     // Share and access are separate. A feature on a peer, a missing cap map or
-    // the mere existence of a login must not start a service or map a drive.
+    // the mere existence of a login must not grant access to shared folders.
     for (int mask = 0; mask < 8; ++mask) {
         Network net;
         net.driveCapsKnown = bool(mask & 4);
@@ -1145,8 +937,6 @@ void testTaildriveManager(const wstring &fixture) {
         }
     }
     require(goodName(L"docs 2026") && !goodName(L"docs/file") && !goodName(L" wrong"));
-    require(letter(L"T:") && !letter(L"Z:/") && isTaildriveRoot(rootUNC) &&
-            !isTaildriveRoot(wstring(rootUNC) + L"\\foreign"));
     auto v=parseDriveShares(R"([{"name":"sets 2","path":"C:\\Data","who":"user"}])");
     require(v.size()==1&&v[0].name=="sets 2"&&v[0].path=="C:\\Data"&&v[0].who=="user");
     require(parseDriveShares("null").empty());
@@ -1166,30 +956,11 @@ void testTaildriveManager(const wstring &fixture) {
     Finally free{[&] { FreeLibrary(module); }};
     HWND fixtureHost=CreateWindowW(L"STATIC",L"Fixture",WS_OVERLAPPEDWINDOW,0,0,960,720,nullptr,nullptr,nullptr,nullptr);
     require(fixtureHost);Finally releaseHost{[&]{DestroyWindow(fixtureHost);}};ShowWindow(fixtureHost,SW_SHOWNOACTIVATE);
-    auto browse=CreateDialogParamW(module,MAKEINTRESOURCEW(TD_BROWSE),fixtureHost,[](HWND,UINT,WPARAM,LPARAM)->INT_PTR{return FALSE;},0);
-    require(browse && GetDlgItem(browse, TD_ITEMS));
-    {
-       BrowseForm f{Backend::Unavailable,"test"};Handle writer;
-       require(CreatePipe(&f.child.output.h,&writer.h,nullptr,0));
-       for (const string &frame: {string("list 1\nChoose a share\nMy movies\n"), string("empty 0\nNo visible shares\n")}) {
-           writeAll(writer,frame.data(),frame.size());f.waiting=true;
-           readBrowser(browse,f,[](const BrowseForm &){});
-           require(!f.waiting && f.options.size()==(f.frame=="list"?1:0));
-           require((IsWindowEnabled(GetDlgItem(browse,IDOK))!=FALSE)==(f.frame=="list"));
-       }
-    }
-    for(auto size:{SIZE{280,285},SIZE{320,460},SIZE{950,360}}){
-        auto dpi=GetDpiForWindow(browse);
-        SetWindowPos(browse,nullptr,0,0,MulDiv(size.cx,dpi,96),MulDiv(size.cy,dpi,96),SWP_NOZORDER|SWP_NOACTIVATE);
-        layoutBrowser(browse);int previous=0;RECT list{},client{};GetClientRect(browse,&client);
-        GetWindowRect(GetDlgItem(browse,TD_ITEMS),&list);MapWindowPoints(nullptr,browse,(POINT*)&list,2);
-        for(int id:{TD_BACK,IDOK,IDCANCEL}){RECT button{};GetWindowRect(GetDlgItem(browse,id),&button);MapWindowPoints(nullptr,browse,(POINT*)&button,2);
-            require(button.left>=previous && button.right<=client.right && button.right>button.left &&
-                    button.top>=list.bottom && button.bottom<=client.bottom);previous=button.right;}
-    }
-    DestroyWindow(browse);
     State s;
     s.fixture = true;
+    static wstring copiedWebdav;
+    copiedWebdav.clear();
+    s.copyText=[](HWND,const wstring& text){copiedWebdav=text;};
     s.resources = (HINSTANCE)module;
     HWND h = CreateDialogParamW(module, MAKEINTRESOURCEW(TD_DIALOG), fixtureHost, dialog, (LPARAM)&s);
     require(h);
@@ -1231,20 +1002,19 @@ void testTaildriveManager(const wstring &fixture) {
     };
     checkColors(false);checkColors(true);s.look.apply(h);SendMessageW(policy,EM_SETSEL,0,0);
     s.capsKnown=true;s.mayShare=s.mayAccess=false;layout(h,s);
-    for (int id : {TD_SHARE, TD_OPEN, TD_MOUNT}) {
+    for (int id : {TD_SHARE, TD_COPY_WEBDAV}) {
         SendMessageW(h, WM_COMMAND, id, 0);
         wchar_t text[256]{};
         GetDlgItemTextW(h, TD_MESSAGE, text, 256);
-        require(wstring(text) == denied(id == TD_SHARE) && !s.job);
+        require(wstring(text) == denied(id == TD_SHARE) && !s.job && copiedWebdav.empty());
     }
     s.capsKnown=s.mayShare=s.mayAccess=true;layout(h,s);
-    require(GetDlgItem(h, TD_SHARE) && GetDlgItem(h, TD_UNMOUNT) && GetDlgItem(h, TD_LIST) && s.size.cx > 0);
+    require(GetDlgItem(h, TD_SHARE) && GetDlgItem(h, TD_COPY_WEBDAV) && GetDlgItem(h, TD_LIST) && s.size.cx > 0);
     if (GetEnvironmentVariableW(L"TN_TEST_SHELL_PICKER", nullptr, 0)) {
         // Capture the real controls before interacting, without switching desktops.
-        s.letters={L"T:",L"U:"};set(h,TD_DRIVES,L"T:");
         SetDlgItemTextW(h, TD_MESSAGE,
                         tr(L"官方 Tailscale · 0 个我共享的文件夹", L"Official Tailscale · 0 local shares"));
-        for (int view : {0,1,2,3}) {
+        for (int view : {0,1,2}) {
             int mode = view == 1 ? 1 : 0;
             SendMessageW(h, WM_COMMAND, view >= 2 ? TD_REMOTE_TAB : TD_LOCAL_TAB, 0);
             if (view == 2) {
@@ -1253,7 +1023,6 @@ void testTaildriveManager(const wstring &fixture) {
     MINMAXINFO bounds{}; SendMessageW(h,WM_GETMINMAXINFO,0,(LPARAM)&bounds);
                 SetWindowPos(h,nullptr,0,0,bounds.ptMinTrackSize.x,bounds.ptMinTrackSize.y,SWP_NOMOVE|SWP_NOZORDER);
             }
-            if(view==3)SendMessageW(h,WM_COMMAND,TD_MAP_LABEL,0);
             s.look.apply(h, mode);
             require(s.look.hc || (s.look.c.bg == (mode ? 0u : 0xffffffu) && s.look.c.button == s.look.c.bg));
             ShowWindow(h, SW_SHOWNOACTIVATE);
@@ -1283,12 +1052,11 @@ void testTaildriveManager(const wstring &fixture) {
             Payload png;
             png.bitmap = {bitmap, [](void *p) { DeleteObject(p); }};
             encodeImage(png);
-            Handle file(CreateFileW((fixture + (view == 3 ? L"\\taildrive-drives.png" : view == 2 ? L"\\taildrive-compact.png" : mode ? L"\\taildrive-dark.png" : L"\\taildrive-light.png")).c_str(), GENERIC_WRITE, 0, nullptr,
+            Handle file(CreateFileW((fixture + (view == 2 ? L"\\taildrive-compact.png" : mode ? L"\\taildrive-dark.png" : L"\\taildrive-light.png")).c_str(), GENERIC_WRITE, 0, nullptr,
                                     CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
             require(file);
             writeAll(file, png.png.data(), png.png.size());
         }
-        SendMessageW(h,WM_COMMAND,TD_MAP_LABEL,0);
         SendMessageW(h,WM_COMMAND,TD_LOCAL_TAB,0);
         s.look.apply(h);
     }
@@ -1368,7 +1136,7 @@ void testTaildriveManager(const wstring &fixture) {
     require(inlineForm((HINSTANCE)module,TD_EDIT,h,editName,(LPARAM)&form)==IDOK && form.name==L"sample");
     if (GetEnvironmentVariableW(L"TN_TEST_TAILDRIVE_READONLY", nullptr, 0)) {
         // Exercise the actual read-only refresh path against an explicitly opted-in
-        // local daemon; never click Map/Open, start a service or change a share.
+        // local daemon; never copy to the system clipboard or change a share.
         auto current = driveState(activeBackend());
         SendMessageW(h,WM_COMMAND,TD_REFRESH,0);
         require(bool(s.job));
@@ -1389,26 +1157,24 @@ void testTaildriveManager(const wstring &fixture) {
             require(wstring(text) == tr(L"本机尚未开通共享访问。", L"Shared folder access is not enabled on this PC."));
         }
     }
+    s.capsKnown=s.mayShare=s.mayAccess=true;layout(h,s);
     auto visible=[&](int id){return (GetWindowLongPtrW(GetDlgItem(h,id),GWL_STYLE)&WS_VISIBLE)!=0;};
-    SendMessageW(h,WM_COMMAND,TD_REMOTE_TAB,0); require(visible(TD_OPEN) && !visible(TD_SHARE) && !visible(TD_EMPTY));
+    SendMessageW(h,WM_COMMAND,TD_REMOTE_TAB,0);
+    require(visible(TD_COPY_WEBDAV)&&visible(TD_WEBDAV_URL)&&!visible(TD_SHARE)&&!visible(TD_EMPTY));
+    HWND address=GetDlgItem(h,TD_WEBDAV_URL);
+    require((GetWindowLongPtrW(address,GWL_STYLE)&(ES_READONLY|WS_TABSTOP))==(ES_READONLY|WS_TABSTOP));
+    wchar_t url[80]{};GetWindowTextW(address,url,80);require(wstring(url)==L"http://100.100.100.100:8080/");
+    SendMessageW(address,WM_CHAR,L'x',0);GetWindowTextW(address,url,80);require(wstring(url)==ui::share::webdavAddress);
+    SendMessageW(h,WM_COMMAND,TD_COPY_WEBDAV,0);
+    require(copiedWebdav==ui::share::webdavAddress&&!s.job);
     auto measure=[&](int id){RECT r{};GetWindowRect(GetDlgItem(h,id),&r);return r;};
-    RECT browseBtn=measure(TD_OPEN),disclosure=measure(TD_MAP_LABEL);
-    auto compact=[&](RECT r){return MulDiv(r.right-r.left,96,GetDpiForWindow(h))<=155 && MulDiv(r.bottom-r.top,96,GetDpiForWindow(h))<=38;};
-    require(compact(browseBtn)&&compact(disclosure));
+    RECT field=measure(TD_WEBDAV_URL),button=measure(TD_COPY_WEBDAV),message=measure(TD_MESSAGE);
+    require(field.left==button.left&&field.bottom<=button.top&&button.bottom<=message.top);
     auto root=GetAncestor(h,GA_ROOT);
-    desktopInputCue(root,WM_LBUTTONDOWN);require(!desktopFocusCue(GetDlgItem(h,TD_MAP_LABEL),ODS_FOCUS));
-    desktopInputCue(root,WM_KEYDOWN);require(desktopFocusCue(GetDlgItem(h,TD_MAP_LABEL),ODS_FOCUS|ODS_NOFOCUSRECT));
+    desktopInputCue(root,WM_LBUTTONDOWN);require(!desktopFocusCue(GetDlgItem(h,TD_COPY_WEBDAV),ODS_FOCUS));
+    desktopInputCue(root,WM_KEYDOWN);require(desktopFocusCue(GetDlgItem(h,TD_COPY_WEBDAV),ODS_FOCUS|ODS_NOFOCUSRECT));
     desktopInputCue(root,WM_LBUTTONDOWN);
-    for(int pass=0;pass<3;++pass){
-        RECT before=measure(TD_MESSAGE);ValidateRect(h,nullptr);
-        SendMessageW(h,WM_COMMAND,TD_MAP_LABEL,0);auto after=measure(TD_MESSAGE);require(after.top>before.top);
-        RECT dirty{};require(GetUpdateRect(h,&dirty,FALSE));
-        MapWindowPoints(nullptr,h,(POINT*)&before,2);require(dirty.top<=before.top && dirty.bottom>=before.bottom);
-        SendMessageW(h,WM_COMMAND,TD_MAP_LABEL,0);auto restored=measure(TD_MESSAGE);MapWindowPoints(h,nullptr,(POINT*)&before,2);require(EqualRect(&before,&restored));
-    }
-    require(!visible(TD_DRIVES));SendMessageW(h,WM_COMMAND,TD_MAP_LABEL,0);require(visible(TD_DRIVES)&&visible(TD_MOUNT));
-    SendMessageW(h,WM_COMMAND,TD_MAP_LABEL,0);require(!visible(TD_DRIVES));
-    SendMessageW(h,WM_COMMAND,TD_LOCAL_TAB,0); require(visible(TD_SHARE) && !visible(TD_DRIVES));
+    SendMessageW(h,WM_COMMAND,TD_LOCAL_TAB,0);require(visible(TD_SHARE)&&!visible(TD_WEBDAV_URL)&&!visible(TD_COPY_WEBDAV));
     // The production root owns the scrollbar. Resize its viewport as well as the child page.
     SetWindowPos(fixtureHost,nullptr,0,0,380,270,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
     MINMAXINFO bounds{}; SendMessageW(h,WM_GETMINMAXINFO,0,(LPARAM)&bounds);
@@ -1428,7 +1194,7 @@ void testTaildriveManager(const wstring &fixture) {
 #undef require
 #endif
 HWND createDrivePage(HWND parent,std::shared_ptr<void>& storage,bool fixture,HINSTANCE resources){
-    auto state=std::make_shared<State>();state->fixture=fixture;if(fixture)state->capsKnown=state->mayShare=state->mayAccess=true;state->resources=resources?resources:GetModuleHandleW(nullptr);
+    auto state=std::make_shared<State>();state->fixture=fixture;if(fixture){state->capsKnown=state->mayShare=state->mayAccess=true;state->copyText=[](HWND,const wstring&){};}state->resources=resources?resources:GetModuleHandleW(nullptr);
     HWND page=CreateDialogParamW(state->resources,MAKEINTRESOURCEW(TD_DIALOG),parent,dialog,(LPARAM)state.get());
     if(page)storage=std::move(state);
     return page;

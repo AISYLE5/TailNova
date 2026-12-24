@@ -31,7 +31,7 @@ inline constexpr Label refreshAll{TN_TEXT("刷新全部（F5）"),TN_TEXT("Refre
 inline constexpr Label refreshShort{TN_TEXT("刷新"),TN_TEXT("Refresh")};
 inline constexpr Label refreshing{TN_TEXT("正在刷新…"),TN_TEXT("Refreshing…")};
 enum class Control { Account, Backend, Device, Folder, Drive, Autostart, AppUpdate, CoreUpdate, Shortcut,
-    ExitNode, ExitLAN, AcceptDNS, AdvertiseRoutes, AdvertiseExit, AcceptRoutes, ShieldsUp, AdminConsole, DNSConsole, IPv4, IPv6 };
+    ExitNode, ExitLAN, BypassRoutes, AcceptDNS, AdvertiseRoutes, AdvertiseExit, AcceptRoutes, ShieldsUp, AdminConsole, DNSConsole, IPv4, IPv6 };
 inline constexpr int networkFirst=int(Control::ExitNode), networkCount=int(Control::IPv6)-networkFirst+1;
 constexpr bool networkControl(Control c){return int(c)>=networkFirst;}
 constexpr bool networkToggle(Control c){return c==Control::ExitLAN||c==Control::AcceptDNS||c==Control::AdvertiseExit||c==Control::AcceptRoutes||c==Control::ShieldsUp;}
@@ -39,6 +39,7 @@ constexpr NetworkSetting setting(Control c){
     switch(c){
     case Control::ExitNode:return NetworkSetting::ExitNode;
     case Control::ExitLAN:return NetworkSetting::ExitLAN;
+    case Control::BypassRoutes:return NetworkSetting::BypassRoutes;
     case Control::AcceptDNS:return NetworkSetting::AcceptDNS;
     case Control::AdvertiseRoutes:return NetworkSetting::AdvertiseRoutes;
     case Control::AdvertiseExit:return NetworkSetting::AdvertiseExit;
@@ -49,6 +50,7 @@ constexpr NetworkSetting setting(Control c){
 inline constexpr auto adminUrl=TN_TEXT("https://login.tailscale.com/admin/machines");
 inline constexpr auto dnsUrl=TN_TEXT("https://login.tailscale.com/admin/dns");
 inline constexpr Label routeHelp{TN_TEXT("输入 IPv4/IPv6 CIDR 网段，多个用逗号分隔；留空停止发布子网。"),TN_TEXT("Enter comma-separated IPv4/IPv6 CIDR subnets. Leave blank to stop advertising subnets.")};
+inline constexpr Label bypassHelp{TN_TEXT("最多 16 条 IPv4 地址或 CIDR，逗号分隔。仅绕行出口节点，不支持端口或域名；留空清除。"),TN_TEXT("Up to 16 IPv4 addresses/CIDRs, separated by commas. Exit-node traffic only; no ports or domains. Blank clears rules.")};
 inline constexpr Label routeApproval{TN_TEXT("发布后需通过管理台批准"),TN_TEXT("Requires admin approval after advertising")};
 inline constexpr Label noExit{TN_TEXT("不使用出口节点"),TN_TEXT("No exit node")};
 inline constexpr Label noRoutes{TN_TEXT("未发布子网"),TN_TEXT("No subnets advertised")};
@@ -72,6 +74,7 @@ constexpr Row settings[] = {
 constexpr Row networkRows[] = {
     {Control::ExitNode, {TN_TEXT("选择出口节点"),TN_TEXT("Choose exit node")}, 64},
     {Control::ExitLAN, {TN_TEXT("出口节点局域网访问"),TN_TEXT("Exit node LAN access")}, 58},
+    {Control::BypassRoutes, {TN_TEXT("绕行规则"),TN_TEXT("Bypass rules")}, 64},
     {Control::AcceptDNS, {TN_TEXT("接受 Tailscale DNS"),TN_TEXT("Accept Tailscale DNS")}, 58},
     {Control::AdvertiseRoutes, {TN_TEXT("发布子网路由"),TN_TEXT("Advertise subnet routes")}, 64},
     {Control::AdvertiseExit, {TN_TEXT("将本机设为出口节点"),TN_TEXT("Run as an exit node")}, 62},
@@ -131,6 +134,8 @@ struct Devices {
     bool networkEditable() const { return signedIn&&!identity.empty()&&prefs.has_value(); }
     NativeString exitLabel() const;
     NativeString routeLabel() const;
+    NativeString bypassLabel() const;
+    bool bypassEditable() const {return networkEditable()&&!official&&prefs->bypassRoutes.has_value();}
     static NativeString exitPeerLabel(const ExitPeer&);
     static Devices load(bool withPrefs=false);
     static Devices from(Network net);

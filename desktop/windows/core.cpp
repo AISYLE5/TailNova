@@ -8,6 +8,7 @@
 #include "tray-registration.hpp"
 #include "backend-events.hpp"
 #include "progress-window.hpp"
+#include "process.hpp"
 #include "transport.hpp"
 #include "../common/ui.hpp"
 #include <wtsapi32.h>
@@ -87,9 +88,54 @@ string chooseDestination(HWND owner) {
 constexpr UINT trayMessage=WM_APP+6;
 constexpr UINT_PTR sessionRetryTimer=72;
 bool sessionNotifications=false;
-HANDLE coreRebind=nullptr,fileRebind=nullptr;
+HANDLE coreRebind=nullptr,fileRebind=nullptr,driveChanged=nullptr;
 std::atomic_bool coreAttached=false;
 Backend lastBackend=Backend::Unavailable;
+// The upstream Windows file server deliberately runs under the desktop user's
+// token, never LocalSystem. Keep it only for a private core with actual shares.
+// SCM, WTS, IPN and child-exit events drive the lifecycle; no healthy-state poll.
+class DrivePublisher {
+    std::atomic_bool wanted=false;
+    ChildProcess child;
+    ULONGLONG retryAt=0,started=0;
+    DWORD retry=1000;
+    const bool unprivileged=[]{
+        HANDLE token{};
+        if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token))return false;
+        Handle closeToken(token);TOKEN_ELEVATION elevation{};DWORD size=0;
+        return GetTokenInformation(token,TokenElevation,&elevation,sizeof elevation,&size)
+            && !elevation.TokenIsElevated;
+    }();
+    void fail(){
+        if(started&&nowMs()-started>=30000)retry=1000;
+        child={};started=0;retryAt=nowMs()+retry;retry=std::min<DWORD>(retry*2,30000);
+    }
+public:
+    Handle signal{CreateEventW(nullptr,FALSE,FALSE,nullptr)};
+    void request(bool publish){
+        if(wanted.exchange(publish)!=publish)SetEvent(signal);
+    }
+    HANDLE process()const{return child.process.h;}
+    DWORD timeout()const{
+        if(!retryAt)return INFINITE;
+        auto now=nowMs();return now>=retryAt?0:DWORD(retryAt-now);
+    }
+    void stop(){child={};retryAt=started=0;retry=1000;}
+    void dispatch(bool exited){
+        if(exited)fail();
+        try{
+            if(!wanted.load()||!unprivileged||!sessionNotifications||!sessionActive()
+                ||activeBackend()!=Backend::Private||stopped()){
+                stop();return;
+            }
+            if(child.process|| (retryAt&&timeout()!=0))return;
+            retryAt=0;
+            auto exe=known(FOLDERID_ProgramFilesX64)+L"\\TailNova\\core\\tailscaled.exe";
+            child=launch(exe,L"tailnova-drive-server",true,true);
+            started=nowMs();
+        }catch(...){fail();}
+    }
+};
 void backendChanged(HWND hwnd){
     Backend current=Backend::Unavailable;
     try{current=activeBackend();}catch(...){}
@@ -97,6 +143,7 @@ void backendChanged(HWND hwnd){
         lastBackend=current;
         if(coreRebind)SetEvent(coreRebind);
         if(fileRebind)SetEvent(fileRebind);
+        if(driveChanged)SetEvent(driveChanged);
         auto changed=reinterpret_cast<HANDLE>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
         if(changed)SetEvent(changed);
         if(auto gui=FindWindowW(L"TailNova.UI",nullptr))PostMessageW(gui,backendChangedMessage,0,0);
@@ -107,6 +154,7 @@ void registerSession(HWND hwnd){
         sessionNotifications=true;locked=!sessionAvailable();KillTimer(hwnd,sessionRetryTimer);
         auto changed=reinterpret_cast<HANDLE>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
         if(changed)SetEvent(changed);
+        if(driveChanged)SetEvent(driveChanged);
     }else {locked=true;SetTimer(hwnd,sessionRetryTimer,10000,nullptr);}
 }
 
@@ -141,6 +189,7 @@ LRESULT CALLBACK messages(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             locked=!sessionAvailable();
         else return 0;
         SetEvent(reinterpret_cast<HANDLE>(GetWindowLongPtrW(hwnd,GWLP_USERDATA)));
+        if(driveChanged)SetEvent(driveChanged);
         return 0;
     case backendChangedMessage: backendChanged(hwnd);return 0;
     case receiveDirChangedMessage: if(fileRebind)SetEvent(fileRebind);return 0;
@@ -225,6 +274,7 @@ int receive() {
     require(icon.open(hwnd,LoadIconW(cls.hInstance,MAKEINTRESOURCEW(101)),trayMessage,title));
     ClipboardListener listener;
     BackendEvents serviceEvents;
+    DrivePublisher drive;require(bool(drive.signal));driveChanged=drive.signal;
     SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(listener.changes.h));
     // WTS can be unavailable early at sign-in. Keep the tray alive, but treat
     // the session as locked until notifications are registered successfully.
@@ -235,14 +285,19 @@ int receive() {
     coreRebind=rebind;fileRebind=inbox;
     // Subscribe before the first read; an initial signal also handles races.
     serviceEvents.arm();backendChanged(hwnd);
-    Handle lease=worker([h=rebind.h,f=inbox.h]{maintainCoreSession(h,coreAttached,f);});
+    Handle lease=worker([h=rebind.h,f=inbox.h,&drive]{
+        maintainCoreSession(h,coreAttached,f,[&drive](bool publish){drive.request(publish);});
+    });
     Handle texts,outgoing,files=worker([h=inbox.h]{collectFiles(h);});
     while (!stopped()) {
         // Each lane waits for work or its existing sender, never both.
-        HANDLE events[]={stopping,listener.changes,outgoing?outgoing.h:queue().ready(false),
-            texts?texts.h:queue().ready(true),listener.ready(),serviceEvents.signal,reading.h};
-        DWORD result=MsgWaitForMultipleObjectsEx(reading?7:6,events,std::min(listener.timeout(),serviceEvents.timeout()),
-            QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+        HANDLE events[9]={stopping,listener.changes,outgoing?outgoing.h:queue().ready(false),
+            texts?texts.h:queue().ready(true),listener.ready(),serviceEvents.signal,drive.signal};
+        DWORD count=7,readIndex=MAXDWORD,driveIndex=MAXDWORD;
+        if(reading){readIndex=count;events[count++]=reading.h;}
+        if(auto active=drive.process()){driveIndex=count;events[count++]=active;}
+        DWORD result=MsgWaitForMultipleObjectsEx(count,events,
+            std::min({listener.timeout(),serviceEvents.timeout(),drive.timeout()}),QS_ALLINPUT,MWMO_INPUTAVAILABLE);
         if (result==WAIT_OBJECT_0 || result==WAIT_FAILED) break;
         if (result==2 || result==3) {
             bool text=result==3;
@@ -259,7 +314,9 @@ int receive() {
             serviceEvents.refresh();backendChanged(hwnd);
         } else if (result==1 || result==4 || (result==WAIT_TIMEOUT&&listener.timeout()==0)) {
             listener.dispatch(result!=4,hwnd,putClipboard);
-        } else if (result==6 && reading) {
+        } else if(result==6 || result==driveIndex || (result==WAIT_TIMEOUT&&drive.timeout()==0)){
+            drive.dispatch(result==driveIndex);
+        } else if (result==readIndex && reading) {
             // Keep reading set during the modal picker to guard against reentry.
             Finally clear{[&]{captured.reset();reading.close();}};
             try { if (captured && unlocked()) enqueue(std::move(*captured),readingOwner); }
@@ -272,6 +329,7 @@ int receive() {
         }
     }
     SetEvent(stop);
+    drive.stop();
     if (sessionNotifications) WTSUnRegisterSessionNotification(hwnd);
     icon.close();
     DestroyWindow(hwnd);
@@ -279,7 +337,7 @@ int receive() {
     DWORD count=0;
     for (HANDLE h:{lease.h,listener.client.h,outgoing.h,texts.h,reading.h,files.h}) if (h) workers[count++]=h;
     if (count && WaitForMultipleObjects(count,workers,TRUE,2500)!=WAIT_OBJECT_0) ExitProcess(0);
-    reading.close();receiverProgress=nullptr;coreRebind=fileRebind=nullptr;
+    reading.close();receiverProgress=nullptr;coreRebind=fileRebind=driveChanged=nullptr;
     stopping=nullptr;
     return 0;
 }

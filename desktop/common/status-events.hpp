@@ -5,6 +5,11 @@ namespace tn {
 // Only state, preferences, peer, health or share changes invalidate display
 // snapshots. Transfer notifications must not trigger full status reloads.
 bool statusNotification(string_view json);
+struct ReceiverNotification {
+    bool session=false;
+    std::optional<bool> running,publishing;
+};
+ReceiverNotification receiverNotification(string_view json);
 bool sessionNotification(string_view json);
 bool shareNotification(string_view json);
 enum class StatusEvent { Changed, Current, Legacy, Disconnected };

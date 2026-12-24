@@ -58,5 +58,4 @@ run 'Mock Taildrive policy and LocalAPI' python3 "$suite/taildrive.py"
 run_optional 'Taildrive workspace pipe' python3 "$suite/drive-workspace.py"
 run 'Debian package layout' python3 "$suite/deb-layout.py"
 run_optional 'Isolated user-systemd backend handoff' python3 "$suite/backend-handoff.py"
-printf '\nSKIP real Taildrive WebDAV/FUSE mount (opt-in; see %s/taildrive-mount.py)\n' "$suite"
 echo 'PASS Linux desktop suite (including explicitly reported skips)'

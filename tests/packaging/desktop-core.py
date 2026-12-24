@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tools.desktop.core import names, verify, verify_windows_pe, writable_module_copy
+from tools.desktop.core import names, verify, verify_windows_pe, writable_module_copy, cache_identity, digest
 
 
 class SeedTest(unittest.TestCase):
@@ -79,6 +79,23 @@ class SeedTest(unittest.TestCase):
             verify(self.seed,"linux","amd64",self.lock)
 
 class WindowsSeedTest(unittest.TestCase):
+    def test_drive_helper_is_part_of_windows_seed_identity(self):
+        windows, _ = cache_identity("windows")
+        linux, _ = cache_identity("linux")
+        root = Path(__file__).resolve().parents[2]
+        self.assertEqual(windows["driveSHA256"], digest(root / "desktop/windows/core-drive.go"))
+        self.assertNotIn("driveSHA256", linux)
+
+    def test_bypass_is_part_of_both_seed_identities(self):
+        root = Path(__file__).resolve().parents[2]
+        sources = {"bypassOverlaySHA256": "feeds/desktop-bypass-overlay.json",
+                   "bypassSHA256": "desktop/common/core-bypass.go",
+                   "bypassRouterSHA256": "desktop/common/core-bypass-router.go"}
+        for system in ("windows", "linux"):
+            lock, _ = cache_identity(system)
+            for field, path in sources.items():
+                self.assertEqual(lock[field], digest(root / path))
+
     @staticmethod
     def image(machine):
         b=bytearray(256);b[:2]=b"MZ";b[60:64]=(128).to_bytes(4,"little")

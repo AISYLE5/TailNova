@@ -238,7 +238,7 @@
 	<string name="clip_failed">未确认写入，请检查电脑剪贴板和 Tailscale TCP 43821 连接</string>
 	<string name="clip_size">请输入 1 至 262144 字节的 UTF-8 文本，不能含空字符</string>
 	<string name="clip_result">已写入电脑剪贴板</string>
-	<string name="bypass_title">自定义绕行规则管理</string>
+	<string name="bypass_title">绕行规则</string>
 	<string name="bypass_empty_title">暂无绕行规则</string>
 	<string name="bypass_loading">正在读取本机绕行规则…</string>
 	<string name="bypass_read_failed">无法读取绕行规则</string>

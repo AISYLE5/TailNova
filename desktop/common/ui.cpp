@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "ui.hpp"
+#include <algorithm>
 
 namespace tn::ui {
 Text appVersion() { static const auto value=nativeString(TN_APP_VERSION); return value.c_str(); }
@@ -77,6 +78,17 @@ NativeString Devices::exitLabel() const {
 NativeString Devices::routeLabel() const {
     if(!prefs)return unavailable.get();
     return prefs->routes.empty()?NativeString(noRoutes.get()):nativeString(prefs->routes);
+}
+
+NativeString Devices::bypassLabel() const {
+    if(official)return tr(TN_TEXT("官方内核不支持"),TN_TEXT("Official core does not support bypass"));
+    if(!prefs)return unavailable.get();
+    if(!prefs->bypassRoutes)return tr(TN_TEXT("此内核不支持"),TN_TEXT("Unsupported by this core"));
+    const auto& rules=*prefs->bypassRoutes;
+    size_t count=rules.empty()?0:1+std::count(rules.begin(),rules.end(),',');
+    auto label=NativeString(tr(TN_TEXT("已配置 "),TN_TEXT("Configured: ")))+nativeString(std::to_string(count))+tr(TN_TEXT(" 条"),TN_TEXT(" rules"));
+    if(!prefs->usingExit())label+=tr(TN_TEXT(" · 未选出口节点"),TN_TEXT(" · No exit node"));
+    return label;
 }
 
 void Devices::select(const string& saved) {

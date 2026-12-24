@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// The helper performs scoped LocalAPI and mount work as the desktop user. GTK renders its
+// The helper performs scoped LocalAPI publication work as the desktop user. GTK renders its
 // interaction in the current stack page (also works on native Wayland).
 struct DrivePane:std::enable_shared_from_this<DrivePane> {
     GtkWidget *root{},*body{},*entry{},*localList{};
@@ -76,7 +76,7 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
         if(visible())enableActions(body,true); // retry is local, not a helper command
     }
     // Global refresh updates an already-open sharing workspace without losing
-    // an in-progress rename, mount, or confirmation form.
+    // an in-progress rename or confirmation form.
     void refresh(){
         if(closed||suspended||!visible())return;
         if(!process){start();return;}
@@ -180,9 +180,17 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
                 }else label(empty,snapshot[2].c_str(),"dim-label");
             }
         }else{
-            label(GTK_BOX(body),ui::share::networkFolders.get(),"title-3");label(GTK_BOX(body),ui::share::networkHint.get(),"dim-label");
-            auto browse=small(GTK_BOX(body),ui::share::browse.get(),"browse");gtk_widget_set_halign(browse,GTK_ALIGN_START);gtk_widget_add_css_class(browse,"tn-action");
-            auto mounts=small(GTK_BOX(body),ui::share::mounts.get(),"advanced");gtk_widget_set_halign(mounts,GTK_ALIGN_START);gtk_widget_add_css_class(mounts,"flat");
+            label(GTK_BOX(body),tr("WebDAV 地址","WebDAV address"),"title-3");
+            auto url=label(GTK_BOX(body),ui::share::webdavAddress,"monospace");
+            gtk_label_set_selectable(GTK_LABEL(url),TRUE);
+            gtk_widget_set_direction(url,GTK_TEXT_DIR_LTR);
+            label(GTK_BOX(body),tr("使用支持 WebDAV 的客户端访问共享。","Use a WebDAV client to access shared folders."),"dim-label");
+            auto copy=gtk_button_new_with_label(ui::share::copyWebdav.get());
+            gtk_widget_set_halign(copy,GTK_ALIGN_START);gtk_widget_add_css_class(copy,"tn-action");
+            gtk_box_append(GTK_BOX(body),copy);
+            g_signal_connect(copy,"clicked",G_CALLBACK(+[](GtkWidget* button,gpointer){
+                gdk_clipboard_set_text(gtk_widget_get_clipboard(button),ui::share::webdavAddress);
+            }),nullptr);
         }
     }
     void guide(){

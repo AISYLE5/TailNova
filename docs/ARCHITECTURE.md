@@ -39,7 +39,7 @@ flowchart TB
     Core <-->|"隧道内 TCP 43821 文本"| LClient
 ```
 
-Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父进程能在核心崩溃后恢复服务，手动停机时尊重用户开关。Windows GUI 窗口按需存在，后台接收器在其生命周期内保持托盘图标、快捷键、剪贴板监听和收件线程；关闭窗口只销毁 GUI，退出或 `--quit` 才停止接收器。Linux 客户端使用 GLib 主循环；后台启动不创建设置窗口，关闭设置时释放 GTK 窗口及状态订阅，独立发送/进度窗口不受影响。发送线程按需启动，队列清空后退出。两端自动收件使用 LocalAPI 长等待，不再启动常驻 CLI 子进程；服务、会话与接口变更驱动重绑。仅可见设置窗口订阅状态；共享页仅在当前可见时按需检查权限、目录与挂载。系统线程池、官方服务、传输任务、临时 Root 命令与系统缓存的 APK 进程另计。
+Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父进程能在核心崩溃后恢复服务，手动停机时尊重用户开关。Windows GUI 窗口按需存在，后台接收器在其生命周期内保持托盘图标、快捷键、剪贴板监听和收件线程；关闭窗口只销毁 GUI，退出或 `--quit` 才停止接收器。Linux 客户端使用 GLib 主循环；后台启动不创建设置窗口，关闭设置时释放 GTK 窗口及状态订阅，独立发送/进度窗口不受影响。发送线程按需启动，队列清空后退出。两端自动收件使用 LocalAPI 长等待，不再启动常驻 CLI 子进程；服务、会话与接口变更驱动重绑。仅可见设置窗口订阅状态；共享页仅在当前可见时按需检查权限及本机共享目录；远程访问仅复制固定 WebDAV 地址。系统线程池、官方服务、传输任务、临时 Root 命令与系统缓存的 APK 进程另计。
 
 ## 关键路径
 
@@ -52,7 +52,7 @@ Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父�
 ### Root 生命周期和网络核心
 
 - [启动脚本](../android/module/service.sh)直接启动[原生监督进程](../android/guard/guard.cpp)。通过 Bionic 属性通知等待系统启动完成，再由单线程通过 epoll 等待子进程退出、控制请求、目录事件和定时器。目录补扫复用启动和健康检查，空队列跳过收件命令。
-- [移植脚本](../tools/android/core/port-android.sh)给上游 Go 核心应用[平台补丁](../tools/android/core/patches/android-core.patch)，并[编入桥接与绕行代码](../tools/android/core/embed.py)。复用现有网络监控、隧道状态、Taildrop 和路由逻辑，避免再维护一个网络节点。
+- [移植脚本](../tools/android/core/port-android.sh)给上游 Go 核心应用[平台补丁](../tools/android/core/patches/android-core.patch)，并[编入桥接与绕行代码](../tools/android/core/embed.py)。复用现有网络监控、隧道状态、Taildrop 和路由逻辑，避免再维护一个网络节点。Android 绕行配置只在独立管理页读取，不给主网络页增加列表或后台查询。
 - [核心桥接](../tools/android/core/bridge/)通过本地 Unix 套接字提供状态、文件和文本接口。TCP 43821 绑定隧道 IPv4 和 `tailscale0`。登录通过 LocalAPI 订阅授权事件，登录链接只保留在内存中。偏好更新仅提交指定字段。需要访问 Android 系统剪贴板时才启动 Java 桥；锁屏刷新优先订阅系统解锁事件，不支持时才有限频率检查。绕行规则与 DNS 配置仅在有效配置变化时更新，监督进程仍定期检查并修复偏差。每次发送通过一个二进制通道返回入队和完成结果，回执丢失时只按任务 ID 查询。
 - [模块安装器](../android/module/customize.sh)在替换程序前停止旧服务、检查旧进程归属并备份模块文件。APK 通过可复用的原生会话传输带长度的参数帧。运行中的核心直接响应控制请求，停机时按需执行同一套处理逻辑。核心更新由[按需运行的 Go 更新进程](../tools/android/core/bridge/update_android.go)单独管理。双栈 DNS、SSH 身份检查与更新回滚仍需专项真机验收。
 
@@ -66,12 +66,16 @@ Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父�
 
 [共享界面定义](../desktop/common/ui.hpp)控制状态栏、设置卡片、控件顺序、主要尺寸、中英文文案和托盘命令。[设备列表](../desktop/common/ui.cpp)统一生成连接状态、在线数量和设备标签。默认设备列表允许「每次询问」和已保存的离线项，临时发送列表只显示在线设备。临时选择仅用于当前任务。两端窗口均可缩放，共用默认宽度、最小内容尺寸、页边距和内容宽度上限。宽屏下内容居中，高度不足时可纵向滚动。Windows 用 Direct2D 绘制并处理命中测试，Linux 用 GTK4 原生控件按主题调整高度。
 
+桌面自带核心的绕行规则通过现有 profile Prefs 保存，网络页只显示配置状态。规则仅在使用非管理员强制指定的出口节点时应用；核心验证目的 IPv4 范围和 Tailnet 路由冲突，Linux 复用策略路由 throw，Windows 复用隧道路由与 WFP 排除范围，保留默认路由防泄漏意图，不新增后台程序。
+
 [桌面基础定义](../desktop/common/base.hpp)提供命令行选项、默认快捷键和按键显示格式。[剪贴板规则](../desktop/common/clipboard.hpp)规定文件、图片、文本的读取优先级和内容限制。系统剪贴板对象、快捷键注册、配置持久化和桌面会话通知由平台负责。
 
 ### Windows 客户端
 
 - [状态查询](../desktop/windows/localapi.cpp)访问明确选定核心的受保护管道。GUI 状态订阅只在设置窗口可见时启用，合并 IPN 事件，服务变化由 [SCM 通知](../desktop/windows/backend-events.hpp)驱动；保持连接所需的后台 IPN 会话独立存在。旧官方核心不支持新版通知时采取兼容回退。
 - [后台接收器与托盘](../desktop/windows/core.cpp)由 GUI 启动并按需重建，承载全局快捷键、托盘菜单（打开、发送剪贴板、退出）、剪贴板监听和自动收件。窗口关闭后接收器继续运行，托盘可重新打开窗口。
+
+  自带核心的 Taildrive 文件服务由同一托盘根据真实 IPN 共享快照按需启动：普通用户子命令复用上游 WebDAV FileServer，随机本机回环端口和密钥经私有 LocalAPI 注册并绑定当前用户、账号及 IPN 会话，账号更换先撤销旧注册；共享变更动态更新，最后一个共享撤销或核心、活动桌面会话失效即退出。子进程由独立 Job Object 回收；官方核心交由官方客户端管理，不抢占其地址。
 - [界面与交互](../desktop/windows/ui.cpp)使用与 Linux 相同的状态栏和设置卡片。设置窗口没有发送按钮；快捷键、托盘或命令行可以直接发起发送。
 - [发送队列](../desktop/windows/queue.cpp)使用共享队列的文件和文本通道。[文件夹](../desktop/windows/archive.cpp)以 ZIP 流发送。文本授权、锁屏和超时行为见[剪贴板直传](DEVELOPMENT.md#剪贴板直传)。
 
@@ -80,4 +84,4 @@ Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父�
 - [LocalAPI 和接口发现](../desktop/linux/localapi.cpp)根据 systemd 服务状态使用官方或自带内核的 Unix 套接字，[平台模块](../desktop/linux/platform.cpp)检查对应的 `tailscale0` 或 `tailnova0` 状态和 `100.64.0.0/10` 地址。文件路径、配置和自动启动项使用 XDG 目录。
 - [传输适配](../desktop/linux/transport.cpp)直接流式读写当前后端的 Unix LocalAPI 套接字；无需收发 CLI。[监听器](../desktop/linux/receiver.cpp)仅在相关 netlink 地址、服务或会话变化时重绑，监听失败后退避重试。服务状态由 systemd D-Bus 属性通知驱动。
 - [剪贴板](../desktop/linux/clipboard.cpp)通过 GDK4 读取文本、图片或文件列表；接收线程把写入请求交给 GLib 主循环。全局快捷键来自 XDG `GlobalShortcuts` 门户，托盘通过 StatusNotifierItem/DBusMenu 暴露操作。
-- [核心与界面](../desktop/linux/core.cpp)维护共享发送队列、自动收件和设置；[界面](../desktop/linux/ui.cpp)使用 GTK4/libadwaita，按需创建、销毁设置窗口。Taildrive 读写使用当前后端 LocalAPI JSON 而非解析命令行表格；共享页隐藏时释放空闲助手，但保留尚未完成的编辑或写入。「每次询问」使用独立的设备选择窗口，不会打开设置窗口。用法见[桌面客户端说明](../desktop/README.md#发送与接收)。
+- [核心与界面](../desktop/linux/core.cpp)维护共享发送队列、自动收件和设置；[界面](../desktop/linux/ui.cpp)使用 GTK4/libadwaita，按需创建、销毁设置窗口。Taildrive 读写使用当前后端 LocalAPI JSON 而非解析命令行表格；共享页隐藏时释放空闲助手，但保留尚未完成的编辑或写入。远程共享页仅复制 WebDAV 地址，不运行远程浏览或挂载助手。「每次询问」使用独立的设备选择窗口，不会打开设置窗口。用法见[桌面客户端说明](../desktop/README.md#发送与接收)。

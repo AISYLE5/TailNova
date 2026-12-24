@@ -32,11 +32,11 @@ struct DriveSurface {
         if(id==TD_LOCAL_TAB){rect(1,2,17,13,2);line(9,13,9,16);line(5,16,13,16);}
         else if(id==TD_REMOTE_TAB){rect(1,1,12,10,2);rect(8,8,18,17,2);}
         else if(id==TD_CONSOLE){line(4,14,14,4);line(7,4,14,4);line(14,4,14,11);}
-        else if(id==TD_MAP_LABEL){rect(1,4,17,15,3);line(4,11,14,11);}
+        else if(id==TD_COPY_WEBDAV){rect(1,1,12,12,2);rect(6,6,17,17,2);}
         else if(id==TD_SHARE){line(3,9,15,9);line(9,3,9,15);}
         else {line(2,9,15,9);line(10,4,15,9);line(10,14,15,9);}
     }
-    void fileRow(HWND window,const DRAWITEMSTRUCT& d,const visual::Color& c,const wstring& name,const wstring& path,bool actions){
+    void fileRow(HWND window,const DRAWITEMSTRUCT& d,const visual::Color& c,const wstring& name,const wstring& path){
         auto dpi=GetDpiForWindow(window);g.begin(d.hDC,d.rcItem,float(dpi?dpi:96));
         auto finish=Finally{[&]{if(FAILED(g.dc->EndDraw())){g.brush.Reset();g.dc.Reset();}}};
         auto size=g.dc->GetSize();float w=size.width,h=size.height,mid=h/2;bool selected=d.itemState&ODS_SELECTED;
@@ -44,17 +44,15 @@ struct DriveSurface {
         g.box({1,2,w-1,h-2},13,selected?c.tint:c.panel);
         g.box({11,mid-16,43,mid+16},10,c.bg);
         g.folder(18,mid-9,c.muted);
-        float tail=w-(actions?55.f:37.f);
+        float tail=w-55.f;
         text(name,{54,path.empty()?0.f:4.f,tail,path.empty()?h:mid+2},c.ink,Strong);
         if(!path.empty())text(path,{54,mid-1,tail,h-4},c.muted,Caption);
-        if(actions){
-            g.box({w-40,mid-14,w-12,mid+14},10,c.bg);
-            for(int i=-1;i<=1;i++)g.dc->FillEllipse(D2D1::Ellipse({w-26+i*4.5f,mid},1.25f,1.25f),g.paint(c.ink));
-        }else{g.line(w-24,mid-4,w-20,mid,c.muted,1.5f);g.line(w-20,mid,w-24,mid+4,c.muted,1.5f);}
+        g.box({w-40,mid-14,w-12,mid+14},10,c.bg);
+        for(int i=-1;i<=1;i++)g.dc->FillEllipse(D2D1::Ellipse({w-26+i*4.5f,mid},1.25f,1.25f),g.paint(c.ink));
         if(desktopFocusCue(d.hwndItem,d.itemState))g.dc->DrawRoundedRectangle(
             D2D1::RoundedRect({2,3,w-2,h-3},12,12),g.paint(c.ink),1.5f);
     }
-    void draw(HWND window,const DRAWITEMSTRUCT& p,const visual::Color& c,bool remote,bool mounts) {
+    void draw(HWND window,const DRAWITEMSTRUCT& p,const visual::Color& c,bool remote) {
         const UINT dpi=GetDpiForWindow(window);
         g.begin(p.hDC,p.rcItem,float(dpi?dpi:96));
         auto finish=Finally{[&]{if(FAILED(g.dc->EndDraw())){g.brush.Reset();g.dc.Reset();}}};
@@ -88,15 +86,12 @@ struct DriveSurface {
         else if(id==TD_INTRO||id==TD_OWN||id==TD_NETWORK)text(label,{0,0,w,h},fg,Strong);
         else if(id==TD_RULE)g.line(0,.5f,w,.5f,hair);
         else if(id==TD_MESSAGE)text(label,{0,0,w,h},mut,Caption,true);
-        else if(id==TD_SHARE||id==TD_OPEN){
+        else if(id==TD_SHARE||id==TD_COPY_WEBDAV){
             g.box({1,1,w-1,h-1},(h-2)/2,down?c.tint:c.panel);
             pict(id,10,middle-9,disabled?mut:fg);
             text(label,{34,0,w-5,h},disabled?mut:fg,Strong);
         }else if(id==TD_SETUP_NOTE){text(label,{0,0,w,h},fg,Body,true);
         }else if(id==TD_CONSOLE){text(label,{0,0,w,h},fg,Body,true,DWRITE_TEXT_ALIGNMENT_LEADING,(UINT32)label.size());
-        }else if(id==TD_MAP_LABEL){
-            pict(id,3,middle-9,mut);text(label,{30,0,w-25,h},fg,Body);
-            float cy=middle+(mounts?2:-2);g.line(w-17,cy,w-12,cy+(mounts?-5:5),mut,1.4f);g.line(w-12,cy+(mounts?-5:5),w-7,cy,mut,1.4f);
         }else {
             g.box({1,1,w-1,h-1},(h-2)/2,down?c.tint:c.panel);
             text(label,{7,0,w-7,h},disabled?mut:fg,Body,false,DWRITE_TEXT_ALIGNMENT_CENTER);

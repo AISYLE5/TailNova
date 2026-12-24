@@ -24,6 +24,8 @@ with diagnostic_directory("core-handoff-") as t:
         shutil.copyfile(src, t / src.name)
         for src in (
             ROOT / "desktop/windows/core-priority.go",
+            ROOT / "desktop/windows/core-drive.go",
+            Path(__file__).with_name("core-drive-windows_test.go"),
             Path(__file__).with_name("priority-windows_test.go"),
         )
     ]

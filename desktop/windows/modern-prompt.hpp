@@ -9,7 +9,7 @@ inline HRESULT CALLBACK promptAppearance(HWND w,UINT event,WPARAM,LPARAM,LONG_PT
     if(event==TDN_CREATED){DWORD corner=2;DwmSetWindowAttribute(w,33,&corner,sizeof corner);}
     return S_OK;
 }
-// The WebClient elevation prompt must default to No. Older machines retain
+// Confirmation prompts default to No. Older machines retain
 // a system fallback if the modern Common Controls assembly is unavailable.
 inline int modernPrompt(HWND owner,const wchar_t* text,const wchar_t* title,UINT style){
     TASKDIALOGCONFIG config{sizeof config};config.hwndParent=owner;config.pszWindowTitle=title;

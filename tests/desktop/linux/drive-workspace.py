@@ -23,9 +23,9 @@ with subprocess.Popen([sys.executable, SUITE / "workspace-fixture.py"], stdin=su
     try:
         kind, fields = read()
         assert kind == b"workspace" and fields[0] == "" and fields[3] == "fixture"
-        answer(base64.b64encode(b"advanced"))
+        answer(base64.b64encode(b"rename:0"))
         kind, fields = read()
-        assert kind == b"menu" and "Mount at an empty directory" in fields
+        assert kind == b"entry" and fields[0].startswith("Share name:")
         answer(b"-")
         assert read()[0] == b"workspace"
         worker.stdin.close()

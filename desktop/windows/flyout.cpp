@@ -58,7 +58,6 @@ void glyph(Canvas& cv,Kind k,float x,float y,unsigned ink){
     case Kind::Reset:cv.dc->DrawEllipse(D2D1::Ellipse({x+9,y+9},6,6),cv.paint(ink),1.45f);line(3,2,3,7);line(3,7,8,7);break;
     case Kind::Copy:box(1,1,12,12,3);box(6,6,17,17,3);break;
     case Kind::SelectAll:box(1,1,17,17,4);line(4,9,8,13);line(8,13,14,6);break;
-    case Kind::Drive:box(1,4,17,15,3);line(4,11,14,11);break;
     case Kind::Checked:line(2,9,7,14);line(7,14,16,4);break;
     default:break;
     }

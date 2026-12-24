@@ -222,7 +222,7 @@ void readText(Capture* state) {
 }
 
 // Read the representation the file manager actually supplied. In particular,
-// Nautilus' copied-files format is not a GdkFileList on every GTK backend.
+// GNOME copied-files MIME data is not a GdkFileList on every GTK backend.
 constexpr char gnomeFiles[] = "x-special/gnome-copied-files";
 constexpr char uriList[] = "text/uri-list";
 

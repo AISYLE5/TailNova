@@ -2,6 +2,7 @@
 import argparse
 import json
 import platform
+import re
 import sys
 from pathlib import Path
 import subprocess as sp
@@ -24,6 +25,13 @@ def smoke(deb, vm_daemon=False):
         control = sp.check_output(["dpkg-deb", "-f", deb, "Version"]).decode().strip()
         deps = sp.check_output(["dpkg-deb", "-f", deb, "Depends"], text=True)
         assert all(any(field.strip().startswith(name + " (") for field in deps.split(",")) for name in ("libc6","libgtk-4-1")), deps
+        recommends = sp.check_output(["dpkg-deb", "-f", deb, "Recommends"], text=True)
+        # Taildrive only exposes the WebDAV address to remote clients. Do not
+        # ship old file-manager or mounting dependencies.
+        removed = {"nautilus", "python3-nautilus", "python3-gi", "gir1.2-gtk-4.0", "gir1.2-adw-1", "rclone", "fuse3", "davfs2"}
+        relationships = re.split(r"[,|]", deps + "," + recommends)
+        names = {field.strip().split()[0] for field in relationships if field.strip()}
+        assert not names & removed, names & removed
         assert control.endswith("+ts" + version), control
         assert {p.name for p in (root / "usr/bin").iterdir()} == {"tailnova"}
         assert (root / "usr/lib/systemd/system/tailnova-core.service").is_file()
@@ -61,7 +69,9 @@ def smoke(deb, vm_daemon=False):
                             try: status = json.loads(result.stdout)
                             except json.JSONDecodeError: continue
                             if status.get("BackendState") in ("NeedsLogin", "Stopped"):
-                                print(f"PASS bundled Linux {version}: fresh daemon, private socket, no login")
+                                prefs = json.loads(sp.check_output([cli, "--socket="+str(sock), "debug", "prefs"], timeout=5))
+                                assert "TailNovaBypassRoutes" in prefs and not prefs["TailNovaBypassRoutes"], "fresh core is missing bypass capability or ships default exclusions"
+                                print(f"PASS bundled Linux {version}: fresh daemon, private socket, empty bypass rules, no login")
                                 return
                     time.sleep(.15)
                 raise AssertionError("bundled daemon did not reach its first-run state: " + (root / "log").read_text(errors="replace")[-1400:])

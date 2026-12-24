@@ -83,11 +83,16 @@ def cache_identity(system):
     # Address the cache by the whole lock, not just the Tailscale version.
     overlay = ROOT / "desktop" / system / "core-overlay.json"
     cli_overlay = ROOT / "feeds/desktop-cli-overlay.json"
+    bypass_overlay = ROOT / "feeds/desktop-bypass-overlay.json"
+    bypass_src = ROOT / "desktop/common/core-bypass.go"
+    bypass_router_src = ROOT / "desktop/common/core-bypass-router.go"
     account_src = ROOT / "desktop/common/accountflow.go"
     lock = dict(lock, accountFlowSHA256=digest(account_src), cliOverlaySHA256=digest(cli_overlay), **{system+"OverlaySHA256":digest(overlay), system+"BuildTags":"ts_omit_clientupdate"})
+    lock.update(bypassOverlaySHA256=digest(bypass_overlay), bypassSHA256=digest(bypass_src), bypassRouterSHA256=digest(bypass_router_src))
     priority_src = ROOT / "desktop/windows/core-priority.go"
     if system == "windows":
         lock["prioritySHA256"] = digest(priority_src)
+        lock["driveSHA256"] = digest(ROOT / "desktop/windows/core-drive.go")
     cache_id = hashlib.sha256(json.dumps(lock, sort_keys=True).encode()).hexdigest()[:16]
     return lock, cache_id
 
@@ -99,6 +104,9 @@ def prepare(system, arch):
     version = lock["version"]
     overlay = ROOT / "desktop" / system / "core-overlay.json"
     cli_overlay = ROOT / "feeds/desktop-cli-overlay.json"
+    bypass_overlay = ROOT / "feeds/desktop-bypass-overlay.json"
+    bypass_src = ROOT / "desktop/common/core-bypass.go"
+    bypass_router_src = ROOT / "desktop/common/core-bypass-router.go"
     account_src = ROOT / "desktop/common/accountflow.go"
     priority_src = ROOT / "desktop/windows/core-priority.go"
     seed = CACHE / cache_id / (system + "-" + arch)
@@ -125,9 +133,12 @@ def prepare(system, arch):
         writable_module_copy(src, build_src)
         src = build_src
         shutil.copyfile(account_src, src / "cmd/tailscale/cli/tailnova_account.go")
+        shutil.copyfile(bypass_src, src / "ipn/ipnlocal/tailnova_bypass.go")
+        shutil.copyfile(bypass_router_src, src / "wgengine/router/tailnova_bypass.go")
         if system == "windows":
             shutil.copyfile(priority_src, src / "cmd/tailscaled/tailnova_priority_windows.go")
-        for profile in (overlay, cli_overlay):
+            shutil.copyfile(ROOT / "desktop/windows/core-drive.go", src / "cmd/tailscaled/tailnova_drive_windows.go")
+        for profile in (overlay, cli_overlay, bypass_overlay):
             for name, edits in json.loads(profile.read_text("utf-8")).items():
                 orig = src / name
                 data = orig.read_text("utf-8")

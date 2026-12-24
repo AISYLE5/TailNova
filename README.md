@@ -2,7 +2,7 @@
 
 简体中文 | [English](docs/README.en.md)
 
-TailNova 通过 Tailscale 在 Android、Windows 和 Linux 之间传输文本和文件，也能从三端浏览电脑共享的文件夹。
+TailNova 通过 Tailscale 在 Android、Windows 和 Linux 之间传输文本和文件，也能在三端通过 WebDAV 客户端访问电脑共享的文件夹。
 
 ## 安装
 
@@ -28,7 +28,7 @@ Android 的 TailNova 进程仅存在于模块，将 APP 省电策略改为'禁�
 | 操作 | Android | Windows | Linux |
 | --- | --- | --- | --- |
 | 发送文本 | 在 TailNova 中输入或粘贴文本 | 复制后按自定义快捷键 | 复制后按自定义快捷键 |
-| 发送文件 | 在 TailNova 中选择文件，或从其他应用分享到 TailNova | 复制后按自定义快捷键 | 复制后按自定义快捷键；安装 `python3-nautilus` 后也可在 Nautilus 中右键发送 |
+| 发送文件 | 在 TailNova 中选择文件，或从其他应用分享到 TailNova | 复制后按自定义快捷键 | 复制后按自定义快捷键 |
 | 选择接收设备 | 发送时选择设备 | 发送时选择或设置默认设备 | 发送时选择或设置默认设备 |
 | 接收条件 | 锁屏时也可接收 | 需解锁桌面 | 需解锁桌面 |
 
@@ -37,12 +37,17 @@ Android 的 TailNova 进程仅存在于模块，将 APP 省电策略改为'禁�
 | 操作 | Android | Windows | Linux |
 | --- | --- | --- | --- |
 | 共享本机文件夹 | 不支持发布 | 在「我共享的」中点「添加文件夹」，命名后发布 | 在「我共享的」中点「添加文件夹」，命名后发布 |
-| 浏览他人共享 | 在「设置 → Taildrive」复制 WebDAV 链接；在 Material Files 中添加 WebDAV 存储并操作文件 | 在「共享给我的」中点「浏览共享」，用资源管理器打开 | 在「共享给我的」中点「浏览共享」，用文件管理器打开 |
-| 挂载（可选） | 由 Material Files 管理 WebDAV 存储 | 可映射为盘符；仅浏览无需映射 | 可挂载到本机空目录；仅浏览无需挂载 |
+| 访问他人共享 | 在「设置 → Taildrive」复制 WebDAV 地址，用 Material Files 等 WebDAV 客户端访问 | 在「共享给我的」复制 WebDAV 地址，交给自己的 WebDAV 客户端 | 在「共享给我的」复制 WebDAV 地址，交给自己的 WebDAV 客户端 |
 
-首次使用：打开 https://console.tailscale.com/admin/acls/file ，对照 [Taildrive 首次配置](docs/taildrive/setup.zh.md)，把配置合并到现有规则中，不要覆盖原策略。Android WebDAV 地址为 `http://100.100.100.100:8080/`，无需单独的用户名或密码。示例允许同一网络的设备读取、修改或删除已共享文件夹内的文件。TailNova 不会替你修改策略，也不需要 API 令牌。
+首次使用：打开 https://console.tailscale.com/admin/acls/file ，对照 [Taildrive 首次配置](docs/taildrive/setup.zh.md)，把配置合并到现有规则中，不要覆盖原策略。三端 WebDAV 地址均为 `http://100.100.100.100:8080/`，无需单独的用户名或密码。示例允许同一网络的设备读取、修改或删除已共享文件夹内的文件。TailNova 不会替你修改策略，也不需要 API 令牌。
 
-详见[桌面使用说明](desktop/README.md#taildrive-共享文件夹)。
+Windows 自带核心需要当前用户的 TailNova 托盘在后台运行；关闭主窗口和锁屏不会中断共享。
+
+对远程共享的访问，三个平台的 TailNova 都只提供 WebDAV 地址，不代替文件管理器浏览、映射或挂载远程目录。详见[桌面使用说明](desktop/README.md#taildrive-共享文件夹)。
+
+## 绕行规则
+
+Android 在「网络 → 绕行规则」进入独立管理页，支持目的 IPv4/CIDR、协议、端口和出口接口。Windows/Linux 在「网络 → 绕行规则」设置目的 IPv4 地址或 CIDR，使用自带核心的出口节点时将允许的匹配流量交回系统路由；不支持端口、域名或指定应用，不适用于官方核心。
 
 ## 平台功能差异
 

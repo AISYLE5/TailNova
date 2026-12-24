@@ -23,7 +23,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"tailnova.local/coreupdate/internal/drivebrowse"
 	"time"
 )
 
@@ -588,9 +587,6 @@ func word(zh bool, cn, en string) string {
 }
 func main() {
 	args := os.Args[1:]
-	if len(args) > 0 && args[0] == "--tailnova-drive-folders" {
-		os.Exit(drivebrowse.Main(args[1:]))
-	}
 	if len(args) > 0 && args[0] == "--tailnova-gui-app-check" {
 		if len(args) != 3 {
 			os.Exit(2)

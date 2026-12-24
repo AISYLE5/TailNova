@@ -29,10 +29,11 @@ struct ExitPeer {
     string address() const { return ipv4.empty()?ipv6:ipv4; }
 };
 
-enum class NetworkSetting { ExitNode, ExitLAN, AcceptDNS, AdvertiseRoutes, AdvertiseExit, AcceptRoutes, ShieldsUp };
+enum class NetworkSetting { ExitNode, ExitLAN, BypassRoutes, AcceptDNS, AdvertiseRoutes, AdvertiseExit, AcceptRoutes, ShieldsUp };
 struct NetworkPrefs {
     bool acceptRoutes=false, shieldsUp=false, acceptDNS=false, exitLAN=false, advertiseExit=false;
     string exitID, exitIP, autoExit, routes;
+    std::optional<string> bypassRoutes; // absent = unsupported core; empty = supported, no rules
     bool usingExit() const { return !exitID.empty() || !exitIP.empty() || !autoExit.empty(); }
     bool enabled(NetworkSetting s) const {
         switch(s){
@@ -98,6 +99,7 @@ string localRequest(bool official, string_view request, Deadline until);
 string localRequest(bool official,string_view request,Deadline until,unsigned expected);
 Network localStatus(Deadline until);
 string normalizeSubnetRoutes(string_view value);
+string normalizeBypassRoutes(string_view value);
 string networkSetArgument(const Network& net, NetworkSetting setting, const string& value);
 Network editNetwork(bool official,const string& identity,NetworkSetting setting,const string& value);
 void runNetworkSet(bool official,const string& identity,const string& flag);

@@ -446,7 +446,7 @@ void onExitNode(GSimpleAction*,GVariant* value,gpointer data){
     if((id.empty()&&!p.usingExit())||(!id.empty()&&p.autoExit.empty()&&p.exitID==id))return;
     c.changeNetworkPreference(NetworkSetting::ExitNode,id);
 }
-struct RoutePrompt { Core* core; GtkWidget* entry; string identity; bool official; };
+struct RoutePrompt { Core* core; GtkWidget* entry; string identity; bool official,bypass; };
 void onNetworkAction(GtkButton* button,gpointer data){
     auto& c=*static_cast<Core*>(data);
     auto control=static_cast<ui::Control>(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button),"tn-network-control")));
@@ -465,15 +465,19 @@ void onNetworkAction(GtkButton* button,gpointer data){
         }
         return;
     }
-    if(control!=ui::Control::AdvertiseRoutes||!c.networkAvailable()||c.networkDialog)return;
-    auto dialog=ADW_MESSAGE_DIALOG(adw_message_dialog_new(c.window,tr("发布子网路由","Advertise subnet routes"),ui::routeHelp.get()));
+    const bool bypass=control==ui::Control::BypassRoutes;
+    if((control!=ui::Control::AdvertiseRoutes&&!bypass)||!c.networkAvailable()||c.networkDialog||
+       (bypass&&!c.model.bypassEditable()))return;
+    auto dialog=ADW_MESSAGE_DIALOG(adw_message_dialog_new(c.window,
+        bypass?tr("绕行规则","Bypass rules"):tr("宣告子网路由","Advertise subnet routes"),
+        bypass?ui::bypassHelp.get():ui::routeHelp.get()));
     auto entry=gtk_entry_new();gtk_entry_set_max_length(GTK_ENTRY(entry),4096);
-    gtk_editable_set_text(GTK_EDITABLE(entry),c.model.prefs->routes.c_str());
-    gtk_entry_set_placeholder_text(GTK_ENTRY(entry),"192.168.1.0/24, fd12:3456::/64");
+    gtk_editable_set_text(GTK_EDITABLE(entry),bypass?c.model.prefs->bypassRoutes->c_str():c.model.prefs->routes.c_str());
+    gtk_entry_set_placeholder_text(GTK_ENTRY(entry),bypass?"192.0.2.1, 198.51.100.0/24":"192.168.1.0/24, fd12:3456::/64");
     adw_message_dialog_set_extra_child(dialog,entry);
     adw_message_dialog_add_responses(dialog,"cancel",tr("取消","Cancel"),"save",tr("保存","Save"),nullptr);
     adw_message_dialog_set_default_response(dialog,"save");adw_message_dialog_set_close_response(dialog,"cancel");
-    auto* prompt=new RoutePrompt{&c,entry,c.model.identity,c.model.official};
+    auto* prompt=new RoutePrompt{&c,entry,c.model.identity,c.model.official,bypass};
     g_object_set_data_full(G_OBJECT(dialog),"tn-route-prompt",prompt,+[](gpointer p){delete static_cast<RoutePrompt*>(p);});
     gtk_window_set_destroy_with_parent(GTK_WINDOW(dialog),TRUE);c.networkDialog=true;
     g_signal_connect(dialog,"response",G_CALLBACK(+[](AdwMessageDialog*,const char* response,gpointer data){
@@ -483,9 +487,15 @@ void onNetworkAction(GtkButton* button,gpointer data){
         try{
             require(core.model.identity==p->identity&&core.model.official==p->official&&core.model.prefs,
                     tr("内核或账号已切换，请刷新重试。","Backend or account changed. Refresh and try again."));
-            auto value=normalizeSubnetRoutes(gtk_editable_get_text(GTK_EDITABLE(p->entry)));
-            if(value!=core.model.prefs->routes)core.changeNetworkPreference(NetworkSetting::AdvertiseRoutes,value);
-        }catch(const Error& e){core.toast(e.hasMessage()?e.what():tr("请输入有效的 CIDR 子网。","Enter valid CIDR subnets."),true);}
+            if(p->bypass){
+                require(core.model.bypassEditable(),tr("当前核心不支持绕行规则。","Bypass rules are unavailable for the current core."));
+                auto value=normalizeBypassRoutes(gtk_editable_get_text(GTK_EDITABLE(p->entry)));
+                if(value!=*core.model.prefs->bypassRoutes)core.changeNetworkPreference(NetworkSetting::BypassRoutes,value);
+            }else{
+                auto value=normalizeSubnetRoutes(gtk_editable_get_text(GTK_EDITABLE(p->entry)));
+                if(value!=core.model.prefs->routes)core.changeNetworkPreference(NetworkSetting::AdvertiseRoutes,value);
+            }
+        }catch(const Error& e){core.toast(e.hasMessage()?e.what():(p->bypass?tr("请输入有效的 IPv4 地址或 CIDR。","Enter valid IPv4 addresses or CIDRs."):tr("请输入有效的 CIDR 子网。","Enter valid CIDR subnets.")),true);}
     }),prompt);
     gtk_window_present(GTK_WINDOW(dialog));
 }
@@ -514,6 +524,7 @@ void syncNetworkRows(Core& c){
         switch(control){
         case ui::Control::ExitNode:sub=c.model.exitLabel();break;
         case ui::Control::AdvertiseRoutes:sub=c.model.routeLabel();break;
+        case ui::Control::BypassRoutes:sub=c.model.bypassLabel();enabled=enabled&&c.model.bypassEditable();break;
         case ui::Control::AdminConsole:sub=tr("管理 Tailnet 设备与路由","Manage tailnet devices and routes");enabled=true;break;
         case ui::Control::DNSConsole:sub=tr("管理 Tailnet DNS","Manage tailnet DNS");enabled=true;break;
         case ui::Control::IPv4:case ui::Control::IPv6:{
@@ -585,7 +596,7 @@ struct GtkView {
                     g_object_set_data(G_OBJECT(action),"tn-exit-choice",choose);
                     g_object_unref(choose);g_object_unref(group);
                 }else{
-                    bool routes=control==ui::Control::AdvertiseRoutes;
+                    bool routes=control==ui::Control::AdvertiseRoutes||control==ui::Control::BypassRoutes;
                     bool copy=control==ui::Control::IPv4||control==ui::Control::IPv6;
                     auto caption=routes?ui::change.get():copy?tr("复制","Copy"):tr("打开","Open");
                     action=button(caption,G_CALLBACK(onNetworkAction),&core);
@@ -668,9 +679,11 @@ struct GtkView {
                 "folder-remote-symbolic","system-shutdown-symbolic","view-refresh-symbolic",
                 "emblem-system-symbolic","input-keyboard-symbolic"};
             constexpr const char* networkIcons[]={
-                "network-transmit-receive-symbolic","network-wired-symbolic","network-server-symbolic",
+                "network-transmit-receive-symbolic","network-wired-symbolic","go-next-symbolic","network-server-symbolic",
                 "network-transmit-symbolic","go-jump-symbolic","network-receive-symbolic","security-high-symbolic",
                 "emblem-system-symbolic","network-server-symbolic","network-wired-symbolic","network-wired-symbolic"};
+            static_assert(sizeof(networkIcons)/sizeof(networkIcons[0])==ui::networkCount);
+            static_assert(sizeof(settingsIcons)/sizeof(settingsIcons[0])==ui::networkFirst);
             auto icon=gtk_image_new_from_icon_name(ui::networkControl(spec.control)?networkIcons[int(spec.control)-ui::networkFirst]:settingsIcons[int(spec.control)]);
             gtk_image_set_pixel_size(GTK_IMAGE(icon),18);
             gtk_widget_add_css_class(icon,"dim-label");

@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: BSD-3-Clause
+package router
+
+import (
+	"errors"
+	"net/netip"
+	"slices"
+	"testing"
+)
+
+func TestTailNovaBypassRouter(t *testing.T) {
+	p := netip.MustParsePrefix
+	v4, v6 := p("0.0.0.0/0"), p("::/0")
+	lan, vm, peer := p("192.168.1.0/24"), p("172.16.0.0/16"), p("100.80.0.1/32")
+	local, public := p("192.168.1.5/32"), p("8.8.8.0/24")
+	cfg := &Config{Routes: []netip.Prefix{v4, v6, lan, peer}, LocalRoutes: []netip.Prefix{vm}, TailNovaBypassRoutes: []netip.Prefix{public, local}, TailNovaForcedLANRoutes: []netip.Prefix{lan}}
+	contains := func(routes []netip.Prefix, value string) bool {
+		addr := netip.MustParseAddr(value)
+		return slices.ContainsFunc(routes, func(r netip.Prefix) bool { return r.Contains(addr) })
+	}
+	win := cfg.TailNovaSystemRoutes(true)
+	for _, value := range []string{"8.8.8.8", "192.168.1.5", "172.16.10.2"} {
+		if contains(win, value) {
+			t.Errorf("Windows tunneled excluded %s", value)
+		}
+	}
+	for _, value := range []string{"8.8.9.8", "192.168.1.6", "100.80.0.1", "2001:4860::1"} {
+		if !contains(win, value) {
+			t.Errorf("Windows lost protected %s", value)
+		}
+	}
+	if !slices.Contains(cfg.Routes, v4) || !slices.Contains(cfg.Routes, v6) {
+		t.Fatal("removed original kill-switch intent")
+	}
+	linux := cfg.TailNovaSystemRoutes(false)
+	if !slices.Contains(linux, v4) || !slices.Contains(linux, v6) || slices.Contains(linux, lan) {
+		t.Fatal("Linux lost default or failed to split LAN anti-leak route")
+	}
+	for _, prefix := range []netip.Prefix{vm, local, public} {
+		if !slices.Contains(cfg.TailNovaLocalRoutes(), prefix) {
+			t.Fatal("missing throw / WFP exception", prefix)
+		}
+	}
+	clone := cfg.Clone()
+	clone.TailNovaBypassRoutes[0] = p("1.1.1.1/32")
+	clone.TailNovaForcedLANRoutes[0] = p("10.0.0.0/8")
+	if clone.Equal(cfg) || cfg.TailNovaBypassRoutes[0] != public || cfg.TailNovaForcedLANRoutes[0] != lan {
+		t.Fatal("router clone aliases")
+	}
+	clone.TailNovaBypassRoutes = nil
+	if !slices.Equal(clone.TailNovaSystemRoutes(true), clone.Routes) || !slices.Equal(clone.TailNovaLocalRoutes(), clone.LocalRoutes) {
+		t.Fatal("clearing bypass changed normal routing")
+	}
+}
+
+func TestTailNovaBypassRouteSwap(t *testing.T) {
+	p := netip.MustParsePrefix("192.168.1.0/24")
+	oldLocal := map[netip.Prefix]bool{}
+	oldTunnel := map[netip.Prefix]bool{p: true}
+	var calls []string
+	delLocal := func(p netip.Prefix) error { calls = append(calls, "delete throw"); return nil }
+	delTunnel := func(p netip.Prefix) error { calls = append(calls, "delete tunnel"); return nil }
+	if err := TailNovaPrepareRouteSwaps(oldLocal, oldTunnel, []netip.Prefix{p}, nil, delLocal, delTunnel); err != nil || oldTunnel[p] || !slices.Equal(calls, []string{"delete tunnel"}) {
+		t.Fatalf("enable swap: %v %v %v", err, oldTunnel, calls)
+	}
+	oldLocal[p] = true
+	calls = nil
+	if err := TailNovaPrepareRouteSwaps(oldLocal, oldTunnel, nil, []netip.Prefix{p}, delLocal, delTunnel); err != nil || oldLocal[p] || !slices.Equal(calls, []string{"delete throw"}) {
+		t.Fatalf("disable swap: %v %v %v", err, oldLocal, calls)
+	}
+	oldLocal[p] = true
+	fail := func(netip.Prefix) error { return errors.New("fixture error") }
+	if err := TailNovaPrepareRouteSwaps(oldLocal, oldTunnel, nil, []netip.Prefix{p}, fail, delTunnel); err == nil || !oldLocal[p] {
+		t.Fatal("forgot route after removal error")
+	}
+}

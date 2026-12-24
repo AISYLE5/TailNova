@@ -6,17 +6,17 @@ namespace tn::ui {
 enum class Page { Settings, Network, Shares };
 constexpr int pageWidthLimit(Page p){return p==Page::Shares?1000:maxPageWidth;}
 inline constexpr Label sections[]={{TN_TEXT("设置"),TN_TEXT("Settings")},{TN_TEXT("网络"),TN_TEXT("Network")},{TN_TEXT("共享"),TN_TEXT("Shares")}};
-// Shared information architecture. System pickers, drive letters and mount paths remain native.
+// Shared information architecture. System pickers remain native.
 enum class ShareArea { Local, Remote };
 namespace share {
 inline constexpr auto policyUrl=TN_TEXT("https://console.tailscale.com/admin/acls/file");
+inline constexpr auto webdavAddress=TN_TEXT("http://100.100.100.100:8080/");
+inline constexpr Label copyWebdav{TN_TEXT("复制 WebDAV 地址"),TN_TEXT("Copy WebDAV address")};
 inline constexpr Label local{TN_TEXT("我共享的"),TN_TEXT("My shares")}, remote{TN_TEXT("共享给我的"),TN_TEXT("Shared with me")},
     add{TN_TEXT("添加文件夹"),TN_TEXT("Add folder")},
-    browse{TN_TEXT("浏览共享"),TN_TEXT("Browse shares")}, mounts{TN_TEXT("挂载选项"),TN_TEXT("Mount options")},
-    folders{TN_TEXT("共享文件夹"),TN_TEXT("Shared folders")}, networkFolders{TN_TEXT("网络文件夹"),TN_TEXT("Network folders")},
+    folders{TN_TEXT("共享文件夹"),TN_TEXT("Shared folders")},
     noFolders{TN_TEXT("还没有共享文件夹"),TN_TEXT("No shared folders yet")},
     emptyHint{TN_TEXT("添加一个文件夹，让网络中的设备访问它。"),TN_TEXT("Add a folder to make it available on your network.")},
-    networkHint{TN_TEXT("打开其他设备共享的文件夹。"),TN_TEXT("Open folders shared by other devices.")},
     more{TN_TEXT("更多操作"),TN_TEXT("More actions")},
     rename{TN_TEXT("重命名"),TN_TEXT("Rename")}, stop{TN_TEXT("停止共享"),TN_TEXT("Stop sharing")},
     firstRun{TN_TEXT("首次设置"),TN_TEXT("First-time setup")},
@@ -52,7 +52,7 @@ struct Group {Label title;std::span<const Control> controls;};
 inline constexpr Control accountGroup[]={Control::Account,Control::Backend};
 inline constexpr Control transferGroup[]={Control::Device,Control::Folder,Control::Shortcut};
 inline constexpr Control applicationGroup[]={Control::Autostart,Control::AppUpdate,Control::CoreUpdate};
-inline constexpr Control routingGroup[]={Control::ExitNode,Control::ExitLAN,Control::AdvertiseExit,Control::AdvertiseRoutes,Control::AcceptRoutes};
+inline constexpr Control routingGroup[]={Control::ExitNode,Control::ExitLAN,Control::BypassRoutes,Control::AdvertiseExit,Control::AdvertiseRoutes,Control::AcceptRoutes};
 inline constexpr Control securityGroup[]={Control::AcceptDNS,Control::ShieldsUp};
 inline constexpr Control addressGroup[]={Control::IPv4,Control::IPv6,Control::AdminConsole,Control::DNSConsole};
 inline constexpr Group settingsGroups[]={

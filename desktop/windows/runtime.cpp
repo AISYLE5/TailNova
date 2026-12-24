@@ -14,7 +14,7 @@ bool unlocked() {
     return true;
 }
 
-bool sessionAvailable() {
+static bool activeSession(bool unlockedOnly) {
     LPWSTR data=nullptr;
     DWORD bytes=0;
     if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE,WTS_CURRENT_SESSION,
@@ -23,6 +23,8 @@ bool sessionAvailable() {
     auto info=reinterpret_cast<WTSINFOEXW*>(data);
     if (bytes<sizeof(*info) || info->Level!=1) return false;
     const auto& session=info->Data.WTSInfoExLevel1;
-    return session.SessionState==WTSActive && session.SessionFlags==WTS_SESSIONSTATE_UNLOCK;
+    return session.SessionState==WTSActive && (!unlockedOnly||session.SessionFlags==WTS_SESSIONSTATE_UNLOCK);
 }
+bool sessionAvailable(){return activeSession(true);}
+bool sessionActive(){return activeSession(false);}
 } // namespace tn

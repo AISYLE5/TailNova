@@ -11,7 +11,7 @@ import android.widget.TextView;
 import org.json.JSONObject;
 import java.util.List;
 
-/** Rule UI shared by the main Bypass tab and its editor activity. */
+/** Rule UI shared by the standalone manager and its editor. */
 final class BypassScreen {
 	private final Activity activity;
 	private final LinearLayout rows;
@@ -42,7 +42,6 @@ final class BypassScreen {
 
 		LinearLayout header = new LinearLayout(activity);
 		header.setGravity(Gravity.CENTER_VERTICAL);
-		page.addView(Ui.section(activity, activity.getString(R.string.bypass_title)));
 		header.setPadding(0, screen.dp(8), 0, screen.dp(10));
 		status.setPaddingRelative(screen.dp(8), 0, screen.dp(8), 0);
 		header.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
@@ -196,7 +195,7 @@ final class BypassScreen {
 	private void render(JSONObject state) {
 		bind(state);
 		String error = state.optString("error");
-		// Re-entering the tab reads a fresh snapshot, but identical cards
+		// Returning from the editor or refreshing reads a fresh snapshot, but identical cards
 		// need not be inflated and measured again during the transition.
 		String signature = state.optString("config") + "\u0000" + error + "\u0000"
 				+ state.optInt("active") + ":" + state.optInt("total");

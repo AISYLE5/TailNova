@@ -48,13 +48,13 @@ struct StatusFeed{
 struct Result { ui::Devices model; bool withPrefs=false; std::atomic_bool ready=false; };
 struct EditResult { ui::Devices model; wstring error; std::atomic_bool ready=false; };
 struct SwitchResult { DWORD code=5; std::atomic_bool ready=false; };
-struct RouteInput { wstring value; };
+struct RouteInput { wstring value; bool bypass=false; };
 INT_PTR CALLBACK routeDialog(HWND dialog,UINT msg,WPARAM wp,LPARAM lp){
     auto* input=reinterpret_cast<RouteInput*>(GetWindowLongPtrW(dialog,DWLP_USER));
     if(msg==WM_INITDIALOG){
         input=reinterpret_cast<RouteInput*>(lp);SetWindowLongPtrW(dialog,DWLP_USER,lp);
-        SetWindowTextW(dialog,tr(L"发布子网路由",L"Advertise subnet routes"));
-        SetDlgItemTextW(dialog,NET_ROUTES_HELP,ui::routeHelp.get());
+        SetWindowTextW(dialog,input->bypass?tr(L"绕行规则",L"Bypass rules"):tr(L"发布子网路由",L"Advertise subnet routes"));
+        SetDlgItemTextW(dialog,NET_ROUTES_HELP,input->bypass?ui::bypassHelp.get():ui::routeHelp.get());
         SetDlgItemTextW(dialog,IDOK,tr(L"保存",L"Save"));
         SetDlgItemTextW(dialog,IDCANCEL,tr(L"取消",L"Cancel"));
         SendDlgItemMessageW(dialog,NET_ROUTES_ENTRY,EM_SETLIMITTEXT,4096,0);
@@ -65,6 +65,10 @@ INT_PTR CALLBACK routeDialog(HWND dialog,UINT msg,WPARAM wp,LPARAM lp){
         HWND edit=GetDlgItem(dialog,NET_ROUTES_ENTRY);
         int size=GetWindowTextLengthW(edit);
         wstring value(size+1,0);GetWindowTextW(edit,value.data(),size+1);value.resize(size);
+        if(input->bypass){
+            try{value=wide(normalizeBypassRoutes(utf8(value)));}
+            catch(const Error& e){MessageBoxW(dialog,e.why?e.why:ui::bypassHelp.get(),tr(L"绕行规则",L"Bypass rules"),MB_OK|MB_ICONWARNING);return TRUE;}
+        }
         input->value=std::move(value);EndDialog(dialog,IDOK);return TRUE;
     }
     if(msg==WM_CLOSE||(msg==WM_COMMAND&&LOWORD(wp)==IDCANCEL)){EndDialog(dialog,IDCANCEL);return TRUE;}
@@ -371,7 +375,8 @@ struct Window:Canvas {
         return model.networkEditable()&&!query&&!netEdit&&!coreSwitch&&!accountProcess&&!updateProcess;
     }
     void startNetworkEdit(ui::Control control,const string& value,const string& scope,bool official){
-        if(!networkAvailable()||model.identity!=scope||model.official!=official)return;
+        if(!networkAvailable()||model.identity!=scope||model.official!=official||
+                (control==ui::Control::BypassRoutes&&!model.bypassEditable()))return;
         if(fixture)return;
         netEdit=std::make_shared<EditResult>();
         auto change=ui::setting(control);
@@ -404,7 +409,7 @@ struct Window:Canvas {
             if(model.signedIn&&!address.empty()&&!fixture)putClipboard(hwnd,wide(address));
             return;
         }
-        if(!networkAvailable())return;
+        if(!networkAvailable()||(control==ui::Control::BypassRoutes&&!model.bypassEditable()))return;
         auto scope=model.identity;bool official=model.official;
         auto prefs=*model.prefs;
         if(ui::networkToggle(control)){
@@ -429,12 +434,14 @@ struct Window:Canvas {
                 if((id.empty()&&prefs.usingExit())||(!id.empty()&&(prefs.exitID!=id||!prefs.autoExit.empty())))
                     startNetworkEdit(control,id,scope,official);
             }
-        }else if(control==ui::Control::AdvertiseRoutes){
-            RouteInput input{wide(prefs.routes)};
+        }else if(control==ui::Control::AdvertiseRoutes||control==ui::Control::BypassRoutes){
+            const bool bypass=control==ui::Control::BypassRoutes;
+            auto previous=bypass?*prefs.bypassRoutes:prefs.routes;
+            RouteInput input{wide(previous),bypass};
             if(DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(NET_ROUTES_DIALOG),hwnd,routeDialog,
                     reinterpret_cast<LPARAM>(&input))==IDOK){
-                auto value=normalizeSubnetRoutes(utf8(input.value));
-                if(value!=prefs.routes)startNetworkEdit(control,value,scope,official);
+                auto value=bypass?normalizeBypassRoutes(utf8(input.value)):normalizeSubnetRoutes(utf8(input.value));
+                if(value!=previous)startNetworkEdit(control,value,scope,official);
             }
         }
     }
@@ -505,6 +512,7 @@ struct Window:Canvas {
         switch(control){
         case ui::Control::ExitNode:exitBounds=action;sub=model.exitLabel();caption=ui::select.get();break;
         case ui::Control::AdvertiseRoutes:sub=model.routeLabel();caption=ui::change.get();break;
+        case ui::Control::BypassRoutes:sub=model.bypassLabel();caption=ui::change.get();enabled=enabled&&model.bypassEditable();break;
         case ui::Control::AdminConsole:sub=tr(L"管理 Tailnet 设备与路由",L"Manage tailnet devices and routes");caption=tr(L"打开",L"Open");enabled=true;break;
         case ui::Control::DNSConsole:sub=tr(L"管理 Tailnet DNS",L"Manage tailnet DNS");caption=tr(L"打开",L"Open");enabled=true;break;
         case ui::Control::IPv4:case ui::Control::IPv6:{
@@ -1146,12 +1154,19 @@ void verifyWindowResize() {
     SendMessageW(s.tabs[(int)ui::Page::Shares],BM_CLICK,0,0);require(s.drive==embedded&&IsWindowVisible(embedded));
     SendMessageW(s.tabs[0],BM_CLICK,0,0);require(s.page==ui::Page::Settings&&!IsWindowVisible(embedded));
     Network net;net.online=true;net.hasAccount=true;net.accountEmail="demo@example.test";net.coreVersion="1.106.6";net.backend="Running";net.peers={{"one","100.64.0.2",L"Demo"}};
-    net.pc="100.64.0.1";net.ipv6="fd7a:115c:a1e0::1";net.identity="42:pc";net.prefs=NetworkPrefs{};
+    net.pc="100.64.0.1";net.ipv6="fd7a:115c:a1e0::1";net.identity="42:pc";net.prefs=NetworkPrefs{};net.prefs->bypassRoutes="192.0.2.1/32";
     for(int i=3;i<=14;++i)net.peers.push_back({std::to_string(i),"100.64.0."+std::to_string(i),L"Fixture"});
     s.model=ui::Devices::from(std::move(net));s.model.select("");
     s.switchPage(ui::Page::Network);
     {RECT r{};GetClientRect(wnd,&r);auto dc=GetDC(wnd);s.draw(dc,r);ReleaseDC(wnd,dc);
         for(int i=0;i<ui::networkCount;++i)require(std::any_of(s.hits.begin(),s.hits.end(),[&](const Area& a){return a.id==networkId+i;}));}
+    { // The configured private feature becomes non-interactive on official core.
+        s.model.official=true;
+        RECT r{};GetClientRect(wnd,&r);auto dc=GetDC(wnd);s.draw(dc,r);ReleaseDC(wnd,dc);
+        auto id=networkId+int(ui::Control::BypassRoutes)-ui::networkFirst;
+        require(!s.model.bypassEditable()&&std::none_of(s.hits.begin(),s.hits.end(),[&](const Area& a){return a.id==id;}));
+        s.model.official=false;
+    }
     s.switchPage(ui::Page::Settings);
     { // An in-flight handoff must not display or use the previous account.
         auto old=s.model;
@@ -1202,8 +1217,7 @@ void verifyWindowResize() {
             if(shot==8){
                 desktopInputCue(wnd,WM_LBUTTONDOWN);
                 SendMessageW(s.drive,WM_COMMAND,TD_REMOTE_TAB,0);
-                SetDlgItemTextW(s.drive,TD_DRIVES,L"T:"); // synthetic drive letter, never mounted
-                auto mount=GetDlgItem(s.drive,TD_MAP_LABEL);SetFocus(mount);SendMessageW(mount,BM_CLICK,0,0);
+                auto copy=GetDlgItem(s.drive,TD_COPY_WEBDAV);require(copy);SetFocus(copy);
                 MSG m{};while(PeekMessageW(&m,wnd,TN_DRIVE_REMEASURE,TN_DRIVE_REMEASURE,PM_REMOVE))DispatchMessageW(&m);
             }
             if(shot==4&&!networkShot)SendMessageW(s.drive,TN_DRIVE_FIXTURE_POLICY,3,0);

@@ -215,6 +215,7 @@ void Core::networkResult(ui::Devices result,bool withPrefs) {
 
 void Core::changeNetworkPreference(NetworkSetting setting,const string& value){
     if(quitting)return;
+    if(setting==NetworkSetting::BypassRoutes&&!model.bypassEditable()){applyNetworkUi();toast(tr("当前核心不支持绕行规则。","Bypass rules are unavailable for the current core."),true);return;}
     if(!networkAvailable()){applyNetworkUi();toast(tr("请等待当前网络操作完成后重试。","Wait for the current network operation and try again."),true);return;}
     if(refreshThread.joinable())refreshThread.join();
     networkPending=true;refreshing=true;
