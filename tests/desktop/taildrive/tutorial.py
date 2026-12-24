@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[3]
-RES = ROOT / "docs/taildrive"
+RES = ROOT / "desktop/common/taildrive"
 DEFAULT = """// Default network policy; existing rules are not tutorial material.
 {
     // "groups": {"group:example": ["alice@example.com"]},

@@ -47,7 +47,7 @@ Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父�
 
 - [主界面](../android/app/src/main/java/com/aisyle/tailnova/MainActivity.java)使用平台控件、系统字体和 iOS 风格分组。页面按需创建，设备列表复用行视图。
 - [状态监视](../android/app/src/main/java/com/aisyle/tailnova/StatusMonitor.java)在前台通过单条 Root 通道接收核心推送的完整快照。核心按 300 毫秒窗口合并事件，忽略不影响界面的重复快照，界面仅更新变化的组件；网络状态相同且仍有效时复用最近 15 秒内的健康检查结果，监督进程仍实际探测。断线后按 2 至 60 秒退避重连。服务已停止、Root 授权被拒或界面退出前台时停止重试。外部启动服务后下拉刷新或重新进入界面。
-- [文件发送](../android/app/src/main/java/com/aisyle/tailnova/Stage.java)对单目标、已知长度的内容直接发送。多目标或未知长度的内容只暂存一次，均由核心按稳定节点 ID 校验并调用 LocalAPI。正文开始传输后，丢失回执不会触发自动重发。
+- [文件发送](../android/app/src/main/java/com/aisyle/tailnova/Stage.java)对单目标、已知长度的内容直接发送。多目标或未知长度的内容只暂存一次；SAF 选定的文件夹打包为 ZIP，剪贴板图片编码为 PNG 文件，均由核心按稳定节点 ID 校验并调用 LocalAPI。正文开始传输后，丢失回执不会触发自动重发。
 
 ### Root 生命周期和网络核心
 
@@ -60,7 +60,7 @@ Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父�
 
 两端同一职责的模块使用相同文件名，由[桌面构建清单](../desktop/common/desktop.cmake)统一列出。例如，`app.cpp` 负责命令分发，`core.cpp` 协调后台任务，`socket.cpp` 适配系统套接字。平台专属功能单独列在各自的构建文件里。
 
-[desktop/common](../desktop/common/) 由两端的 CMake 工程直接编译。[状态解析](../desktop/common/status.cpp)统一筛选同账号、无标签、在线的 Windows、Linux 和 Android 对端，排除本机。[剪贴板协议](../desktop/common/protocol.cpp)负责绑定本机 Tailscale 地址、套接字读写、握手、长度与 UTF-8 校验、写入前身份复核，并按接收端系统核对回执。两台 Windows、两台 Linux 或跨系统桌面均可互传。
+[desktop/common](../desktop/common/) 由两端的 CMake 工程直接编译。[状态解析](../desktop/common/status.cpp)统一筛选同账号、无标签、在线的 Windows、Linux 和 Android 对端，排除本机。[剪贴板协议](../desktop/common/protocol.cpp)负责绑定本机 Tailscale 地址、套接字读写、握手、长度与 UTF-8 校验、接收前身份复核，并区分已接收与已写入回执。三个平台之间及同平台设备均可互传。活动桌面锁屏时仍接收文本，在内存中只保留最新一条，解锁后复核接收账号和内核再写入剪贴板。
 
 [任务队列](../desktop/common/jobs.hpp)统一计算两条独立文本/文件通道的总任务数和内存容量，计入正在传输的任务。[文件发送](../desktop/common/files.cpp)从当前后端状态校验目标后直接向 LocalAPI 写入文件流，普通文件使用已知长度，图片和[流式 ZIP](../desktop/common/zip.cpp)无需暂存；已压缩或不可有效压缩的条目使用 STORE，其余使用 DEFLATE。先校验原生 PNG，尽量保留原始编码。收件以临时文件写入、同步、原子无覆盖发布并再次确认身份后删除核心副本。两端共用有界 HTTP 流式解析、进度合并与状态事件筛选。平台层负责文件、套接字与管道、网络接口、系统剪贴板和界面。
 

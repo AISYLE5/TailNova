@@ -2,72 +2,74 @@
 
 [简体中文](../README.md) | English
 
-Run Tailscale on rooted Android devices. Send files and text between Android, Windows, and Linux devices.
+TailNova uses Tailscale to transfer files and text between Android, Windows, and Linux, and also lets you access folders shared by computers using WebDAV.
 
 ## Installation
 
-On Android, you need an ARM64 device running Android 8.0 or later, with either Magisk or KernelSU installed. For KernelSU, the minimum version code is 10670.
+Android requires a rooted ARM64 device running Android 8.0 or later. Install the module in Magisk or KernelSU Manager (flashing from recovery is not supported); KernelSU requires version code 10670 or later. The module includes the APK and attempts to install it automatically. After rebooting, open TailNova and grant root permission.
 
-| Download | What it's for |
+| Download | Purpose |
 | --- | --- |
-| `TailNova-<version>-full.zip` | Full Android module. Includes everything you need for installation; no additional downloads are required. |
-| `TailNova-<version>.zip` | Lightweight Android module. During installation, it [downloads the Tailscale core](../feeds/tailscaled-update.json) and verifies it. |
-| `TailNova-<version>-amd64.exe` | Windows installer for AMD64 (x86-64). Choose this for most PCs. |
-| `TailNova-<version>-arm64.exe` | Windows installer for ARM64 (AArch64) devices. |
-| `TailNova-<version>-amd64.deb` | Linux package for AMD64 (x86-64). Choose this for most PCs. |
-| `TailNova-<version>-arm64.deb` | Linux package for ARM64 (AArch64) devices. |
+| `TailNova-<version>-full.zip` | Full Android module, with no additional downloads required during installation |
+| `TailNova-<version>.zip` | Lightweight Android module, includes the APK and requires an [online download](../feeds/tailscaled-update.json) during installation |
+| `TailNova-<version>.apk` | Standalone Android app installer, requires the matching module |
+| `TailNova-<version>-amd64.exe` | Windows x86-64 installer for 64-bit devices with Intel or AMD processors (common) |
+| `TailNova-<version>-arm64.exe` | Windows ARM64 installer for 64-bit ARM devices |
+| `TailNova-<version>-amd64.deb` | Linux x86-64 package for 64-bit devices with Intel or AMD processors (common) |
+| `TailNova-<version>-arm64.deb` | Linux ARM64 package for 64-bit ARM devices |
 
-The Windows and Linux clients include the Tailscale core, so you don't need to install the official Tailscale client.
+TailNova includes the Tailscale core, so you do not need to install the official client. On Android, the root module handles network connectivity and background transfers without keeping the APK running. With notification permission enabled, you can open the receive folder by tapping a file receipt notification.
 
-## File transfers
+## File transfers (Taildrop)
 
-Sign in to the same Tailscale account on both devices and keep them online.
+Devices sending and receiving files or text must be signed in to the same Tailscale account and stay online. Files are transferred through Taildrop; clipboard text is transferred directly over TCP `43821` within the Tailscale tunnel.
 
-| Action | Android | Windows | Linux |
-| --- | --- | --- | --- |
-| Send files | Select files in **Send**, or share them to TailNova from another app | Copy files and press your shortcut | Copy files and press your shortcut |
-| Send text or images | Enter text in **Send**, or send an image as a file | Copy text or an image and press your shortcut | Copy text or an image and press your shortcut |
-| Choose a recipient | Select a device when sending | Use a default device or choose each time | Use a default device or choose each time |
-| Receive transfers | Even while the screen is locked | Desktop must be unlocked | Desktop must be unlocked |
+| Action | Android | Windows & Linux |
+| --- | --- | --- |
+| Send text | Type or paste text on the **Send** page, then send it | Copy text and press the shortcut or select **Send clipboard** from the tray |
+| Send files | Select files, or share them to TailNova from another app | Copy files or folders and press the shortcut or select **Send clipboard**; you can also send files directly using `--send-files` |
+| Choose a recipient | Select each time you send | Select each time you send or set a default device |
+| Receive text | Automatically receive text and write it to the system clipboard | Automatically receive text and write it to the system clipboard |
+| Receive files | Automatically receive files even while locked | Automatically receive files even while locked |
 
-[Windows and Linux desktop guide](../desktop/README.md)
+The default desktop sending shortcut is `Ctrl+Shift+Space` and can be changed in Settings. Clipboard images are sent as PNG files, and folders as ZIP files.
 
 ## Shared folders (Taildrive)
 
-On Windows and Linux, open **Shares → My shares → Add folder** to publish a folder and select **Shared with me → Copy WebDAV address** to access another device with your own WebDAV client. On Android, open **Settings → Taildrive** and copy the same WebDAV address (`http://100.100.100.100:8080/`); use a client such as Material Files. TailNova does not browse, map or mount remote folders. No separate username or password is required; a working Taildrive policy and, on Android, the matching rooted ARM64 module are required.
+| Action | Android | Windows & Linux |
+| --- | --- | --- |
+| Share local folders | Sharing local folders is not supported | After initial authorization, select a local folder to share in **Shares** |
+| Access folders on other devices | Copy the WebDAV link and access it using a WebDAV client such as Material Files | Copy the WebDAV address and mount it as a network drive yourself |
 
-With the bundled Windows core, keep the TailNova tray running in your signed-in user session to serve shares. Closing the settings window or locking the screen does not stop sharing.
+The WebDAV address is `http://100.100.100.100:8080/`, with no separate username or password required.
 
-If Taildrive is not enabled, open https://console.tailscale.com/admin/acls/file and merge the [Taildrive settings](taildrive/setup.en.md) into your existing policy. Keep existing network and SSH rules. The example lets devices in the same tailnet read, change, or delete files in folders you explicitly share. TailNova does not request an API token, change the policy for you, or share Downloads automatically. An empty folder list alone does not mean access is disabled.
+When using the bundled core on Windows, the TailNova tray in the currently signed-in user's session starts the file-sharing service on demand, accessing folders with regular user privileges. Closing the main window or locking the screen does not interrupt sharing. Exiting the tray, signing out, or disconnecting the desktop session stops the file-sharing service. When using the official core, the official client provides the file-sharing service. See the [desktop guide](../desktop/README.md#taildrive-共享文件夹) for details.
 
-## Additional features
+## Bypass rules
 
-### Android
+On Android, **Network → Bypass rules** opens a dedicated rule management page. Rules can match a destination IPv4 address/CIDR, TCP or UDP, destination ports, and an outgoing interface. You can also specify the local IPv4 subnet to which a rule applies, enable or disable individual rules, or pause all rules. On Windows and Linux, **Network → Bypass rules** supports up to 16 destination IPv4 addresses or CIDRs. When using the bundled core and an exit node, permitted matching traffic is returned to the system's local routing. If no exit node is in use, the rules are only saved. Desktop bypass rules do not support ports, domains, or specific applications. They do not apply to the official core and cannot bypass the Tailnet, protected routes, or administrator-mandated exit nodes.
 
-- Incoming files go to the `TailNova` subfolder of Downloads by default. Choose another folder in Settings. Upgrading does not move existing files.
-- Open **Network → Bypass rules** to choose an outgoing interface by destination IPv4, protocol and port.
-- Configure routing, SSH, and wireless debugging (ADB). Check the status of local services and start or stop them.
+## Platform differences
 
-### Windows and Linux network settings
+| Feature | Android | Windows | Linux |
+| --- | --- | --- | --- |
+| Network connection | Uses the core provided by the root module; start, stop, or restart the daemon on the **System** page | Choose the official or bundled core in **Settings → Connection backend**; the two services are persistently mutually exclusive | Same as Windows, with the other service persistently masked by systemd |
+| Default receive folder | `TailNova` subfolder of the system Downloads folder; can be changed in Settings | Bundled core: `TailNova` subfolder of Downloads, configurable; official service: Downloads, not configurable in TailNova | `TailNova` subfolder of the system Downloads folder; can be changed in Settings with either core |
+| Background startup | The root module starts the background service at boot, without opening the APK | Enable **Start at boot** to start the tray receiver when the current user signs in to Windows | Enable **Start at boot** to start the background receiver when the current user signs in to the graphical desktop |
+| App and core updates | Check for updates, update, or roll back the module's tailscaled on the **System** page; the APK is installed with the module, or the matching APK can be installed manually | Check for app installer and bundled core updates separately in **Settings**; update the official core through official Tailscale | Same as Windows |
 
-**Network → Bypass rules** supports up to 16 destination IPv4 addresses/CIDRs using the bundled core with an exit node. Permitted matching traffic uses system routing. Desktop does not offer port, domain or app-level routing; the official core does not support these custom rules.
+The official desktop service and the bundled core use independent node identities. Sign in separately the first time you switch to the bundled core. Switching cores briefly interrupts the network connection, does not migrate node identities, and does not automatically start the other service when the current service stops. Closing the main window does not stop the background receiver. Exiting TailNova from the tray stops desktop transfers, while the system network service runs independently.
 
-The Network page lets you choose or advertise an exit node, allow LAN access while using one, accept Tailscale DNS, advertise or accept subnet routes, block incoming connections, open the admin or DNS console, and copy your IPv4 or IPv6 address. TailNova changes the currently active core only. Advertised routes and exit nodes may require admin approval.
+All three platforms can choose or advertise an exit node, allow LAN access while using an exit node, advertise or accept subnet routes, accept Tailscale DNS, block incoming connections, open the admin and DNS consoles, and copy the device's IPv4/IPv6 addresses. On Android, the consoles and addresses are on the **System** page; on desktop, they are on the **Network** page. Android can also manage Tailscale SSH, wireless debugging (ADB), and the web client in **Settings**.
 
-### Windows
-
-Choose the official Tailscale service or the bundled core in Settings. Only the selected service is enabled; stopping it does not start the other service. Switching restores the original official startup policy when needed. The TailNova tray holds the selected core’s normal interactive IPN session, without a separate background process. Sign in separately the first time you use the bundled core.
-
-### Linux
-
-Linux also uses one explicitly selected core with a persistent systemd mask on the other service. Ordered conflicting units prevent overlapping route cleanup and startup. Stopping one core does not activate the other. Switching back to official or uninstalling restores its original startup mode if TailNova masked it. Each core keeps its own node identity. Enable autostart to launch the background receiver when you sign in to the desktop.
+[Windows and Linux desktop guide](../desktop/README.md)
 
 ## Acknowledgments
 
-- [tailscale/tailscale](https://github.com/tailscale/tailscale) provides the `tailscaled` client API, Taildrop, and other core features.
-- [anasfanani/Magisk-Tailscaled](https://github.com/anasfanani/Magisk-Tailscaled) provided the foundation for the module design.
-- [paras-moharle/Tailscaled Reborn](https://github.com/paras-moharle/tailscaled-reborn) provided the Android port, module implementation, and update mechanism.
-- [zlib](https://zlib.net) provides ZIP/DEFLATE compression on Windows and Linux.
+- [tailscale/tailscale](https://github.com/tailscale/tailscale): the tailscaled client and core features such as Taildrop and Taildrive
+- [anasfanani/Magisk-Tailscaled](https://github.com/anasfanani/Magisk-Tailscaled): the foundation for the module design
+- [paras-moharle/Tailscaled Reborn](https://github.com/paras-moharle/tailscaled-reborn): portions of the Android app and module code
+- [zlib](https://zlib.net): ZIP/DEFLATE compression on Windows and Linux
 
 ## License
 

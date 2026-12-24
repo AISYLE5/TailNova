@@ -8,7 +8,7 @@ endif()
 target_compile_definitions(bridge PRIVATE TN_APP_VERSION="${CMAKE_MATCH_1}")
 
 # Shared Taildrive policy resources for the desktop clients.
-set(tn_raw "${CMAKE_CURRENT_LIST_DIR}/../../docs/taildrive")
+set(tn_raw "${CMAKE_CURRENT_LIST_DIR}/taildrive")
 foreach(kind IN ITEMS node grant context)
     set(src "${tn_raw}/taildrive_${kind}.txt")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${src}")
