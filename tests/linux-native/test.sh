@@ -53,6 +53,8 @@ xvfb-run -a env TN_TEST_DRIVE_HELPER="$root/tests/linux-native/workspace-fixture
 # Keep the GTK/DBus fixture out of the real desktop, config and account session.
 mkdir -p "$fixture/home" "$fixture/runtime"
 chmod 700 "$fixture/runtime"
+# Install only the existing app icon into the disposable GTK icon theme.
+install -Dm0644 "$root/desktop/linux/tailnova.png" "$fixture/home/.local/share/icons/hicolor/512x512/apps/tailnova.png"
 # Intentionally omit service directories: no portal/document filesystem should
 # be activated inside the fixture or race its cleanup when the bus exits.
 cat > "$fixture/session.conf" <<'BUS'

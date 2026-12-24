@@ -36,8 +36,15 @@ static void checkPalette(tn::Core& c, bool dark, GtkWidget* popup=nullptr){
     assert(tw==width&&th==height);
     std::vector<guchar> buf(size_t(tw)*th*4);
     gdk_texture_download(texture,buf.data(),size_t(tw)*4);
-    graphene_rect_t dot{};if(!popup)assert(gtk_widget_compute_bounds(c.heroDot,w,&dot));
-    unsigned coloredDot=0,other=0;int left=tw,top=th,right=0,bottom=0;
+    graphene_rect_t dot{},logo{};
+    if(!popup){
+        assert(gtk_widget_compute_bounds(c.heroDot,w,&dot));
+        auto brand=GTK_WIDGET(g_object_get_data(G_OBJECT(c.window),"tn-app-logo"));
+        assert(GTK_IS_IMAGE(brand)&&gtk_widget_get_mapped(brand));
+        assert(std::string(gtk_image_get_icon_name(GTK_IMAGE(brand)))=="tailnova");
+        assert(gtk_widget_compute_bounds(brand,w,&logo));
+    }
+    unsigned coloredDot=0,coloredLogo=0,other=0;int left=tw,top=th,right=0,bottom=0;
     // Window snapshots include a narrow client-side decoration outside the content box.
     constexpr int decoration=8;
     for(int y=0;y<th;++y)for(int x=0;x<tw;++x){
@@ -45,11 +52,13 @@ static void checkPalette(tn::Core& c, bool dark, GtkWidget* popup=nullptr){
         if(std::max({p[0],p[1],p[2]})-std::min({p[0],p[1],p[2]})<=4)continue;
         if(!popup&&x>=dot.origin.x-decoration&&x<=dot.origin.x+dot.size.width+decoration&&
            y>=dot.origin.y-decoration&&y<=dot.origin.y+dot.size.height+decoration&&p[1]>p[0]&&p[1]>p[2]){++coloredDot;continue;}
+        if(!popup&&x>=logo.origin.x-decoration&&x<=logo.origin.x+logo.size.width+decoration&&
+           y>=logo.origin.y-decoration&&y<=logo.origin.y+logo.size.height+decoration){++coloredLogo;continue;}
         ++other;left=std::min(left,x);top=std::min(top,y);right=std::max(right,x);bottom=std::max(bottom,y);
     }
     if(other)g_printerr("Status label %.1f,%.1f + %.1fx%.1f; colored=%u\n",dot.origin.x,dot.origin.y,dot.size.width,dot.size.height,coloredDot);
     if(other)g_printerr("Unexpected color (%s): %u pixels, bounds %d,%d..%d,%d\n",dark?"dark":"light",other,left,top,right,bottom);
-    assert(!other&&(popup||coloredDot));
+    assert(!other&&(popup||(coloredDot&&coloredLogo>16)));
     g_object_unref(texture);gsk_render_node_unref(node);g_object_unref(paintable);
 }
 static void savePage(GtkWindow* window,const char* page){
@@ -113,6 +122,7 @@ static void resizeWindow(tn::Core& c){
         assert(barsReady());
         assert((gtk_menu_button_get_icon_name(GTK_MENU_BUTTON(c.deviceButton))!=nullptr)==small);
         assert((gtk_button_get_icon_name(GTK_BUTTON(c.accountButton))!=nullptr)==small);
+        for(auto icon:c.rowIcons)assert(gtk_widget_get_visible(icon)==!small);
         for(auto* action:{c.accountButton,c.coreUpdateButton}){
             graphene_rect_t r{};assert(gtk_widget_compute_bounds(action,scroll,&r));
             assert(r.size.width>12 && r.origin.x>=0 && r.origin.x+r.size.width<=gtk_widget_get_width(scroll)+1);
@@ -193,6 +203,8 @@ int main(int argc,char** argv){
         if(titles.back()=="Tailscale core")assert(row==core.coreVersionRow && !gtk_widget_get_sensitive(core.coreUpdateButton));
     }
     assert((titles==std::vector<std::string>{"Account","Connection backend","Default sending device","Receive folder","Start at boot","TailNova version","Tailscale core","Set shortcut"}));
+    assert(core.rowIcons.size()==titles.size()+tn::ui::networkCount);
+    for(auto icon:core.rowIcons)assert(GTK_IS_IMAGE(icon)&&strcmp(gtk_image_get_icon_name(GTK_IMAGE(icon)),"tailnova"));
     assert(GTK_IS_MENU_BUTTON(core.deviceButton) && std::string(gtk_menu_button_get_label(GTK_MENU_BUTTON(core.deviceButton)))=="Select");
     assert(gtk_widget_get_next_sibling(settings)==nullptr); // no bottom send card or button
     auto net=tn::parseStatus(R"({"BackendState":"NeedsLogin","Version":"1.106.6-test-build"})");

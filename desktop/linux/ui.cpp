@@ -392,6 +392,7 @@ void setCompact(Core& c,bool small,GtkWidget* page){
     }
 
     for(auto pane:c.pageBodies){gtk_widget_set_margin_start(pane,small?ui::compactInset:ui::inset);gtk_widget_set_margin_end(pane,small?ui::compactInset:ui::inset);}
+    for(auto icon:c.rowIcons)gtk_widget_set_visible(icon,!small);
     syncBackendButton(c);
     for(const auto& a:c.adaptiveActions)presentAction(a.widget,a.label,a.icon,a.context,small);
     accountAction(c);
@@ -611,6 +612,16 @@ struct GtkView {
         default:return;
         }
         if(ADW_IS_ACTION_ROW(widget)){
+            constexpr const char* settingsIcons[]={
+                "avatar-default-symbolic","computer-symbolic","network-workgroup-symbolic","folder-symbolic",
+                "folder-remote-symbolic","system-shutdown-symbolic","view-refresh-symbolic",
+                "emblem-system-symbolic","input-keyboard-symbolic"};
+            auto icon=gtk_image_new_from_icon_name(ui::networkControl(spec.control)?"network-wired-symbolic":settingsIcons[int(spec.control)]);
+            gtk_image_set_pixel_size(GTK_IMAGE(icon),18);
+            gtk_widget_add_css_class(icon,"dim-label");
+            gtk_widget_set_valign(icon,GTK_ALIGN_CENTER);
+            adw_action_row_add_prefix(ADW_ACTION_ROW(widget),icon);
+            core.rowIcons.push_back(icon);
             adw_action_row_set_title_lines(ADW_ACTION_ROW(widget),ui::networkControl(spec.control)?2:1);
             adw_action_row_set_subtitle_lines(ADW_ACTION_ROW(widget),2);
         }
@@ -693,6 +704,7 @@ void buildWindow(Core& core,const char* driveHelper) {
     core.window = GTK_WINDOW(window);
     gtk_widget_add_css_class(window,"tn-window");
     gtk_window_set_title(core.window, title);
+    gtk_window_set_icon_name(core.window,"tailnova");
     gtk_window_set_default_size(core.window,800,610);
     gtk_widget_set_size_request(window,ui::minWidth,ui::minHeight);
     g_signal_connect(window, "close-request", G_CALLBACK(onCloseRequest), &core);
@@ -702,6 +714,11 @@ void buildWindow(Core& core,const char* driveHelper) {
     GtkWidget* toolbar = adw_toolbar_view_new();
     GtkWidget* header = adw_header_bar_new();
     adw_header_bar_set_show_title(ADW_HEADER_BAR(header), TRUE);
+    auto brand=gtk_image_new_from_icon_name("tailnova");
+    gtk_image_set_pixel_size(GTK_IMAGE(brand),28);
+    gtk_widget_set_valign(brand,GTK_ALIGN_CENTER);
+    adw_header_bar_pack_start(ADW_HEADER_BAR(header),brand);
+    g_object_set_data(G_OBJECT(window),"tn-app-logo",brand);
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar), header);
 
     auto* stack=GTK_STACK(gtk_stack_new());gtk_stack_set_hhomogeneous(stack,FALSE);gtk_stack_set_vhomogeneous(stack,FALSE);
@@ -725,7 +742,7 @@ void buildWindow(Core& core,const char* driveHelper) {
         gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll),GTK_WIDGET(col));
         gtk_stack_add_titled(stack,scroll,id,ui::sections[index].get());
     };
-    core.pageBodies.clear();core.heroDots.clear();core.heroSubtitles.clear();
+    core.pageBodies.clear();core.heroDots.clear();core.heroSubtitles.clear();core.rowIcons.clear();
     auto group=[&](ui::Page which){
         auto box=gtk_box_new(GTK_ORIENTATION_VERTICAL,9);gtk_widget_add_css_class(box,"tn-page");
         gtk_widget_set_margin_start(box,ui::inset);gtk_widget_set_margin_end(box,ui::inset);

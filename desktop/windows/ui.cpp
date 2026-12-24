@@ -75,6 +75,8 @@ struct Window:Canvas {
     ui::Page page=ui::Page::Settings;
     HWND tabs[ui::pageCount]{},clip{},drive{};std::shared_ptr<void> driveState;
     HINSTANCE fixtureResources{};bool fixture=false;
+    HICON brandIcon=nullptr;int brandPixels=0;
+    ~Window(){if(brandIcon)DestroyIcon(brandIcon);}
     int bar=0,driveHeight=660,returnScroll=0,driveViewHeight=-1;bool formLayout=false,guideOnly=false;
 #include "scroll-rail.inc"
     void controls(){
@@ -366,7 +368,6 @@ struct Window:Canvas {
     void rowIcon(ui::Control control,float y,int height){
         constexpr const wchar_t* glyphs[]={L"\uE77B",L"\uE950",L"\uE772",L"\uE8B7",L"\uE72D",L"\uE7E8",L"\uE895",L"\uE713",L"\uE765"};
         float x=pad+12,cy=y+height/2.f;
-        box({x,cy-15,x+30,cy+15},10,c.bg);
         if(control==ui::Control::Folder)folder(x+6,cy-9,c.muted);
         else text(ui::networkControl(control)?L"\uE774":glyphs[(int)control],{x,cy-15,x+30,cy+15},c.muted,Symbol,true);
     }
@@ -511,18 +512,24 @@ struct Window:Canvas {
         dc->SetTransform(D2D1::Matrix3x2F::Translation(origin,float(bar-scroll)));
         if(page==ui::Page::Shares){if(!formLayout&&!guideOnly)header();}else ui::section(*this,page,compact);
         if (open && !model.busy()) picker();
+        bool showBrand=bar&&width>625;
         if(bar){
             dc->SetTransform(D2D1::Matrix3x2F::Identity());
             dc->FillRectangle({0,0,width,float(bar)},paint(c.bg));
-            if(width>625){
-                float cy=bar/2.f;
-                box({18,cy-14,46,cy+14},10,c.panel);
-                for(int j=0;j<3;j++)for(int k=0;k<3;k++)if(j+k!=0&&j+k!=4)
-                    dc->FillEllipse(D2D1::Ellipse({26.f+j*5.5f,cy-5.5f+k*5.5f},1.65f,1.65f),paint(c.ink));
-                text(L"TailNova",{54,0,155,float(bar)},c.ink,Heading);
-            }
+            if(showBrand)text(L"TailNova",{54,0,155,float(bar)},c.ink,Heading);
         }
-        if (FAILED(dc->EndDraw())) dc.Reset();
+        if(FAILED(dc->EndDraw())){dc.Reset();return;}
+        if(showBrand){
+            int pixels=MulDiv(28,dpi,96);
+            if(brandPixels!=pixels){
+                if(brandIcon)DestroyIcon(brandIcon);
+                brandPixels=pixels;
+                brandIcon=static_cast<HICON>(LoadImageW(fixtureResources?fixtureResources:GetModuleHandleW(nullptr),
+                    MAKEINTRESOURCEW(101),IMAGE_ICON,pixels,pixels,LR_DEFAULTCOLOR));
+            }
+            if(brandIcon)DrawIconEx(h,r.left+MulDiv(18,dpi,96),r.top+(MulDiv(bar,dpi,96)-pixels)/2,
+                brandIcon,pixels,pixels,0,nullptr,DI_NORMAL);
+        }
     }
     wstring chooseFolder() {
         ComPtr<IFileOpenDialog> dialog;
@@ -1017,6 +1024,26 @@ void verifyWindowResize() {
         s.coreSwitch->code=8;s.coreSwitch->ready=true;s.switchLoaded();
         require(!s.coreSwitch&&IsWindowEnabled(s.tabs[(int)ui::Page::Shares])&&s.coreNotice==ui::backendResult(8));
         s.coreNotice.clear();s.model=std::move(old);
+    }
+    { // Render the real bundled brand icon, not a substitute glyph.
+        auto outer=windowSize(840,630,s.dpi);
+        SetWindowPos(wnd,nullptr,0,0,outer.cx,outer.cy,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOMOVE);
+        RECT r{};GetClientRect(wnd,&r);
+        HDC offscreen=CreateCompatibleDC(nullptr);
+        BITMAPINFO bi{};bi.bmiHeader={sizeof(BITMAPINFOHEADER),r.right,-r.bottom,1,32,BI_RGB};
+        void* data=nullptr;auto bitmap=CreateDIBSection(offscreen,&bi,DIB_RGB_COLORS,&data,nullptr,0);
+        require(offscreen&&bitmap&&data);
+        auto previous=SelectObject(offscreen,bitmap);
+        Finally free{[&]{SelectObject(offscreen,previous);DeleteObject(bitmap);DeleteDC(offscreen);}};
+        s.draw(offscreen,r);GdiFlush();
+        require(s.brandIcon&&s.brandPixels==MulDiv(28,s.dpi,96));
+        const auto* pixels=static_cast<const DWORD*>(data);
+        int x0=MulDiv(18,s.dpi,96),y0=(MulDiv(s.bar,s.dpi,96)-s.brandPixels)/2,colors=0;
+        for(int y=y0;y<y0+s.brandPixels;++y)for(int x=x0;x<x0+s.brandPixels;++x){
+            auto p=pixels[y*r.right+x];
+            if(GetRValue(p)!=GetGValue(p)||GetGValue(p)!=GetBValue(p))++colors;
+        }
+        require(colors>s.brandPixels*s.brandPixels/4);
     }
     wchar_t previewDir[32768]{};
     if(GetEnvironmentVariableW(L"TN_TEST_WORKSPACE_PREVIEW",previewDir,32768)){

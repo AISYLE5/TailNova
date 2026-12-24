@@ -152,6 +152,8 @@ void renderPreview(UINT dpi, bool dark, bool zh, int pageWidth=ui::defaultWidth,
     int edge = std::max(0, pageWidth - ui::maxPageWidth) / 2 + pad;
     require(color(edge - 6) == color(0) && color(pageWidth - edge + 6) == color(0));
     require(color(edge + 6) != color(0) && color(pageWidth - edge - 6) != color(0));
+    // The settings glyph lies directly on the card. No separate white tile.
+    if(pageWidth>=ui::compactBelow)require(color(edge+16)==color(edge+6));
 
     SelectObject(dc, previous);
     DeleteObject(bitmap);

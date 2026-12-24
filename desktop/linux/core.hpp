@@ -61,7 +61,7 @@ public:
     GtkWidget* toastOverlay = nullptr;
     GtkWidget* heroSubtitle = nullptr;
     GtkWidget* heroDot = nullptr;
-    vector<GtkWidget*> pageBodies, heroDots, heroSubtitles;
+    vector<GtkWidget*> pageBodies, heroDots, heroSubtitles, rowIcons;
     GtkWidget *backendRow=nullptr,*backendButton=nullptr,*backendCancel=nullptr;
     Backend confirmBackend=Backend::Unavailable;
     bool switchPending=false,switchDialog=false,coreUpdatePending=false;
