@@ -41,7 +41,6 @@ for file in LICENSE THIRD-PARTY.md seed.json; do
     install -m 0644 "$seed/$file" "$stage/usr/lib/tailnova/core/$file"
 done
 install -m 0644 "$root/desktop/linux/tailnova-core.service" "$stage/usr/lib/systemd/system/"
-install -Dm 0644 "$root/desktop/linux/50-tailnova-official-first.conf" "$stage/usr/lib/systemd/system/tailscaled.service.d/50-tailnova-official-first.conf"
 install -m 0755 "$(dirname "$binary")/tailnova-backend" "$stage/usr/lib/tailnova/tailnova-backend"
 for hook in preinst prerm; do install -m 0755 "$root/desktop/linux/package-prepare" "$stage/DEBIAN/$hook"; done
 for hook in postinst postrm; do install -m 0755 "$root/desktop/linux/$hook" "$stage/DEBIAN/$hook"; done

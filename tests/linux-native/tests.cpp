@@ -118,14 +118,20 @@ int main(int argc, char** argv) {
     }
     try {
         resetRuntime();
-        static_assert(classifyBackend("loaded","active")==Backend::Official);
-        static_assert(classifyBackend("loaded","inactive")==Backend::Private);
-        static_assert(classifyBackend("not-found","inactive")==Backend::Private);
-        static_assert(classifyBackend("masked","inactive")==Backend::Private);
-        static_assert(classifyBackend("loaded","activating")==Backend::Unavailable);
-        static_assert(classifyBackend("loaded","deactivating")==Backend::Unavailable);
-        static_assert(classifyBackend("error","active")==Backend::Unavailable);
-        static_assert(classifyBackend("loaded","failed")==Backend::Unavailable);
+        static_assert(classifyUnit("loaded","active","enabled")==CoreUnit::Running);
+        static_assert(classifyUnit("loaded","inactive","disabled")==CoreUnit::Stopped);
+        static_assert(classifyUnit("not-found","inactive","")==CoreUnit::Blocked);
+        static_assert(classifyUnit("masked","inactive","masked")==CoreUnit::Blocked);
+        static_assert(classifyUnit("masked","active","masked")==CoreUnit::Unknown);
+        static_assert(classifyUnit("masked","inactive","masked-runtime")==CoreUnit::Unknown);
+        static_assert(classifyUnit("loaded","activating","enabled")==CoreUnit::Changing);
+        static_assert(classifyUnit("loaded","deactivating","enabled")==CoreUnit::Changing);
+        static_assert(classifyUnit("loaded","failed","enabled")==CoreUnit::Stopped);
+        static_assert(classifyBackend(CoreUnit::Running,CoreUnit::Blocked)==Backend::Official);
+        static_assert(classifyBackend(CoreUnit::Blocked,CoreUnit::Running)==Backend::Private);
+        static_assert(classifyBackend(CoreUnit::Blocked,CoreUnit::Stopped)==Backend::Unavailable);
+        static_assert(classifyBackend(CoreUnit::Running,CoreUnit::Stopped)==Backend::Unavailable);
+        static_assert(classifyBackend(CoreUnit::Running,CoreUnit::Running)==Backend::Unavailable);
         testLocalStatus();
         testPeerStatus();
         testNetworkPreferences();

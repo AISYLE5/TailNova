@@ -1,16 +1,13 @@
 #!/bin/sh
 set -eu
 if [ "$1" = configure ]; then
-    deb-systemd-helper unmask tailnova-core.service >/dev/null || true
-    if deb-systemd-helper --quiet was-enabled tailnova-core.service; then
-        deb-systemd-helper enable tailnova-core.service >/dev/null
-    else
-        deb-systemd-helper update-state tailnova-core.service >/dev/null
-    fi
     if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
-        systemctl daemon-reload
-        # Never stop, restart or enable the user's official service. The
-        # private unit's ExecCondition permits startup only when it is safe.
-        deb-systemd-invoke restart tailnova-core.service
+        action=configure-upgrade
+        if [ -z "${2:-}" ]; then action=configure-fresh; fi
+        /usr/lib/tailnova/tailnova-update --package-service "$action"
+    else
+        # Offline images never start or alter a host service. Leave the private
+        # unit blocked until the user selects a core on the running system.
+        systemctl --root="${DPKG_ROOT:-/}" mask tailnova-core.service
     fi
 fi

@@ -15,7 +15,6 @@ type fakeHandoff struct {
 	checkFail   string
 	prepareFail string
 	checks      []string
-	onStop      bool
 }
 
 func (f *fakeHandoff) state(k string) (unitState, error) { return f.states[k], nil }
@@ -38,11 +37,6 @@ func (f *fakeHandoff) change(k string, on bool) error {
 	v := f.states[k]
 	v.running = on
 	f.states[k] = v
-	if !on && k == "official" && f.onStop {
-		v = f.states["private"]
-		v.running = true
-		f.states["private"] = v
-	}
 	return nil
 }
 func (f *fakeHandoff) check(k string) error {
@@ -51,66 +45,6 @@ func (f *fakeHandoff) check(k string) error {
 		return errors.New("not ready")
 	}
 	return nil
-}
-func TestInteractiveHandoff(t *testing.T) {
-	for _, tc := range []struct {
-		name, target       string
-		off, priv, restart bool
-		ops                []string
-	}{
-
-		{"linux to official", "official", false, true, false, []string{"stop private", "start official"}},
-
-		{"linux automatic resume", "private", true, false, true, []string{"stop official"}},
-		{"linux private", "private", true, false, false, []string{"stop official", "start private"}},
-		{"already official", "official", true, false, false, nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := fakeHandoff{states: map[string]unitState{"official": {true, tc.off, true}, "private": {true, tc.priv, true}}, onStop: tc.restart}
-			if e := handoff(tc.target, &f); e != nil || !reflect.DeepEqual(tc.ops, f.log) {
-				t.Fatalf("%v %v", e, f.log)
-			}
-		})
-	}
-	for _, v := range []unitState{{}, {true, false, false}} {
-		f := fakeHandoff{states: map[string]unitState{"official": v, "private": {true, true, true}}}
-		if !errors.Is(handoff("official", &f), missingCore) || len(f.log) != 0 {
-			t.Fatalf("touched existing connection: %v", f.log)
-		}
-	}
-	for _, k := range []string{"official", "private"} {
-		orig := map[string]unitState{"official": {true, k == "private", true}, "private": {true, k == "official", true}}
-		f := fakeHandoff{states: map[string]unitState{"official": orig["official"], "private": orig["private"]}, checkFail: k}
-		if e := handoff(k, &f); !errors.Is(e, switchRestored) || !reflect.DeepEqual(f.states, orig) {
-			t.Fatalf("rollback %s %v %v", k, e, f.states)
-		}
-	}
-}
-
-func TestSwitchPreflightAndRecovery(t *testing.T) {
-	original := func() map[string]unitState {
-		return map[string]unitState{"official": {true, false, true}, "private": {true, true, true}}
-	}
-	f := fakeHandoff{states: original(), prepareFail: "official"}
-	if e := handoff("official", &f); !errors.Is(e, missingCore) || len(f.log) != 0 {
-		t.Fatal(e, f.log)
-	}
-	f = fakeHandoff{states: original(), fail: "stop private"}
-	if e := handoff("official", &f); e == nil || len(f.log) != 1 || len(f.checks) != 0 {
-		t.Fatal(e, f.log, f.checks)
-	}
-	f = fakeHandoff{states: original(), checkFail: "official"}
-	if e := handoff("official", &f); !errors.Is(e, switchRestored) || !reflect.DeepEqual(f.states, original()) || !reflect.DeepEqual(f.checks, []string{"official", "private"}) {
-		t.Fatal(e, f.states, f.checks)
-	}
-	f = fakeHandoff{states: original(), checkFail: "both"}
-	if e := handoff("official", &f); !errors.Is(e, switchRollbackFailed) {
-		t.Fatal(e)
-	}
-	f = fakeHandoff{states: original(), fail: "start official"}
-	if e := handoff("official", &f); !errors.Is(e, switchRestored) || !reflect.DeepEqual(f.states, original()) {
-		t.Fatal(e, f.states)
-	}
 }
 func TestDaemonIdentity(t *testing.T) {
 	for _, c := range []struct {
@@ -161,7 +95,7 @@ func (f *policyFixture) change(k string, on bool) error {
 	if on && (f.states[opposite(k)].startable || f.states[opposite(k)].running) {
 		return errors.New("overlapping enabled or running cores")
 	}
-	if !on && f.states[k].startable {
+	if !on && f.states[k].startable && f.states[opposite(k)].startable {
 		return errors.New("stopping a restartable core")
 	}
 	if !on && f.pending == k {
@@ -169,7 +103,7 @@ func (f *policyFixture) change(k string, on bool) error {
 	}
 	return f.fakeHandoff.change(k, on)
 }
-func TestExclusiveWindowsHandoff(t *testing.T) {
+func TestExclusiveHandoff(t *testing.T) {
 	fresh := func() *policyFixture {
 		return &policyFixture{fakeHandoff: fakeHandoff{states: map[string]unitState{"official": {true, true, true}, "private": {true, false, false}}}, modes: map[string]uint32{"official": modeManual, "private": modeDisabled}}
 	}
@@ -213,6 +147,46 @@ func TestExclusiveRollbackBothInitiallyStopped(t *testing.T) {
 	}
 	f = &policyFixture{fakeHandoff: fakeHandoff{states: map[string]unitState{"private": {true, false, false}}, checkFail: "private"}, modes: map[string]uint32{"private": modeDisabled}}
 	if e := handoff("private", f); !errors.Is(e, switchRestored) || f.states["private"].running || f.modes["private"] != modeDisabled {
+		t.Fatal(e, f)
+	}
+}
+
+func TestExclusivePreflightAndPackageSelection(t *testing.T) {
+	original := func() *policyFixture {
+		return &policyFixture{fakeHandoff: fakeHandoff{states: map[string]unitState{
+			"official": {true, false, true}, "private": {true, true, false}},
+		}, modes: map[string]uint32{"official": modeManual, "private": modeDisabled}}
+	}
+	f := original()
+	f.prepareFail = "official"
+	if e := handoff("official", f); !errors.Is(e, missingCore) || len(f.log) != 0 {
+		t.Fatal(e, f.log)
+	}
+	f = original()
+	f.states["official"] = unitState{}
+	if e := handoff("official", f); !errors.Is(e, missingCore) || len(f.log) != 0 {
+		t.Fatal(e, f.log)
+	}
+	// Installer must not start a deliberately stopped official service.
+	f = original()
+	f.states["private"] = unitState{true, false, true}
+	f.modes["private"] = modeAutomatic
+	if e := handoffTo("official", f, false, false, 0); e != nil || f.states["official"].running || f.states["private"].running || f.modes["private"] != modeDisabled {
+		t.Fatal(e, f)
+	}
+	// A selected running private daemon is restarted only after the official
+	// service is blocked, even when its pre-upgrade startup mode was unsafe.
+	f = original()
+	f.states["private"] = unitState{true, true, true}
+	f.modes["private"] = modeAutomatic
+	if e := handoffTo("private", f, true, true, 0); e != nil || !f.states["private"].running || f.modes["official"] != modeDisabled {
+		t.Fatal(e, f)
+	}
+	f = original()
+	f.states["private"] = unitState{true, true, true}
+	f.modes["private"] = modeAutomatic
+	f.fail = "start official"
+	if e := handoff("official", f); !errors.Is(e, switchRestored) || !f.states["private"].running || f.modes["official"] != modeDisabled {
 		t.Fatal(e, f)
 	}
 }

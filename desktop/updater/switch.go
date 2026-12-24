@@ -10,15 +10,15 @@ import (
 
 type unitState struct{ present, running, startable bool }
 type switchServices interface {
+	startupPolicy
 	state(string) (unitState, error)
 	prepare(string) error
 	change(string, bool) error
 	check(string) error
 }
 
-// Windows services can be prevented from restarting through SCM recovery,
-// boot, or the official tray. Keep the inactive service disabled, not merely
-// stopped. Linux has its own systemd ordering rules.
+// Both systems block the inactive service from all normal starts and recovery.
+// Windows uses SCM Disabled; Linux uses a persistent systemd mask.
 type startupPolicy interface {
 	mode(string) (uint32, error)
 	setMode(string, uint32) error
@@ -33,7 +33,7 @@ const (
 	modeDisabled  uint32 = 4
 )
 
-var missingCore = errors.New("target core service is not installed or is disabled")
+var missingCore = errors.New("target core service is not installed or could not be verified")
 var switchRollbackFailed = errors.New("could not restore previous service state")
 var switchRestored = errors.New("target not ready; original service state restored")
 
@@ -73,9 +73,8 @@ func preflight(target string, ops switchServices) (servicePair, error) {
 	if e != nil {
 		return p, e
 	}
-	_, exclusive := ops.(startupPolicy)
 	want := p.get(target)
-	if !want.present || (!exclusive && !want.running && !want.startable) {
+	if !want.present {
 		return p, missingCore
 	}
 	if e := ops.prepare(target); e != nil {
@@ -83,9 +82,6 @@ func preflight(target string, ops switchServices) (servicePair, error) {
 	}
 	other := opposite(target)
 	if p.get(other).running {
-		if !exclusive && !p.get(other).startable {
-			return p, errors.New("source service cannot be restarted")
-		}
 		if e := ops.prepare(other); e != nil {
 			return p, e
 		}
@@ -93,33 +89,32 @@ func preflight(target string, ops switchServices) (servicePair, error) {
 	return p, nil
 }
 
-// Disable the previous Windows service before stopping it; only after its
-// worker has exited may the target be enabled. Never restore two running (or
-// two boot-enabled) services, even if the initial system was already conflicted.
+// Block the previous service before stopping it; only after its worker has
+// exited may the target be enabled. Never restore two running or startable
+// services, even if the initial configuration was already conflicted.
 func handoff(target string, ops switchServices) error {
+	return handoffTo(target, ops, true, false, 0)
+}
+
+// Package configuration may preserve an intentionally stopped core or restart
+// the selected bundled service after replacing its executable.
+func handoffTo(target string, ops switchServices, run, restart bool, desiredMode uint32) error {
 	prior, e := preflight(target, ops)
 	if e != nil {
 		return e
 	}
-	policy, exclusive := ops.(startupPolicy)
+	policy := ops
 	modes := map[string]uint32{}
-	if exclusive {
-		for _, k := range []string{"official", "private"} {
-			if !prior.get(k).present {
-				continue
-			}
+	for _, k := range []string{"official", "private"} {
+		if prior.get(k).present {
 			if modes[k], e = policy.mode(k); e != nil {
 				return e
 			}
 		}
 	}
-	other := opposite(target)
-	if prior.selected(target) && (!exclusive || (modes[target] != modeDisabled && (!prior.get(other).present || modes[other] == modeDisabled))) {
-		return ops.check(target)
-	}
 	changed := false
 	setMode := func(k string, mode uint32) error {
-		if !exclusive || !prior.get(k).present {
+		if !prior.get(k).present {
 			return nil
 		}
 		m, e := policy.mode(k)
@@ -144,9 +139,6 @@ func handoff(target string, ops switchServices) error {
 		return e
 	}
 	enable := func(k string, mode uint32) error {
-		if !exclusive {
-			return nil
-		}
 		if mode == modeDisabled || mode == 0 {
 			var e error
 			mode, e = policy.enableMode(k)
@@ -167,14 +159,11 @@ func handoff(target string, ops switchServices) error {
 
 		// The Windows implementation also waits for orphaned daemon processes
 		// when the service manager already reports STOPPED.
-		if st.running || exclusive {
-			e = ops.change(k, false)
-			if e == nil && st.running {
-				changed = true
-			}
-			return e
+		e = ops.change(k, false)
+		if e == nil && st.running {
+			changed = true
 		}
-		return nil
+		return e
 	}
 	start := func(k string) error {
 		st, e := ops.state(k)
@@ -193,13 +182,18 @@ func handoff(target string, ops switchServices) error {
 		}
 		return e
 	}
-	selectCore := func(k string, mode uint32, run bool) error {
+	selectCore := func(k string, mode uint32, run, restart bool) error {
 		o := opposite(k)
 		if e := setMode(o, modeDisabled); e != nil {
 			return e
 		}
 		if e := stop(o); e != nil {
 			return e
+		}
+		if restart && run {
+			if e := stop(k); e != nil {
+				return e
+			}
 		}
 		if e := enable(k, mode); e != nil {
 			return e
@@ -221,26 +215,22 @@ func handoff(target string, ops switchServices) error {
 		if now.get(o).running || now.get(k).running != run {
 			return errors.New("service state changed during handoff")
 		}
-		if exclusive {
-			if now.get(o).present && now.get(o).startable || !now.get(k).startable {
-				return errors.New("service startup policy changed during handoff")
-			}
-			if e := policy.finishPolicy(k); e != nil {
-				return e
-			}
+		if now.get(o).present && now.get(o).startable || !now.get(k).startable {
+			return errors.New("service startup policy changed during handoff")
+		}
+		if e := policy.finishPolicy(k); e != nil {
+			return e
 		}
 		return nil
 	}
 	restore := func() (bool, error) {
 		now, e := inspect(ops)
 		if e == nil && now.equalRunning(prior) && !changed {
-			if exclusive {
-				for k, m := range modes {
-					actual, e := policy.mode(k)
-					if e != nil || actual != m {
-						changed = true
-						break
-					}
+			for k, m := range modes {
+				actual, e := policy.mode(k)
+				if e != nil || actual != m {
+					changed = true
+					break
 				}
 			}
 			if !changed {
@@ -248,26 +238,26 @@ func handoff(target string, ops switchServices) error {
 			}
 		}
 		if prior.off.running {
-			return true, selectCore("official", modes["official"], true)
+			return true, selectCore("official", modes["official"], true, false)
 		}
 		if prior.priv.running {
-			return true, selectCore("private", modes["private"], true)
+			return true, selectCore("private", modes["private"], true, false)
 		}
 		// Neither service was running. Block any queued restart before stopping
 		// either, and do not activate either on rollback.
 		if e := setMode(target, modeDisabled); e != nil {
 			return false, e
 		}
-		if e := setMode(other, modeDisabled); e != nil {
-			return false, e
-		}
 		if e := stop(target); e != nil {
 			return false, e
 		}
-		if e := stop(other); e != nil {
+		if e := setMode(opposite(target), modeDisabled); e != nil {
 			return false, e
 		}
-		if exclusive {
+		if e := stop(opposite(target)); e != nil {
+			return false, e
+		}
+		{
 			// Restore the original selection, or resolve an already unsafe
 			// double-auto-start configuration in favor of official.
 			k := "private"
@@ -284,12 +274,15 @@ func handoff(target string, ops switchServices) error {
 				return true, nil
 			}
 			if prior.get(k).present {
-				return true, selectCore(k, modes[k], false)
+				return true, selectCore(k, modes[k], false, false)
 			}
 		}
 		return true, nil
 	}
-	if e := selectCore(target, modes[target], true); e != nil {
+	if desiredMode == 0 {
+		desiredMode = modes[target]
+	}
+	if e := selectCore(target, desiredMode, run, restart); e != nil {
 		restored, r := restore()
 		if r != nil {
 			return fmt.Errorf("%w: %v; original failure: %v", switchRollbackFailed, r, e)

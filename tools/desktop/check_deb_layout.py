@@ -6,7 +6,7 @@ import sys
 import tarfile
 
 REQUIRED = {".", "usr", "usr/lib/tailnova", "usr/share/nautilus-python",
-            "usr/share/nautilus-python/extensions", "usr/lib/systemd/system/tailscaled.service.d"}
+            "usr/share/nautilus-python/extensions", "usr/lib/systemd/system"}
 
 def check_stream(stream):
     seen = set()

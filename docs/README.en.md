@@ -56,7 +56,7 @@ Choose the official Tailscale service or the bundled core in Settings. Only the 
 
 ### Linux
 
-TailNova uses the official Tailscale connection and device list while its service is running. When the service is stopped or not installed, TailNova uses its bundled core with a separate node identity. Enable autostart to launch the background receiver when you sign in to the desktop.
+Linux also uses one explicitly selected core with a persistent systemd mask on the other service. Ordered conflicting units prevent overlapping route cleanup and startup. Stopping one core does not activate the other. Switching back to official or uninstalling restores its original startup mode if TailNova masked it. Each core keeps its own node identity. Enable autostart to launch the background receiver when you sign in to the desktop.
 
 ## Acknowledgments
 

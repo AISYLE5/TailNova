@@ -233,3 +233,5 @@ func (s platformService) check(k string) error {
 	}
 	return check()
 }
+
+func packageServiceCLI(string, []string) int { return 2 }

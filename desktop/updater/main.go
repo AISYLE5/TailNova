@@ -606,6 +606,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, e)
 		os.Exit(1)
 	}
+	if len(args) > 0 && args[0] == "--package-service" {
+		os.Exit(packageServiceCLI(root, args))
+	}
 	if len(args) > 0 && (args[0] == "--switch-core" || args[0] == "--apply-core") {
 		os.Exit(switchCLI(root, args))
 	}

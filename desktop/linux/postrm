@@ -1,7 +1,13 @@
 #!/bin/sh
 set -eu
 case "$1" in
-    remove) deb-systemd-helper mask tailnova-core.service >/dev/null || true ;;
-    purge) deb-systemd-helper purge tailnova-core.service >/dev/null || true ;;
+    remove|purge)
+        # The absent TailNova vendor unit must not leave behind a persistent
+        # mask. Only remove the exact app-owned unit name and /dev/null target.
+        root=${DPKG_ROOT:-}
+        mask="$root/etc/systemd/system/tailnova-core.service"
+        if [ "$(readlink "$mask" 2>/dev/null || :)" = /dev/null ]; then rm -f -- "$mask"; fi
+        deb-systemd-helper purge tailnova-core.service >/dev/null || true
+        if [ -z "$root" ] && [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
+        ;;
 esac
-if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then systemctl daemon-reload; fi

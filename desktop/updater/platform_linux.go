@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -69,14 +70,14 @@ func (s platformService) active() (bool, error) {
 	if e != nil {
 		return false, e
 	}
-	if !st.present || !st.startable {
+	if !st.present {
 		return false, missingCore
 	}
 	return st.running, nil
 }
-func (s platformService) stop() error    { _, e := systemctl("stop", "tailnova-core.service"); return e }
-func (s platformService) start() error   { _, e := systemctl("start", "tailnova-core.service"); return e }
-func (s platformService) healthy() error { return health(s.root) }
+func (s platformService) stop() error    { return s.change("private", false) }
+func (s platformService) start() error   { return s.change("private", true) }
+func (s platformService) healthy() error { return s.check("private") }
 
 func notice(zh bool, s string) {
 	exec.Command("/usr/bin/zenity", "--info", "--no-markup", "--title=TailNova", "--width=420", "--text="+s).Run()
@@ -123,11 +124,78 @@ func unitFor(k string) string {
 	}
 	return "tailnova-core.service"
 }
-func (s platformService) state(k string) (unitState, error) {
-	for attempt := 0; attempt < 32; attempt++ {
-		v, e := systemctl("show", "-p", "LoadState", "-p", "ActiveState", unitFor(k))
+func (s platformService) daemonPath(k string) string {
+	if k == "official" {
+		return "/usr/sbin/tailscaled"
+	}
+	return filepath.Join(s.root, "core", "tailscaled")
+}
+
+type linuxUnit struct {
+	unitState
+	startMode   uint32
+	pendingMask bool
+}
+
+func linuxMode(state string) (uint32, error) {
+	switch state {
+	case "enabled":
+		return modeAutomatic, nil
+	case "disabled":
+		return modeManual, nil
+	case "masked":
+		return modeDisabled, nil
+	default:
+		return 0, fmt.Errorf("unsupported systemd startup policy %q", state)
+	}
+}
+func vendorUnit(name, fragment string) (bool, bool, error) {
+	var found, matching bool
+	var selected os.FileInfo
+	if fragment != "" {
+		selected, _ = os.Stat(fragment)
+	}
+	for _, dir := range []string{"/usr/lib/systemd/system", "/lib/systemd/system"} {
+		st, e := os.Stat(filepath.Join(dir, name))
+		if os.IsNotExist(e) {
+			continue
+		}
 		if e != nil {
-			return unitState{}, e
+			return false, false, e
+		}
+		if !st.Mode().IsRegular() {
+			return false, false, errors.New("invalid vendor service file")
+		}
+		found = true
+		if selected != nil && os.SameFile(st, selected) {
+			matching = true
+		}
+	}
+	return found, matching, nil
+}
+func persistentMask(name string) bool {
+	path := filepath.Join("/etc/systemd/system", name)
+	target, e := os.Readlink(path)
+	return e == nil && target == "/dev/null"
+}
+
+// A stopped unit can be garbage-collected and loaded again from its new mask
+// before daemon-reload. It then reports LoadState=masked and still needs the
+// reload. A verified cached vendor definition is also safe to stop before
+// reloading. Never accept an unverified live service or a transient mask.
+func pendingSystemdMask(reload, mask, ownedLoaded, vendorPresent bool, load, active string) bool {
+	return reload && mask && (ownedLoaded || vendorPresent && load == "masked" && (active == "inactive" || active == "failed"))
+}
+
+func (s platformService) inspectUnit(k string) (linuxUnit, error) {
+	if k != "official" && k != "private" {
+		return linuxUnit{}, errors.New("unknown backend")
+	}
+	name := unitFor(k)
+	for attempt := 0; attempt < 32; attempt++ {
+		v, e := systemctl("show", "-p", "LoadState", "-p", "ActiveState", "-p", "SubState", "-p", "UnitFileState", "-p", "FragmentPath", "-p", "ExecStart", "-p", "NeedDaemonReload", name)
+		if e != nil {
+			return linuxUnit{}, e
 		}
 		p := map[string]string{}
 		for _, line := range strings.Split(v, "\n") {
@@ -137,50 +205,240 @@ func (s platformService) state(k string) (unitState, error) {
 			}
 		}
 		load, active := p["LoadState"], p["ActiveState"]
-		if load == "not-found" && active == "inactive" {
-			return unitState{}, nil
+		restartPending := active == "activating" && p["SubState"] == "auto-restart"
+		stable := active == "inactive" || active == "failed" || active == "active" || restartPending
+		if !stable {
+			if active != "activating" && active != "deactivating" && active != "reloading" {
+				break
+			}
+			time.Sleep(250 * time.Millisecond)
+			continue
 		}
-		if load != "loaded" && load != "masked" {
-			return unitState{}, errors.New("invalid or missing systemd unit")
+		found, matching, e := vendorUnit(name, p["FragmentPath"])
+		if e != nil {
+			return linuxUnit{}, e
 		}
-		switch active {
-		case "active":
-			return unitState{true, true, load == "loaded"}, nil
-		case "inactive", "failed":
-			return unitState{true, false, load == "loaded"}, nil
+		if load == "not-found" && !found && active == "inactive" {
+			return linuxUnit{}, nil
 		}
-		if active != "activating" && active != "deactivating" && active != "reloading" {
-			break
+		// Masking a running unit normally reloads systemd and discards its
+		// old ExecStopPost. Keep the loaded vendor config until stop returns.
+		// During this transaction UnitFileState can still describe the cached
+		// mode even though a persistent /etc mask already exists.
+		ownedLoaded := load == "loaded" && matching && strings.Contains(p["ExecStart"], "{ path="+s.daemonPath(k)+" ;")
+		if pendingSystemdMask(p["NeedDaemonReload"] == "yes", persistentMask(name), ownedLoaded, found, load, active) {
+			return linuxUnit{unitState{true, active == "active" || restartPending, false}, modeDisabled, true}, nil
 		}
-		time.Sleep(250 * time.Millisecond)
+		mode, e := linuxMode(p["UnitFileState"])
+		if e != nil {
+			return linuxUnit{}, e
+		}
+		if p["NeedDaemonReload"] == "yes" {
+			return linuxUnit{}, errors.New("systemd unit changed; reload before switching")
+		}
+		if mode == modeDisabled {
+			if load != "masked" || !persistentMask(name) {
+				return linuxUnit{}, errors.New("service is not persistently masked")
+			}
+			if !found && active != "active" && !restartPending {
+				return linuxUnit{}, nil
+			}
+			if !found {
+				return linuxUnit{}, errors.New("running service has no verified vendor unit")
+			}
+		} else if !ownedLoaded {
+			return linuxUnit{}, fmt.Errorf("unverified %s service", name)
+		}
+		return linuxUnit{unitState{true, active == "active" || restartPending, mode != modeDisabled}, mode, false}, nil
 	}
-	return unitState{}, errors.New("service is changing; refresh and retry")
+	return linuxUnit{}, errors.New("service is changing; refresh and retry")
+}
+func (s platformService) state(k string) (unitState, error) {
+	st, e := s.inspectUnit(k)
+	return st.unitState, e
+}
+func (s platformService) mode(k string) (uint32, error) {
+	st, e := s.inspectUnit(k)
+	if e != nil {
+		return 0, e
+	}
+	if !st.present {
+		return 0, missingCore
+	}
+	return st.startMode, nil
+}
+func (s platformService) setMode(k string, mode uint32) error {
+	if mode < modeAutomatic || mode > modeDisabled {
+		return errors.New("invalid service startup policy")
+	}
+	oldState, e := s.inspectUnit(k)
+	if e != nil {
+		return e
+	}
+	if !oldState.present {
+		return missingCore
+	}
+	old := oldState.startMode
+	if old == mode {
+		return nil
+	}
+	name := unitFor(k)
+	if mode == modeDisabled {
+		// Unlike disable, mask blocks manual, dependency and recovery starts.
+		args := []string{"--no-reload", "mask", name}
+		if _, e = systemctl(args...); e != nil {
+			return e
+		}
+	} else {
+		if old == modeDisabled {
+			if _, e = systemctl("unmask", name); e != nil {
+				return e
+			}
+		}
+		actual, e := s.mode(k)
+		if e != nil {
+			return e
+		}
+		if actual != mode {
+			action := "disable"
+			if mode == modeAutomatic {
+				action = "enable"
+			}
+			if _, e = systemctl(action, name); e != nil {
+				return e
+			}
+		}
+	}
+	actual, e := s.mode(k)
+	if e != nil {
+		return e
+	}
+	if actual != mode {
+		return errors.New("service startup policy changed externally")
+	}
+	return nil
+}
+func daemonExists(image string) (bool, error) {
+	if resolved, e := filepath.EvalSymlinks(image); e == nil {
+		image = resolved
+	}
+	entries, e := os.ReadDir("/proc")
+	if e != nil {
+		return false, e
+	}
+	for _, entry := range entries {
+		if _, e := strconv.Atoi(entry.Name()); e != nil {
+			continue
+		}
+		dir := filepath.Join("/proc", entry.Name())
+		comm, e := os.ReadFile(filepath.Join(dir, "comm"))
+		if e != nil {
+			continue
+		}
+		if strings.TrimSpace(string(comm)) != "tailscaled" {
+			continue
+		}
+		v, e := os.Readlink(filepath.Join(dir, "exe"))
+		if os.IsNotExist(e) {
+			continue
+		}
+		if e != nil {
+			return false, e
+		}
+		if strings.TrimSuffix(v, " (deleted)") == image {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+func waitDaemonExit(image string) error {
+	until := time.Now().Add(15 * time.Second)
+	for {
+		live, e := daemonExists(image)
+		if e != nil {
+			return e
+		}
+		if !live {
+			return nil
+		}
+		if time.Now().After(until) {
+			return fmt.Errorf("previous daemon still running: %s", image)
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
 }
 func (s platformService) change(k string, on bool) error {
-	action := "stop"
 	if on {
-		action = "start"
+		other := opposite(k)
+		st, e := s.inspectUnit(other)
+		if e != nil {
+			return e
+		}
+		if st.running || st.pendingMask || st.present && st.startable {
+			return errors.New("other core is not masked")
+		}
+		if e := waitDaemonExit(s.daemonPath(other)); e != nil {
+			return e
+		}
+		current, e := s.state(k)
+		if e != nil {
+			return e
+		}
+		if !current.present || !current.startable {
+			return missingCore
+		}
+		if _, e := systemctl("start", unitFor(k)); e != nil {
+			return e
+		}
+		current, e = s.state(k)
+		if e != nil {
+			return e
+		}
+		if !current.running {
+			return errors.New("target core did not start")
+		}
+		return nil
 	}
-	_, e := systemctl(action, unitFor(k))
-	return e
+	st, e := s.inspectUnit(k)
+	if e != nil {
+		return e
+	}
+	if st.present {
+		if _, e := systemctl("stop", unitFor(k)); e != nil {
+			return e
+		}
+		if st.pendingMask {
+			if _, e := systemctl("daemon-reload"); e != nil {
+				return e
+			}
+		}
+		st, e = s.inspectUnit(k)
+		if e != nil {
+			return e
+		}
+		if st.running || st.pendingMask {
+			return errors.New("old core did not stop")
+		}
+	}
+	return waitDaemonExit(s.daemonPath(k))
 }
 func (s platformService) prepare(k string) error {
 	if k == "official" {
-		return prepareDaemon(s.root, k, "/usr/bin/tailscale", "")
+		return prepareDaemon(s.root, k, "/usr/bin/tailscale", s.daemonPath(k))
 	}
 	return prepareDaemon(s.root, k, filepath.Join(s.root, "core", "tailscale"), filepath.Join(s.root, "core", "tailscaled"))
 }
 func (s platformService) check(k string) error {
 	check := func() error {
-		off, e := s.state("official")
+		off, e := s.inspectUnit("official")
 		if e != nil {
 			return e
 		}
-		priv, e := s.state("private")
+		priv, e := s.inspectUnit("private")
 		if e != nil {
 			return e
 		}
-		if k == "official" && (!off.running || priv.running) || k == "private" && (off.running || !priv.running) {
+		if off.pendingMask || priv.pendingMask || k == "official" && (!off.running || !off.startable || priv.running || priv.present && priv.startable) || k == "private" && (!priv.running || !priv.startable || off.running || off.present && off.startable) {
 			return errors.New("active core changed during handoff")
 		}
 		return nil
@@ -196,4 +454,103 @@ func (s platformService) check(k string) error {
 		return e
 	}
 	return check()
+}
+
+func packageServiceCLI(root string, args []string) int {
+	if len(args) != 2 || os.Geteuid() != 0 || validateRoot(root) != nil {
+		return 2
+	}
+	exe, e := os.Executable()
+	if e != nil || exe != filepath.Join(root, "tailnova-update") {
+		return 2
+	}
+	service := platformService{root}
+	if e := service.packageService(args[1]); e != nil {
+		fmt.Fprintln(os.Stderr, e)
+		return 1
+	}
+	return 0
+}
+
+// systemctl disable deliberately ignores a masked vendor unit, even when its
+// own WantedBy symlink remains. Remove just TailNova's one verified boot link
+// while the service stays masked; never unmask it to clean up an installation.
+func removePrivateEnablement() error {
+	link := "/etc/systemd/system/multi-user.target.wants/tailnova-core.service"
+	target, e := os.Readlink(link)
+	if os.IsNotExist(e) {
+		return nil
+	}
+	if e != nil {
+		return e
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(link), target)
+	}
+	found, matching, e := vendorUnit(unitFor("private"), filepath.Clean(target))
+	if e != nil {
+		return e
+	}
+	if !found || !matching {
+		return errors.New("unverified TailNova boot link")
+	}
+	if e := os.Remove(link); e != nil {
+		return e
+	}
+	_, e = systemctl("daemon-reload")
+	return e
+}
+func (s platformService) packageService(action string) error {
+	switch action {
+	case "configure-fresh", "configure-upgrade":
+		if _, e := systemctl("daemon-reload"); e != nil {
+			return e
+		}
+		p, e := inspect(s)
+		if e != nil {
+			return e
+		}
+		fresh := action == "configure-fresh"
+		// Preserve a running backend on upgrade. For a fresh install, an
+		// installed unmasked official service is preferred without starting it.
+		if p.off.running || p.off.present && p.off.startable && !p.priv.running {
+			return handoffTo("official", s, p.off.running, false, 0)
+		}
+		if !fresh && !p.priv.running && !p.priv.startable && !p.off.startable {
+			return nil // both deliberately blocked
+		}
+		mode := uint32(0)
+		if fresh {
+			mode = modeAutomatic
+		}
+		return handoffTo("private", s, fresh || p.priv.running, p.priv.running, mode)
+	case "remove":
+		p, e := inspect(s)
+		if e != nil {
+			return e
+		}
+		if p.priv.present {
+			if e := s.setMode("private", modeDisabled); e != nil {
+				return e
+			}
+			if e := s.change("private", false); e != nil {
+				return e
+			}
+			if e := removePrivateEnablement(); e != nil {
+				return e
+			}
+		}
+		m, e := s.originalOfficialMode()
+		if e != nil {
+			return e
+		}
+		if m != 0 && p.off.present && !p.off.startable {
+			if e := s.setMode("official", m); e != nil {
+				return e
+			}
+		}
+		return s.finishPolicy("official")
+	default:
+		return errors.New("unknown package service operation")
+	}
 }

@@ -1,11 +1,13 @@
 [Unit]
 Description=TailNova embedded Tailscale daemon
-After=network-pre.target
+After=network-pre.target tailscaled.service
+Conflicts=tailscaled.service
 Wants=network-pre.target
 
 [Service]
 Type=notify
-ExecCondition=/usr/lib/tailnova/tailnova-backend --private
+KillMode=control-group
+ExecCondition=/usr/lib/tailnova/tailnova-backend --private-start
 # ExecStopPost also runs on a skipped ExecCondition. Never clean routes
 # belonging to the official daemon when this worker did not actually start.
 ExecStartPre=/usr/bin/touch /run/tailnova-core/owns-network

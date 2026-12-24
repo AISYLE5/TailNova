@@ -29,7 +29,7 @@ inline Text backendResult(int code){
     switch(code){
     case 0:return tr(TN_TEXT("内核已切换。"),TN_TEXT("Backend switched."));
     case 3:return tr(TN_TEXT("请先完成安装或更新，再重试。"),TN_TEXT("Finish installation or updates, then retry."));
-    case 4:return tr(TN_TEXT("目标服务未安装或已禁用；原连接未更改。"),TN_TEXT("Target missing or disabled. Connection unchanged."));
+    case 4:return tr(TN_TEXT("目标服务未安装或无法验证；原连接未更改。"),TN_TEXT("Target missing or cannot be verified. Connection unchanged."));
     case 6:return tr(TN_TEXT("未能恢复原服务。请检查系统服务状态。"),TN_TEXT("Could not restore the original service. Check system services."));
     case 7:return tr(TN_TEXT("未获系统授权，未切换。"),TN_TEXT("Authorization was not granted. No switch made."));
     case 8:return tr(TN_TEXT("目标内核未就绪，已恢复原服务。"),TN_TEXT("Target not ready; original service restored."));
@@ -38,13 +38,7 @@ inline Text backendResult(int code){
 }
 inline Text backendAction(bool official){return official?tr(TN_TEXT("切到自带内核"),TN_TEXT("Use bundled core")):tr(TN_TEXT("切到官方内核"),TN_TEXT("Use official core"));}
 inline Text backendName(bool official,bool known=true){if(!known)return tr(TN_TEXT("当前：内核不可用"),TN_TEXT("Current: unavailable"));return official?tr(TN_TEXT("当前：官方 Tailscale"),TN_TEXT("Current: official Tailscale")):tr(TN_TEXT("当前：TailNova 自带内核"),TN_TEXT("Current: bundled TailNova core"));}
-inline Text switchWarning(){
-#ifdef _WIN32
-    return tr(TN_TEXT("会短暂断网；账号独立，停用另一内核服务。"),TN_TEXT("Brief disconnect. Separate accounts; the other core service will be disabled."));
-#else
-    return tr(TN_TEXT("会短暂断网；账号独立，不修改系统自启。"),TN_TEXT("Brief disconnect. Separate accounts; startup policy stays unchanged."));
-#endif
-}
+inline Text switchWarning(){return tr(TN_TEXT("会短暂断网；账号独立，停用另一内核服务。"),TN_TEXT("Brief disconnect. Separate accounts; the other core service will be disabled."));}
 inline Text chooseBackend(){return tr(TN_TEXT("选择内核"),TN_TEXT("Choose core"));}
 inline Text confirmSwitch(){return tr(TN_TEXT("确认切换"),TN_TEXT("Confirm switch"));}
 inline Text switchTarget(bool official){return official?tr(TN_TEXT("官方 Tailscale"),TN_TEXT("Official Tailscale")):

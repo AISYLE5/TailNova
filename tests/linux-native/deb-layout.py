@@ -16,7 +16,7 @@ def fixture(modes):
 class Layout(unittest.TestCase):
     def test_public(self):check_stream(fixture({}))
     def test_private_parent(self):
-        for n in (".","usr/share/nautilus-python","usr/lib/systemd/system/tailscaled.service.d"):
+        for n in (".","usr/share/nautilus-python","usr/lib/systemd/system"):
             with self.subTest(n=n),self.assertRaisesRegex(ValueError,"Non-public directory"):
                 check_stream(fixture({n:0o770}))
 if __name__=="__main__":unittest.main()
