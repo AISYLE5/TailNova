@@ -105,8 +105,9 @@ Windows 和 Linux 均可在「网络」页选择出口节点或不使用出口�
 
 ```powershell
 python tools/package.py windows
-./tests/windows-native/test.ps1
-./tests/windows-native/installer-service.ps1
+python tests/run.py desktop
+# 仅安装器/注册表等隔离夹具：
+pwsh -NoProfile -File tests/desktop/windows/test.ps1 -FixturesOnly
 ```
 
 ### Linux 构建
@@ -115,7 +116,7 @@ python tools/package.py windows
 
 ```sh
 python3 tools/package.py linux
-bash tests/linux-native/test.sh
+python3 tests/run.py desktop
 ```
 
 [common/](common/) 放两端共享的设置定义、设备筛选和传输逻辑；[windows/](windows/) 和 [linux/](linux/) 分别实现 Win32/Direct2D 和 GTK4 桌面集成；[updater/](updater/) 是独立更新器。更多细节见[架构说明](../docs/ARCHITECTURE.md)、[打包依赖](../tools/README.md#本机依赖)和[测试指南](../docs/DEVELOPMENT.md#运行测试)。

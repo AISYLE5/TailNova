@@ -17,8 +17,14 @@ while (($#)); do
     esac
 done
 case $arch in amd64|arm64) ;; *) echo "unsupported Debian architecture: $arch" >&2; exit 2 ;; esac
-build="$root/build/linux"
-[[ $arch == amd64 ]] || build+="-$arch"
+# Keep test-only binaries and flags out of the release's CMake cache.
+if [[ $tests == ON ]]; then
+    build="$root/build/linux-tests"
+    [[ $arch == "$native" ]] || build+="-$arch"
+else
+    build="$root/build/linux"
+    [[ $arch == amd64 ]] || build+="-$arch"
+fi
 cross=()
 if [[ $arch != "$native" ]]; then
     triplet=$(dpkg-architecture -a"$arch" -qDEB_HOST_GNU_TYPE)

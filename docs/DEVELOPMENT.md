@@ -86,20 +86,18 @@ Android 锁屏写入后，[解锁刷新](../android/app/src/module/java/com/aisy
 
 ## 运行测试
 
-两端原生测试脚本都会运行 [desktop-transfer](../tests/desktop-transfer.cpp)。它使用两个回环地址、模拟的 LocalAPI 状态和内存剪贴板，验证 256 KiB UTF-8 正文与桌面写入回执。单独运行时可分别使用 `--receive` 和 `--send`，在两台测试机之间转发回环地址 `127.0.0.2:43821`。文件测试使用模拟 LocalAPI（含长等待、流式上传、接收、取消和身份校验），并由独立 ZIP 解码器检查内容与压缩方式；真实 Taildrop 收发仍需在已登录的设备上验证。
+详细目录、统一入口、依赖和安全验收方式见 [测试指南](../tests/README.md)。在仓库根目录运行 `python tests/run.py --list` 查看所有测试组，`python tests/run.py quick` 执行无需桌面编译的便捷测试，`python tests/run.py all` 执行当前平台完整的安全源码回归。已有原生测试二进制可使用 `desktop --no-build`。
+
+两端原生测试共享 [desktop-transfer](../tests/desktop/common/desktop-transfer.cpp)、LocalAPI 夹具及确定性数据，验证 256 KiB UTF-8 正文、桌面写入回执、流式收发、取消、身份校验和 ZIP 精确内容。GTK 测试使用私有 Xvfb/D-Bus 会话，Windows 使用独立注册表、文件、服务与 Shell 夹具。真实 Taildrop 仍需在已登录测试设备上验证。Android 的 JVM / SDK 测试集中于 `tests/android/`，Go 测试保留于对应 Go 包。
 
 | 范围 | 命令 |
 | --- | --- |
-| Android JVM 测试（仅需 JDK） | `sh tests/android.sh` |
-| 模块发布校验 | `sh tests/module.sh` |
-| Go 桥接（主机可运行部分，工具链版本见 [go.mod](../tools/android/core/go.mod)） | `go -C tools/android/core test -race ./bridge` |
-| 原生监督进程，Linux 普通用户，需支持 C++20 的 g++ | `python3 tests/guard.py` |
-| 绕行内核验证 | 在独立 Android 网络命名空间中运行 ARM64 Linux 测试程序，指定 `TN_NETNS=1` 和私有 `TN_TEST_DIR`。测试会校验与 PID 1 的网络命名空间不同 |
-| 全新安装模拟 | 在仓库根目录执行 `bash tests/install.sh dist/TailNova-1.0.0-full.zip`。使用隔离目录模拟 Android 命令，仅用于本地可信构建。 |
-| 打包目标与架构 | `python tests/package-cli.py`（临时产物验证两端的目标选择及双架构清单，无需交叉工具链） |
-| 成品检查 | `python tests/check_package.py dist/TailNova-1.0.0.zip dist/TailNova-1.0.0-full.zip`，按实际版本替换文件名 |
-| Windows 原生与 Go 互操作 | `.\tests\windows-native\test.ps1`（需 Go 在 PATH 中，或设置 `GO` 指向 go 可执行文件） |
-| Android 对端选择（需要 Android 34 的 `android.jar`） | `.\tests\clipboard\test.ps1` |
-| Linux 原生单元、协议与 GTK 剪贴板 | `bash tests/linux-native/test.sh` |
+| 快速测试 | `python tests/run.py quick` |
+| Android Java（仅 JDK/需 SDK34） | `python tests/android/test.py jvm` / `python tests/android/test.py sdk` |
+| Android 主机端桥接与运行时 | `python tests/run.py android`；Linux 无 JDK 环境可运行 `python3 tests/run.py android-runtime` |
+| Windows/Linux 原生、协议和 UI | `python tests/run.py desktop` |
+| Python 离线打包/缓存测试 | `python tests/run.py packaging` |
+| 当前版本成品校验 | `python tests/run.py artifacts`（先准备全部七件安装包） |
+| Linux 完整模块模拟安装 | `bash tests/android/install.sh dist/TailNova-1.0.0-full.zip` |
 
-发布前需覆盖设备重启、切换账号、隧道重建、锁屏与解锁、端口被阻止，以及大文本和文件同时传输。核对收到的实际文本和发件端结果。
+发布前需覆盖设备重启、切换账号、隧道重建、锁屏与解锁、端口被阻止，以及大文本和文件同时传输。真实安装、挂载、专用网络命名空间等验收详细见测试指南；不纳入默认开发机安全测试。核对收到的实际文本和发件端结果。

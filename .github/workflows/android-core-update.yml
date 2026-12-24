@@ -80,7 +80,9 @@ jobs:
       - name: Build binaries
         if: steps.src.outputs.needed == 'true'
         run: |
+          go -C tools/android/core test -mod=readonly -count=1 ./bridge
           ./tools/android/core/build-binaries.sh "${{ steps.src.outputs.tag }}"
+          python3 tests/android/check_core.py dist --seed build/seed-bin/tailscaled-arm64
           cp LICENSE dist/
 
       - name: Create release

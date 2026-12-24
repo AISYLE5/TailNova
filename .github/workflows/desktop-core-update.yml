@@ -41,7 +41,7 @@ jobs:
         run: |
           set -euo pipefail
           (cd desktop/updater && go test ./...)
-          python3 tests/desktop-core.py
+          python3 tests/packaging/test.py offline
           if [ -n "$VERSION" ]; then python3 tools/desktop/update_core.py "$VERSION" --write; fi
           python3 tools/desktop/release.py build "$SYSTEM" "$ARCH" "$REVISION" dist-core
           if [ "$SYSTEM-$ARCH" = linux-amd64 ]; then

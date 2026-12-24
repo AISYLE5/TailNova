@@ -37,7 +37,8 @@ python tools/package.py all
 | `work/packages/` | 每次打包独占的暂存目录；失败时按控制台打印的路径排查 |
 | `work/tests/` | 测试夹具和需要保留的失败现场；依赖 Unix 文件权限的安装测试使用系统临时目录 |
 | `diagnostics/screenshots/{windows,linux}/`、`diagnostics/logs/`、`diagnostics/tools/` | 截图、验证日志和本地诊断小工具 |
-| `native/`、`native-arm64/`、`linux/`、`linux-arm64/`、`linux-tests/` | CMake 构建目录，包含与绝对路径绑定的缓存；不要直接搬动 |
+| `native/`、`native-arm64/`、`linux/`、`linux-arm64/` | 发布 CMake 构建目录，包含与绝对路径绑定的缓存；不要直接搬动 |
+| `windows-tests-amd64/`、`windows-tests-arm64/`、`linux-tests/`（交叉测试另加架构后缀） | 独立原生测试构建，测试宏和二进制不会覆盖发布产物 |
 | `android-14/`、`android-34/`、`android-ndk-r27d/`、`toolchain/` | Android 工具和平台文件、NDK、Go 与交叉工具链 |
 | `seed-bin/`、`core-updater/` | 构建所需的核心种子及更新器缓存 |
 
@@ -56,7 +57,7 @@ python tools\package.py android
 TS_ANDROID_CORE=build/local-core/tailscaled python tools/package.py android
 ```
 
-该变量仅影响完整包。精简包安装时从更新源获取核心，无法用于验证本地核心改动。
+该变量仅影响完整包。精简包安装时从更新源获取核心，无法用于验证本地核心改动。可用 `python tests/android/check_core.py dist --seed build/seed-bin/tailscaled-arm64` 只读验证本地核心发布候选，添加 `--module dist/TailNova-<version>-full.zip` 可同时验证完整模块内嵌核心。
 
 ## 本机依赖
 
@@ -77,7 +78,7 @@ TS_ANDROID_CORE=build/local-core/tailscaled python tools/package.py android
 发布构建需要 Go（与锁定版本的上游 go.mod 一致），Windows 另需 NSIS 的 makensis。首次构建联网，安装及使用种子重新打包无需联网；登录仍需连接 Tailscale 控制服务器。用 `python tools/desktop/core.py windows amd64` 或 `python3 tools/desktop/core.py linux amd64` 预生成种子，Linux 另支持 arm64。缓存位于 `build/seed-bin/desktop/<lock-id>/<os>-<arch>`，出包前检查架构、锁和各文件 SHA-256。缓存是受信构建输出，请勿接收不可信来源的种子和清单。运行 `python tools/clean_build_cache.py` 可预览过期的核心与更新器缓存；确认没有打包任务后加 `--apply` 清理。保留当前版本和每个目标的最近上一版本，不删除不完整缓存、发布文件或 `_history`。
 
 `feeds/desktop-core.json` 锁定源码模块的校验值及上游 Wintun 固定版本。升级时先用 `python tools/desktop/update_core.py <稳定版本>` 检查新锁，确认后加 `--write`，重新运行两个平台的 `tools/package.py` 并测试。完整安装包携带同版本 CLI 和守护进程，不在用户机器上执行后台在线自更新。系统服务保留节点状态；Debian 包版本同时含应用及核心版本。更新桌面锁不会更改 Android feed。
-验证种子完整性：`python tests/desktop-core.py`。在可使用 Netlink 的 Linux 测试机上，运行 `python3 tests/desktop-core-smoke.py dist/TailNova-<version>-amd64.deb`，验证包内守护进程和 CLI 能从空状态启动，无需登录、安装服务或配置真实网卡。
+离线验证种子、打包及缓存安全性：`python tests/run.py packaging`。现有全部安装包只读校验：`python tests/run.py artifacts`。Linux DEB 深层静态检查：`python3 tests/packaging/desktop-core-smoke.py dist/TailNova-<version>-amd64.deb`；在专用 Linux VM 中附加 `--vm-daemon` 才运行包内守护进程的空状态私有 socket 测试，无需登录、安装服务或配置真实网卡。详见[测试指南](../tests/README.md)。
 
 
 ## 桌面核心独立发布

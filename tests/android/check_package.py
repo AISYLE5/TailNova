@@ -1,0 +1,106 @@
+"""Validate the built module ZIPs and their embedded Binder DEX."""
+from pathlib import Path
+import re
+import sys
+from zipfile import ZipFile
+
+from check_core import check_android_elf
+
+ROOT = Path(__file__).resolve().parents[2]
+MANIFEST = set((ROOT / "tools/android/module-files.txt").read_text("utf-8").splitlines())
+COMMON = MANIFEST | {
+    "customize.sh", "service.sh", "uninstall.sh", "LICENSE",
+    "app/TailNova.apk", "tailscale/clipboard/bridge.dex",
+    "tailscale/bin/tn-guard-arm64",
+}
+FULL = COMMON | {"tailscale/bin/tailscaled-arm64"}
+
+FORBIDDEN_FILES = (
+    "jq-arm64", "settings.sh", "scripts/tailscaled.", "ts-bypass",
+    "keepalive.sh", "tailscaled.inotify", "tailscaled.clipboard",
+)
+FORBIDDEN_DEX = (
+    b"ClipDaemon;", b"ClipHttp;", b"ClipJobs;", b"LocalServerSocket;", b"Ljava/net/",
+)
+
+
+def read_archive(path):
+    with ZipFile(path) as archive:
+        entries = [name for name in archive.namelist() if not name.endswith("/")]
+        if len(entries) != len(set(entries)) or archive.testzip():
+            raise ValueError(f"Unexpected or corrupt entries in {path}")
+        return {name: archive.read(name) for name in entries}
+
+
+def check(path, expected):
+    files = read_archive(path)
+    if set(files) != expected:
+        extra = sorted(set(files) - expected)
+        missing = sorted(expected - set(files))
+        raise ValueError(f"Unexpected entries in {path}: extra={extra}, missing={missing}")
+    for name in files:
+        if any(old in name for old in FORBIDDEN_FILES):
+            raise ValueError(f"Legacy file in {path}: {name}")
+
+    module_id = [line for line in files["module.prop"].splitlines() if line.startswith(b"id=")]
+    if module_id != [b"id=tailnova"]:
+        raise ValueError("Unexpected module ID")
+
+    guard = files["tailscale/bin/tn-guard-arm64"]
+    check_android_elf(guard, "tn-guard")
+    if b"TN4 health" not in guard or b"TN4 admin" not in guard:
+        raise ValueError("Incompatible guard protocol")
+    if b"/data/adb/modules/tailnova" not in guard or b"/data/adb/modules_update/tailnova" not in guard:
+        raise ValueError("Guard targets a different module")
+
+    dex = files["tailscale/clipboard/bridge.dex"]
+    if len(dex) < 112 or not re.fullmatch(rb"dex\n[0-9]{3}\x00", dex[:8]):
+        raise ValueError("Invalid Binder DEX magic")
+    if b"Lcom/aisyle/tailnova/ClipService;" not in dex or b"SystemClipboard;" not in dex:
+        raise ValueError("Unexpected Binder DEX")
+    if any(token in dex for token in FORBIDDEN_DEX):
+        raise ValueError("Legacy network code in Binder DEX")
+
+    if "tailscale/bin/tailscaled-arm64" in files:
+        core = files["tailscale/bin/tailscaled-arm64"]
+        check_android_elf(core, "tailscaled")
+        required_strings = (
+            b"com.aisyle.tailnova.ClipService",
+            b"com.aisyle.tailnova/.ReceiveNotifier",
+            b"com.aisyle.tailnova.RECEIVED",
+            b"/data/adb/modules/tailnova/disable",
+            b"TailNova-ABI-4",
+            b"tailscale.com/drive/driveimpl.(*FileSystemForLocal).HandleConn",
+            b"tailscale.com/feature/tailnova.networkDocument",
+        )
+        if any(token not in core for token in required_strings):
+            raise ValueError("Core targets a different application or module")
+        if b"tailscale.com/feature/tailnova.(*service).taildrive" in core:
+            raise ValueError("Obsolete file management bridge in core")
+        # Short string comparisons can compile to inline integer comparisons.
+        bridge = b"tailscale.com/feature/tailnova."
+        handlers = (
+            b"(*service).handle", b"(*service).admin",
+            b"(*service).deliver", b"maintenance",
+        )
+        if any(bridge + handler not in core for handler in handlers):
+            raise ValueError("Incompatible core")
+
+    print(f"{path.name}: {len(files)} files, bridge.dex {len(dex)} bytes")
+    return files["app/TailNova.apk"]
+
+
+def main(argv):
+    if len(argv) not in (2, 3):
+        raise SystemExit(f"usage: {Path(__file__).name} SLIM_ZIP FULL_ZIP [APK]")
+    slim, full = map(Path, argv[:2])
+    apk = check(slim, COMMON)
+    if apk != check(full, FULL):
+        raise ValueError("APK mismatch")
+    if len(argv) == 3 and apk != Path(argv[2]).read_bytes():
+        raise ValueError("Standalone APK differs from module APK")
+    print("PASS check_package")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

@@ -33,10 +33,10 @@ target_compile_definitions(TailNova PRIVATE TN_VERSION="${TAILNOVA_VERSION}")
 
 include(../common/desktop.cmake)
 if(NATIVE_TESTS)
-    add_executable(account-ui-test ../../tests/linux-native/account-ui.cpp)
+    add_executable(account-ui-test "${tn_test_root}/linux/account-ui.cpp")
     # This fixture uses assert() to drive and validate real widget interactions.
     target_compile_options(account-ui-test PRIVATE -UNDEBUG)
     target_link_libraries(account-ui-test PRIVATE bridge)
-    add_executable(clipboard-test ../../tests/linux-native/clipboard-test.cpp)
+    add_executable(clipboard-test "${tn_test_root}/linux/clipboard-test.cpp")
     target_link_libraries(clipboard-test PRIVATE bridge)
 endif()

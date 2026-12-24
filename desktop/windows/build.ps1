@@ -7,12 +7,24 @@ if ($Publish) {
     & python "$root/tools/package.py" windows
     exit $LASTEXITCODE
 }
-$build = if ($Arch -eq "arm64") {"$root/build/native-arm64"} else {"$root/build/native"}
+$releaseBuild = if ($Arch -eq "arm64") {"$root/build/native-arm64"} else {"$root/build/native"}
+# Testing defines additional native instrumentation and must not replace the
+# release GUI, invalidate its checksum, or force a complete release rebuild.
+$build = if ($Tests) {"$root/build/windows-tests-$Arch"} else {$releaseBuild}
 New-Item -ItemType Directory -Force -Path $build | Out-Null
 $archive = "$build/zlib-1.4.tar.gz"
 $hash = "02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584"
-if (!(Test-Path $archive) -and $Arch -eq "arm64" -and (Test-Path "$root/build/native/zlib-1.4.tar.gz")) {
-    Copy-Item -LiteralPath "$root/build/native/zlib-1.4.tar.gz" -Destination $archive
+if (!(Test-Path -LiteralPath $archive)) {
+    # Reuse the same pinned archive across releases and isolated test builds;
+    # the hash check below still verifies every copied input.
+    foreach ($candidate in @("$releaseBuild/zlib-1.4.tar.gz", "$root/build/native/zlib-1.4.tar.gz",
+                            "$root/build/native-arm64/zlib-1.4.tar.gz", "$root/build/windows-tests-amd64/zlib-1.4.tar.gz",
+                            "$root/build/windows-tests-arm64/zlib-1.4.tar.gz")) {
+        if ($candidate -ne $archive -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+            Copy-Item -LiteralPath $candidate -Destination $archive
+            break
+        }
+    }
 }
 if (!(Test-Path $archive)) {
     $manager = 'D:\APP\Mister Download Manager\misterdownloadmanager-cli.exe'

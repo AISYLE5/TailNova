@@ -13,7 +13,7 @@ import (
 func TestWindowsPeer(t *testing.T) {
 	exe := os.Getenv("TN_NATIVE_TEST")
 	if exe == "" {
-		t.Skip("run tests/windows-native/test.ps1")
+		t.Skip("run tests/desktop/windows/test.ps1")
 	}
 	dir := os.Getenv("TN_NATIVE_DIR")
 	if dir == "" {
