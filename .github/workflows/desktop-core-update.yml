@@ -22,7 +22,7 @@ on:
 permissions: {contents: read}
 jobs:
   prepare:
-    if: github.event_name != 'release' || (!github.event.release.prerelease && !startsWith(github.event.release.tag_name, 'desktop-core-') && !endsWith(github.event.release.tag_name, '-android'))
+    if: github.event_name != 'release' || (!github.event.release.prerelease && github.event.release.tag_name != 'core')
     runs-on: ubuntu-24.04
     outputs:
       needed: ${{ steps.gate.outputs.needed }}
@@ -146,7 +146,7 @@ jobs:
           compression-level: 0
 
   windows-arm64-smoke:
-    needs: build
+    needs: [prepare, build]
     runs-on: windows-11-arm
     steps:
       - uses: actions/checkout@v4
@@ -157,12 +157,15 @@ jobs:
         with: {name: seed-windows-arm64, path: dist-core}
       - name: Execute the actual Windows ARM64 release archive and update transaction
         shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          REVISION: ${{ needs.prepare.outputs.revision }}
         run: |
           $ErrorActionPreference='Stop'
           $PSNativeCommandUseErrorActionPreference=$true
           if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne 'Arm64') { throw 'An ARM64 Windows runner is required' }
           if ((go env GOHOSTARCH).Trim() -ne 'arm64') { throw 'Use a native ARM64 Go toolchain' }
-          $env:TAILNOVA_TEST_ARCHIVE=(Resolve-Path 'dist-core/tailnova-core-windows-arm64.zip').Path
+          $env:TAILNOVA_TEST_ARCHIVE=(Resolve-Path "dist-core/tailnova-core-windows-arm64-v${env:VERSION}-r${env:REVISION}.zip").Path
           go -C desktop/updater test -mod=readonly -count=1 -v ./...
           Expand-Archive -LiteralPath $env:TAILNOVA_TEST_ARCHIVE -DestinationPath dist-core/unpacked
           & ./dist-core/unpacked/tailscaled.exe --version
@@ -185,7 +188,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/desktop/release.py feed "$VERSION" "$REVISION" dist-core
-          export TAILNOVA_TEST_ARCHIVE="$PWD/dist-core/tailnova-core-linux-amd64.zip"
+          export TAILNOVA_TEST_ARCHIVE="$PWD/dist-core/tailnova-core-linux-amd64-v$VERSION-r$REVISION.zip"
           go -C desktop/updater test -mod=readonly -count=1 -v ./...
       - uses: actions/upload-artifact@v4
         with:
@@ -226,7 +229,7 @@ jobs:
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           echo "Candidate: $state (publish: $publish)"
 
-      - name: Publish and verify immutable release assets
+      - name: Publish and verify shared core assets
         if: steps.candidate.outputs.publish == 'true'
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -235,33 +238,15 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tag="desktop-core-v$VERSION-r$REVISION"
-          release_id() { gh release view "$tag" --json databaseId --jq .databaseId; }
-          if ! id=$(release_id); then
-            gh release create "$tag" --draft --latest=false --target "$GITHUB_SHA" \
-              --title "TailNova desktop core $VERSION (r$REVISION)" \
-              --notes "Verified private desktop core for Windows and Linux, AMD64 and ARM64. This release does not update the TailNova application."
-            id=$(release_id)
-          fi
-          [[ "$id" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid release ID" >&2; exit 1; }
+          manifest="dist-core/desktop-core-v$VERSION-r$REVISION.json"
+          cp dist-core/desktop-core-update.json "$manifest"
           remote=$(mktemp)
           trap 'rm -f -- "$remote"' EXIT
-          load_release() { gh api "repos/$GITHUB_REPOSITORY/releases/$id" > "$remote"; }
-          load_release
-          missing=$(python3 tools/desktop/release.py check-release missing dist-core/desktop-core-update.json "$remote")
-          if [ -n "$missing" ]; then
-            mapfile -t names <<< "$missing"
-            files=()
-            for name in "${names[@]}"; do files+=("dist-core/$name"); done
-            # Never clobber an existing release asset. A changed core needs a new revision.
-            gh release upload "$tag" "${files[@]}"
-          fi
-          load_release
-          python3 tools/desktop/release.py check-release complete dist-core/desktop-core-update.json "$remote"
-          if [ "$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["draft"]).lower())' "$remote")" = true ]; then
-            gh release edit "$tag" --draft=false --latest=false
-          fi
-          load_release
+          python3 tools/core_release.py --report "$remote" "$manifest" \
+            "dist-core/tailnova-core-windows-amd64-v$VERSION-r$REVISION.zip" \
+            "dist-core/tailnova-core-windows-arm64-v$VERSION-r$REVISION.zip" \
+            "dist-core/tailnova-core-linux-amd64-v$VERSION-r$REVISION.zip" \
+            "dist-core/tailnova-core-linux-arm64-v$VERSION-r$REVISION.zip"
           python3 tools/desktop/release.py check-release published dist-core/desktop-core-update.json "$remote"
 
       - name: Advance the public core feed

@@ -171,7 +171,7 @@ func TestChannel(t *testing.T) {
 	k := runtime.GOOS + "-" + runtime.GOARCH
 	f := Feed{1, repo, "published", "1.106.6", 1, map[string]Asset{k: {1, strings.Repeat("a", 64)}}}
 	n, _, addr, e := f.release()
-	if e != nil || !strings.Contains(addr, "/desktop-core-v1.106.6-r1/") || !n.after(Version{"1.106.6", 0}) || n.after(Version{"1.110.0", 0}) {
+	if e != nil || !strings.Contains(addr, "/releases/download/core/tailnova-core-"+k+"-v1.106.6-r1.zip") || !n.after(Version{"1.106.6", 0}) || n.after(Version{"1.110.0", 0}) {
 		t.Fatal(addr, e)
 	}
 	for _, v := range []string{"../bad", "1.0.1-alpha", "1.01.1", "99999999.0.0"} {

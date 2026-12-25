@@ -32,7 +32,7 @@ func parseRelease(raw []byte) (release, error) {
 	if f.Status == "unpublished" {
 		return f, errors.New("unpublished")
 	}
-	if ok, _ := regexp.MatchString(`^[0-9]+(\.[0-9]+){2,3}$`, f.Version); !ok || f.Tag != "v"+f.Version+"-android" || f.Assets.Arm64 != "tailscale_"+f.Version+"_arm64.tgz" || f.PublishedAtEpoch <= 0 || f.PublishedAtEpoch >= 100000000000 {
+	if ok, _ := regexp.MatchString(`^[0-9]+(\.[0-9]+){2,3}$`, f.Version); !ok || f.Tag != "core" || f.Assets.Arm64 != "tailscale_"+f.Version+"_arm64.tgz" || f.PublishedAtEpoch <= 0 || f.PublishedAtEpoch >= 100000000000 {
 		return f, invalid
 	}
 	return f, nil

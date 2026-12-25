@@ -92,9 +92,9 @@ func fetch(ctx context.Context, url string, w io.Writer, limit int64) error {
 }
 
 func download(ctx context.Context, f release) error {
-	base := "https://github.com/" + repository + "/releases/download/" + f.Tag + "/"
+	base := "https://github.com/" + repository + "/releases/download/core/"
 	var sums strings.Builder
-	if fetch(ctx, base+"SHA256SUMS", &sums, 1<<20) != nil {
+	if fetch(ctx, base+f.Assets.Arm64+".sha256", &sums, 1<<20) != nil {
 		return errors.New("checksum-failed")
 	}
 	archive, e := os.CreateTemp(home+"/tmp", "core-*.tgz")

@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from check_core import CORE_ENTRY, CORE_FEED_PATH, ELF_HEADER, LINKER, PROGRAM_HEADER, check
+from check_core import CORE_ENTRY, CORE_FEED_PATH, CORE_RELEASE_PATH, ELF_HEADER, LINKER, PROGRAM_HEADER, check
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.android.core import feed
@@ -27,7 +27,7 @@ ASSET = f"tailscale_{VERSION}_arm64.tgz"
 
 def elf(machine=183, linker=LINKER, payload=None):
     if payload is None:
-        payload = b"TailNova-ABI-4\0" + LONG_VERSION.encode("ascii") + b"\0" + CORE_FEED_PATH
+        payload = b"TailNova-ABI-4\0" + LONG_VERSION.encode("ascii") + b"\0" + CORE_FEED_PATH + CORE_RELEASE_PATH
     offset = ELF_HEADER.size + 2 * PROGRAM_HEADER.size
     entry = offset + len(linker)
     length = entry + len(payload)
@@ -45,7 +45,7 @@ class CoreFixtures(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.binary = elf()
-        self.meta = {"version": VERSION, "tag": f"v{VERSION}-android", "longVersion": LONG_VERSION,
+        self.meta = {"version": VERSION, "tag": "core", "longVersion": LONG_VERSION,
                      "gitCommit": COMMIT, "assets": {"arm64": ASSET}}
         self.write_metadata()
         self.write_archive()
@@ -176,7 +176,7 @@ class FeedFixtures(unittest.TestCase):
         self.make_candidate("1.10.0")
 
     def make_candidate(self, version, commit=COMMIT):
-        self.candidate.write_text(json.dumps({"version": version, "tag": f"v{version}-android",
+        self.candidate.write_text(json.dumps({"version": version, "tag": "core",
             "gitCommit": commit, "longVersion": f"{version}-t{commit[:9]}",
             "assets": {"arm64": f"tailscale_{version}_arm64.tgz"}}), encoding="utf8")
 

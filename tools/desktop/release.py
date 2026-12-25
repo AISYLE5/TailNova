@@ -9,6 +9,7 @@ import zipfile
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.desktop.core import prepare, names
+from tools.core_release import check_assets
 from tools.build_support import digest, digest_stream, version_tuple
 
 TARGETS = (("windows","amd64"),("windows","arm64"),("linux","amd64"),("linux","arm64"))
@@ -19,7 +20,12 @@ def revision(n):
     if not 1<=n<=999999: raise ValueError("invalid core revision")
     return n
 def key(system, arch): return f"{system}-{arch}"
-def asset(system, arch): return "tailnova-core-"+key(system,arch)+".zip"
+def asset(system, arch, version, rev):
+    version_tuple(version); revision(rev)
+    return f"tailnova-core-{key(system,arch)}-v{version}-r{rev}.zip"
+def manifest_asset(version, rev):
+    version_tuple(version); revision(rev)
+    return f"desktop-core-v{version}-r{rev}.json"
 def published_identity(public):
     if not isinstance(public, dict) or type(public.get("schema")) is not int or public["schema"] != 1 or public.get("repo") != REPO:
         raise ValueError("Invalid public desktop core feed identity")
@@ -63,32 +69,16 @@ def check_release(candidate_path, remote, stage):
     candidate = json.loads(candidate_path.read_text("utf8"))
     if published_identity(candidate) is None:
         raise ValueError("Invalid release candidate")
-    tag = f"desktop-core-v{candidate['version']}-r{candidate['revision']}"
-    if remote.get("tag_name") != tag or type(remote.get("draft")) is not bool or remote.get("prerelease") is not False:
-        raise ValueError("Existing release identity differs from candidate")
-    if stage == "published" and remote["draft"]:
-        raise ValueError("Release is still a draft")
-    expected = {asset(*target): candidate["assets"][key(*target)] for target in TARGETS}
-    expected[candidate_path.name] = {"size": candidate_path.stat().st_size, "sha256": digest(candidate_path)}
-    seen = set()
-    for item in remote["assets"]:
-        name = item["name"]
-        if name not in expected or name in seen:
-            raise ValueError(f"Unexpected or duplicate release asset: {name}")
-        want = expected[name]
-        if item.get("state") != "uploaded" or item.get("size") != want["size"] or item.get("digest") != "sha256:" + want["sha256"]:
-            raise ValueError(f"Existing release asset differs: {name}; use a new revision instead of replacing assets")
-        seen.add(name)
-    missing = sorted(set(expected) - seen)
-    if missing and (stage != "missing" or not remote["draft"]):
-        raise ValueError(f"Incomplete release: {', '.join(missing)}")
-    return missing
+    version, rev = candidate["version"], candidate["revision"]
+    expected = {asset(*target, version, rev): candidate["assets"][key(*target)] for target in TARGETS}
+    expected[manifest_asset(version, rev)] = {"size": candidate_path.stat().st_size, "sha256": digest(candidate_path)}
+    return check_assets(remote, expected, stage)
 
 def build(system,arch,rev,out):
     revision(rev)
     seed=prepare(system,arch); meta=json.loads((seed/"seed.json").read_text("utf8")); meta["revision"]=rev
     version_tuple(meta["lock"]["version"]); out.mkdir(parents=True,exist_ok=True)
-    with zipfile.ZipFile(out/asset(system,arch),"w",zipfile.ZIP_DEFLATED,compresslevel=6) as z:
+    with zipfile.ZipFile(out/asset(system,arch,meta["lock"]["version"],rev),"w",zipfile.ZIP_DEFLATED,compresslevel=6) as z:
         for n in [*names(system),"seed.json"]:
             info=zipfile.ZipInfo(n,(2020,1,1,0,0,0));info.create_system=3
             info.external_attr=(0o100755 if n.startswith("tailscale") else 0o100644)<<16
@@ -99,11 +89,11 @@ def build(system,arch,rev,out):
                 info.file_size = (seed / n).stat().st_size
                 with (seed / n).open("rb") as src, z.open(info, "w") as dst:
                     shutil.copyfileobj(src, dst, 1 << 20)
-    print(out/asset(system,arch))
+    print(out/asset(system,arch,meta["lock"]["version"],rev))
 def feed(version,rev,out):
     version_tuple(version);revision(rev); assets={}
     for system,arch in TARGETS:
-        p=out/asset(system,arch)
+        p=out/asset(system,arch,version,rev)
         with zipfile.ZipFile(p) as z:
             want=names(system)
             if sorted(z.namelist())!=sorted(want+["seed.json"]):raise ValueError(f"{p}: incorrect file set")

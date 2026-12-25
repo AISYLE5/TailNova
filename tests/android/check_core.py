@@ -17,6 +17,7 @@ MAX_ARCHIVE = MAX_BINARY + 1024 * 1024
 MAX_METADATA = 16 * 1024
 CORE_ENTRY = "tailscale/bin/tailscaled-arm64"
 CORE_FEED_PATH = b"/main/feeds/android-core-update.json"
+CORE_RELEASE_PATH = b"/releases/download/core/"
 LINKER = b"/system/bin/linker64\0"
 VERSION = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2,3}"
 ELF_HEADER = struct.Struct("<16sHHIQQQIHHHHHH")
@@ -52,7 +53,7 @@ def metadata(directory):
         raise ValueError("Invalid core gitCommit")
     long_version = f"{version}-t{commit[:9]}"
     asset = f"tailscale_{version}_arm64.tgz"
-    if data["tag"] != f"v{version}-android" or data["longVersion"] != long_version:
+    if data["tag"] != "core" or data["longVersion"] != long_version:
         raise ValueError("Core tag/longVersion does not match version and gitCommit")
     if data["assets"] != {"arm64": asset}:
         raise ValueError("Unexpected core assets")
@@ -144,6 +145,8 @@ def check(directory, module=None, seed=None):
         raise ValueError("Core ABI or embedded longVersion mismatch")
     if CORE_FEED_PATH not in binary:
         raise ValueError("Core does not use the current Android update feed")
+    if CORE_RELEASE_PATH not in binary:
+        raise ValueError("Core does not use the permanent core Release")
     if module is not None and module_core(module) != binary:
         raise ValueError("Full module core differs from release core")
     if seed is not None and read_bounded(seed, MAX_BINARY) != binary:

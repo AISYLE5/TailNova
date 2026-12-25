@@ -82,8 +82,8 @@ func (f Feed) release() (Version, Asset, string, error) {
 	if f.Status != "published" || !v.valid() || f.Revision < 1 || !ok || !hash.MatchString(a.SHA256) || a.Size <= 0 || a.Size > limit {
 		return v, a, "", errors.New("invalid desktop core release metadata")
 	}
-	tag := fmt.Sprintf("desktop-core-v%s-r%d", v.Version, v.Revision)
-	return v, a, "https://github.com/" + repo + "/releases/download/" + tag + "/tailnova-core-" + k + ".zip", nil
+	name := fmt.Sprintf("tailnova-core-%s-v%s-r%d.zip", k, v.Version, v.Revision)
+	return v, a, "https://github.com/" + repo + "/releases/download/core/" + name, nil
 }
 func files() []string {
 	if runtime.GOOS == "windows" {

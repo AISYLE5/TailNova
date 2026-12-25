@@ -35,7 +35,7 @@ def release_metadata(data):
     commit = data["gitCommit"]
     if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Invalid upstream core commit")
-    expected = {"version": version, "tag": f"v{version}-android",
+    expected = {"version": version, "tag": "core",
                 "longVersion": f"{version}-t{commit[:9]}", "gitCommit": commit,
                 "assets": {"arm64": f"tailscale_{version}_arm64.tgz"}}
     if any(data.get(key) != value for key, value in expected.items()):

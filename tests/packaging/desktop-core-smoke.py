@@ -39,7 +39,9 @@ def smoke(deb, vm_daemon=False):
         assert "Exec=tailnova gui" in (root/"usr/share/applications/org.aisyle.TailNova.desktop").read_text()
         arch = sp.check_output(["dpkg-deb", "-f", deb, "Architecture"], text=True).strip()
         expected = {"amd64": 62, "arm64": 183}[arch]
-        for binary in (core / "tailscale", core / "tailscaled", root / "usr/lib/tailnova/TailNova"):
+        updater = root / "usr/bin/tailnova"
+        assert b"/releases/download/core/" in updater.read_bytes(), "stale desktop core update URL"
+        for binary in (core / "tailscale", core / "tailscaled", root / "usr/lib/tailnova/TailNova", updater):
             with binary.open("rb") as stream:
                 header = stream.read(20)
             assert header[:6] == b"\x7fELF\x02\x01" and int.from_bytes(header[18:20], "little") == expected, binary

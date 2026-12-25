@@ -13,12 +13,12 @@ import (
 )
 
 func TestReleaseValidation(t *testing.T) {
-	const valid = `{"repo":"AISYLE5/TailNova","version":"1.2.3","tag":"v1.2.3-android","assets":{"arm64":"tailscale_1.2.3_arm64.tgz"},"publishedAtEpoch":123}`
+	const valid = `{"repo":"AISYLE5/TailNova","version":"1.2.3","tag":"core","assets":{"arm64":"tailscale_1.2.3_arm64.tgz"},"publishedAtEpoch":123}`
 	f, err := parseRelease([]byte(valid))
 	if err != nil || f.Version != "1.2.3" || f.PublishedAtEpoch != 123 {
 		t.Fatalf("parseRelease(valid) = %+v, %v", f, err)
 	}
-	for _, field := range []string{"AISYLE5", "v1.", "arm64.tgz", "123", "1.2.3"} {
+	for _, field := range []string{"AISYLE5", "core", "arm64.tgz", "123", "1.2.3"} {
 		if _, e := parseRelease([]byte(strings.Replace(valid, field, "", 1))); e == nil {
 			t.Fatalf("accepted feed without %q", field)
 		}

@@ -33,13 +33,14 @@ def check(arch,installer,release=None):
     core.verify(seed,'windows',arch,lock)
     gui=ROOT/('build/native-arm64' if arch=='arm64' else 'build/native')/'TailNova.exe'
     cli=ROOT/'build/core-updater'/updater.cache_identity()/('windows-'+arch)/'tailnova.exe'
+    if b"/releases/download/core/" not in cli.read_bytes(): raise ValueError("stale desktop core update URL")
     for p in (gui,cli,*(seed/n for n in ['tailscale.exe','tailscaled.exe','wintun.dll'])):
         verify_windows_pe(p,arch)
         if body.find(p.read_bytes())<0: raise AssertionError(f'wrong or missing payload in {installer.name}: {p.name}')
     if (seed/'seed.json').read_bytes() not in body: raise AssertionError('missing seed manifest')
     if release:
         f=json.loads((release/'desktop-core-update.json').read_text('utf8'));a=f['assets']['windows-'+arch]
-        z=release/('tailnova-core-windows-'+arch+'.zip')
+        z=release/f"tailnova-core-windows-{arch}-v{f['version']}-r{f['revision']}.zip"
         if z.stat().st_size!=a['size'] or hashlib.sha256(z.read_bytes()).hexdigest()!=a['sha256']:raise ValueError('release asset checksum mismatch')
         with zipfile.ZipFile(z) as archive:
             if json.loads(archive.read('seed.json'))['target']!=['windows',arch]:raise ValueError('release architecture mismatch')

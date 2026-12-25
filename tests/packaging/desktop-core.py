@@ -12,6 +12,8 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.desktop.core import names, verify, verify_windows_pe, writable_module_copy, cache_identity, digest
 from tools.desktop import core, release
+from tools import core_release
+from types import SimpleNamespace
 from tools.build_support import version_tuple
 
 
@@ -193,11 +195,11 @@ class ReleaseArchiveTest(unittest.TestCase):
             self.assertEqual(feed["revision"], rev)
             for system, arch in release.TARGETS:
                 value = feed["assets"][release.key(system,arch)]
-                path = out / release.asset(system,arch)
+                path = out / release.asset(system,arch,version,rev)
                 self.assertEqual(value, {"size":path.stat().st_size,"sha256":digest(path)})
             # CRC and per-member SHA-256 are separate checks: a valid ZIP
             # containing a modified member must still be rejected.
-            path = out / release.asset("linux","amd64")
+            path = out / release.asset("linux","amd64",version,rev)
             seed = seeds["linux","amd64"]
             with zipfile.ZipFile(path, "w") as archive:
                 meta = json.loads((seed/"seed.json").read_text("utf-8"))
@@ -247,9 +249,9 @@ class ReleaseArchiveTest(unittest.TestCase):
             before = public_path.read_bytes()
             self.assertEqual(release.pointer(candidate_path, public_path), "newer")
             self.assertEqual(public_path.read_bytes(), before)
-            remote = {"tag_name":"desktop-core-v1.11.0-r1","draft":True,"prerelease":False,"assets":[]}
-            expected = {release.asset(*target): candidate["assets"][release.key(*target)] for target in release.TARGETS}
-            expected[candidate_path.name] = {"size":candidate_path.stat().st_size,"sha256":digest(candidate_path)}
+            remote = {"tag_name":"core","draft":True,"prerelease":True,"assets":[]}
+            expected = {release.asset(*target, candidate["version"], candidate["revision"]): candidate["assets"][release.key(*target)] for target in release.TARGETS}
+            expected[release.manifest_asset(candidate["version"], candidate["revision"])] = {"size":candidate_path.stat().st_size,"sha256":digest(candidate_path)}
             self.assertEqual(set(release.check_release(candidate_path, remote, "missing")), set(expected))
             with self.assertRaises(ValueError):
                 release.check_release(candidate_path, remote, "complete")
@@ -259,11 +261,16 @@ class ReleaseArchiveTest(unittest.TestCase):
                 release.check_release(candidate_path, remote, "published")
             remote["draft"] = False
             self.assertEqual(release.check_release(candidate_path, remote, "published"), [])
+            history = {"name":"tailscale_1.2.3_arm64.tgz","size":18,"digest":"sha256:"+"b"*64,"state":"uploaded"}
+            self.assertEqual(release.check_release(candidate_path, dict(remote, assets=remote["assets"]+[history]), "published"), [])
+            with self.assertRaisesRegex(ValueError, "identity differs"):
+                release.check_release(candidate_path, dict(remote, prerelease=False), "published")
             broken = dict(remote, assets=remote["assets"][:-1])
+            self.assertEqual(release.check_release(candidate_path, broken, "missing"), [remote["assets"][-1]["name"]])
             with self.assertRaises(ValueError):
-                release.check_release(candidate_path, broken, "missing")
+                release.check_release(candidate_path, broken, "published")
             broken = dict(remote, assets=[dict(remote["assets"][0],digest="sha256:"+"0"*64)]+remote["assets"][1:])
-            with self.assertRaisesRegex(ValueError,"new revision"):
+            with self.assertRaisesRegex(ValueError,"never overwrite"):
                 release.check_release(candidate_path, broken, "published")
             self.assertEqual(release.pointer(candidate_path, public_path, advance=True), "newer")
             self.assertEqual(public_path.read_bytes(), candidate_path.read_bytes())
@@ -272,6 +279,60 @@ class ReleaseArchiveTest(unittest.TestCase):
             candidate_path.write_text(json.dumps(candidate), encoding="utf8")
             self.assertEqual(release.pointer(candidate_path, public_path, advance=True), "covered")
             self.assertEqual(public_path.read_bytes(), previous)
+
+    def test_shared_core_release_reuses_tag_and_keeps_history(self):
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t)
+            android=root/"tailscale_1.2.3_arm64.tgz"
+            desktop=root/"tailnova-core-windows-amd64-v1.2.3-r1.zip"
+            newer=root/"tailscale_1.2.4_arm64.tgz"
+            for path in (android,desktop,newer): path.write_bytes(path.name.encode())
+            remote={"tag_name":"core","draft":True,"prerelease":True,"immutable":False,"assets":[]}
+            created=False
+            calls=[]
+            def fake_gh(*args, capture=False, check=True):
+                nonlocal created
+                calls.append(args)
+                if args[:2]==("release","view"):
+                    return SimpleNamespace(returncode=0 if created else 1, stdout="123" if created else "")
+                if args[:2]==("release","create"):
+                    self.assertFalse(created)
+                    self.assertEqual(args[2],"core")
+                    self.assertIn("--draft",args);self.assertIn("--prerelease",args);self.assertIn("--latest=false",args)
+                    created=True
+                elif args[:2]==("release","upload"):
+                    self.assertEqual(args[2],"core");self.assertNotIn("--clobber",args)
+                    for raw in args[3:]:
+                        path=Path(raw)
+                        self.assertNotIn(path.name,[item["name"] for item in remote["assets"]])
+                        remote["assets"].append({"name":path.name,"size":path.stat().st_size,"digest":"sha256:"+digest(path),"state":"uploaded"})
+                elif args[:2]==("release","edit"):
+                    self.assertIn("--prerelease=true",args);self.assertIn("--latest=false",args)
+                    remote["draft"]=False
+                elif args[0]=="api":
+                    if args[1].endswith("/assets?per_page=100"):
+                        self.assertIn("--paginate",args);self.assertIn("--slurp",args)
+                        return SimpleNamespace(stdout=json.dumps([remote["assets"][:1],remote["assets"][1:]]))
+                    return SimpleNamespace(stdout=json.dumps(remote))
+                else: self.fail(args)
+                return SimpleNamespace(returncode=0, stdout="")
+            report=root/"report.json"
+            with patch.dict(os.environ,{"GITHUB_REPOSITORY":release.REPO,"GITHUB_SHA":"a"*40}), patch.object(core_release,"gh",side_effect=fake_gh):
+                core_release.publish([android],report)
+                core_release.publish([desktop],report)
+                core_release.publish([newer],report)
+                core_release.publish([desktop],report) # retry must not reupload
+                self.assertEqual(len(remote["assets"]),3)
+                self.assertEqual(sum(c[:2]==("release","create") for c in calls),1)
+                self.assertEqual(sum(c[:2]==("release","upload") for c in calls),3)
+                self.assertEqual(sum(c[:2]==("release","edit") for c in calls),1)
+                self.assertFalse(json.loads(report.read_text())["draft"])
+                desktop.write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError,"never overwrite"):
+                    core_release.publish([desktop],report)
+            self.assertEqual(len(remote["assets"]),3)
+            with self.assertRaisesRegex(ValueError,"must permit"):
+                core_release.check_assets(dict(remote,immutable=True),{},"published")
 
     def test_stable_versions_match_updater(self):
         self.assertEqual(version_tuple("1.106.7"), (1,106,7))

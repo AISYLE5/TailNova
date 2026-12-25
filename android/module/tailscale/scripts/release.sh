@@ -28,7 +28,7 @@ feed_version() {
 		v=f["version"]
 		if (tolower(f["repo"])!=tolower(repo) || f["status"]=="unpublished" ||
 		    v !~ /^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$/ ||
-		    f["tag"]!="v" v "-android" || f["arm64"]!="tailscale_" v "_arm64.tgz") exit 1
+		    f["tag"]!="core" || f["arm64"]!="tailscale_" v "_arm64.tgz") exit 1
 		print v
 	}'
 }
@@ -40,7 +40,7 @@ verified_asset() {
 	dest="$3"
 	case "$name" in ''|.*|*[!a-zA-Z0-9_.-]*) return 1 ;; esac
 	ASSET_ERROR=download-failed
-	sums="$(ts_fetch "$base/SHA256SUMS" 60)" || return 1
+	sums="$(ts_fetch "$base/$name.sha256" 60)" || return 1
 	ASSET_ERROR=checksum-failed
 	expected="$(printf '%s\n' "$sums" | awk -v n="$name" 'NF==2 && $2==n {print $1}')" || return 1
 	[ "${#expected}" = 64 ] || return 1

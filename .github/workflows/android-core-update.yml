@@ -2,8 +2,6 @@ name: android-core-update
 
 # Build a verified ARM64 Android core, then publish through a separate job.
 on:
-  push:
-    tags: ['v*-android']
   schedule:
     # 00:00 Beijing time (UTC+8).
     - cron: '0 16 * * *'
@@ -35,14 +33,11 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           INPUT_TAG: ${{ inputs.tag }}
-          REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           tag="$INPUT_TAG"
           needed=true
-          if [ "$EVENT" = push ]; then
-            tag="${REF_NAME%-android}"
-          elif [ -z "$tag" ]; then
+          if [ -z "$tag" ]; then
             url=$(curl --retry 2 --max-time 30 -fsSL -o /dev/null -w '%{url_effective}' \
               https://github.com/tailscale/tailscale/releases/latest)
             tag="${url##*/}"
@@ -122,38 +117,26 @@ jobs:
           set -euo pipefail
           python3 tests/android/check_core.py dist
           state=$(python3 tools/android/core/feed.py plan dist/latest.json feed-main/feeds/android-core-update.json "$GITHUB_REPOSITORY")
-          [[ "$(python3 -c 'import json; print(json.load(open("dist/latest.json"))["tag"])')" = "$TAG-android" ]] || { echo "Candidate tag mismatch" >&2; exit 1; }
+          [[ "v$(python3 -c 'import json; print(json.load(open("dist/latest.json"))["version"])')" = "$TAG" ]] || { echo "Candidate version mismatch" >&2; exit 1; }
           # A concurrent scheduled run may already have published this version.
-          # Manual and tag builds may still publish a historical prerelease.
+          # Manual builds may still publish historical, immutable-named assets.
           publish=true
           if [ "$EVENT" = schedule ] && [ "$state" != newer ]; then publish=false; fi
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           echo "Candidate is $state; publish release: $publish"
 
-      - name: Create release
+      - name: Publish and verify shared core assets
         if: steps.candidate.outputs.publish == 'true'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.build.outputs.tag }}-android
-          name: tailscaled ${{ needs.build.outputs.tag }} (Android)
-          target_commitish: ${{ github.sha }}
-          prerelease: true
-          make_latest: false
-          generate_release_notes: true
-          body: |
-            Android build of Tailscale, built from upstream ${{ needs.build.outputs.tag }}
-            with the Android port applied by tools/android/core/port-android.sh.
-
-            Installed by TailNova on first install, and by
-            tailscale update / tailscaled.update run afterwards.
-
-            Verify before flashing with: sha256sum -c SHA256SUMS
-          files: |
-            dist/tailscale_*.tgz
-            dist/SHA256SUMS
-            dist/latest.json
-            dist/LICENSE
-          fail_on_unmatched_files: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          asset=$(python3 -c 'import json; print(json.load(open("dist/latest.json"))["assets"]["arm64"])')
+          cp dist/SHA256SUMS "dist/$asset.sha256"
+          cp dist/LICENSE "dist/$asset.LICENSE"
+          cp dist/latest.json "dist/$asset.json"
+          python3 tools/core_release.py "dist/$asset" "dist/$asset.sha256" "dist/$asset.LICENSE" "dist/$asset.json"
 
       - name: Publish the feed pointer
         if: steps.candidate.outputs.publish == 'true'

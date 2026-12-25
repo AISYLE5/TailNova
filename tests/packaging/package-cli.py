@@ -115,6 +115,10 @@ class PackageCLI(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "android-core-update.json"):
                 android.read_module_core()
             valid += b"/main/feeds/android-core-update.json"
+            seed.write_bytes(valid)
+            with self.assertRaisesRegex(ValueError, "releases/download/core"):
+                android.read_module_core()
+            valid += b"/releases/download/core/"
             seed.write_bytes(stale)
             with self.assertRaisesRegex(ValueError, "FileSystemForLocal"):
                 android.read_module_core()

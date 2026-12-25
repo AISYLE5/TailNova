@@ -28,7 +28,7 @@ prepare_binaries() {
 	if [ ! -s "$stage/tailscaled" ]; then
 		feed="$(ts_fetch "https://raw.githubusercontent.com/$TS_BIN_REPO/main/feeds/android-core-update.json")" || return 1
 		version="$(printf '%s' "$feed" | feed_version "$TS_BIN_REPO")" || return 1
-		base="https://github.com/$TS_BIN_REPO/releases/download/v$version-android"
+		base="https://github.com/$TS_BIN_REPO/releases/download/core"
 		asset="tailscale_${version}_arm64.tgz"
 		verified_asset "$base" "$asset" "$stage/bin.tgz" || return 1
 		tar -xzf "$stage/bin.tgz" -C "$stage" tailscaled || return 1

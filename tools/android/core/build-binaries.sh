@@ -54,6 +54,7 @@ go build -trimpath \
 	-tags="$BUILD_TAGS" -ldflags="$LDFLAGS" -o "$WORKDIR/tailscaled" ./cmd/tailscaled
 grep -aFq TailNova-ABI-4 "$WORKDIR/tailscaled" || exit 1
 grep -aFq '/main/feeds/android-core-update.json' "$WORKDIR/tailscaled" || exit 1
+grep -aFq '/releases/download/core/' "$WORKDIR/tailscaled" || exit 1
 grep -aFq 'tailscale.com/drive/driveimpl.(*FileSystemForLocal).HandleConn' "$WORKDIR/tailscaled" || exit 1
 grep -aFq 'tailscale.com/feature/tailnova.networkDocument' "$WORKDIR/tailscaled" || exit 1
 if grep -aFq 'tailscale.com/feature/tailnova.(*service).taildrive' "$WORKDIR/tailscaled"; then
@@ -67,12 +68,13 @@ file "$WORKDIR/tailscaled" | grep -Eq 'ELF.*aarch64.*linker64' || {
 
 cd "$REPO_ROOT/dist"
 asset="tailscale_${SHORT}_arm64.tgz"
-tar -czf "$asset" -C "$WORKDIR" tailscaled
-sha256sum "$asset" > SHA256SUMS
+tar --format=ustar --mode=0755 -czf "$asset" -C "$WORKDIR" tailscaled
+sum=$(sha256sum < "$asset")
+printf '%s  %s\n' "${sum%% *}" "$asset" > SHA256SUMS
 cat > latest.json <<JSON
 {
   "version": "${SHORT}",
-  "tag": "v${SHORT}-android",
+  "tag": "core",
   "longVersion": "${VERSION_LONG}",
   "gitCommit": "${VERSION_GIT_HASH}",
   "assets": {

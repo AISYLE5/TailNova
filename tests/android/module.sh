@@ -24,12 +24,12 @@ expect_invalid() {
     fi
 }
 
-feed='{"repo":"owner/project","version":"1.2.3","tag":"v1.2.3-android","assets":{"arm64":"tailscale_1.2.3_arm64.tgz"}}'
+feed='{"repo":"owner/project","version":"1.2.3","tag":"core","assets":{"arm64":"tailscale_1.2.3_arm64.tgz"}}'
 expect_version "$feed" 1.2.3 Owner/Project
 expect_invalid "$feed" Another/Project "repository mismatch"
 expect_invalid "$(printf '%s' "$feed" | sed 's/_arm64/_arm/')" owner/project "asset name mismatch"
 expect_invalid "$(printf '%s' "$feed" | sed 's/"version"/"status":"unpublished","version"/')" owner/project "unpublished feed"
-expect_invalid "$(printf '%s' "$feed" | sed 's/v1.2.3-android/v1.2.4-android/')" owner/project "tag mismatch"
+expect_invalid "$(printf '%s' "$feed" | sed 's/"core"/"wrong"/')" owner/project "tag mismatch"
 expect_invalid "$(printf '%s' "$feed" | sed 's/"version":"1.2.3"/"version":"1.2.3","version":"1.2.3"/')" owner/project "duplicate field"
 expect_invalid "$(printf '%s' "$feed" | sed 's/"version":"1.2.3"/"version":"1.2"/')" owner/project "version format"
 
@@ -44,7 +44,7 @@ trap 'exit 1' HUP INT TERM
 
     ts_fetch() {
         case "$1" in
-            */SHA256SUMS) printf '%s\n' "$manifest" ;;
+            */asset.sha256) printf '%s\n' "$manifest" ;;
             */asset) cat source ;;
             *) return 1 ;;
         esac
