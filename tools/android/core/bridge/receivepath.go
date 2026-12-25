@@ -3,50 +3,47 @@ package bridge
 
 import (
 	"os"
+	"path"
 	"strings"
 )
 
 const downloadsPath = "/storage/emulated/0/Download/"
 const defaultReceivePath = downloadsPath + "TailNova"
 
-// Older apps wrote a plain default path even when the user pressed Reset.
-// Only exact legacy public folders are aliases. Never scan or move their files.
-func legacyReceivePath(path string) bool {
-	name, ok := strings.CutPrefix(path, downloadsPath)
-	return ok && (strings.EqualFold(name, "Taildrop") || strings.EqualFold(name, "tailscale"))
+// A receive folder is a literal path, not a whitespace-trimmed setting.
+// writeSetting stores one trailing newline; preserve spaces in the name.
+func readReceiveSetting(file string) (string, error) {
+	data, err := os.ReadFile(file)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	return strings.TrimSuffix(string(data), "\n"), err
 }
 
 func receivePath(saved string) string {
-	if saved == "" || legacyReceivePath(saved) {
+	if saved == "" {
 		return defaultReceivePath
 	}
-	return strings.TrimPrefix(saved, "chosen:")
+	return saved
 }
 
-// Both the app and the old core must agree that this was the selected folder.
-func canRestoreChoice(storage *os.Root, saved, choice string) bool {
-	if !legacyReceivePath(choice) || (saved != choice && saved != explicitReceivePath(choice)) {
-		return false
+// Validate the same absolute Android path for both setting and delivery,
+// independently of the operating system running the host-side fixtures.
+func storageRelative(saved string) (string, error) {
+	dir, ok := strings.CutPrefix(saved, "/storage/")
+	if !ok || dir == "" || path.Clean(saved) != saved || strings.ContainsAny(saved, "\x00\r\n") {
+		return "", os.ErrInvalid
 	}
-	st, err := storage.Stat(strings.TrimPrefix(choice, "/storage/"))
-	return err == nil && st.IsDir()
+	return dir, nil
 }
 
 func prepareReceiveDir(storage *os.Root, saved string) (string, error) {
-	dir, ok := strings.CutPrefix(receivePath(saved), "/storage/")
-	if !ok {
-		return "", os.ErrInvalid
+	dir, err := storageRelative(receivePath(saved))
+	if err != nil {
+		return "", err
 	}
 	if err := storage.MkdirAll(dir, 0755); err != nil {
 		return "", err
 	}
 	return dir, nil
-}
-
-// A user may still deliberately pick a legacy-named folder in the chooser.
-func explicitReceivePath(path string) string {
-	if legacyReceivePath(path) {
-		return "chosen:" + path
-	}
-	return path
 }

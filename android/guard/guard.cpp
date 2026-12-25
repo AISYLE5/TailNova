@@ -53,6 +53,7 @@ bool readable(int fd,int ms) {
 bool copyAll(int fd,const char* data,size_t len) {
     while(len) {
         ssize_t n=write(fd,data,len);
+        if(n<0 && errno==EINTR) continue;
         if(n<=0) return false;
         len-=n;
         data+=n;
@@ -193,10 +194,15 @@ int ensureGuard(){
     pid_t child=fork();
     if(child<0) return -1;
     if(child==0){
+        // The detached supervisor never execs: CLOEXEC alone does not
+        // release the unused pipe end or the original redirection handles.
+        close(reader);reader.fd=-1;
         setsid();
         int input=open("/dev/null",O_RDONLY|O_CLOEXEC);
         int output=open("run/runs.log",O_WRONLY|O_APPEND|O_CREAT|O_CLOEXEC,0600);
         if(input<0||output<0||dup2(input,0)<0||dup2(output,1)<0||dup2(output,2)<0) _exit(1);
+        if(input>2) close(input);
+        if(output>2) close(output);
         _exit(supervise(writer));
     }
     close(writer);writer.fd=-1;
@@ -312,6 +318,7 @@ bool readAll(void* dest,size_t n){
     auto p=static_cast<char*>(dest);
     while(n){
         ssize_t count=read(0,p,n);
+        if(count<0 && errno==EINTR) continue;
         if(count<=0) return false;
         p+=count;
         n-=count;
@@ -479,8 +486,11 @@ int supervise(int ready) {
     sockaddr_un tmp=endpoint;
     // Keep the endpoint private and replace a stale socket atomically.
     snprintf(tmp.sun_path,sizeof tmp.sun_path,"run/guard.%d.sock",getpid());
+    // The exclusive supervisor lock makes this per-PID staging name ours,
+    // even after a crash and PID reuse. Never remove another live endpoint.
+    if(unlink(tmp.sun_path) && errno!=ENOENT) return 1;
     if(bind(server,reinterpret_cast<sockaddr*>(&tmp),sizeof tmp) || listen(server,8) ||
-       rename(tmp.sun_path,endpoint.sun_path)) return 1;
+       rename(tmp.sun_path,endpoint.sun_path)) { unlink(tmp.sun_path); return 1; }
     if(ready>=0){write(ready,"1",1);close(ready);}
     Fd stopping(-1);
     long force=0;

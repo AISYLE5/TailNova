@@ -79,10 +79,6 @@ final class Api {
 		call("receive-dir", path);
 	}
 
-	static boolean restoreChosenReceiveDir(String path) throws Exception {
-		return call("receive-dir", path, "restore-existing").optBoolean("restored");
-	}
-
 	static JSONObject bypass() throws Exception {
 		return parseObject(callRaw(DEFAULT_TIMEOUT_MS, "bypass"));
 	}
@@ -155,14 +151,6 @@ final class Api {
 		throw new IllegalStateException("invalid peer: " + id);
 	}
 
-	/**
-	 * The whole answer from the feed: current, latest, and whether they differ.
-	 *
-	 * <p>Tapping "check" needs all three. Asking only for the latest version
-	 * cannot tell "you are up to date" from "we could not reach the feed",
-	 * which is how the update row used to end up promising an install that had
-	 * nothing to install.
-	 */
 	static void adbWireless(boolean on) throws Exception {
 		call("adb", on ? ADB_WIRELESS_PORT : "");
 	}

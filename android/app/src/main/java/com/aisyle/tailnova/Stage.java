@@ -27,11 +27,15 @@ final class Stage {
 	private Stage() {}
 
 	// Keep active cache entries out of startup cleanup, even across activities.
-	private static final java.util.Set<File> active = java.util.concurrent.ConcurrentHashMap.newKeySet();
+	private static final Set<File> active = java.util.concurrent.ConcurrentHashMap.newKeySet();
+	private static final int COPY_BUFFER_SIZE = 64 * 1024;
+	private static final java.util.regex.Pattern RESERVED_NAME = java.util.regex.Pattern.compile(
+			"con|prn|aux|nul|conin\\$|conout\\$|com[0-9¹²³]|lpt[0-9¹²³]");
 
 	static void retain(File file) { active.add(file); }
 	static boolean busy(File file) { return active.contains(file); }
 	static void release(File file) { active.remove(file); }
+	static void discard(File file) { release(file); file.delete(); }
 
 	// A clipboard image is distinct from an image file chosen in the picker.
 	// Encode that image as a PNG, like the desktop clipboard path.
@@ -65,8 +69,7 @@ final class Stage {
 				throw new java.io.IOException("image too large");
 			return file;
 		} catch (Exception | OutOfMemoryError failure) {
-			release(file);
-			file.delete();
+			discard(file);
 			throw new java.io.IOException("cannot stage clipboard image", failure);
 		} finally { if (bitmap != null) bitmap.recycle(); }
 	}
@@ -80,18 +83,20 @@ final class Stage {
 		String name = zipLeaf(displayName(ctx, root));
 		File file = unique(dir, name + ".zip");
 		retain(file);
-		try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(file))) {
-			addDirectory(ctx.getContentResolver(), tree, id, name + "/", zip,
-					new HashSet<>(), new HashSet<>(), 0);
-		} catch (Exception failure) {
-			release(file);
-			file.delete();
-			throw failure;
+		boolean complete = false;
+		try {
+			try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(file))) {
+				addDirectory(ctx.getContentResolver(), tree, id, name + "/", zip,
+						new HashSet<>(), new HashSet<>(), 0, new byte[COPY_BUFFER_SIZE]);
+			}
+			complete = true;
+			return file;
+		} finally {
+			if (!complete) discard(file);
 		}
-		return file;
 	}
 
-	private static String zipLeaf(String name) throws java.io.IOException {
+	static String zipLeaf(String name) throws java.io.IOException {
 		if (name == null || name.isEmpty() || name.equals(".") || name.equals("..") ||
 				name.endsWith(".") || name.endsWith(" ")) throw new java.io.IOException("invalid folder entry name");
 		for (int i = 0; i < name.length(); i++) {
@@ -99,8 +104,11 @@ final class Stage {
 			if (c < 32 || c == 127 || "/\\\\:*?\"<>|".indexOf(c) >= 0)
 				throw new java.io.IOException("invalid folder entry name");
 		}
-		String stem = name.split("\\.", 2)[0].toLowerCase(java.util.Locale.ROOT);
-		if (stem.matches("con|prn|aux|nul|conin\\$|conout\\$|com[0-9¹²³]|lpt[0-9¹²³]"))
+		int dot = name.indexOf('.');
+		int end = dot < 0 ? name.length() : dot;
+		while (end > 0 && name.charAt(end - 1) == ' ') end--;
+		String stem = name.substring(0, end).toLowerCase(java.util.Locale.ROOT);
+		if (RESERVED_NAME.matcher(stem).matches())
 			throw new java.io.IOException("reserved folder entry name");
 		return name;
 	}
@@ -114,7 +122,7 @@ final class Stage {
 	}
 
 	private static void addDirectory(ContentResolver resolver, Uri tree, String id, String path,
-			ZipOutputStream zip, Set<String> directories, Set<String> paths, int depth) throws Exception {
+			ZipOutputStream zip, Set<String> directories, Set<String> paths, int depth, byte[] buffer) throws Exception {
 		if (depth > 128 || !directories.add(id)) throw new java.io.IOException("folder cycle or depth");
 		zipEntry(zip, path, paths);
 		zip.closeEntry();
@@ -126,13 +134,13 @@ final class Stage {
 				String child = rows.getString(0), name = zipLeaf(rows.getString(1)), type = rows.getString(2);
 				if (child == null || child.isEmpty()) throw new java.io.IOException("invalid document ID");
 				if (Document.MIME_TYPE_DIR.equals(type)) {
-					addDirectory(resolver, tree, child, path + name + "/", zip, directories, paths, depth + 1);
+					addDirectory(resolver, tree, child, path + name + "/", zip, directories, paths, depth + 1, buffer);
 				} else {
 					zipEntry(zip, path + name, paths);
 					Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, child);
 					try (InputStream input = resolver.openInputStream(doc)) {
 						if (input == null) throw new java.io.IOException("cannot read file");
-						copy(input, zip, -1);
+						copy(input, zip, -1, buffer);
 					}
 					zip.closeEntry();
 				}
@@ -147,37 +155,43 @@ final class Stage {
 			File shared = new File(uri.getPath()).getCanonicalFile();
 			if (!new File(ctx.getCacheDir(), "share").getCanonicalFile().equals(shared.getParentFile()))
 				throw new SecurityException();
-			active.add(shared);
+			retain(shared);
 			return shared;
 		}
 		if (DocumentsContract.isTreeUri(uri) && uri.getPathSegments().size() == 2) return folder(ctx, uri, dir);
 		String name = displayName(ctx, uri);
 		ContentResolver resolver = ctx.getContentResolver();
-		try (android.content.res.AssetFileDescriptor fd = resolver.openAssetFileDescriptor(uri, "r")) {
-			if (fd == null) throw new java.io.IOException();
-			long length = fd.getLength();
-			try (InputStream input = fd.createInputStream()) {
-				if (target != null && length >= 0) {
-					stream(target, name, length, input);
-					return null;
-				}
-				if (!dir.mkdirs() && !dir.isDirectory()) throw new java.io.IOException();
-				File file = unique(dir, name);
-				active.add(file);
-				try (OutputStream out = new FileOutputStream(file)) {
-					copy(input, out, -1);
-					return file;
-				} catch (Exception failure) {
-					release(file);
-					file.delete();
-					throw failure;
+		File file = null;
+		boolean complete = false;
+		try {
+			try (android.content.res.AssetFileDescriptor fd = resolver.openAssetFileDescriptor(uri, "r")) {
+				if (fd == null) throw new java.io.IOException();
+				long length = fd.getLength();
+				try (InputStream input = fd.createInputStream()) {
+					if (target != null && length >= 0) {
+						stream(target, name, length, input);
+						return null;
+					}
+					if (!dir.mkdirs() && !dir.isDirectory()) throw new java.io.IOException();
+					file = unique(dir, name);
+					retain(file);
+					try (OutputStream out = new FileOutputStream(file)) {
+						copy(input, out, -1);
+					}
 				}
 			}
+			complete = true;
+			return file;
+		} finally {
+			if (!complete && file != null) discard(file);
 		}
 	}
 
 	private static void copy(InputStream in, OutputStream out, long left) throws Exception {
-		byte[] buf = new byte[64 * 1024];
+		copy(in, out, left, new byte[COPY_BUFFER_SIZE]);
+	}
+
+	private static void copy(InputStream in, OutputStream out, long left, byte[] buf) throws Exception {
 		while (left != 0) {
 			int n = in.read(buf, 0, left < 0 ? buf.length : (int) Math.min(left, buf.length));
 			if (n < 0) {

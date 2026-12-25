@@ -17,21 +17,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-from tools.desktop.core import writable_module_copy, cache_identity
-
-
-def overlays(source, system):
-    files = {}
-    for profile in (ROOT / "desktop" / system / "core-overlay.json",
-                    ROOT / "feeds/desktop-cli-overlay.json", ROOT / "feeds/desktop-bypass-overlay.json"):
-        for name, edits in json.loads(profile.read_text("utf8")).items():
-            text = files.get(name, (source / name).read_text("utf8"))
-            for old, new, count in edits:
-                if text.count(old) != count:
-                    raise ValueError(f"{system}: stale overlay {profile.name}: {name}")
-                text = text.replace(old, new)
-            files[name] = text
-    return files
+from tools.desktop.core import writable_module_copy, cache_identity, overlay_files, apply_private_core
 
 
 def check(source, system, gofmt):
@@ -42,7 +28,7 @@ def check(source, system, gofmt):
         raise ValueError("not a Tailscale source checkout")
     for field in ("bypassOverlaySHA256", "bypassSHA256", "bypassRouterSHA256", "conflictGuardSHA256"):
         assert field in lock
-    files = overlays(source, system)
+    files = overlay_files(source, system)
     assert "TailNovaBypassRoutes []netip.Prefix" in files["ipn/prefs.go"]
     assert "tailnova-bypass-routes" in files["cmd/tailscale/cli/set.go"]
     assert "TailNovaPrepareRouteSwaps" in files["wgengine/router/osrouter/router_linux.go"]
@@ -74,18 +60,11 @@ def tests(source, system, files, go, go_test=False, cli_build=False):
     with tempfile.TemporaryDirectory(prefix="tailnova-bypass-test-") as tmp:
         stage = Path(tmp) / "source"
         writable_module_copy(source, stage)
-        for name, text in files.items():
-            (stage / name).write_bytes(text.encode("utf8"))
-        copy = [(ROOT / "desktop/common/core-bypass.go", "ipn/ipnlocal/tailnova_bypass.go"),
-                (ROOT / "desktop/common/core-bypass-router.go", "wgengine/router/tailnova_bypass.go"),
-                (HERE / "prefs.go.fixture", "ipn/ipnlocal/tailnova_bypass_test.go"),
-                (HERE / "router.go.fixture", "wgengine/router/tailnova_bypass_test.go"),
-                (ROOT / "desktop/common/accountflow.go", "cmd/tailscale/cli/tailnova_account.go"),
-                (ROOT / "desktop" / system / "core-conflict.go", "cmd/tailscaled/tailnova_conflict_" + system + ".go"),
-                (HERE.parent / "core-conflict" / (system + ".go.fixture"), "cmd/tailscaled/tailnova_conflict_" + system + "_test.go")]
-        if system == "windows":
-            copy.append((ROOT / "desktop/windows/core-drive.go", "cmd/tailscaled/tailnova_drive_windows.go"))
-        for src, dest in copy:
+        apply_private_core(stage, system, files)
+        fixtures = [(HERE / "prefs.go.fixture", "ipn/ipnlocal/tailnova_bypass_test.go"),
+                    (HERE / "router.go.fixture", "wgengine/router/tailnova_bypass_test.go"),
+                    (HERE.parent / "core-conflict" / (system + ".go.fixture"), "cmd/tailscaled/tailnova_conflict_" + system + "_test.go")]
+        for src, dest in fixtures:
             shutil.copyfile(src, stage / dest)
         pattern = "^TestTailNova(Bypass|DriveProfileRegistration|Conflict)" if system == "windows" else "^TestTailNova(Bypass|Conflict)"
         if go_test:

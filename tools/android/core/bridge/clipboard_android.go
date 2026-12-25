@@ -84,7 +84,7 @@ func (s *service) resolve(target, source string) route {
 	}
 	var r route
 	for _, p := range st.Peer {
-		if target != "" && target != string(p.ID) {
+		if p == nil || target != "" && target != string(p.ID) {
 			continue
 		}
 		ip := eligible(p)
@@ -142,7 +142,14 @@ func (s *service) write(rt route, text []byte, until time.Time) bool {
 		return false
 	}
 	out, e := cmd.StdoutPipe()
-	if e != nil || cmd.Start() != nil {
+	if e != nil {
+		in.Close()
+		cancel()
+		return false
+	}
+	if cmd.Start() != nil {
+		in.Close()
+		out.Close()
 		cancel()
 		return false
 	}

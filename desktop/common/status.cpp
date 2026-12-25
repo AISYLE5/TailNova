@@ -549,41 +549,6 @@ Network parseStatus(string_view s) {
     return net;
 }
 
-string decodeLocalBody(string response) {
-    require(response.size() <= bodyLimit + headerLimit + 4, TN_TEXT("Tailscale 状态回复过长。"));
-    auto end = response.find("\r\n\r\n");
-    require(end != string::npos && end <= headerLimit, TN_TEXT("Tailscale 状态回复无效。"));
-    require(response.starts_with("HTTP/1.0 200 OK\r\n") || response.starts_with("HTTP/1.1 200 OK\r\n"),
-            TN_TEXT("Tailscale LocalAPI 未返回成功状态。"));
-    auto body = string_view(response).substr(end + 4);
-    require(!body.empty() && body.size() <= bodyLimit, TN_TEXT("Tailscale 状态回复为空。"));
-    bool length = false;
-    for (size_t pos = response.find("\r\n") + 2; pos < end;) {
-        auto next = response.find("\r\n", pos);
-        require(next != string::npos && next <= end, TN_TEXT("Tailscale 状态回复头无效。"));
-        auto colon = response.find(':', pos);
-        require(colon > pos && colon < next, TN_TEXT("Tailscale 状态回复头无效。"));
-        auto name = response.substr(pos, colon - pos);
-        require(name.find_first_of(" \t\r\n\0", 0, 5) == string::npos, TN_TEXT("Tailscale 状态回复头无效。"));
-        require(!equalAscii(name, "Transfer-Encoding"), TN_TEXT("不支持分块编码的状态回复。"));
-        if (equalAscii(name, "Content-Length")) {
-            require(!length, TN_TEXT("Tailscale 状态回复包含重复长度。"));
-            length = true;
-            auto p = response.data() + colon + 1;
-            auto last = response.data() + next;
-            while (p < last && (*p == ' ' || *p == '\t')) ++p;
-            size_t n = 0;
-            auto result = std::from_chars(p, last, n);
-            require(result.ec == std::errc{} && result.ptr == last && n == body.size(),
-                    TN_TEXT("Tailscale 状态回复不完整。"));
-        }
-        pos = next + 2;
-    }
-    response.erase(0,end+4);
-    return response;
-}
-Network decodeLocalStatus(string response) { return parseStatus(decodeLocalBody(std::move(response))); }
-
 namespace {
 string_view trim(string_view s){
     const auto a=s.find_first_not_of(" \t\r\n");

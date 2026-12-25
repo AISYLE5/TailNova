@@ -12,17 +12,12 @@ import tempfile
 import urllib.request
 import zipfile
 
-ROOT = Path(__file__).resolve().parents[2]
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.build_support import BUILD, ROOT, digest, go_tool, version_tuple
+
 LOCK = ROOT / "feeds/desktop-core.json"
-CACHE = ROOT / "build/seed-bin/desktop"
-
-
-def digest(path):
-    h = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
+CACHE = BUILD / "seed-bin/desktop"
 
 
 def names(system):
@@ -51,11 +46,12 @@ def verify(seed, system, arch, lock):
         raise ValueError(f"Invalid desktop seed: {seed}")
     # Reject wrong-architecture executables, even if a local seed was mislabeled.
     for name in expected[:2] + (["wintun.dll"] if system == "windows" else []):
-        with (seed / name).open("rb") as fp:
-            head = fp.read(64)
-            if system == "windows":
-                verify_windows_pe(seed / name, arch)
-            elif head[:6] != b"\x7fELF\x02\x01" or int.from_bytes(head[18:20], "little") != {"amd64":62, "arm64":183}[arch]:
+        if system == "windows":
+            verify_windows_pe(seed / name, arch)
+        else:
+            with (seed / name).open("rb") as fp:
+                head = fp.read(64)
+            if head[:6] != b"\x7fELF\x02\x01" or int.from_bytes(head[18:20], "little") != {"amd64":62, "arm64":183}[arch]:
                 raise ValueError(f"Wrong Linux architecture: {name}")
 
 
@@ -73,27 +69,67 @@ def writable_module_copy(src, dest):
             shutil.copyfile(entry, target)
 
 
-def cache_identity(system):
-    if system not in {"windows","linux"}:
+def core_inputs(system):
+    if system not in {"windows", "linux"}:
         raise ValueError("Unsupported desktop core system")
-    lock = json.loads(LOCK.read_text("utf-8"))
-    version = lock["version"]
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
-        raise ValueError("Invalid desktop core version")
-    # Address the cache by the whole lock, not just the Tailscale version.
-    overlay = ROOT / "desktop" / system / "core-overlay.json"
-    cli_overlay = ROOT / "feeds/desktop-cli-overlay.json"
-    bypass_overlay = ROOT / "feeds/desktop-bypass-overlay.json"
-    bypass_src = ROOT / "desktop/common/core-bypass.go"
-    bypass_router_src = ROOT / "desktop/common/core-bypass-router.go"
-    account_src = ROOT / "desktop/common/accountflow.go"
-    lock = dict(lock, accountFlowSHA256=digest(account_src), cliOverlaySHA256=digest(cli_overlay), **{system+"OverlaySHA256":digest(overlay), system+"BuildTags":"ts_omit_clientupdate"})
-    lock.update(bypassOverlaySHA256=digest(bypass_overlay), bypassSHA256=digest(bypass_src), bypassRouterSHA256=digest(bypass_router_src))
-    lock["conflictGuardSHA256"] = digest(ROOT / "desktop" / system / "core-conflict.go")
+    desktop = ROOT / "desktop"
+    profiles = [
+        (system + "OverlaySHA256", desktop / system / "core-overlay.json"),
+        ("cliOverlaySHA256", ROOT / "feeds/desktop-cli-overlay.json"),
+        ("bypassOverlaySHA256", ROOT / "feeds/desktop-bypass-overlay.json"),
+    ]
+    sources = [
+        ("accountFlowSHA256", desktop / "common/accountflow.go", "cmd/tailscale/cli/tailnova_account.go"),
+        ("bypassSHA256", desktop / "common/core-bypass.go", "ipn/ipnlocal/tailnova_bypass.go"),
+        ("bypassRouterSHA256", desktop / "common/core-bypass-router.go", "wgengine/router/tailnova_bypass.go"),
+        ("conflictGuardSHA256", desktop / system / "core-conflict.go", f"cmd/tailscaled/tailnova_conflict_{system}.go"),
+    ]
     if system == "windows":
-        lock["driveSHA256"] = digest(ROOT / "desktop/windows/core-drive.go")
+        sources.append(("driveSHA256", desktop / system / "core-drive.go", "cmd/tailscaled/tailnova_drive_windows.go"))
+    return profiles, sources
+
+
+def cache_identity(system):
+    profiles, sources = core_inputs(system)
+    lock = json.loads(LOCK.read_text("utf-8"))
+    version_tuple(lock["version"])
+    # Every actual injected source and exact overlay participates in the key.
+    lock[system + "BuildTags"] = "ts_omit_clientupdate"
+    lock.update({key: digest(path) for key, path in profiles})
+    lock.update({key: digest(path) for key, path, _ in sources})
     cache_id = hashlib.sha256(json.dumps(lock, sort_keys=True).encode()).hexdigest()[:16]
     return lock, cache_id
+
+
+def overlay_files(source, system):
+    profiles, _ = core_inputs(system)
+    files = {}
+    for _, profile in profiles:
+        for name, edits in json.loads(profile.read_text("utf-8")).items():
+            rel = Path(name)
+            if rel.is_absolute() or rel.drive or ".." in rel.parts:
+                raise ValueError(f"Invalid core overlay path: {name}")
+            if name not in files:
+                files[name] = (source / rel).read_text("utf-8")
+            text = files[name]
+            for old, new, count in edits:
+                if not old or count <= 0 or text.count(old) != count:
+                    raise ValueError(f"Review {system} core overlay after upstream update: {profile.name}: {name}")
+                text = text.replace(old, new)
+            files[name] = text
+    return files
+
+
+def apply_private_core(source, system, files=None):
+    # Production builds and offline regression fixtures use this exact path.
+    # The caller owns a writable private copy of the checked upstream module.
+    if files is None:
+        files = overlay_files(source, system)
+    _, sources = core_inputs(system)
+    for _, path, dest in sources:
+        shutil.copyfile(path, source / dest)
+    for name, text in files.items():
+        (source / name).write_bytes(text.encode("utf-8"))
 
 
 def prepare(system, arch):
@@ -101,18 +137,12 @@ def prepare(system, arch):
         raise ValueError("Unsupported desktop core target")
     lock, cache_id = cache_identity(system)
     version = lock["version"]
-    overlay = ROOT / "desktop" / system / "core-overlay.json"
-    cli_overlay = ROOT / "feeds/desktop-cli-overlay.json"
-    bypass_overlay = ROOT / "feeds/desktop-bypass-overlay.json"
-    bypass_src = ROOT / "desktop/common/core-bypass.go"
-    bypass_router_src = ROOT / "desktop/common/core-bypass-router.go"
-    account_src = ROOT / "desktop/common/accountflow.go"
     seed = CACHE / cache_id / (system + "-" + arch)
     if seed.exists():
         verify(seed, system, arch, lock)
         return seed
     seed.parent.mkdir(parents=True, exist_ok=True)
-    go = shutil.which("go") or ROOT / ("build/toolchain/go/bin/go.exe" if os.name == "nt" else "build/toolchain/go/bin/go")
+    go = go_tool()
     env = dict(os.environ, GOWORK="off", GOFLAGS="", GOTOOLCHAIN="local")
     with tempfile.TemporaryDirectory(dir=seed.parent) as tmp:
         stage = Path(tmp) / "core"
@@ -130,22 +160,7 @@ def prepare(system, arch):
         build_src = Path(tmp) / "src"
         writable_module_copy(src, build_src)
         src = build_src
-        shutil.copyfile(account_src, src / "cmd/tailscale/cli/tailnova_account.go")
-        shutil.copyfile(bypass_src, src / "ipn/ipnlocal/tailnova_bypass.go")
-        shutil.copyfile(bypass_router_src, src / "wgengine/router/tailnova_bypass.go")
-        shutil.copyfile(ROOT / "desktop" / system / "core-conflict.go",
-                        src / "cmd/tailscaled" / ("tailnova_conflict_" + system + ".go"))
-        if system == "windows":
-            shutil.copyfile(ROOT / "desktop/windows/core-drive.go", src / "cmd/tailscaled/tailnova_drive_windows.go")
-        for profile in (overlay, cli_overlay, bypass_overlay):
-            for name, edits in json.loads(profile.read_text("utf-8")).items():
-                orig = src / name
-                data = orig.read_text("utf-8")
-                for old, new, count in edits:
-                    if data.count(old) != count:
-                        raise ValueError(f"Review desktop core overlay after upstream update: {name}")
-                    data = data.replace(old, new)
-                orig.write_bytes(data.encode("utf-8"))  # read_text already normalized source newlines
+        apply_private_core(src, system)
         extra = ["-tags", lock[system+"BuildTags"]]
         subprocess.run([go, "build", *extra, "-mod=readonly", "-trimpath", "-buildvcs=false",
                         "-ldflags", flags, "-o", str(stage) + os.sep,

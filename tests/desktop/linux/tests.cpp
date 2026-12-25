@@ -43,15 +43,16 @@ void testQueue() {
         },
         [](const string&) {});
     queue.start();
+    rejects([&]{queue.push({});});
     for (int i = 0; i < 32; ++i) {
-        Job job;
+        Job job;job.recipients={{"123:peer",{}}};
         job.item.text = std::to_string(i);
         queue.push(std::move(job));
     }
-    Job extra;
+    Job extra;extra.recipients={{"123:peer",{}}};
     extra.item.text = "overflow";
     rejects([&] { queue.push(extra); });
-    Job fileExtra;fileExtra.item.paths={"overflow.dat"};
+    Job fileExtra;fileExtra.item.paths={"overflow.dat"};fileExtra.recipients={{"123:peer",{}}};
     rejects([&]{queue.push(fileExtra);}); // shared 32-job limit across lanes
     {
         std::lock_guard guard(lock);
@@ -69,7 +70,7 @@ void testQueue() {
 
     SendQueue memory([](const Job&) {}, [](const string&) {});
     memory.start();
-    Job large;
+    Job large;large.recipients={{"123:peer",{}}};
     for (int i = 0; i < 5; ++i) large.item.text.append(30 * 1024 * 1024, 'x');
     rejects([&] { memory.push(std::move(large)); });
     memory.stop();
@@ -81,12 +82,12 @@ void testQueue() {
         else {textDone=true;changed.notify_all();}
     },[](const string&){});
     parallel.start();
-    Job fileJob;fileJob.item.paths={"large.dat"};parallel.push(std::move(fileJob));
+    Job fileJob;fileJob.item.paths={"large.dat"};fileJob.recipients={{"123:peer",{}}};parallel.push(std::move(fileJob));
     {
         std::unique_lock guard(lock);
         require(changed.wait_for(guard,std::chrono::seconds(5),[&]{return fileStarted;}));
     }
-    Job textJob;textJob.item.text="small";parallel.push(std::move(textJob));
+    Job textJob;textJob.item.text="small";textJob.recipients={{"123:peer",{}}};parallel.push(std::move(textJob));
     bool concurrent=false;
     {
         std::unique_lock guard(lock);

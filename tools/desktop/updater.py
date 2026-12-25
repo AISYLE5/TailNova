@@ -2,12 +2,13 @@
 import hashlib
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[2]
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.build_support import ROOT, go_tool
 def cache_identity():
     src = ROOT/"desktop/updater"
     h = hashlib.sha256()
@@ -23,7 +24,7 @@ def prepare(system, arch):
     dest = ROOT/"build/core-updater"/cache_identity()/(system+"-"+arch)/("tailnova.exe" if system=="windows" else "tailnova-update")
     if dest.is_file(): return dest
     env=dict(os.environ, GOOS=system, GOARCH=arch, CGO_ENABLED="0", GOWORK="off",GOFLAGS="",GOTOOLCHAIN="local")
-    go=shutil.which("go") or ROOT/("build/toolchain/go/bin/go.exe" if os.name=="nt" else "build/toolchain/go/bin/go")
+    go=go_tool()
     dest.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as t:
         p=Path(t)/dest.name

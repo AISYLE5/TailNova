@@ -2,10 +2,31 @@
 set(tn_version_file "${CMAKE_CURRENT_LIST_DIR}/../../android/module/module.prop")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${tn_version_file}")
 file(STRINGS "${tn_version_file}" tn_version_line REGEX "^version=[0-9]+[.][0-9]+[.][0-9]+$")
-if(NOT tn_version_line MATCHES "^version=([0-9]+[.][0-9]+[.][0-9]+)$")
+if(NOT tn_version_line MATCHES "^version=((0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*))$")
     message(FATAL_ERROR "Invalid TailNova application version")
 endif()
-target_compile_definitions(bridge PRIVATE TN_APP_VERSION="${CMAKE_MATCH_1}")
+set(tn_app_version "${CMAKE_MATCH_1}")
+# Use an application version representable by all targets, including PE resources.
+string(REPLACE "." ";" tn_version_parts "${tn_app_version}")
+foreach(part IN LISTS tn_version_parts)
+    if(part GREATER 65535)
+        message(FATAL_ERROR "TailNova version exceeds Windows VERSIONINFO range")
+    endif()
+endforeach()
+target_compile_definitions(bridge PUBLIC TN_APP_VERSION="${tn_app_version}")
+if(WIN32)
+    # PE resource and GUI must use the same version rather than separate pins.
+    string(REPLACE "." "," tn_file_version "${tn_app_version}")
+    # A configured header avoids differences in string-valued -D quoting
+    # between windres, LLVM windres and the MSVC resource compiler.
+    set(tn_version_header "${CMAKE_CURRENT_BINARY_DIR}/tailnova-version.rc.h")
+    file(CONFIGURE OUTPUT "${tn_version_header}"
+        CONTENT [=[#define TN_FILE_VERSION @tn_file_version@,0
+#define TN_FILE_VERSION_TEXT "@tn_app_version@.0"
+]=] @ONLY)
+    target_include_directories(TailNova PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    set_property(SOURCE native.rc APPEND PROPERTY OBJECT_DEPENDS "${tn_version_header}")
+endif()
 
 # Shared Taildrive policy resources for the desktop clients.
 set(tn_raw "${CMAKE_CURRENT_LIST_DIR}/taildrive")

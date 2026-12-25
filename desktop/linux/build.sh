@@ -35,8 +35,8 @@ if [[ $arch != "$native" ]]; then
     case $arch in arm64) cpu=aarch64 ;; amd64) cpu=x86_64 ;; esac
     cross=(-DCMAKE_SYSTEM_NAME=Linux "-DCMAKE_SYSTEM_PROCESSOR=$cpu" "-DCMAKE_CXX_COMPILER=$compiler")
 fi
-version=$(sed -n 's/^version=//p' "$root/android/module/module.prop" | head -n 1)
+jobs=${TAILNOVA_JOBS:-4}
+[[ $jobs =~ ^[1-9][0-9]{0,2}$ && $jobs -le 128 ]] || { echo "Invalid TAILNOVA_JOBS" >&2; exit 2; }
 cmake -S "$root/desktop/linux" -B "$build" -G Ninja \
-    -DCMAKE_BUILD_TYPE=RelWithDebInfo -DTAILNOVA_VERSION="$version" \
-    "-DNATIVE_TESTS:BOOL=$tests" "${cross[@]}"
-cmake --build "$build" --parallel "${TAILNOVA_JOBS:-4}"
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DNATIVE_TESTS:BOOL=$tests" "${cross[@]}"
+cmake --build "$build" --parallel "$jobs"

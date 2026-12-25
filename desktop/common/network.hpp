@@ -111,8 +111,6 @@ bool togglePeerKey(PeerKeys&,const string& key,bool checked);
 PeerKeys parsePeerKeys(string_view text);
 string serializePeerKeys(const PeerKeys& keys);
 Network parseStatus(string_view json);
-string decodeLocalBody(string response);
-Network decodeLocalStatus(string response);
 NetworkPrefs parseNetworkPrefs(string_view json);
 NetworkPrefs localNetworkPrefs(Deadline until);
 string localRequest(string_view request, Deadline until);
@@ -134,6 +132,12 @@ struct Payload {
     std::shared_ptr<void> bitmap;
     size_t pixels = 0;
 #endif
+    bool isText() const {
+#ifdef _WIN32
+        if(bitmap)return false;
+#endif
+        return !text.empty()&&paths.empty()&&png.empty();
+    }
     size_t bytes() const {
         size_t total = text.size() + png.size();
 #ifdef _WIN32

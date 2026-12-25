@@ -5,7 +5,6 @@ Run `python tools/package.py --help`.
 import argparse
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -17,7 +16,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools.android.package import build_apk, build_modules, read_module_core
-from tools.build_support import BUILD, IS_WINDOWS, ROOT, digest
+from tools.build_support import BUILD, IS_WINDOWS, ROOT, digest, version_tuple
 from tools.desktop.package import build_linux, build_windows
 
 DIST = ROOT / "dist"
@@ -27,11 +26,29 @@ def version_info():
     props = dict(s.split("=", 1) for s in (ROOT / "android/module/module.prop").read_text("utf-8-sig").splitlines()
                  if "=" in s and not s.startswith("#"))
     version, code = props["version"].strip(), props["versionCode"].strip()
-    if not re.fullmatch(r"\d+(?:\.\d+){1,3}(?:[-+][\w.-]+)?", version):
-        raise ValueError("module.prop 的 version 格式不正确")
+    validate_app_version(version)
     if not code.isdecimal() or not 0 < int(code) <= 2100000000:
         raise ValueError("module.prop 的 versionCode 格式不正确")
     return version, code
+
+
+def validate_app_version(version):
+    try:
+        parts = version_tuple(version)
+        if any(part > 65535 for part in parts):
+            raise ValueError("Windows VERSIONINFO component exceeds 16 bits")
+    except ValueError as exc:
+        raise ValueError("module.prop 的 version 必须为稳定 x.y.z，且每段不超过 65535") from exc
+
+
+def product_groups(version):
+    validate_app_version(version)
+    stem = f"TailNova-{version}"
+    return {
+        "android": [f"{stem}.apk", f"{stem}.zip", f"{stem}-full.zip"],
+        "windows": [f"{stem}-{arch}.exe" for arch in ("amd64", "arm64")],
+        "linux": [f"{stem}-{arch}.deb" for arch in ("amd64", "arm64")],
+    }
 
 
 def publish(work, products, version, target, dest_dir=DIST):
@@ -64,12 +81,7 @@ def publish(work, products, version, target, dest_dir=DIST):
             print(f"旧版仍在运行，已移至  {backup}")
         print(f"已生成    {dest}")
 
-    stem=f"TailNova-{version}"
-    groups={
-        "android":[f"{stem}.apk",f"{stem}.zip",f"{stem}-full.zip"],
-        "windows":[f"{stem}-{arch}.exe" for arch in ("amd64","arm64")],
-        "linux":[f"{stem}-{arch}.deb" for arch in ("amd64","arm64")],
-    }
+    groups = product_groups(version)
     expected=set(sum(groups.values(),[]))
     if len({p.name for p in products})!=len(products) or not all(p.name in expected for p in products):
         raise ValueError("Unexpected package product name")
@@ -84,7 +96,7 @@ def publish(work, products, version, target, dest_dir=DIST):
             if (dest_dir / name).is_file()}
     manifests={**groups,"":sum(groups.values(),[])}
     if target=="apk" or (dest_dir / f"SHA256SUMS-{version}-apk.txt").exists():
-        manifests["apk"]=[f"{stem}.apk"]
+        manifests["apk"]=groups["android"][:1]
     for group,names in manifests.items():
         lines=[f"{hashes[name]}  {name}\n" for name in names if name in hashes]
         if not lines:

@@ -21,7 +21,7 @@ int main(int argc, char** argv) {
             }
         }
         if (first == "--version") {
-            std::puts("TailNova " TN_VERSION);
+            std::puts("TailNova " TN_APP_VERSION);
             return 0;
         }
         if (first == "--help" || first == "-h") {

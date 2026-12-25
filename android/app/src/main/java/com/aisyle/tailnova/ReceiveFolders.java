@@ -8,18 +8,8 @@ final class ReceiveFolders {
 
 	private ReceiveFolders() {}
 
-	static File resolve(File downloads, String saved, boolean explicit) {
-		if (saved != null && saved.startsWith("/") && (explicit || !wasOldDefault(downloads, saved))) {
-			return new File(saved);
-		}
-		return new File(downloads, DEFAULT_NAME);
-	}
-
-	static boolean wasOldDefault(File downloads, String path) {
-		if (path == null || path.isEmpty()) return false;
-		File folder = new File(path);
-		return downloads.equals(folder.getParentFile())
-				&& ("Taildrop".equalsIgnoreCase(folder.getName())
-				|| "tailscale".equalsIgnoreCase(folder.getName()));
+	static File resolve(File downloads, String saved) {
+		return saved != null && saved.startsWith("/storage/")
+				? new File(saved) : new File(downloads, DEFAULT_NAME);
 	}
 }

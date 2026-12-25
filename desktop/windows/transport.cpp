@@ -21,13 +21,12 @@ void collectFiles(HANDLE rebind) {
     DWORD backoff=collectorRetryMs;
     while(!stopped()){
         if(rebind)ResetEvent(rebind);
-        auto source=Backend::Unavailable;bool retry=true;
+        auto source=Backend::Unavailable;
         try{
             source=activeBackend();
-            if(source!=Backend::Unavailable){
-                retry=!collectInbox(wide(receiveDir()),rebind);
+            if(source!=Backend::Unavailable&&collectInbox(wide(receiveDir()),rebind)){
                 backoff=collectorRetryMs;
-                if(!retry)continue;
+                continue;
             }
         }catch(...){}
         if(stopped())break;
@@ -36,7 +35,7 @@ void collectFiles(HANDLE rebind) {
         DWORD result=WaitForMultipleObjects(rebind?2:1,waits,FALSE,delay);
         if(result==WAIT_OBJECT_0||result==WAIT_FAILED)break;
         if(result==WAIT_OBJECT_0+1)backoff=collectorRetryMs;
-        else backoff=std::min<DWORD>(backoff*2,60000);
+        else backoff=std::min<DWORD>(backoff*2,collectorRetryMaxMs);
     }
 }
 void randomBytes(unsigned char (&bytes)[16]) {

@@ -144,6 +144,12 @@ class PackageCLI(unittest.TestCase):
             self.assertTrue(run.is_dir() and run.name.startswith("apk-"))
             self.assertFalse((root/"dist").exists())
 
+    def test_application_version_fits_native_resources(self):
+        package.validate_app_version("65535.0.0")
+        for version in ("01.2.3", "1.2.3.4", "65536.0.0"):
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                package.product_groups(version)
+
     def test_invalid_arguments(self):
         for host, other in [("windows", "linux"), ("linux", "windows")]:
             for argv in [[other], ["all", "amd64"], [host, "--arch", "arm64"], ["all", "--subdir", "test"]]:

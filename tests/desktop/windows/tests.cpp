@@ -82,20 +82,22 @@ void testQueue()
     require(WaitForSingleObject(queue.ready(), 0) == WAIT_TIMEOUT);
     require(WaitForSingleObject(queue.ready(true), 0) == WAIT_TIMEOUT);
 
+    rejects([&]{queue.push({});}); // empty recipient batches are invalid
+    Job fileJob;fileJob.item.paths={L"fixture.dat"};fileJob.recipients={{"123:peer",{}}};
     for (int i = 0; i < 32; ++i) {
-        Job job;
+        Job job;job.recipients={{"123:peer",{}}};
         job.item.text = std::to_string(i);
         queue.push(std::move(job));
     }
-    rejects([&] { queue.push({}); });
+    rejects([&] { queue.push(fileJob); });
 
     Job job;
     for (int i = 0; i < 32; ++i) {
         require(WaitForSingleObject(queue.ready(true), 0) == WAIT_OBJECT_0);
         require(queue.pop(job, true) && job.item.text == std::to_string(i));
-        if (i == 0) rejects([&] { queue.push({}); });
+        if (i == 0) rejects([&] { queue.push(fileJob); });
         if (i == 1) {
-            queue.push({});
+            queue.push(fileJob);
             Job file;
             require(WaitForSingleObject(queue.ready(), 0) == WAIT_OBJECT_0 && queue.pop(file));
             queue.finish();
@@ -105,7 +107,7 @@ void testQueue()
     require(WaitForSingleObject(queue.ready(true), 0) == WAIT_TIMEOUT);
     require(WaitForSingleObject(queue.ready(), 0) == WAIT_TIMEOUT);
 
-    queue.push({});
+    queue.push(fileJob);
     require(WaitForSingleObject(queue.ready(), 0) == WAIT_OBJECT_0 && queue.pop(job));
     queue.finish();
     require(!queue.pop(job));

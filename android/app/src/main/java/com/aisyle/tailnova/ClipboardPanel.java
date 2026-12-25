@@ -34,6 +34,7 @@ final class ClipboardPanel {
 
 	private EditText clipInput;
 	private boolean clipSending;
+	private int submission;
 
 	void attach(LinearLayout panel) {
 		if (clipInput == null) {
@@ -131,13 +132,16 @@ final class ClipboardPanel {
 			return;
 		}
 		clipSending = true;
+		int token = ++submission;
 		new Thread(() -> {
 			try {
 				int result = ClipSubmit.send(pc.id, text, () -> ui.post(() -> {
-					clipSending = false;
-					toast(activity.getString(R.string.clip_queued));
+					if (token == submission) clipSending = false;
+					if (!activity.isDestroyed() && !activity.isFinishing())
+						toast(activity.getString(R.string.clip_queued));
 				}));
 				ui.post(() -> {
+					if (token == submission) clipSending = false;
 					if (activity.isDestroyed() || activity.isFinishing()) return;
 					if (result != ClipSubmit.FAILED && text.contentEquals(clipInput.getText())) clipInput.setText("");
 					toast(activity.getString(result == ClipSubmit.WRITTEN ? R.string.clip_result :
@@ -145,7 +149,8 @@ final class ClipboardPanel {
 				});
 			} catch (Exception error) {
 				ui.post(() -> {
-					clipSending = false;
+					if (token == submission) clipSending = false;
+					if (activity.isDestroyed() || activity.isFinishing()) return;
 					toast(activity.getString(error instanceof ClipSubmit.Busy ? R.string.clip_busy : R.string.clip_failed));
 				});
 			}

@@ -14,29 +14,37 @@ $build = if ($Tests) {"$root/build/windows-tests-$Arch"} else {$releaseBuild}
 New-Item -ItemType Directory -Force -Path $build | Out-Null
 $archive = "$build/zlib-1.4.tar.gz"
 $hash = "02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584"
-if (!(Test-Path -LiteralPath $archive)) {
-    # Reuse the same pinned archive across releases and isolated test builds;
-    # the hash check below still verifies every copied input.
-    foreach ($candidate in @("$releaseBuild/zlib-1.4.tar.gz", "$root/build/native/zlib-1.4.tar.gz",
-                            "$root/build/native-arm64/zlib-1.4.tar.gz", "$root/build/windows-tests-amd64/zlib-1.4.tar.gz",
-                            "$root/build/windows-tests-arm64/zlib-1.4.tar.gz")) {
-        if ($candidate -ne $archive -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
-            Copy-Item -LiteralPath $candidate -Destination $archive
-            break
+function Test-ZlibArchive([string]$path) {
+    (Test-Path -LiteralPath $path -PathType Leaf) -and
+        ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -eq $hash)
+}
+$repaired = $false
+if (!(Test-ZlibArchive $archive)) {
+    # A failed download must never poison the persistent build cache. Reuse
+    # only verified inputs and publish a replacement on the same filesystem.
+    $staged = "$build/.zlib-1.4-$([Guid]::NewGuid().ToString('N')).tar.gz"
+    try {
+        foreach ($candidate in @("$releaseBuild/zlib-1.4.tar.gz", "$root/build/native/zlib-1.4.tar.gz",
+                                "$root/build/native-arm64/zlib-1.4.tar.gz", "$root/build/windows-tests-amd64/zlib-1.4.tar.gz",
+                                "$root/build/windows-tests-arm64/zlib-1.4.tar.gz")) {
+            if ($candidate -ne $archive -and (Test-ZlibArchive $candidate)) {
+                Copy-Item -LiteralPath $candidate -Destination $staged
+                break
+            }
         }
+        if (!(Test-Path -LiteralPath $staged)) {
+            Invoke-WebRequest -Uri 'https://zlib.net/zlib-1.4.tar.gz' -OutFile $staged -TimeoutSec 120
+        }
+        if (!(Test-ZlibArchive $staged)) { throw "Invalid zlib archive" }
+        Move-Item -LiteralPath $staged -Destination $archive -Force
+        $repaired = $true
+    } finally {
+        if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Force }
     }
 }
-if (!(Test-Path $archive)) {
-    $manager = 'D:\APP\Mister Download Manager\misterdownloadmanager-cli.exe'
-    $url = 'https://zlib.net/zlib-1.4.tar.gz'
-    if (Test-Path $manager) {
-        & $manager get $url -o $archive --checksum "sha256:$hash" -c 1
-    } else {
-        Invoke-WebRequest -Uri $url -OutFile $archive
-    }
-}
-if ((Get-FileHash -LiteralPath $archive).Hash -ne $hash) { throw "Invalid zlib archive" }
-if (!(Test-Path "$build/zlib-1.4/deflate.c")) { tar -xf $archive -C $build }
+$missing = @('adler32.c','crc32.c','deflate.c','trees.c','zutil.c','zlib.h','zconf.h') |
+    Where-Object { !(Test-Path -LiteralPath "$build/zlib-1.4/$_" -PathType Leaf) }
+if ($repaired -or $missing) { tar -xf $archive -C $build }
 $options = @()
 if ($Arch -eq "arm64") {
     # Keep cross-builds out of the x64 CMake cache. Never fall back to an x64

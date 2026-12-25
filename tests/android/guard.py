@@ -93,6 +93,25 @@ def run(root):
     def wait_description(expected):
         wait(lambda: description() == expected, "description: " + expected)
 
+    # The on-demand supervisor is detached rather than exec'd. Check that
+    # its temporary pipe and duplicated stdio handles are not retained.
+    require_request("service", "stop")
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
+            peer.connect("run/guard.sock")
+            pid, uid, _ = struct.unpack("3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            require(uid == os.getuid(), "unexpected supervisor owner")
+        for entry in Path(f"/proc/{pid}/fd").iterdir():
+            if int(entry.name) > 2:
+                try:
+                    target = os.readlink(entry)
+                except FileNotFoundError:
+                    continue  # the accepted, now closed probe socket
+                require(not target.startswith("pipe:") and target != "/dev/null" and not target.endswith("/run/runs.log"),
+                        "detached supervisor retained unused descriptor")
+    finally:
+        require_request("service", "shutdown")
+
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind("run/core.sock")
     server.listen()

@@ -100,16 +100,3 @@ jobs:
           name: desktop-core-release-candidate
           path: dist-core/*
           if-no-files-found: error
-
-  # Reserved for a future, separately reviewed release process.
-  # The verified input would be the desktop-core-release-candidate artifact.
-  # This job never runs and has no repository permissions or publishing steps.
-  publish:
-    name: Formal release (reserved)
-    needs: assemble
-    if: ${{ false }}
-    permissions: {}
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Placeholder only
-        run: echo 'Desktop release publication is not enabled.'

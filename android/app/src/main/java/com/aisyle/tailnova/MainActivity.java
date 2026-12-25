@@ -197,7 +197,6 @@ public class MainActivity extends Activity {
 
 		pullSpinner = findViewById(R.id.pullSpinner);
 
-		defaultTargets = getPreferences(0).getString("targetNodeIds", "");
 		android.content.Intent launch = getIntent();
 		// A recreated activity (process death, not rotation: the manifest
 		// handles those) already restores its staged files in
@@ -209,12 +208,6 @@ public class MainActivity extends Activity {
 		tab(restoreTab(savedInstanceState), false);
 		if (savedInstanceState == null) cleanCache();
 		askNotificationPermission();
-		Store.restoreLegacyChoice(this, () -> ui.post(() -> {
-			if (!isDestroyed()) {
-				dirty[TAB_SETTINGS] = true;
-				buildVisible();
-			}
-		}));
 	}
 
 	private static final int REQ_NOTIFY = 4242;
@@ -393,13 +386,17 @@ public class MainActivity extends Activity {
 			for (Uri uri : uris) {
 				try {
 					java.io.File file = Stage.image(getApplicationContext(), uri);
-					ui.post(() -> {
-						if (isDestroyed() || isFinishing()) { Stage.release(file); file.delete(); return; }
+					// Activity teardown clears our status handler. The image
+					// handoff must still run to release its retained cache file.
+					runOnUiThread(() -> {
+						if (isDestroyed() || isFinishing()) { Stage.discard(file); return; }
 						pendingUris.add(Uri.fromFile(file));
 						buildSend();
 					});
 				} catch (Exception error) {
-					ui.post(() -> toast(getString(R.string.send_no_files)));
+					runOnUiThread(() -> {
+						if (!isDestroyed() && !isFinishing()) toast(getString(R.string.send_no_files));
+					});
 				}
 			}
 		}, "tailnova-clipboard-image").start();
@@ -594,9 +591,7 @@ public class MainActivity extends Activity {
 	private void writeReceiveDir(String path, Uri tree, boolean reset) {
 		new Thread(() -> {
 			try {
-				Api.setReceiveDir(path);
-				if (reset) Store.clearReceive(this);
-				else Store.setReceive(this, path, tree == null ? null : tree.toString());
+				Store.setReceive(this, path, tree == null ? null : tree.toString(), reset);
 				ui.post(() -> {
 					if (isDestroyed()) return;
 					toast(reset ? getString(R.string.receive_folder_reset_done)
@@ -829,7 +824,8 @@ public class MainActivity extends Activity {
 		boolean accountChanged = old != null && !old.optString("account").equals(st.optString("account"));
 		if (accountChanged) chosen.clear();
 		if (old == null || accountChanged) {
-			defaultTargets = getPreferences(0).getString(targetKey(), "");
+			String key = targetKey();
+			defaultTargets = key == null ? "" : getPreferences(0).getString(key, "");
 		}
 		boolean changed = old == null || accountChanged || !sameJson(old.opt("peers"), st.opt("peers"));
 		if (changed) indexPeers(st);
@@ -1567,12 +1563,13 @@ public class MainActivity extends Activity {
 
 	private String targetKey() {
 		String account = status == null ? "" : status.optString("account");
-		return account.isEmpty() ? "targetNodeIds" : "targetNodeIds." + account;
+		return account.isEmpty() ? null : "targetNodeIds." + account;
 	}
 
 	private void saveTargets() {
 		defaultTargets = String.join(",", chosen);
-		getPreferences(0).edit().putString(targetKey(), defaultTargets).apply();
+		String key = targetKey();
+		if (key != null) getPreferences(0).edit().putString(key, defaultTargets).apply();
 	}
 
 	private List<String> currentTargets() {
@@ -1700,31 +1697,33 @@ public class MainActivity extends Activity {
 				getString(R.string.send_progress_staging));
 
 		new Thread(() -> {
+			List<java.io.File> files = new ArrayList<>();
 			try {
 				java.io.File dir = new java.io.File(getCacheDir(), "send");
-				List<java.io.File> files = new ArrayList<>();
-				int failed = 0, streamed = 0;
+				long failed = 0, streamed = 0;
 				for (Uri u : uris) {
 					try {
 						java.io.File prepared = Stage.prepare(this, u, dir, direct);
 						if (prepared == null) streamed++;
 						else files.add(prepared);
 					} catch (Exception e) {
-						failed++;
+						failed += targets.size(); // every intended recipient lost this item
 						Log.w(TAG, "Could not stage shared content: " + e.getClass().getSimpleName());
 					}
 				}
 
 				if (files.isEmpty() && streamed == 0) {
-					ui.post(() -> progress.failure(
-							getString(R.string.send_fail_title),
-							getString(R.string.send_no_files), null, null));
+					ui.post(() -> {
+						if (!isDestroyed() && !isFinishing()) progress.failure(
+								getString(R.string.send_fail_title),
+								getString(R.string.send_no_files), null, null);
+					});
 					return;
 				}
 
-				final int total = targets.size() * uris.size();
-				int done = streamed;
-				int ok = streamed;
+				final long total = (long) targets.size() * uris.size();
+				long done = streamed + failed;
+				long ok = streamed;
 				StringBuilder problems = new StringBuilder();
 
 				for (String id : targets) {
@@ -1740,10 +1739,11 @@ public class MainActivity extends Activity {
 					}
 					final String label = peer.name;
 					for (java.io.File f : files) {
-						final int n = ++done;
-						ui.post(() -> progress.subtitle(getString(
-								R.string.send_progress_current, n, total,
-								f.getName(), label)));
+						final long n = ++done;
+						ui.post(() -> {
+							if (!isDestroyed() && !isFinishing()) progress.subtitle(getString(
+									R.string.send_progress_current, n, total, f.getName(), label));
+						});
 						try {
 							Stage.send(id, f);
 							ok++;
@@ -1761,35 +1761,32 @@ public class MainActivity extends Activity {
 					}
 				}
 
-				final int fOk = ok, fFailed = failed, fTotal = total;
+				final long fOk = ok, fFailed = failed;
 				final String p = problems.toString().trim();
 
-				// The copies were only ever a hand-off between the picker and
-				// the daemon. Leaving them behind filled the cache a little
-				// more with every send.
-				for (java.io.File f : files) {
-					//noinspection ResultOfMethodCallIgnored
-					Stage.release(f);
-					f.delete();
-				}
 				ui.post(() -> {
+					if (isDestroyed() || isFinishing()) return;
 					if (fFailed == 0) {
 						progress.success(getString(R.string.sent_summary,
 								fOk, targets.size()));
 					} else {
 						progress.failure(getString(R.string.send_fail_title),
-								getString(R.string.send_fail_sub, fOk, fTotal),
+								getString(R.string.send_fail_sub, fOk, total),
 								p, null);
 					}
 					refresh();
 				});
 			} catch (Throwable t) {
 				Log.w(TAG, "send run failed", t);
-				ui.post(() -> progress.failure(
-						getString(R.string.send_fail_title),
-						errorText(t), null, null));
+				ui.post(() -> {
+					if (!isDestroyed() && !isFinishing()) progress.failure(
+							getString(R.string.send_fail_title), errorText(t), null, null);
+				});
+			} finally {
+				// Release retained copies even if transfer orchestration throws.
+				for (java.io.File f : files) Stage.discard(f);
 			}
-		}).start();
+		}, "tailnova-file-send").start();
 	}
 
 	private void buildNetwork(JSONObject st) {

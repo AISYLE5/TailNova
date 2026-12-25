@@ -46,6 +46,7 @@ jobs:
             tag="${url##*/}"
           fi
           tag="v${tag#v}"
+          [[ "$tag" =~ ^v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$ ]] || { echo "Invalid stable upstream tag" >&2; exit 1; }
 
           # Scheduled runs skip versions already present in the published feed.
           if [ "$EVENT" = schedule ]; then

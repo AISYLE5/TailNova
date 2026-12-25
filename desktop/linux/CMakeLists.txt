@@ -3,7 +3,6 @@ project(TailNovaLinux LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(TAILNOVA_VERSION "1.0.0" CACHE STRING "TailNova version")
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4>=4.10)
@@ -24,7 +23,6 @@ endif()
 
 add_executable(TailNova main.cpp)
 target_link_libraries(TailNova PRIVATE bridge)
-target_compile_definitions(TailNova PRIVATE TN_VERSION="${TAILNOVA_VERSION}")
 
 include(../common/desktop.cmake)
 if(NATIVE_TESTS)

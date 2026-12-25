@@ -10,8 +10,8 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT))
-from tools.package import version_info
-from tools.desktop.core import digest
+from tools.package import version_info, product_groups as groups
+from tools.build_support import digest
 
 
 def fixture_scripts():
@@ -24,17 +24,6 @@ def offline():
     for script in fixture_scripts():
         print(f"==> {script.relative_to(ROOT)}", flush=True)
         subprocess.run([sys.executable, str(script)], cwd=ROOT, check=True)
-
-
-def groups(version):
-    if not re.fullmatch(r"\d+(?:\.\d+){1,3}(?:[-+][\w.-]+)?", version):
-        raise ValueError("Invalid release version")
-    stem = f"TailNova-{version}"
-    return {
-        "android": [f"{stem}.apk", f"{stem}.zip", f"{stem}-full.zip"],
-        "windows": [f"{stem}-{arch}.exe" for arch in ("amd64", "arm64")],
-        "linux": [f"{stem}-{arch}.deb" for arch in ("amd64", "arm64")],
-    }
 
 
 def verify_manifest(path, names, hashes):

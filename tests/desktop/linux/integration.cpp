@@ -209,7 +209,7 @@ void testTransfers() {
     item.paths = {fixture + "/test & 文本.txt", fixture + "/测试目录"};
     item.png = readFixtureFile(tn::test::path(fixture,TN_TEXT("image.png")));
     ProgressBook progressBook;auto progress=progressBook.add(item);
-    Job job{item,phoneKey,progress};job.deliver();
+    Job job{item,{{phoneKey,progress}}};job.deliver();
     tn::test::completed(progress,progress->snapshot().items);
     require(sendFiles(item, "123:desktop"));
     require(!sendFiles(item, "123:missing"));
@@ -234,7 +234,7 @@ void testTransfers() {
     auto path=fixture+"/cancel-input.bin";std::ofstream(path)<<"fixture";
     Payload cancelItem;cancelItem.paths={path};
     auto cancel=progressBook.add(cancelItem);
-    auto transfer=std::async(std::launch::async,[&]{return Job{cancelItem,"123:desktop",cancel}.deliver();});
+    auto transfer=std::async(std::launch::async,[&]{return Job{cancelItem,{{"123:desktop",cancel}}}.deliver();});
     require(waitFile(fixture+"/cancel-started",5000));
     progressBook.cancel(cancel->snapshot().id);
     require(transfer.wait_for(std::chrono::seconds(3))==std::future_status::ready&&!transfer.get());

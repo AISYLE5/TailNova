@@ -9,60 +9,58 @@ import (
 )
 
 func TestReceiveDirectories(t *testing.T) {
-	for _, saved := range []string{"", downloadsPath + "Taildrop", downloadsPath + "tailscale"} {
-		base := t.TempDir()
-		storage, err := os.OpenRoot(base)
-		if err != nil {
-			t.Fatal(err)
-		}
-		dir, err := prepareReceiveDir(storage, saved)
-		if err != nil {
-			t.Fatal(saved, err)
-		}
-		if err = exportFile(storage, dir, "sample.txt", strings.NewReader("ok"), 2); err != nil {
-			t.Fatal(err)
-		}
-		storage.Close()
-		p := filepath.Join(base, "emulated", "0", "Download")
-		files, err := os.ReadDir(p)
-		if err != nil || len(files) != 1 || files[0].Name() != "TailNova" {
-			t.Fatal(saved, files, err)
-		}
-		if b, err := os.ReadFile(filepath.Join(p, "TailNova", "sample.txt")); err != nil || string(b) != "ok" {
-			t.Fatal(err)
-		}
+	for _, saved := range []string{"", "/storage/1234-5678/Inbox", downloadsPath + "family/Taildrop", downloadsPath + "Taildrop", downloadsPath + "tailscale"} {
+		t.Run(saved, func(t *testing.T) {
+			base := t.TempDir()
+			storage, err := os.OpenRoot(base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer storage.Close()
+			dir, err := prepareReceiveDir(storage, saved)
+			if err != nil {
+				t.Fatal(saved, err)
+			}
+			want := saved
+			if want == "" {
+				want = defaultReceivePath
+			}
+			if got := "/storage/" + filepath.ToSlash(dir); got != want {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+			if err := exportFile(storage, dir, "sample.txt", strings.NewReader("ok"), 2); err != nil {
+				t.Fatal(err)
+			}
+			if b, err := os.ReadFile(filepath.Join(base, dir, "sample.txt")); err != nil || string(b) != "ok" {
+				t.Fatal(string(b), err)
+			}
+		})
 	}
-	for _, custom := range []string{"/storage/1234-5678/Inbox", downloadsPath + "family/Taildrop", downloadsPath + "Taildrop"} {
-		if got := receivePath(explicitReceivePath(custom)); got != custom {
-			t.Errorf("custom folder: got %q, want %q", got, custom)
+}
+
+func TestReceiveSettingPreservesDirectoryName(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "taildrop.dir")
+	if got, err := readReceiveSetting(file); err != nil || got != "" {
+		t.Fatal(got, err)
+	}
+	chosen := downloadsPath + "Folder "
+	if err := writeSetting(file, chosen); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readReceiveSetting(file); err != nil || got != chosen {
+		t.Fatal(got, err)
+	}
+}
+
+func TestReceivePathValidation(t *testing.T) {
+	for _, saved := range []string{"", "/storage/", "/storage/../data", "/storage/a/../../data", "/storage/a//b", "/data/local", "/storage/a\nb", "relative"} {
+		if _, err := storageRelative(saved); err == nil {
+			t.Errorf("accepted invalid receive path %q", saved)
 		}
 	}
 }
 
-func TestRestoreExistingChoiceNeverCreates(t *testing.T) {
-	base := t.TempDir()
-	r, err := os.OpenRoot(base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	p := downloadsPath + "Taildrop"
-	d := strings.TrimPrefix(p, "/storage/")
-	if canRestoreChoice(r, p, p) {
-		t.Fatal("restored a missing folder")
-	}
-	if _, err := r.Stat(d); !os.IsNotExist(err) {
-		t.Fatal("created a legacy folder", err)
-	}
-	if err = r.MkdirAll(d, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if !canRestoreChoice(r, p, p) || !canRestoreChoice(r, explicitReceivePath(p), p) || canRestoreChoice(r, defaultReceivePath, p) {
-		t.Fatal("restore did not respect saved selection")
-	}
-}
-
-func TestOlderDownloadsStayPut(t *testing.T) {
+func TestUnrelatedDownloadsStayPut(t *testing.T) {
 	base := t.TempDir()
 	storage, err := os.OpenRoot(base)
 	if err != nil {

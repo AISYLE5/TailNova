@@ -17,6 +17,10 @@ case "${1:-}" in
     *) usage >&2; exit 2;;
 esac
 
+version=$(sed -n 's/^version=//p' "$root/android/module/module.prop")
+[[ $("$build/TailNova" --version) == "TailNova $version" ]] || { echo "TailNova CLI version does not match module.prop" >&2; exit 1; }
+echo 'PASS Linux application version'
+
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/tailnova-linux-tests.XXXXXX")
 cleanup() {
     local rc=$?

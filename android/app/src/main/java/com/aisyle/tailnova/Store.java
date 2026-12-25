@@ -22,43 +22,19 @@ final class Store {
 	private static final String PREFS = "tailnova";
 	private static final String KEY_DIR = "receive_dir";
 	private static final String KEY_URI = "receive_uri";
-	private static final String KEY_EXPLICIT = "explicit_receive_dir";
 
 	private Store() {}
 
+	private static File downloads() {
+		return Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+	}
+
 	static File receiveDir(Context c) {
-		String path = prefs(c).getString(KEY_DIR, "");
-		return ReceiveFolders.resolve(defaultDir().getParentFile(), path, prefs(c).getBoolean(KEY_EXPLICIT, false));
-	}
-
-	private static boolean usesOldDefault(Context c, String path) {
-		return !prefs(c).getBoolean(KEY_EXPLICIT, false)
-				&& ReceiveFolders.wasOldDefault(defaultDir().getParentFile(), path);
-	}
-
-	// Older cores stored the same path for Reset and for a manually chosen
-	// legacy folder. Only the latter has a corresponding app preference.
-	static void restoreLegacyChoice(Context c, Runnable onChanged) {
-		Context app = c.getApplicationContext();
-		String path = prefs(app).getString(KEY_DIR, "");
-		if (!usesOldDefault(app, path)) return;
-		new Thread(() -> {
-			try {
-				boolean restored = Api.restoreChosenReceiveDir(path);
-				if (!path.equals(prefs(app).getString(KEY_DIR, "")) || !usesOldDefault(app, path)) return;
-				if (restored) prefs(app).edit().putBoolean(KEY_EXPLICIT, true).apply();
-				else clearReceive(app);
-				onChanged.run();
-			} catch (Exception ignored) {
-				// Retry on the next launch; never recreate a missing legacy directory.
-			}
-		}, "tailnova-restore-receive-choice").start();
+		return ReceiveFolders.resolve(downloads(), prefs(c).getString(KEY_DIR, ""));
 	}
 
 	static File defaultDir() {
-		File downloads = Environment.getExternalStoragePublicDirectory(
-				Environment.DIRECTORY_DOWNLOADS);
-		return new File(downloads, ReceiveFolders.DEFAULT_NAME);
+		return ReceiveFolders.resolve(downloads(), null);
 	}
 
 	static String receivePath(Context c) {
@@ -82,20 +58,17 @@ final class Store {
 		return path;
 	}
 
-	static void setReceive(Context c, String path, String uri) {
-		prefs(c).edit()
-				.putBoolean(KEY_EXPLICIT, true)
-				.putString(KEY_DIR, path)
-				.putString(KEY_URI, uri == null ? "" : uri)
-				.apply();
-	}
-
-	static void clearReceive(Context c) {
-		prefs(c).edit().remove(KEY_DIR).remove(KEY_URI).remove(KEY_EXPLICIT).apply();
+	// Keep the core mutation and its app-side mirror in the same serialized
+	// transaction, including when an activity is recreated during a change.
+	static synchronized void setReceive(Context c, String path, String uri, boolean reset) throws Exception {
+		Api.setReceiveDir(path);
+		android.content.SharedPreferences.Editor edit = prefs(c).edit();
+		if (reset) edit.remove(KEY_DIR).remove(KEY_URI);
+		else edit.putString(KEY_DIR, path).putString(KEY_URI, uri == null ? "" : uri);
+		edit.apply();
 	}
 
 	static String receiveUri(Context c) {
-		if (usesOldDefault(c, prefs(c).getString(KEY_DIR, ""))) return null;
 		String u = prefs(c).getString(KEY_URI, "");
 		return u == null || u.isEmpty() ? null : u;
 	}

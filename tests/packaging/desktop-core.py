@@ -6,9 +6,13 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.desktop.core import names, verify, verify_windows_pe, writable_module_copy, cache_identity, digest
+from tools.desktop import core, release
+from tools.build_support import version_tuple
 
 
 class SeedTest(unittest.TestCase):
@@ -123,6 +127,92 @@ class WindowsSeedTest(unittest.TestCase):
                 sums[name]=hashlib.sha256(p.read_bytes()).hexdigest()
             (root/"seed.json").write_text(json.dumps({"target":["windows","arm64"],"sha256":sums,"lock":lock}))
             with self.assertRaisesRegex(ValueError,"wintun.dll"):verify(root,"windows","arm64",lock)
+
+
+class CoreOverlayTest(unittest.TestCase):
+    def test_production_and_regression_apply_exact_order(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            source = root / "source"
+            source.mkdir()
+            original = source / "base.go"
+            original.write_text("before", encoding="utf-8")
+            first, second = root / "1.json", root / "2.json"
+            first.write_text(json.dumps({"base.go": [["before", "middle", 1]]}), encoding="utf-8")
+            second.write_text(json.dumps({"base.go": [["middle", "after", 1]]}), encoding="utf-8")
+            injected = root / "injected.go"
+            injected.write_bytes(b"private source")
+            profiles = [("firstSHA256", first), ("secondSHA256", second)]
+            sources = [("sourceSHA256", injected, "tailnova.go")]
+            with patch.object(core, "core_inputs", return_value=(profiles, sources)):
+                files = core.overlay_files(source, "linux")
+                self.assertEqual(files, {"base.go": "after"})
+                self.assertEqual(original.read_text("utf-8"), "before")
+                core.apply_private_core(source, "linux", files)
+                self.assertEqual(original.read_bytes(), b"after")
+                self.assertEqual((source / "tailnova.go").read_bytes(), b"private source")
+                original.write_text("before before", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "overlay"):
+                    core.apply_private_core(source, "linux")
+                self.assertEqual(original.read_text("utf-8"), "before before")
+                first.write_text(json.dumps({"../outside.go": [["before", "after", 1]]}), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "path"):
+                    core.overlay_files(source, "linux")
+
+
+class ReleaseArchiveTest(unittest.TestCase):
+    def test_streaming_build_and_feed(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            version, rev = "1.2.3", 2
+            out = root / "release"
+            seeds = {}
+            for system, arch in release.TARGETS:
+                seed = root / f"{system}-{arch}"
+                seed.mkdir()
+                hashes = {}
+                for name in names(system):
+                    # More than one streaming block, with distinct entries.
+                    data = (name + ":" + system + ":" + arch).encode() * 100000
+                    (seed / name).write_bytes(data)
+                    hashes[name] = hashlib.sha256(data).hexdigest()
+                (seed / "seed.json").write_text(json.dumps({"lock":{"version":version},
+                    "target":[system,arch],"sha256":hashes}), encoding="utf-8")
+                seeds[system,arch] = seed
+            with patch.object(release, "prepare", side_effect=lambda system,arch: seeds[system,arch]), \
+                 patch.object(Path, "read_bytes", side_effect=AssertionError("whole file read")):
+                for system, arch in release.TARGETS:
+                    release.build(system, arch, rev, out)
+            read = zipfile.ZipFile.read
+            def only_manifest(archive, name, *args, **kwargs):
+                self.assertEqual(name, "seed.json", "large members must be streamed")
+                return read(archive, name, *args, **kwargs)
+            with patch.object(zipfile.ZipFile, "read", only_manifest):
+                release.feed(version, rev, out)
+            feed = json.loads((out / "desktop-core-update.json").read_text("utf-8"))
+            self.assertEqual(feed["revision"], rev)
+            for system, arch in release.TARGETS:
+                value = feed["assets"][release.key(system,arch)]
+                path = out / release.asset(system,arch)
+                self.assertEqual(value, {"size":path.stat().st_size,"sha256":digest(path)})
+            # CRC and per-member SHA-256 are separate checks: a valid ZIP
+            # containing a modified member must still be rejected.
+            path = out / release.asset("linux","amd64")
+            seed = seeds["linux","amd64"]
+            with zipfile.ZipFile(path, "w") as archive:
+                meta = json.loads((seed/"seed.json").read_text("utf-8"))
+                meta["revision"] = rev
+                archive.writestr("seed.json", json.dumps(meta))
+                for name in names("linux"):
+                    archive.writestr(name, b"tampered" if name=="tailscale" else (seed/name).read_bytes())
+            with self.assertRaisesRegex(ValueError, "invalid seed"):
+                release.feed(version, rev, out)
+
+    def test_stable_versions_match_updater(self):
+        self.assertEqual(version_tuple("1.106.7"), (1,106,7))
+        for value in ("", "1.2", "01.2.3", "1.2.3.4", "1.2.3-preview", "1234567.0.0"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                version_tuple(value)
 
 
 if __name__ == "__main__":

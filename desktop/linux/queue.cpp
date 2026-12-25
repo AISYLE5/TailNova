@@ -16,12 +16,20 @@ void SendQueue::push(Job job) {
     std::lock_guard guard(lock);
     require(running,tr("发送队列已停止。","The send queue is stopped."));
     const auto id=Jobs::laneFor(job);auto& lane=lanes[id];
-    if(!lane.active){
+    // Admit before starting an idle lane: a rejected job must not wake a thread.
+    if(!lane.active)require(jobs.empty(id));
+    jobs.push(std::move(job),id);
+    if(lane.active)return;
+    try{
         // An idle worker has released the lock for the final time.
         if(lane.worker.joinable())lane.worker.join();
         lane.worker=std::thread([this,id]{run(id);});lane.active=true;
+    }catch(...){
+        // This was the only job in the idle lane. Roll back its budget if
+        // the worker could not start (pop also disposes of cancelled jobs).
+        Job rejected;if(jobs.pop(rejected,id))jobs.finish(id);
+        throw;
     }
-    jobs.push(std::move(job),id);
 }
 
 void SendQueue::run(size_t lane) {

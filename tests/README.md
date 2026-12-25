@@ -23,7 +23,7 @@ python tests/run.py all
 | `artifacts` | 只读检查 `dist/` 当前版本全部七个安装包、ZIP 内容、Android 模块/独立 APK 一致性、实际 ARM64 ELF 和平台/聚合 SHA256 清单；若存在核心候选归档，一并验证它与完整模块。缺少或不匹配即失败，不触发构建。 |
 | `all`（默认） | 本机所有安全源码测试组（不含 `artifacts` 和真实设备验收），需要相应 JDK、SDK、Go 与桌面构建依赖。 |
 
-`python tests/run.py desktop --no-build` 使用已有的本机原生测试二进制；`all --no-build` 同理。Go 可通过 `GO` 指定执行文件；Java 可用 `JAVA_HOME`，SDK 用 `ANDROID_SDK_ROOT` 或 `ANDROID_HOME`，也会检查仓库的 API 34 本地平台文件。首次构建或 Go 依赖未缓存时，按项目构建工具要求准备依赖。`packaging` 不需要 Go 或 SDK。
+`python tests/run.py desktop --no-build` 使用已有的本机原生测试二进制；`all --no-build` 同理。Go 可通过 `GO` 指定执行文件；Java 可用 `JAVA_HOME`，SDK 用 `ANDROID_SDK_ROOT` 或 `ANDROID_HOME`，也会检查仓库的 API 34 本地平台文件。首次构建或 Go 依赖未缓存时，按项目构建工具要求准备依赖。`packaging` 不需要 Go 或 SDK，并使用小型制品验证流式归档、SHA-256、一致版本和生产/测试 overlay 组合顺序。
 
 任何必需测试失败会立即停止并返回非零退出码。仅明确缺少可选平台能力时允许跳过，例如没有普通用户 systemd 管理器；不能把编译、断言或测试超时当作跳过。顶层默认清除实机验收、交叉构建及禁用断言/筛选测试的环境变量；需要专用验收请直接调用对应脚本或 Go 包，不将这些选项带入日常测试。
 
@@ -46,9 +46,9 @@ python tests/run.py all
  └─ packaging/              发布、校验清单、缓存与核心种子/制品测试
 ```
 
-Android 应用生产目录不再存放 JVM/SDK 测试代码。Go 的 `*_test.go` 保持在对应 Go 包目录（`tools/android/core/bridge`、`desktop/updater`、其内部包），因为它们需验证包内未导出接口，遵循 `go test` 的原生包级组织方式。跨平台套件会调用这些包，而不复制测试实现。
+Android 应用生产目录不再存放 JVM/SDK 测试代码。Go 的 `*_test.go` 保持在对应 Go 包目录（`tools/android/core/bridge`、`desktop/updater`、其内部包），因为它们需验证包内未导出接口，遵循 `go test` 的原生包级组织方式。跨平台套件会调用这些包，而不复制测试实现。Android 增加初始/最终回执丢失后的原 ID 查询、精确目录保存（包含末尾空格）、暂存文件释放及 ZIP 名称安全回归；Guard 夹具检查按需启动后不遗留多余文件描述符。
 
-桌面 `common/fixture.py` 按固定种子生成中文路径、空目录、高熵内容、隐藏文件和 PNG；原生单元与集成测试结束后，由 Python 独立验证 ZIP 精确入口、内容、CRC 和 STORE/DEFLATE 压缩方式。Windows/Linux 共用测试数据与 HTTP 夹具，但仍运行各自真实平台 API 和 UI 控件。失败的桌面原生夹具保留诊断路径，成功后清理本次生成的临时目录。原生测试构建使用独立 CMake 目录（Windows `build/windows-tests-<arch>`、Linux `build/linux-tests`），不覆盖发布 GUI 或使其缓存失效。
+桌面 `common/fixture.py` 按固定种子生成中文路径、空目录、高熵内容、隐藏文件和 PNG；原生单元与集成测试结束后，由 Python 独立验证 ZIP 精确入口、内容、CRC 和 STORE/DEFLATE 压缩方式。Windows/Linux 共用测试数据与生产 HTTP 解析器夹具，共用唯一的接收者批次构造并验证排队、取消、容量及独立结果，但仍运行各自真实平台 API 和 UI 控件。失败的桌面原生夹具保留诊断路径，成功后清理本次生成的临时目录。原生测试构建使用独立 CMake 目录（Windows `build/windows-tests-<arch>`、Linux `build/linux-tests`），不覆盖发布 GUI 或使其缓存失效。
 
 ## 单独运行
 

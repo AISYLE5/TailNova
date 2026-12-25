@@ -138,28 +138,28 @@ void testClipboardAndRouting()
     const int initialReads = clipboardReads;
     clipboardFixture = makeDataObject(CF_UNICODETEXT, text);
     auto capture = [&] {
-        return Job{captureClipboardPayload(getFixtureClipboard),key};
+        return captureClipboardPayload(getFixtureClipboard);
     };
 
     auto plain = capture();
-    require(plain.destination == key && plain.item.text == utf8(text) && plain.item.paths.empty());
+    require(plain.text == utf8(text) && plain.paths.empty());
     require(clipboardReads == initialReads + 1);
-    require(sendText(key, plain.item.text));
+    require(sendText(key, plain.text));
     require(readFixture(L"result") == utf8(text));
 
     // A path written as text must remain text, not silently become a file.
     const auto apk = root + L"\\test & 安装包.apk";
     clipboardFixture = makeDataObject(CF_UNICODETEXT, L"\"" + apk + L"\"");
     auto asText = capture();
-    require(asText.item.paths.empty() && asText.item.text == utf8(L"\"" + apk + L"\""));
+    require(asText.paths.empty() && asText.text == utf8(L"\"" + apk + L"\""));
 
     // Explorer can expose both text and a file list; explicit file data wins.
     addData(clipboardFixture.Get(), CF_HDROP, apk);
     auto file = capture();
-    require(file.item.paths == PathList{apk} && file.item.text.empty());
+    require(file.paths == PathList{apk} && file.text.empty());
     writeFixture(L"test & 安装包.apk", "fake apk");
-    ProgressBook progressBook;auto progress=progressBook.add(file.item);
-    file.progress=progress;file.destination="123:desktop";file.deliver();
+    ProgressBook progressBook;auto progress=progressBook.add(file);
+    Job{file,{{"123:desktop",progress}}}.deliver();
     tn::test::completed(progress,1);
     require(readFixture(L"apk-ok") == "ok" && readFixture(L"test & 安装包.apk") == "fake apk");
 
@@ -170,7 +170,7 @@ void testClipboardAndRouting()
     multiple += folder;
     clipboardFixture = makeDataObject(CF_HDROP, multiple);
     auto files = capture();
-    require(files.item.paths == PathList{apk, folder} && files.item.text.empty());
+    require(files.paths == PathList{apk, folder} && files.text.empty());
 
     // PNG image data wins over the accompanying alternative text.
     const auto png = readFixture(L"image.png");
@@ -179,7 +179,7 @@ void testClipboardAndRouting()
     require(pngFormat);
     addBytes(clipboardFixture.Get(), pngFormat, png.data(), png.size());
     auto image = capture();
-    require(image.item.text.empty() && image.item.paths.empty() && image.item.png == png);
+    require(image.text.empty() && image.paths.empty() && image.png == png);
     Payload imagePayload;
     imagePayload.png = png;
     encodeImage(imagePayload);
@@ -188,7 +188,7 @@ void testClipboardAndRouting()
 
     // A later clipboard change must not affect an already captured item.
     clipboardFixture.Reset();
-    require(plain.item.text == utf8(text) && image.item.png == png);
+    require(plain.text == utf8(text) && image.png == png);
 
     // File and folder payloads use the same default-device path.
     Payload folderPayload;
@@ -198,9 +198,9 @@ void testClipboardAndRouting()
     require(readFixture(L"stream.zip") == readFixture(L"sample.zip"));
 
     require(MoveFileW((root+L"\\stream.zip").c_str(),(root+L"\\batch.zip").c_str()));
-    bool queued=false;
-    require(!routeSnapshot(plain.item,[]{return string{};},[&](Job){queued=true;}));
-    require(!queued && clipboardReads==initialReads+5);
+    auto noProgress=[](const Payload&,Recipient&){};
+    require(!selectRecipientJob(plain,SendMode::ChooseEachTime,{},[]{return string{};},noProgress));
+    require(clipboardReads==initialReads+5);
 
     // A Shell item list and its thumbnail describe one folder, not an image.
     // Ask Windows to generate the real PIDL data for our disposable fixture.
@@ -215,19 +215,18 @@ void testClipboardAndRouting()
     check(clipboardFixture->SetData(&shellFormat,&shellMedium,TRUE));
     addBytes(clipboardFixture.Get(),pngFormat,png.data(),png.size());
     auto selectedFolder=capture();
-    require(selectedFolder.item.paths==PathList{folder} && selectedFolder.item.png.empty(),
+    require(selectedFolder.paths==PathList{folder} && selectedFolder.png.empty(),
             L"Shell folder was sent as its thumbnail");
     // During "Ask every time" the system clipboard switches back to an image.
     // The selected destination must receive the earlier folder snapshot.
-    bool routed=routeSnapshot(std::move(selectedFolder.item),[&]{
+    auto job=selectRecipientJob(std::move(selectedFolder),SendMode::ChooseEachTime,{},[&]{
         clipboardFixture=makeDataObject(CF_UNICODETEXT,L"changed");
         addBytes(clipboardFixture.Get(),pngFormat,png.data(),png.size());
         return string("123:desktop");
-    },[&](Job job){
-        require(job.item.paths==PathList{folder} && job.item.png.empty());
-        require(sendFiles(job.item,job.destination));
-    });
-    require(routed && clipboardReads==initialReads+6);
+    },noProgress);
+    require(job&&job->item.paths==PathList{folder}&&job->item.png.empty());
+    require(job->recipients.size()==1&&job->recipients.front().key=="123:desktop");
+    require(job->deliver()&&clipboardReads==initialReads+6);
     require(readFixture(L"stream.zip")==readFixture(L"sample.zip"));
 
     // A virtual file with a preview must not silently turn into a PNG.
@@ -432,7 +431,7 @@ int wmain(int argc, wchar_t** argv)
         step="cancel active Taildrop";
         writeFixture(L"cancel-input.bin","fixture");Payload cancelItem;cancelItem.paths={root+L"\\cancel-input.bin"};
         ProgressBook book;auto progress=book.add(cancelItem);
-        auto cancelled=worker([&]{require(!Job{cancelItem,"123:desktop",progress}.deliver());});
+        auto cancelled=worker([&]{require(!Job{cancelItem,{{"123:desktop",progress}}}.deliver());});
         require(readFixture(L"cancel-started")=="ok");
         book.cancel(progress->snapshot().id);
         DWORD cancelCode=1;

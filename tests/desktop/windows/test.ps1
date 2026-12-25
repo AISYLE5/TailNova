@@ -45,6 +45,12 @@ try {
     }
 
     if (!$SkipBuild) { & "$root/desktop/windows/build.ps1" -Tests -Arch $arch }
+    $version = (Get-Content "$root/android/module/module.prop" | Where-Object {$_ -match '^version='}).Substring(8)
+    $metadata = (Get-Item -LiteralPath "$native/TailNova.exe").VersionInfo
+    if ($metadata.FileVersion -ne "$version.0" -or $metadata.ProductVersion -ne "$version.0") {
+        throw "TailNova PE version does not match module.prop"
+    }
+    Write-Host 'PASS PE application version'
     foreach ($image in 'flyout-test','tray-registration-test','start-pin-menu-test','native-tests','native-integration','desktop-transfer') {
         if (!(Test-Path -LiteralPath "$native/$image.exe" -PathType Leaf)) {throw "Missing $image.exe; rebuild with -Tests"}
     }

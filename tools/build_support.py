@@ -1,6 +1,7 @@
 """Shared paths and subprocess helpers for local packaging."""
 import hashlib
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -33,6 +34,26 @@ def run(*args, cwd=ROOT, env=None, capture=False, data=None):
         return result.stdout.decode("utf-8", "replace")
 
 
+def digest_stream(stream):
+    h = hashlib.sha256()
+    for block in iter(lambda: stream.read(1 << 20), b""):
+        h.update(block)
+    return h.hexdigest()
+
+
 def digest(path):
     with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest() if hasattr(hashlib, "file_digest") else hashlib.sha256(f.read()).hexdigest()
+        return digest_stream(f)
+
+
+def version_tuple(value):
+    if not re.fullmatch(r"(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}", value):
+        raise ValueError(f"Expected stable x.y.z version: {value}")
+    return tuple(map(int, value.split(".")))
+
+
+def go_tool():
+    found = shutil.which("go")
+    if found:
+        return Path(found)
+    return require(BUILD / "toolchain/go/bin" / ("go.exe" if IS_WINDOWS else "go"))

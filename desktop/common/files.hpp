@@ -7,6 +7,7 @@
 namespace tn {
 constexpr unsigned transferTimeoutMs = 3600000;
 constexpr unsigned collectorRetryMs = 10000;
+constexpr unsigned collectorRetryMaxMs = 60000;
 // One long-poll request rather than waking a collector periodically.
 constexpr unsigned collectorWaitSeconds = 3600;
 

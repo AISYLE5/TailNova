@@ -47,17 +47,20 @@ inline void testLocalStatus() {
     const string body =
         R"({"BackendState":"Running","Self":{"ID":"pc","UserID":123,"Online":true,"TailscaleIPs":["100.64.0.1"]}})";
     const string header = "HTTP/1.0 200 OK\r\n";
-    require(decodeLocalStatus(header + "\r\n" + body).identity == "123:pc");
-    require(decodeLocalStatus("HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(body.size()) +
+    // Decode status through the same bounded HTTP reader used by both
+    // native clients, not a second legacy implementation.
+    auto decodeStatus=[&](string wire){return parseStatus(decode(std::move(wire),200));};
+    require(decodeStatus(header + "\r\n" + body).identity == "123:pc");
+    require(decodeStatus("HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(body.size()) +
                               "\r\n\r\n" + body).online);
-    rejects([&] { decodeLocalStatus("HTTP/1.0 403 Forbidden\r\n\r\n" + body); });
-    rejects([&] { decodeLocalStatus(header + "Transfer-Encoding: chunked\r\n\r\n" + body); });
-    rejects([&] { decodeLocalStatus(header + "Content-Length: 4\r\n\r\n" + body); });
-    rejects([&] { decodeLocalStatus(header + "Content-Length: " + std::to_string(body.size()) +
+    rejects([&] { decodeStatus("HTTP/1.0 403 Forbidden\r\n\r\n" + body); });
+    rejects([&] { decodeStatus(header + "Transfer-Encoding: chunked\r\n\r\n" + body); });
+    rejects([&] { decodeStatus(header + "Content-Length: 4\r\n\r\n" + body); });
+    rejects([&] { decodeStatus(header + "Content-Length: " + std::to_string(body.size()) +
                                     "\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body); });
-    rejects([&] { decodeLocalStatus(header + "\r\n" + body.substr(0, body.size() - 1)); });
-    rejects([&] { decodeLocalStatus(header + string(8192, 'a') + "\r\n\r\n" + body); });
-    rejects([&] { decodeLocalStatus(header + "\r\n"); });
+    rejects([&] { decodeStatus(header + "\r\n" + body.substr(0, body.size() - 1)); });
+    rejects([&] { decodeStatus(header + string(8192, 'a') + "\r\n\r\n" + body); });
+    rejects([&] { decodeStatus(header + "\r\n"); });
     rejects([] { status(nowMs() - 1); });
 }
 
@@ -343,11 +346,12 @@ inline void testSendProgress(){
 
     // Cancel affects exactly the selected ID, including a task waiting in line.
     auto queued=book.add(p),next=book.add(p);
-    Jobs jobs; jobs.push(Job{p,"peer",queued});jobs.push(Job{p,"peer",next});
+    Jobs jobs; rejects([&]{jobs.push(Job{p,{}});});
+    jobs.push(Job{p,{{"peer",queued}}});jobs.push(Job{p,{{"peer",next}}});
     book.cancel(queued->snapshot().id);
     require(queued->snapshot().phase==SendPhase::Cancelled&&!queued->preparing());
-    require(!Job{p,"peer",queued}.deliver()); // must not touch the network
-    Job job;require(jobs.pop(job)&&job.progress==next);jobs.finish();require(jobs.empty());
+    require(!Job{p,{{"peer",queued}}}.deliver()); // must not touch the network
+    Job job;require(jobs.pop(job)&&job.recipients.size()==1&&job.recipients.front().progress==next);jobs.finish();require(jobs.empty());
     book.cancel(speed->snapshot().id);
     require(speed->snapshot().phase==SendPhase::Cancelling&&speed->cancelRequested()&&!next->cancelRequested());
     rejects([&]{speed->checkCancelled();});
@@ -357,6 +361,14 @@ inline void testSendProgress(){
     book.cancel(speed->snapshot().id);require(speed->snapshot().terminal());
     next->complete();book.cancel(next->snapshot().id);
     require(next->snapshot().phase==SendPhase::Complete&&!next->cancelRequested());
+
+    // Failure creating a later progress row must resolve all earlier rows.
+    auto first=book.add(p);
+    rejects([&]{makeRecipientJob(p,{"123:a","123:b"},[&](const Payload&,Recipient& r){
+        if(r.key=="123:b")throw Error{};
+        r.progress=first;
+    });});
+    require(first->snapshot().phase==SendPhase::Failed);
 
     // One batch reserves a single payload's bytes but one slot per target.
     auto cancelled=book.add(p),failed=book.add(p),sent=book.add(p);
@@ -376,7 +388,7 @@ inline void testSendProgress(){
     jobs.finish();
     Job limit;limit.item=p;
     for(size_t i=0;i<maxSelectedPeers;++i)limit.recipients.push_back({"123:"+std::to_string(i),{}});
-    jobs.push(std::move(limit));rejects([&]{jobs.push(Job{p,"123:extra"});});jobs.clear();
+    jobs.push(std::move(limit));rejects([&]{jobs.push(Job{p,{{"123:extra",{}}}});});jobs.clear();
     auto a=book.add(p),b=book.add(p);Job both;both.item=p;both.recipients={{"123:a",a},{"123:b",b}};
     a->requestCancel();b->requestCancel();require(both.allCancelled()&&!both.deliver()); // no network
 }

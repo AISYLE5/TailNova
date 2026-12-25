@@ -4,20 +4,20 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
+import sys
 import subprocess
 import tempfile
 
-if __package__:
-    from .core import LOCK, ROOT
-else:  # direct script invocation
-    from core import LOCK, ROOT
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.desktop.core import LOCK
+from tools.build_support import go_tool, version_tuple
 
 
 def resolve(version):
     if not re.fullmatch(r"[1-9][0-9]*\.[0-9]+\.[0-9]+", version):
         raise ValueError("Pass a full stable Tailscale version, e.g. 1.106.6")
-    go = shutil.which("go") or ROOT / ("build/toolchain/go/bin/go.exe" if os.name == "nt" else "build/toolchain/go/bin/go")
+    go = go_tool()
     env = dict(os.environ, GOWORK="off", GOFLAGS="", GOSUMDB="sum.golang.org",
                GONOSUMDB="", GOPRIVATE="", GOTOOLCHAIN="local")
     with tempfile.TemporaryDirectory() as tmp:
@@ -43,7 +43,7 @@ if __name__ == "__main__":
     data = json.dumps(lock, indent=2)+"\n"
     if a.write:
         old = json.loads(LOCK.read_text("utf-8"))
-        if tuple(map(int,a.version.split("."))) < tuple(map(int,old["version"].split("."))):
+        if version_tuple(a.version) < version_tuple(old["version"]):
             raise ValueError("Refusing an implicit core downgrade")
         with tempfile.NamedTemporaryFile(dir=LOCK.parent, delete=False) as f:
             f.write(data.encode())

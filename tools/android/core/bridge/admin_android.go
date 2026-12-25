@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -75,8 +74,12 @@ func (s *service) admin(w io.Writer, args []string) {
 		enc.Encode(document{"ok": true, "log": logTail(home+"/run/tailscaled.log", n)})
 		return
 	case "receive-dir":
-		restore := len(args) == 3 && args[2] == "restore-existing"
-		if (!restore && len(args) != 2) || !strings.HasPrefix(args[1], "/storage/") || filepath.Clean(args[1]) != args[1] || strings.ContainsAny(args[1], "\r\n") {
+		if len(args) != 2 {
+			fail("invalid storage path")
+			return
+		}
+		dir, err := storageRelative(args[1])
+		if err != nil {
 			fail("invalid storage path")
 			return
 		}
@@ -86,18 +89,7 @@ func (s *service) admin(w io.Writer, args []string) {
 			return
 		}
 		defer root.Close()
-		dir := strings.TrimPrefix(args[1], "/storage/")
-		if restore {
-			saved, err := read(home + "/taildrop.dir")
-			if err != nil {
-				fail("cannot read directory setting")
-				return
-			}
-			if !canRestoreChoice(root, saved, args[1]) {
-				enc.Encode(document{"ok": true, "restored": false})
-				return
-			}
-		} else if root.MkdirAll(dir, 0755) != nil {
+		if root.MkdirAll(dir, 0755) != nil {
 			fail("cannot create directory")
 			return
 		}
@@ -106,11 +98,11 @@ func (s *service) admin(w io.Writer, args []string) {
 			fail("cannot create directory")
 			return
 		}
-		if writeSetting(home+"/taildrop.dir", explicitReceivePath(args[1])) != nil {
+		if writeSetting(home+"/taildrop.dir", args[1]) != nil {
 			fail("cannot save directory")
 			return
 		}
-		enc.Encode(document{"ok": true, "restored": restore})
+		enc.Encode(document{"ok": true})
 		return
 	case "bypass":
 		switch len(args) {

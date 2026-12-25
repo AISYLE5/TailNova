@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build the Android ARM64 daemon and its release metadata.
 set -euo pipefail
-if (( $# > 1 )) || [[ -n "${1:-}" && ! "$1" =~ ^v[0-9]+(\.[0-9]+){2,3}$ ]]; then
+valid_tag() { [[ "$1" =~ ^v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$ ]]; }
+if (( $# > 1 )) || { [[ -n "${1:-}" ]] && ! valid_tag "$1"; }; then
 	echo "usage: $0 [vMAJOR.MINOR.PATCH]" >&2
 	exit 1
 fi
@@ -18,6 +19,7 @@ if [ -z "$TAG" ]; then
 		| grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
 	[ -n "$TAG" ] || { echo "!! could not resolve latest release" >&2; exit 1; }
 fi
+valid_tag "$TAG" || { echo "!! invalid stable release tag" >&2; exit 1; }
 echo "==> Building Tailscale $TAG"
 
 SHORT="${TAG#v}"

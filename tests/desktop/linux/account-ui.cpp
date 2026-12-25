@@ -233,6 +233,8 @@ static void resizeWindow(tn::Core& c){
 }
 int main(int argc,char** argv){
     if(!tn::gtkFixture::isolated()||!g_getenv("TN_TEST_DRIVE_HELPER"))return 2;
+    // This fixture registers the application without g_application_run; name it before GTK initializes its recent manager.
+    g_set_prgname("tailnova-account-fixture");g_set_application_name("TailNova GTK Fixture");
     adw_init();checkTrayIcon();checkOfficialConflict();
     auto* app=gtk_application_new("org.aisyle.TailNova.AccountFixture",G_APPLICATION_NON_UNIQUE);
     assert(g_application_register(G_APPLICATION(app),nullptr,nullptr));
@@ -255,7 +257,7 @@ int main(int argc,char** argv){
         preview.shutdown();g_object_unref(app);return 0;
     }
     if(argc==2&&std::string(argv[1])=="--sharing-native-picker"){
-        assert(g_getenv("TN_TEST_NATIVE_PICKER"));g_set_application_name("TailNova GTK Fixture");
+        assert(g_getenv("TN_TEST_NATIVE_PICKER"));
         tn::Core preview(app);tn::buildWindow(preview,g_getenv("TN_TEST_DRIVE_HELPER"));gtk_window_present(preview.window);
         auto* stack=GTK_STACK(g_object_get_data(G_OBJECT(preview.window),"tn-workspace-stack"));
         gtk_stack_set_visible_child_name(stack,"shares");auto* page=gtk_stack_get_visible_child(stack);

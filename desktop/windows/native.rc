@@ -1,4 +1,5 @@
 #include <windows.h>
+#include "tailnova-version.rc.h"
 101 ICON "tailnova.ico"
 1 RT_MANIFEST "tailnova.manifest"
 
@@ -39,8 +40,8 @@ BEGIN
 END
 
 1 VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION TN_FILE_VERSION
+PRODUCTVERSION TN_FILE_VERSION
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -50,10 +51,10 @@ BEGIN
   BEGIN
    VALUE "CompanyName", "aisyle5"
    VALUE "FileDescription", "TailNova"
-   VALUE "FileVersion", "1.0.0.0"
+   VALUE "FileVersion", TN_FILE_VERSION_TEXT
    VALUE "InternalName", "TailNova"
    VALUE "ProductName", "TailNova"
-   VALUE "ProductVersion", "1.0.0.0"
+   VALUE "ProductVersion", TN_FILE_VERSION_TEXT
    VALUE "OriginalFilename", "TailNova.exe"
   END
  END

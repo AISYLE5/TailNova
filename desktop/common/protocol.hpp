@@ -70,23 +70,4 @@ public:
     std::optional<ClipboardMessage> take(){std::lock_guard guard(lock);return std::exchange(message,{});}
 };
 
-// Both LocalAPI transports ask for an HTTP/1.0 close-delimited response.
-template<class Read>
-string readLocalBody(Read read) {
-    string response;
-    char buffer[16384];
-    bool headers = false;
-    while (auto count = read(buffer, sizeof buffer)) {
-        require(response.size() + count <= bodyLimit + headerLimit + 4);
-        response.append(buffer, count);
-        if (!headers) {
-            headers = response.find("\r\n\r\n") != string::npos;
-            require(headers || response.size() <= headerLimit + 3);
-        }
-    }
-    return decodeLocalBody(std::move(response));
-}
-template<class Read> Network readLocalStatus(Read read) {
-    return parseStatus(readLocalBody(read));
-}
 } // namespace tn

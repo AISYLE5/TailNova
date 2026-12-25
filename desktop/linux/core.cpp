@@ -280,17 +280,15 @@ void Core::queuePayload(Payload payload,const PeerKeys& destinations) {
     if(destinations.empty()||quitting||locked)return;
     // One immutable clipboard/file snapshot, with independent progress and cancellation
     // for each recipient. Transport revalidates the stable key immediately before sending.
-    Job job;job.item=std::move(payload);
     try {
-        for(const auto& key:destinations){
-            auto task=progress.add(job.item);
-            auto name=key;
-            for(int i=0;i<model.totalCount();++i)if(auto* d=model.device(i);d&&d->key==key){
+        auto job=makeRecipientJob(std::move(payload),destinations,[&](const Payload& item,Recipient& recipient){
+            recipient.progress=progress.add(item);
+            auto name=recipient.key;
+            for(int i=0;i<model.totalCount();++i)if(auto* d=model.device(i);d&&d->key==recipient.key){
                 name=d->name.empty()?d->label:d->name;break;
             }
-            task->target(name);
-            job.recipients.push_back({key,task});
-        }
+            recipient.progress->target(name);
+        });
         // Retain progress handles until admission succeeds; the queue accepts one batch.
         auto recipients=job.recipients;
         try{queue.push(std::move(job));}
@@ -301,8 +299,8 @@ void Core::queuePayload(Payload payload,const PeerKeys& destinations) {
             for(auto& r:recipients)if(r.progress)r.progress->fail(ui::transferFailed.get());
             sendFailed({});
         }
-    }catch(const std::exception& exc){job.failAll(exc.what());sendFailed(exc.what());}
-    catch(...){job.failAll(ui::transferFailed.get());sendFailed({});}
+    }catch(const std::exception& exc){sendFailed(exc.what());}
+    catch(...){sendFailed({});}
 }
 
 void Core::requestSend(PathList paths, const string& token) {

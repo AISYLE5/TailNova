@@ -32,7 +32,6 @@ ProgressWindow* receiverProgress=nullptr;
 bool send(Job& job) {
     try{
         if(job.allCancelled())return false;
-        if(job.progress&&!job.progress->preparing()){job.progress->fail({});return false;}
         auto& item=job.item;
         require(unlocked());
         if(!item.png.empty()||item.bitmap)encodeImage(item); // one captured image for every recipient
@@ -118,20 +117,14 @@ std::optional<Job> recipientJob(Payload item,HWND owner,SendMode mode,PeerKeys s
                                 ProgressWindow* progress,const std::function<string()>& choose={},
                                 const std::function<void()>& missing={}){
     if(!hasRecipientSelection(mode,selected,missing))return {};
-    if(mode==SendMode::ChooseEachTime){
-        auto key=choose?choose():chooseRecipient(owner);
-        if(key.empty())return {};
-        selected={std::move(key)};
-    }
-    Job job;job.item=std::move(item);
-    // Use the saved stable keys directly. Delivery revalidates each peer
-    // against live status; a disappeared/offline peer fails separately.
-    for(const auto& key:selected){
-        auto task=progress?progress->add(job.item):std::shared_ptr<SendProgress>{};
-        if(task)task->target(wide(key));
-        job.recipients.push_back({key,std::move(task)});
-    }
-    return job;
+    return selectRecipientJob(std::move(item),mode,std::move(selected),
+        [&]{return choose?choose():chooseRecipient(owner);},
+        [&](const Payload& payload,Recipient& recipient){
+            if(progress){
+                recipient.progress=progress->add(payload);
+                recipient.progress->target(wide(recipient.key));
+            }
+        });
 }
 constexpr UINT trayMessage=WM_APP+6;
 constexpr UINT_PTR sessionRetryTimer=72;

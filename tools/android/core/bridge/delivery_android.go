@@ -84,7 +84,7 @@ func (s *service) drain(pull bool) {
 		return
 	}
 	defer dst.Close()
-	saved, err := read(home + "/taildrop.dir")
+	saved, err := readReceiveSetting(home + "/taildrop.dir")
 	if err != nil {
 		return
 	}

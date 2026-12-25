@@ -75,7 +75,7 @@ void FileCollector::run() {
                 tr("Taildrop 自动收件暂不可用。","Taildrop auto-receive temporarily unavailable."));
         }catch(...){}
         if(stopping(backoff))return;
-        backoff=std::min(backoff*2,60000u);
+        backoff=std::min(backoff*2,collectorRetryMaxMs);
     }
 }
 } // namespace tn
