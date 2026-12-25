@@ -24,7 +24,7 @@
 	<string name="network_no_routes">No subnet routes advertised</string>
 	<string name="network_advertise_exit">Run this device as an exit node</string>
 	<string name="network_advertise_exit_sub">Offer this device for internet access by other nodes</string>
-	<string name="network_approval">Advertised routes and exit nodes must be approved in the Tailscale admin console or by an auto-approver before use.</string>
+	<string name="network_approval">Subnet routes and exit nodes must be approved in the Tailscale admin console before use.</string>
 	<string name="network_unavailable">Network settings are unavailable. Start or reconnect the daemon first.</string>
 	<string name="network_exit_auto">Automatic (%1$s)</string>
 	<string name="network_exit_unavailable">Unavailable exit node (%1$s)</string>
@@ -126,7 +126,6 @@
 	<string name="update_done">Updated %1$s to %2$s</string>
 	<string name="update_unchanged">Already on %1$s. Nothing to do.</string>
 
-	<string name="credits_body">TailNova is maintained by aisyle5. The Tailscale daemon builds on upstream Tailscale with the Android port (kxxt) by paras-moharle.\n\nModule: Magisk-Tailscaled, originally by anasfanani.\nDaemon interface: Tailscale, Inc.\n\nTailscale is a trademark of Tailscale Inc. This app is not affiliated with them.</string>
 	<string name="github_link">Project on GitHub</string>
 
 	<!-- root -->
@@ -226,8 +225,15 @@
 	<string name="clip_send">Send text</string>
 	<string name="clip_paste">Paste</string>
 	<string name="clip_empty">No readable content on the clipboard</string>
-	<string name="clip_choose">Select one online Android, Windows or Linux device on the same account</string>
-	<string name="clip_queued">Text queued. Waiting for recipient confirmation.</string>
+	<string name="clip_send_n">Send text (%1$d)</string>
+	<string name="clip_progress_counts">Device %1$d/%2$d · Confirmed %3$d/%4$d</string>
+	<string name="clip_batch_success">Text accepted by %1$d devices</string>
+	<string name="clip_peer_unavailable">Device offline or does not support text reception</string>
+	<string name="clip_peer_rejected">Send request rejected</string>
+	<string name="clip_peer_unconfirmed">Delivery unconfirmed</string>
+	<string name="clip_peer_not_sent">Not sent</string>
+	<string name="clip_choose">Select at least one online Android, Windows or Linux device on the same account</string>
+
 	<string name="clip_busy">The text send queue is full. Try again shortly.</string>
 	<string name="clip_failed">Delivery unconfirmed. Check the recipient and Tailscale TCP port 43821.</string>
 	<string name="clip_size">Enter 1 to 262144 UTF-8 bytes without NUL</string>
@@ -288,5 +294,5 @@
 	<string name="p1_failed_update">Update failed</string>
     <string name="taildrive_group">Taildrive</string>
     <string name="drive_copy_link">Copy WebDAV link</string>
-    <string name="drive_material_files">Connect to your tailnet with Taildrive access, then paste this link into Material Files as WebDAV storage. No separate username or password is required.</string>
+    <string name="drive_material_files">Use WebDAV clients such as Material Files to access shared folders.</string>
 </resources>

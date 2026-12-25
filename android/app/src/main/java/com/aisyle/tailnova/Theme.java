@@ -55,8 +55,11 @@ final class Theme {
 		return prefs(c).getBoolean(K_AMOLED, true);
 	}
 
-	static void setAmoled(Context c, boolean on) {
-		prefs(c).edit().putBoolean(K_AMOLED, on).apply();
+	static void applyAmoled(Activity a, boolean on) {
+		prefs(a).edit().putBoolean(K_AMOLED, on).apply();
+		isAmoled = isDark && on;
+		buildPalette(isDark, isAmoled);
+		paintWindow(a);
 	}
 
 	static boolean systemIsDark(Context c) {

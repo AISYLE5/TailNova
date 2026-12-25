@@ -52,6 +52,11 @@ final class BypassRule {
 		return new BypassRule(fields[0], via[0], via.length == 2 ? via[1] : "", fields[2], fields[3], enabled);
 	}
 
+	boolean sameDefinition(BypassRule other) {
+		return destination.equals(other.destination) && device.equals(other.device)
+				&& subnet.equals(other.subnet) && protocol.equals(other.protocol) && ports.equals(other.ports);
+	}
+
 	String via() {
 		return device + (subnet.isEmpty() ? "" : "@" + subnet);
 	}

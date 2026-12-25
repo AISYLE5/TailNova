@@ -12,6 +12,8 @@ final class ClipSubmit {
 	private ClipSubmit() {}
 	static final class Busy extends Exception {}
 	static final int FAILED = 0, WRITTEN = 1, ACCEPTED = 2, CANCELLED = 3, UNCONFIRMED = 4;
+	// Local-only result for a definitively rejected queue frame, not a TN1 receipt.
+	static final int REJECTED = 5;
 
 	@FunctionalInterface
 	interface Channels {
@@ -31,7 +33,8 @@ final class ClipSubmit {
 			if (result >= 0) return result;
 			// A lost acknowledgement is uncertain. Query only the original ID;
 			// never enqueue it again.
-			return exchange(id, null, null, cancel, cancelReceipt, channels);
+			try { return exchange(id, null, null, cancel, cancelReceipt, channels); }
+			catch (IOException unavailable) { return UNCONFIRMED; }
 		} catch (SendCancellation.Cancelled e) {
 			int receipt = cancelReceipt.get();
 			return receipt >= 0 ? receipt : UNCONFIRMED;
@@ -77,13 +80,14 @@ final class ClipSubmit {
 				if ("busy".equals(ack)) throw new Busy();
 				int terminal = receipt(ack);
 				if (terminal >= 0) return terminal;
-				if (!"queued".equals(ack)) return FAILED;
+				if ("invalid".equals(ack)) return REJECTED;
+				if (!"queued".equals(ack)) return -1;
 				queued.run();
 			}
 			String line = reply.readLine();
 			if (line == null) throw new EOFException();
 			int result = receipt(line);
-			return result >= 0 ? result : FAILED;
+			return result >= 0 ? result : request == null ? UNCONFIRMED : -1;
 		} catch (IOException disconnected) {
 			if (cancel.requested()) {
 				// A cancelled write/read may unwind before its cancel channel has
@@ -93,7 +97,7 @@ final class ClipSubmit {
 				int result = cancelReceipt.get();
 				return result >= 0 ? result : UNCONFIRMED;
 			}
-			return request == null ? FAILED : -1;
+			return request == null ? UNCONFIRMED : -1;
 		} finally {
 			timeout.cancel(false);
 			channel.destroy();

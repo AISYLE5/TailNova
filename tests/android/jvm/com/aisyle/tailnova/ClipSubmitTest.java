@@ -44,7 +44,7 @@ public final class ClipSubmitTest {
 	public static void main(String[] args) throws Exception {
 		recover("", "done 2\n", ClipSubmit.ACCEPTED, 0); // queue acknowledgement lost
 		recover("queued\n", "done 1\n", ClipSubmit.WRITTEN, 1); // final receipt lost
-		recover("", "unknown\n", ClipSubmit.FAILED, 0);
+		recover("", "unknown\n", ClipSubmit.UNCONFIRMED, 0);
 		Channel busy = new Channel("busy\n");
 		try {
 			ClipSubmit.send("peer", "text", () -> { throw new AssertionError("queued"); }, new SendCancellation(), op -> {
@@ -57,7 +57,7 @@ public final class ClipSubmitTest {
 		check(ClipSubmit.send("peer", "text", () -> { throw new AssertionError("queued"); }, new SendCancellation(), op -> {
 			check(op == Root.Channel.enqueue, "invalid input is definitive");
 			return invalid;
-		}) == ClipSubmit.FAILED, "invalid response");
+		}) == ClipSubmit.REJECTED, "invalid response");
 		SendCancellation before = new SendCancellation();
 		before.request();
 		check(ClipSubmit.send("peer", "text", () -> {}, before, op -> {
@@ -81,6 +81,12 @@ public final class ClipSubmitTest {
 		DataInputStream frame = new DataInputStream(new ByteArrayInputStream(accepted.written.toByteArray()));
 		check(cancelCalls[0] == 1 && stopped.written.toString(StandardCharsets.US_ASCII)
 				.equals("clip " + frame.readUTF() + "\n"), "same cancellation ID");
+		Channel noAck = new Channel("");
+		check(ClipSubmit.send("peer", "text", () -> {}, new SendCancellation(), op -> {
+			if (op == Root.Channel.enqueue) return noAck;
+			check(op == Root.Channel.status, "never retry body when lookup fails");
+			throw new IOException("unavailable status");
+		}) == ClipSubmit.UNCONFIRMED, "failed acknowledgement recovery is uncertain");
 		System.out.println("PASS ClipSubmit");
 	}
 }

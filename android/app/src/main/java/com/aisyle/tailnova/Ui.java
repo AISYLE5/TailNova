@@ -362,12 +362,19 @@ final class Ui {
 			anim.start();
 		}
 
+		@Override protected void onDetachedFromWindow() {
+			if (anim != null) anim.cancel();
+			progress = checked ? 1f : 0f;
+			super.onDetachedFromWindow();
+		}
+
 		void setOnCheckedChangeListener(OnChange l) {
 			listener = l;
 		}
 
 		@Override
 		public boolean performClick() {
+			if (!isEnabled()) return false;
 			super.performClick();
 			setChecked(!checked);
 			performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);

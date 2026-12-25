@@ -39,45 +39,48 @@ public final class SendService extends Service {
 	private State lastState;
 
 	static final class State {
-		final int heading, receipt;
+		final int heading;
 		final String label, detail;
-		final long bytes, total, rate;
-		final boolean finished, success;
+		final long amount, total, rate;
+		final boolean finished, success, recipients;
 
-		private State(int heading, String label, String detail, long bytes, long total,
-				long rate, boolean finished, boolean success, int receipt) {
+		private State(int heading, String label, String detail, long amount, long total,
+				long rate, boolean finished, boolean success, boolean recipients) {
 			this.heading = heading;
 			this.label = label;
 			this.detail = detail;
-			this.bytes = bytes;
+			this.amount = amount;
 			this.total = total;
 			this.rate = rate;
 			this.finished = finished;
 			this.success = success;
-			this.receipt = receipt;
+			this.recipients = recipients;
 		}
 
 		static State phase(int heading, String label, String detail) {
-			return new State(heading, label, detail, -1, -1, -1, false, false, -1);
+			return new State(heading, label, detail, -1, -1, -1, false, false, false);
 		}
 		static State progress(boolean preparing, String label, String detail, long bytes, long total, long rate) {
 			int heading = preparing ? R.string.send_progress_staging
 					: total >= 0 && bytes >= total ? R.string.send_confirming : R.string.send_progress_title;
 			return new State(heading, label, detail, bytes, total,
-					preparing ? -1 : rate, false, false, -1);
+					preparing ? -1 : rate, false, false, false);
 		}
-		static State result(int heading, String label, String detail, boolean success, int receipt) {
-			return new State(heading, label, detail, -1, -1, -1, true, success, receipt);
+		static State recipients(int heading, String label, String detail, int completed, int total) {
+			return new State(heading, label, detail, completed, total, -1, false, false, true);
+		}
+		static State result(int heading, String label, String detail, boolean success) {
+			return new State(heading, label, detail, -1, -1, -1, true, success, false);
 		}
 
-		int percent() { return total == 0 ? 100 : total < 0 ? 0 : (int) Math.min(100, 100.0 * bytes / total); }
+		int percent() { return total == 0 ? 100 : total < 0 ? 0 : (int) Math.min(100, 100.0 * amount / total); }
 
 		String byteLine(Context ctx) {
-			if (bytes < 0) return "";
+			if (recipients || amount < 0) return "";
 			String text = total >= 0
-					? ctx.getString(R.string.send_progress_bytes, Formatter.formatShortFileSize(ctx, bytes),
+					? ctx.getString(R.string.send_progress_bytes, Formatter.formatShortFileSize(ctx, amount),
 							Formatter.formatShortFileSize(ctx, total), percent())
-					: bytes > 0 ? Formatter.formatShortFileSize(ctx, bytes) : "";
+					: amount > 0 ? Formatter.formatShortFileSize(ctx, amount) : "";
 			if (rate >= 0) {
 				String speed = ctx.getString(R.string.send_speed, Formatter.formatShortFileSize(ctx, rate));
 				return text.isEmpty() ? speed : text + " · " + speed;
@@ -104,7 +107,7 @@ public final class SendService extends Service {
 			State previous = state;
 			if (!previous.finished && previous.rate >= 0)
 				deliver(new State(previous.heading, previous.label, previous.detail,
-						previous.bytes, previous.total, -1, false, false, -1));
+						previous.amount, previous.total, -1, false, false, false));
 		};
 
 		Job(State initial, Work work, Runnable discard) {
@@ -162,9 +165,16 @@ public final class SendService extends Service {
 		return start(context, start, job);
 	}
 
-	static Job text(Context context, String target, String label, String text) {
-		Job job = new Job(State.phase(R.string.send_progress_title, label, null),
-				(ctx, self) -> sendText(ctx, self, target, label, text), null);
+	static Job text(Context context, List<Api.Peer> selected, String text) {
+		List<ClipBatch.Target> targets = new ArrayList<>();
+		for (Api.Peer peer : selected) targets.add(new ClipBatch.Target(peer.id, peer.name,
+				peer.online && ClipRequest.clipboardPeer(peer.os)));
+		List<ClipBatch.Target> snapshot = ClipBatch.distinct(targets);
+		if (snapshot.isEmpty()) return null;
+		String initial = context.getString(R.string.clip_progress_counts, 1, snapshot.size(), 0, snapshot.size());
+		Job job = new Job(State.recipients(R.string.send_progress_title, snapshot.get(0).label,
+				initial, 0, snapshot.size()),
+				(ctx, self) -> sendTexts(ctx, self, snapshot, text), null);
 		return start(context, new Intent(context, SendService.class).setAction(START).putExtra(EXTRA_ID, job.id), job);
 	}
 
@@ -209,7 +219,7 @@ public final class SendService extends Service {
 			if (job.discard != null) job.discard.run();
 			job.work = null;
 			job.discard = null;
-			job.deliver(State.result(R.string.send_fail_title, ctx.getString(R.string.send_background_unavailable), null, false, -1));
+			job.deliver(State.result(R.string.send_fail_title, ctx.getString(R.string.send_background_unavailable), null, false));
 			return START_NOT_STICKY;
 		}
 
@@ -226,7 +236,7 @@ public final class SendService extends Service {
 			try { work.run(ctx, job); }
 			catch (Throwable failure) {
 				Log.w("TailNova", "Send failed", failure);
-				job.publish(State.result(R.string.send_fail_title, ctx.getString(R.string.send_uncertain_hint), null, false, -1));
+				job.publish(State.result(R.string.send_fail_title, ctx.getString(R.string.send_uncertain_hint), null, false));
 			}
 		}, "tailnova-send").start();
 		return START_NOT_STICKY;
@@ -244,7 +254,7 @@ public final class SendService extends Service {
 		Intent open = new Intent(this, MainActivity.class).setAction(OPEN)
 				.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
 		PendingIntent view = PendingIntent.getActivity(this, 2, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-		String info = state.byteLine(ctx);
+		String info = state.recipients && state.detail != null ? state.detail : state.byteLine(ctx);
 		String sub = info.isEmpty() ? null : state.label;
 		if (info.isEmpty()) info = state.label;
 		if (info.isEmpty() && state.detail != null) info = state.detail;
@@ -350,12 +360,12 @@ public final class SendService extends Service {
 		catch (Throwable failure) { Log.w("TailNova", "Send failed", failure); problem(problems, error(ctx, failure)); }
 		finally { for (Uri uri : uris) Stage.discardInput(ctx, uri); }
 
-		if (ok == total) job.publish(State.result(R.string.send_done, ctx.getString(R.string.sent_summary, ok, targets.size()), null, true, -1));
+		if (ok == total) job.publish(State.result(R.string.send_done, ctx.getString(R.string.sent_summary, ok, targets.size()), null, true));
 		else {
 			if (uncertain > 0) problems.append(ctx.getString(R.string.send_uncertain_hint));
 			String counts = ctx.getString(R.string.send_result_counts, ok, total, failed, uncertain, total-ok-failed-uncertain);
 			int heading = stopped || job.cancel.requested() ? R.string.send_cancelled : R.string.send_fail_title;
-			job.publish(State.result(heading, counts, problems.toString().trim(), false, -1));
+			job.publish(State.result(heading, counts, problems.toString().trim(), false));
 		}
 	}
 
@@ -373,24 +383,40 @@ public final class SendService extends Service {
 		};
 	}
 
-	private static void sendText(Context ctx, Job job, String target, String label, String text) {
-		int receipt;
-		String reason = null;
-		try {
-			receipt = ClipSubmit.send(target, text, () -> job.publish(State.phase(R.string.send_confirming,
-					label, ctx.getString(R.string.clip_queued))), job.cancel);
-		} catch (Exception error) {
-			receipt = job.cancel.requested() ? ClipSubmit.UNCONFIRMED : ClipSubmit.FAILED;
-			reason = ctx.getString(error instanceof ClipSubmit.Busy ? R.string.clip_busy : R.string.clip_failed);
+	private static void sendTexts(Context ctx, Job job, List<ClipBatch.Target> targets, String text) {
+		ClipBatch.Result result = ClipBatch.send(targets, job.cancel,
+				(target, queued) -> ClipSubmit.send(target.id, text, queued, job.cancel),
+				(target, index, total, confirmed, queued) -> {
+					String summary = ctx.getString(R.string.clip_progress_counts, index + 1, total, confirmed, total);
+					job.publish(State.recipients(queued ? R.string.send_confirming : R.string.send_progress_title,
+							target.label, summary, index, total));
+				});
+		if (result.success()) {
+			String label = result.total == 1 ? ctx.getString(result.written == 1 ? R.string.clip_result : R.string.clip_accepted)
+					: ctx.getString(R.string.clip_batch_success, result.total);
+			job.publish(State.result(R.string.send_done, label, null, true));
+			return;
 		}
-		boolean success = receipt == ClipSubmit.WRITTEN || receipt == ClipSubmit.ACCEPTED;
-		if (success) job.publish(State.result(R.string.send_done, ctx.getString(receipt == ClipSubmit.WRITTEN
-				? R.string.clip_result : R.string.clip_accepted), null, true, receipt));
-		else if (receipt == ClipSubmit.CANCELLED || job.cancel.requested())
-			job.publish(State.result(R.string.send_cancelled, label, receipt == ClipSubmit.CANCELLED
-					? null : ctx.getString(R.string.send_uncertain_hint), false, receipt));
-		else job.publish(State.result(R.string.send_fail_title, label,
-				reason == null ? ctx.getString(R.string.clip_failed) : reason, false, receipt));
+		String counts = ctx.getString(R.string.send_result_counts, result.confirmed(), result.total, result.failed,
+				result.uncertain, result.notSent());
+		StringBuilder details = new StringBuilder();
+		for (ClipBatch.Problem problem : result.problems) {
+			if (details.length() >= 320) break;
+			String label = problem.target.label + ": ";
+			String reason;
+			switch (problem.reason) {
+				case UNAVAILABLE: reason = ctx.getString(R.string.clip_peer_unavailable); break;
+				case BUSY: reason = ctx.getString(R.string.clip_busy); break;
+				case REJECTED: reason = ctx.getString(R.string.clip_peer_rejected); break;
+				case ERROR: reason = error(ctx, problem.error); break;
+				case UNCONFIRMED: reason = ctx.getString(R.string.clip_peer_unconfirmed); break;
+				default: reason = ctx.getString(R.string.clip_peer_not_sent); break;
+			}
+			problem(details, label + reason);
+		}
+		if (result.uncertain > 0) details.append(ctx.getString(R.string.clip_failed)).append('\n').append(ctx.getString(R.string.send_uncertain_hint));
+		int heading = result.cancelled ? R.string.send_cancelled : R.string.send_fail_title;
+		job.publish(State.result(heading, counts, details.toString().trim(), false));
 	}
 
 	private static void problem(StringBuilder errors, String message) {

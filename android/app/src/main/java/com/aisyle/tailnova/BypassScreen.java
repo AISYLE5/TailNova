@@ -10,6 +10,7 @@ import android.widget.TextView;
 
 import org.json.JSONObject;
 import java.util.List;
+import java.util.ArrayList;
 
 /** Rule UI shared by the standalone manager and its editor. */
 final class BypassScreen {
@@ -23,6 +24,32 @@ final class BypassScreen {
 	private boolean loading, saving, paused;
 	private JSONObject lastState;
 	private String renderedState;
+	private final List<RuleRow> ruleRows = new ArrayList<>();
+	private TextView warningLabel;
+
+	private final class RuleRow {
+		BypassRule rule;
+		final Ui.Toggle toggle;
+		final TextView state;
+		RuleRow(BypassRule rule, Ui.Toggle toggle, TextView state) {
+			this.rule = rule;
+			this.toggle = toggle;
+			this.state = state;
+		}
+		void update(BypassRule current) {
+			rule = current;
+			boolean valid = current.validFields();
+			toggle.setChecked(current.enabled);
+			toggle.setEnabled(valid && !loading && !saving);
+			toggle.setAlpha(valid ? 1f : 0.55f);
+			int label = !valid ? R.string.bypass_rule_invalid : !current.enabled ? R.string.bypass_disabled
+					: paused ? R.string.bypass_paused : 0;
+			String text = label == 0 ? "" : getString(label);
+			if (!android.text.TextUtils.equals(state.getText(), text)) state.setText(text);
+			state.setTextColor(valid ? Theme.text2 : Theme.error);
+			state.setVisibility(label == 0 ? View.GONE : View.VISIBLE);
+		}
+	}
 
 	private BypassScreen(Activity activity, LinearLayout rows, TextView action,
 			TextView statusLabel, boolean editing) {
@@ -73,6 +100,7 @@ final class BypassScreen {
 	private void setBusy(boolean busy) {
 		action.setEnabled(!busy);
 		action.setAlpha(busy ? 0.45f : 1f);
+		for (RuleRow row : ruleRows) row.toggle.setEnabled(!busy && row.rule.validFields());
 	}
 
 	void load() {
@@ -165,6 +193,8 @@ final class BypassScreen {
 
 	private void showListMessage(int title, String detail, boolean retryable) {
 		rows.removeAllViews();
+		ruleRows.clear();
+		warningLabel = null;
 		if (retryable) {
 			renderedState = null;
 			statusLabel.setText("");
@@ -195,31 +225,48 @@ final class BypassScreen {
 	private void render(JSONObject state) {
 		bind(state);
 		String error = state.optString("error");
-		// Returning from the editor or refreshing reads a fresh snapshot, but identical cards
-		// need not be inflated and measured again during the transition.
 		String signature = state.optString("config") + "\u0000" + error + "\u0000"
 				+ state.optInt("active") + ":" + state.optInt("total");
+		String count = error.isEmpty() ? getString(R.string.bypass_status, state.optInt("active"), state.optInt("total")) : "";
+		if (!android.text.TextUtils.equals(statusLabel.getText(), count)) statusLabel.setText(count);
+
+		// The normal switch operation changes enabled, not the rule's layout.
+		// Keep the cards and animation alive even if the acknowledgement is identical.
+		boolean same = !lines.isEmpty() && warningLabel != null && ruleRows.size() == lines.size();
+		List<BypassRule> parsed = new ArrayList<>();
+		for (int i = 0; i < lines.size(); i++) {
+			BypassRule rule = BypassRule.from(lines.get(i));
+			parsed.add(rule);
+			if (same && !ruleRows.get(i).rule.sameDefinition(rule)) same = false;
+		}
+		String warning = !error.isEmpty() ? error : paused ? getString(R.string.bypass_pause_hint) : "";
+		if (same) {
+			updateWarning(warning);
+			for (int i = 0; i < parsed.size(); i++) ruleRows.get(i).update(parsed.get(i));
+			renderedState = signature;
+			return;
+		}
 		if (signature.equals(renderedState)) return;
 		renderedState = signature;
 		rows.removeAllViews();
-		statusLabel.setText(error.isEmpty()
-				? getString(R.string.bypass_status, state.optInt("active"), state.optInt("total")) : "");
+		ruleRows.clear();
+		warningLabel = null;
 		if (lines.isEmpty()) {
-			if (!error.isEmpty()) {
-				showListMessage(R.string.bypass_read_failed, error, true);
-			} else {
-				showListMessage(R.string.bypass_empty_title, getString(R.string.bypass_empty), false);
-			}
+			if (!error.isEmpty()) showListMessage(R.string.bypass_read_failed, error, true);
+			else showListMessage(R.string.bypass_empty_title, getString(R.string.bypass_empty), false);
 			return;
 		}
-		String warning = !error.isEmpty() ? error : paused ? getString(R.string.bypass_pause_hint) : "";
-		if (!warning.isEmpty()) {
-			TextView summary = Ui.label(activity, warning, 13f, Theme.warn);
-			summary.setPadding(dp(4), dp(3), dp(4), 0);
-			rows.addView(summary);
-		}
 
-		for (int i = 0; i < lines.size(); i++) addRuleCard(i, BypassRule.from(lines.get(i)));
+		warningLabel = Ui.label(activity, "", 13f, Theme.warn);
+		warningLabel.setPadding(dp(4), dp(3), dp(4), 0);
+		rows.addView(warningLabel);
+		updateWarning(warning);
+		for (int i = 0; i < parsed.size(); i++) addRuleCard(i, parsed.get(i));
+	}
+
+	private void updateWarning(String warning) {
+		if (!android.text.TextUtils.equals(warningLabel.getText(), warning)) warningLabel.setText(warning);
+		warningLabel.setVisibility(warning.isEmpty() ? View.GONE : View.VISIBLE);
 	}
 
 	private void addRuleCard(int index, BypassRule r) {
@@ -236,16 +283,18 @@ final class BypassScreen {
 		boolean valid = r.validFields();
 		Ui.Toggle sw = Ui.toggle(activity, r.enabled);
 		sw.setContentDescription(getString(R.string.bypass_enabled) + " " + r.destination);
-		if (!valid) {
-			sw.setEnabled(false);
-			sw.setAlpha(0.55f);
-		}
+		TextView ruleStatus = Ui.label(activity, "", 12f, Theme.text2);
+		ruleStatus.setTypeface(null, android.graphics.Typeface.BOLD);
+		ruleStatus.setPadding(0, dp(7), 0, 0);
+		RuleRow bound = new RuleRow(r, sw, ruleStatus);
+		ruleRows.add(bound);
 		sw.setOnCheckedChangeListener(on -> {
-			if (saving || !action.isEnabled() || !valid) {
-				sw.setChecked(r.enabled);
+			BypassRule rule = bound.rule;
+			if (saving || !action.isEnabled() || !rule.validFields()) {
+				sw.setChecked(rule.enabled);
 				return;
 			}
-			save(BypassRule.config(BypassRule.changed(lines, index, r.enabled(on)), paused));
+			save(BypassRule.config(BypassRule.changed(lines, index, rule.enabled(on)), paused));
 		});
 		top.addView(sw);
 		card.addView(top);
@@ -257,15 +306,8 @@ final class BypassScreen {
 			if (!r.subnet.isEmpty()) addRuleDetail(card, R.string.bypass_rule_scope, r.subnet);
 		}
 
-		int status = !valid ? R.string.bypass_rule_invalid : !r.enabled ? R.string.bypass_disabled
-				: paused ? R.string.bypass_paused : 0;
-		if (status != 0) {
-			TextView state = Ui.label(activity, getString(status), 12f,
-					!valid ? Theme.error : Theme.text2);
-			state.setTypeface(null, android.graphics.Typeface.BOLD);
-			state.setPadding(0, dp(7), 0, 0);
-			card.addView(state);
-		}
+		card.addView(ruleStatus);
+		bound.update(r);
 		card.setFocusable(true);
 		card.setOnClickListener(v -> edit(index));
 

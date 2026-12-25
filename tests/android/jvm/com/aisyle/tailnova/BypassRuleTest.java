@@ -52,6 +52,9 @@ public final class BypassRuleTest {
 		} catch (IllegalArgumentException expected) {
 			// Expected: invalid rows must not reach the saved configuration.
 		}
+		BypassRule rule = BypassRule.from("10.0.0.1 wlan0 tcp 80");
+		check(rule.sameDefinition(rule.enabled(false)), "enabled-only update keeps the row");
+		check(!rule.sameDefinition(BypassRule.from("10.0.0.2 wlan0 tcp 80")), "changed rule needs a different row");
 		System.out.println("PASS BypassRule");
 	}
 }

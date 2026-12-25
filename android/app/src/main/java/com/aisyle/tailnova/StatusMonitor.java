@@ -66,7 +66,7 @@ final class StatusMonitor {
 
 	void invalidate() { previous = null; }
 
-	void serviceChanged(JSONObject doc) {
+	void commandChanged(JSONObject doc) {
 		if (!active) return;
 		ui.removeCallbacks(retry);
 		disconnect();
