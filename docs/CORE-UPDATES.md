@@ -1,74 +1,115 @@
 # 核心更新与发布
 
-TailNova 的 Android 和桌面端各有独立的 Tailscale 核心更新通道。**检查核心更新不会更新 TailNova 应用或 Android 模块。** 两端的命令与清单不同，不要混用。三端共享唯一固定的 GitHub 核心 Prerelease（标签为 `core`），不设为 Latest。版本和修订由清单及资产名确定，不由固定标签决定。`feeds/` 仅存放四份公开更新清单：Android 模块与核心、桌面应用与核心。桌面构建输入放在 `desktop/core-lock.json` 和 `desktop/common/core-*-overlay.json`，不参与公开更新协议。
+[架构](ARCHITECTURE.md) · [开发指南](DEVELOPMENT.md)
 
-| 平台 | 核心更新清单 | 发布方式 |
+本文描述设备更新行为、公开更新清单和发布工作流。本地应用打包与种子维护见[构建](DEVELOPMENT.md#构建)。
+
+## 版本和更新通道
+
+TailNova 应用/模块版本、Tailscale 上游核心版本、桌面核心打包修订独立管理。核心更新不更新 APK、Android 模块、桌面程序、更新器本身或节点认证状态。
+
+| 更新对象 | 公开清单 | 消费方 |
 | --- | --- | --- |
-| Android ARM64 | [android-core-update.json](../feeds/android-core-update.json) | 在共享 `core` 预发行版追加 Android 版本资产，再更新 `main` 上的清单 |
-| Windows x64/ARM64、Linux amd64/arm64 | [desktop-core-update.json](../feeds/desktop-core-update.json) | 四平台验证通过后在共享 `core` 预发行版追加桌面版本资产，再更新 `main` 上的清单 |
+| Android 模块 | [android-module-update.json](../feeds/android-module-update.json) | 模块管理器（地址见 [module.prop](../android/module/module.prop)） |
+| Android ARM64 核心 | [android-core-update.json](../feeds/android-core-update.json) | 精简模块安装器、设备核心更新器 |
+| Windows / Linux 应用 | [desktop-app-update.json](../feeds/desktop-app-update.json) | 桌面应用版本检查器 |
+| Windows / Linux 核心 | [desktop-core-update.json](../feeds/desktop-core-update.json) | 本机核心更新器（windows-amd64、windows-arm64、linux-amd64、linux-arm64） |
 
-## Android
+`feeds/` 存放公开更新清单，`status: unpublished` 表示占位、尚无该通道可下载的公开版本。本次源码中的四份清单均处于该状态；实际发布状态以清单内容为准。[desktop/core-lock.json](../desktop/core-lock.json) 仅锁定桌面构建种子，不代表公开更新通道中的版本。Android 构建以显式上游标签或解析出的稳定标签为输入，不使用桌面锁。
 
-### 在设备上检查、更新或回滚
+两种核心使用同一个 GitHub Release：固定标签 `core`、Prerelease、非 Latest；资产按版本命名，桌面另含修订。通过 HTTPS 和项目仓库建立信任，哈希校验不等同于独立的离线代码签名。
 
-在 TailNova 的 **系统 → 软件** 可以分别看到模块和 `tailscaled` 的版本。点 **检查更新** 会执行更新流程：如果有符合条件的新版，可能直接安装，并非只读查询。只想检查时，在有 Root 权限的终端运行 `tailscaled.update check`。
+## Android 核心
+
+### 设备端行为
+
+完整模块内置 ARM64 核心，可离线安装；精简模块从公开核心清单解析版本并在安装时下载、校验核心，通道未发布时应使用完整模块。后续更换核心由[设备更新器](../tools/android/core/bridge/update_android.go)处理，不替换 APK 或模块文件。
+
+系统页「软件」显示模块和核心版本，「检查更新」直接进入检查及满足条件时的安装流程，而非仅查询。Root 终端命令如下：
 
 | 操作 | 命令 |
 | --- | --- |
-| 查询是否有新版，不安装 | `tailscaled.update check` |
-| 查询当前、最新、备份版本及上次检查时间 | `tailscaled.update status` |
-| 检查并安装符合条件的新版核心 | `tailscaled.update run` |
-| 恢复本机保留的上一版核心 | `tailscaled.update rollback` |
+| 查询新版，不替换核心 | `tailscaled.update check` |
+| 查询当前、最新、上次检查和备份版本 | `tailscaled.update status` |
+| 检查并安装符合条件的新核心 | `tailscaled.update run` |
+| 恢复本机保留的上一版 | `tailscaled.update rollback` |
 
-Android 更新器只接受比当前版本新的核心，并等待清单中的发布时间满 **6 小时**才替换文件。因此，检查时显示有新版，不代表现在就会安装。设备端自动更新默认开启，正常检查间隔为 24 小时；仅在模块启用、服务应运行时调度。这个周期和仓库工作流检查上游的时间无关。
+更新器比较上游版本，只安装严格更新且距公开清单 `publishedAtEpoch` 已满 6 小时的版本。查询可在等待期内报告可用新版；并不意味着立即安装。自动更新默认开启，每 24 小时检查一次（配置见[模块配置](DEVELOPMENT.md#模块配置)），仅在模块启用且服务期望运行时调度；网络错误后约 1 小时重试，未发布清单按正常周期检查。手动查询也会读取在线清单，不能当作无网络的本地状态检查。
 
-更新器下载匹配版本的 ARM64 压缩包，核对同名版本化 `.sha256` 资产，再验证程序报告的 TailNova ABI 和版本。替换前保留当前核心；如果运行中的服务更新后无法启动替换核心或发布控制套接字，会尝试恢复旧版；不根据网络连通性或健康检测回滚。需要手动恢复时，可在有 Root 权限的终端运行 `tailscaled.update rollback`；没有备份时无法回滚。实现见[设备端更新器](../tools/android/core/bridge/update_android.go)和[监督进程](../android/guard/guard.cpp)。
+更新步骤：
 
-**核心更新与模块更新是两回事。** 首次安装时，精简模块通过核心清单在线下载；完整模块内置核心，可离线安装。之后更换 `tailscaled` 不会替换 APK 或模块。模块管理器读取的是 [`module.prop`](../android/module/module.prop) 指向的[模块更新清单](../feeds/android-module-update.json)，不是核心清单。更新清单地址同时写入模块安装脚本和 Android 核心。变更地址后必须重新编译核心并重新打包模块；发布新地址前先准备匹配的核心预发行资产。已使用旧地址的本地开发版应使用新完整模块验证，不保留旧清单兼容路径。
+1. 读取固定仓库和标签的 HTTPS 清单，校验版本、发布时间及 ARM64 资产名。
+2. 下载 `tailscale_<版本>_arm64.tgz` 和同名 `.sha256`，核对 SHA-256。归档仅允许一个普通 `tailscaled` 文件；更新器限制压缩包大小为 64 MiB、解包核心为 128 MiB。
+3. 写入 `tailscaled.new`，检查 `--tailnova-info` 返回的 `TailNova-ABI-1` 及准确版本，设置权限和 SELinux 标签。
+4. 通过硬链接保存当前核心为 `tailscaled.prev`，再原子重命名替换核心。更新由独立进程执行，运行中的核心交由 [tn-guard](../android/guard/guard.cpp) 刷新并等待新控制套接字；启动失败时尝试恢复备份。手动停机状态不因更新被启动。
 
-### 构建与发布
+互斥锁防止重复安装、回滚及模块替换冲突。回滚只恢复本地上一版文件；网络连通性、DNS 或远端设备是否可达不是更新成功条件，也不会单独触发核心回滚。
 
-[Android 核心工作流](../.github/workflows/android-core-update.yml)每天北京时间 00:00（16:00 UTC）检查上游，定时任务只为比已发布清单更新的版本构建。也可手动指定上游版本构建；手动触发时 `publish` 默认是 `true`，**只验证构建时应选 `false`**。例如，在仓库根目录运行 `bash tools/android/core/build-binaries.sh v1.106.7` 可为指定的上游标签构建 Android 核心。这个脚本自身不公开发布。
+### 构建和工作流
 
-构建及校验在只读作业中完成，生成 `android-core-candidate`；只有发布作业拥有仓库内容写权限，故障报告作业单独拥有 Issue 写权限。定时检查读取已检出的清单，清单缺失、损坏或归属不符时停止，不视作首次发布。发布作业串行运行，并在独立的最新 `main` 检出中复核版本。首次创建固定 `core` **预发行版**（不设为 Latest）；每次追加 `tailscale_<版本>_arm64.tgz` 及同名 `.sha256`、`.json`、`.LICENSE` 资产。发布工具分页读取现有资产，核验当前版本的实际大小、SHA-256 和完整性，仅上传缺失文件，不覆盖已发布文件。成功后才将 `latest.json` 补上 `repo` 和 `publishedAtEpoch`，写入 `main` 分支的 `feeds/android-core-update.json`。遇到分支推进则重新读取 `main`、最多尝试三次，不强制推送。仅更高版本推进清单；手动构建可追加历史版本资产，但不降低当前清单；相同版本不重复改写发布时间。`status: unpublished` 表示该清单未发布，不应把它当成可下载版本。
+[Android 构建脚本](../tools/android/core/build-binaries.sh) 使用目标稳定标签的上游源码、移植补丁及 TN1 桥接，交叉编译 Android ARM64 核心，执行二进制检查，生成：
 
-### 验证 Android 更新包
+- `dist/tailscale_<版本>_arm64.tgz`；
+- `dist/SHA256SUMS`、`dist/latest.json`（本地候选元数据）；
+- `build/seed-bin/tailscaled-arm64`（通过校验后刷新完整模块的种子）。
 
-在发布前，用 `go -C tools/android/core test ./bridge` 运行主机端的清单、归档等回归测试；在设备上用 `tailscaled.update check` 检查公开通道，用 `tailscaled.update status` 核对备份和版本。两条设备命令都会访问发布清单，不安装核心。
+本地示例（版本仅作示例，非公开通道版本）：
 
-## Windows 和 Linux
+```sh
+bash tools/android/core/build-binaries.sh v1.106.7
+go -C tools/android/core test -mod=readonly -count=1 ./bridge
+python3 tests/android/check_core.py dist --seed build/seed-bin/tailscaled-arm64
+```
 
-Windows x64/ARM64、Linux amd64/arm64 使用 TailNova 自己的更新通道。通道只更新内置 Tailscale CLI、守护进程、许可与平台配套文件（Windows 含 Wintun），不更新桌面程序、服务配置、官方客户端或账号状态。TailNova 始终使用自带内核，官方客户端及其服务由用户独立管理。安装包仍带离线种子。首次安装即可使用独立更新器。
+[android-core-update.yml](../.github/workflows/android-core-update.yml) 每日 16:00 UTC（北京时间次日 00:00）解析上游稳定 Release；定时任务只有版本高于已发布清单或清单明确尚未发布时才构建。手动触发可指定 `tag`，留空解析最新稳定 Release。
 
-### 核心和桌面应用是两条通道
+构建作业仅需内容读取权限，运行 Go 主机回归、归档夹具、移植构建和核心成品检查，生成 `android-core-candidate`。手动触发的 `publish` 默认 true；仅构建验证时选择 false。发布作业从最新 main 复核候选，更新成功后追加 `tailscale_<版本>_arm64.tgz` 及 `.sha256`、`.LICENSE`、`.json` 三个同名附属资产；最后用 [feed.py](../tools/android/core/feed.py) 在候选元数据上补充 `repo`、`publishedAtEpoch` 并推进公开清单。手动构建可上传旧版本资产，但不会回退清单；相同版本不修改发布时间。故障报告作业独立拥有 Issue 写权限。
 
-打开主窗口「设置」页，在账号和开机自启动配置下方分别显示 **TailNova 版本** 与 **Tailscale 内核**。前者显示当前应用版本，后者显示本机内置服务报告的版本；无法读取时不会拿安装种子冒充当前版本。
+## 桌面更新
 
-**TailNova 版本 → 检查更新** 只读取 `feeds/desktop-app-update.json`，不提权或安装任何软件。正式应用发布前保持 `status: unpublished`。正式发布时，先准备标签 `v<版本>` 和对应平台的安装包，再把应用清单置为 `{"schema":1,"repo":"AISYLE5/TailNova","status":"published","version":"1.2.0","platforms":["windows-amd64","windows-arm64","linux-amd64"]}`（示例）。客户端发现适配平台的新版本时可由用户打开发布页。网络错误不会显示为“已是最新”。
+### 应用版本检查
 
-### 在设备上检查、更新或恢复
+设置页「TailNova 版本」检查应用清单，[app_check.go](../desktop/updater/app_check.go) 校验 schema、仓库、状态、版本和本机平台。适配本机的新版本存在时，仅在用户确认后打开对应 `v<应用版本>` Release 页面；不下载、提权或执行安装器。网络失败与未发布、无新版分别处理。
 
-在主窗口点 **Tailscale 内核 → 检查更新**。有新版本时先显示版本差异，确认后才请求系统授权。网络服务若正在运行会短暂中断，已停止的服务保持停止。若官方 Tailscale 正在活动或更新期间启动，TailNova 不与其争用网络；这种预期的自带服务停止不触发旧核回滚重启，用户手动停止官方服务后可重新启动 TailNova。
+正式发布时，先准备 `v<应用版本>` Release 和各平台安装包，再将应用清单写为 schema 1、repo `AISYLE5/TailNova`、status `published`、version（稳定 x.y.z）及 `platforms`（仅列实际已发布的平台键）。Android 模块清单由模块管理器使用。两者均不由核心发布工作流推进。
 
-- 检查：`tailnova update --check`，不需要提权。
-- 安装：Linux 用 `sudo tailnova update`；Windows 在管理员终端运行 `tailnova update`。
-- 独立内核更新若因断电或退出中断：以管理员身份运行 `tailnova update --recover`。
-- Linux 上 `apt` / `dpkg` 与独立内核更新互斥。提示忙时，等正在运行的操作完成后重试，不要删除系统锁文件；若安装或卸载脚本提示有未完成的内核事务，请先用 `sudo tailnova update --recover` 恢复。
-- Windows 安装程序先完整解包，再切换文件并按安全策略处理自带服务。正常安装过程仅展示应用安装进度和完成，不显示服务状态；进入应用后才显示连接与恢复提示。若安装程序异常退出，请重新运行安装包；它会处理上次未完成的安装。此时不要用独立内核更新代替修复安装。
-- 核对生效版本：`tailnova version --daemon`。桌面软件版本、上游内核版本、同一内核的 TailNova 打包修订（r1、r2 …）彼此独立。
-- 完整应用安装包覆盖安装仍按该包所带版本部署；覆盖后可再次检查内核更新。
+### 核心更新及恢复
 
-客户端通过 HTTPS 读取项目 main 分支的 `feeds/desktop-core-update.json`，并且只使用固定 `core` Release 上匹配当前版本、修订、系统和架构的文件。无第三方镜像、命令行覆盖源或关闭校验的选项。通道不可用、未发布、版本不更新、下载不完整、SHA-256 错误、文件集合或架构错误都不会替换核心。发布的 feed 与 release 的可信基础是项目 GitHub 仓库及 HTTPS，不是独立的离线代码签名。
+自带核心的离线种子随完整桌面安装包安装。设置页「Tailscale 内核」显示运行中 daemon 返回的版本，无法读取时不以种子冒充运行版本；独立更新器以磁盘中的 `core/seed.json` 比较已安装核心。Windows PATH 上的 `tailnova` 为 CLI/更新器入口，Linux 的 `/usr/bin/tailnova` 脚本分发网络命令、更新和桌面动作。
 
-服务重启前，先在受保护的安装目录验证包，并保留旧核心。启动后通过 TailNova 专用 LocalAPI 验证确切 daemon 版本；失败则尝试回滚并重启旧版本。进程退出时释放互斥锁。重启过程不读取或替换节点的认证文件。
+| 操作 | 命令 |
+| --- | --- |
+| 检查核心更新（不提权） | `tailnova update --check` |
+| 安装核心更新 | Windows 管理员终端：`tailnova update`；Linux：`sudo tailnova update` |
+| 恢复中断的更新事务 | Windows 管理员终端：`tailnova update --recover`；Linux：`sudo tailnova update --recover` |
+| 查看 CLI 与运行中的 daemon 版本 | `tailnova version --daemon` |
 
-### 构建与自动发布
+GUI 在确认版本后才请求系统授权，并在授权进程中核对确认的版本与修订，避免自动安装已经改变的候选。CLI 直接安装时需管理员权限。
 
-工作流 [`desktop-core-update`](../.github/workflows/desktop-core-update.yml) 每天北京时间 00:00（16:00 UTC）检查上游稳定版本，同时保留正式 GitHub Release 和手动触发。定时检查只为不低于桌面构建锁且高于当前公开清单的版本生成候选（默认 `r1`）；已发布相同或更高版本及修订时跳过。手动构建可指定稳定版 `x.y.z`、打包修订，`publish` 默认为 `true`，只验证时选 `false`。同一上游版本的补丁有变化时，应手动指定更高的打包修订。公共打包及更新器测试、版本解析与锁定文件准备只执行一次；四个平台并行编译时使用同一份验证过的锁定文件。原生 Windows ARM64 和 Linux AMD64 更新事务验证及全部资产校验通过后，生成 `desktop-core-release-candidate`。任何补丁或测试失败都不会触发发布。
+[桌面核心更新器](../desktop/updater/main.go) 按上游版本、再按数值修订（r1、r2 …）比较防降级；本地构建种子修订为 r0。清单采用 schema 1，包含 repo、status、version、revision 以及按平台键索引的大小和 SHA-256。仅从固定 `core` Release 下载与本机匹配的资产；HTTPS 重定向受允许域名限制。
 
-构建阶段只读，发布阶段单独拥有内容写权限，并与 Android 发布串行。共享 `core` Release 首次以预发行草稿创建，首次有效资产验证后公开；后续每次在同一 Release 追加四个版本化 ZIP 和版本化清单，通过 GitHub 实际资产的大小、SHA-256 和完整性校验后才继续，不设置 Latest，也不更新应用安装包。已存在的同名资产只能校验复用，不覆盖；不同内容需使用新修订。只有发布成功才从最新 `main` 推进 `feeds/desktop-core-update.json`；遇到分支推进最多重试三次，不强制推送、不回退版本。定时流程不会修改仓库中的桌面构建种子锁 `desktop/core-lock.json`。
+更新器在受保护安装目录的私有暂存区校验 ZIP 大小、SHA-256、固定成员列表、成员大小和哈希、版本、修订、PE/ELF 架构，然后执行目录切换：
 
-本地等效命令（示例种子 v1.106.6，打包修订 1）：
+1. 写入 `.core-was-running` 记录服务原状态；仅在服务先前运行时停止自身服务。
+2. 将 `core/` 改名为 `.core-previous/`，把已验证的新核心放到 `core/`。
+3. 仅恢复先前运行的服务，并通过私有 LocalAPI 核对确切的 daemon 版本；启动或版本检查失败时尝试恢复旧核心及原服务状态。
+4. 成功后先移出备份目录，再删除事务标记和旧文件。不会长期保留可任意降级的备份。中断后使用 `--recover` 处理事务标记及本地备份。
+
+若官方 Tailscale 冲突保护或核心正常停机导致自带服务预期停止，允许已验证新文件保持安装，不以此为由重启旧核心。原先停止的服务保持停止；处理冲突后用户手动启动服务。这里的启动校验仅检查本机 daemon，不验证 Tailnet 连通性。
+
+Windows 的 [安装事务](../desktop/windows/install-transaction.ps1) 与核心更新共用独占文件锁；完整安装包先解包、验证，再记录旧文件及服务状态并切换。安装中断后重新运行安装包处理其事务；若提示独立核心事务未完成，则先使用 `tailnova update --recover`。Linux 更新器与 apt/dpkg 使用同一后端锁文件上的 POSIX 记录锁互斥，[软件包脚本](../desktop/linux/package-prepare) 拒绝覆盖未完成的核心事务。不要删除锁文件或手工清理事务标记。完整应用安装包始终部署该包所带种子，独立更新后仍可覆盖安装，也可再次检查核心更新。
+
+### 桌面候选包和工作流
+
+[desktop-core-update.yml](../.github/workflows/desktop-core-update.yml) 支持三类触发：
+
+- 定时（每日 16:00 UTC）：检查上游稳定 Release，候选必须不低于构建锁、且比公开清单更新；
+- 正式应用 Release 发布（排除 prerelease 和 `core`）：按构建锁版本、修订 r1 判断是否需要核心候选；
+- 手动：指定 version（留空使用构建锁）、revision（默认 1）及 publish（默认 true；只验证时设 false）。
+
+准备作业只解析一次版本和锁，执行共享打包及更新器测试。四平台矩阵使用同一锁编译核心和生成 ZIP；原生 Windows ARM64 对真实候选包执行更新事务测试及 CLI/daemon 冒烟；汇总作业校验四平台资产、构建清单，并在 Linux AMD64 执行更新事务测试。所有步骤成功才上传 `desktop-core-release-candidate` 供发布作业消费。工作流不修改仓库中已提交的构建锁。
+
+本地等效资产构建（使用 [构建锁](../desktop/core-lock.json) 的版本；下列 1.106.6 为当前锁的示例，修改锁后同步替换命令中的版本）：
 
 ```sh
 python tools/desktop/release.py build windows amd64 1 dist/core-v1.106.6-r1
@@ -78,8 +119,16 @@ python tools/desktop/release.py build linux arm64 1 dist/core-v1.106.6-r1
 python tools/desktop/release.py feed 1.106.6 1 dist/core-v1.106.6-r1
 ```
 
-手动选择 `publish=false` 时仅生成候选包；维护者仍可核验该候选并决定后续发布方式。客户端的协议约定为固定标签 `core`，资产 `tailnova-core-<系统>-<架构>-v<版本>-r<修订>.zip` 及版本化清单 `desktop-core-v<版本>-r<修订>.json`。指向新版本的公共清单只在四个资产均可下载并校验后生效，不复用或覆盖已发布的资产名。固定 Release 必须允许追加资产；启用不可变 Release 时会停止发布。该流程不自动删除历史资产，也不依赖远程历史版本完成设备本地回滚。应用安装包的种子锁（`desktop/core-lock.json`）、Android 的发布 feed、桌面独立发布 feed 三者分开。首次公开发布前不要把占位清单误标为已发布。
+[release.py](../tools/desktop/release.py) 输出四个 `tailnova-core-<系统>-<架构>-v<版本>-r<修订>.zip` 和候选 `desktop-core-update.json`。发布作业将后者复制为 `desktop-core-v<版本>-r<修订>.json`，随 ZIP 一同上传；同一上游版本改变补丁或资产内容时须增加修订。
 
-### 验证桌面更新器
+## 公开发布的一致性
 
-在 `desktop/updater` 中运行 `go test ./...`：覆盖重复检查、防降级、坏哈希和路径校验、服务启动失败后的旧核恢复、原先停止的服务不被意外启动。设置仅供测试二进制读取的 `TAILNOVA_TEST_ARCHIVE` 为本机架构的候选 ZIP 全路径，可离线运行真实包下载、校验、切换和 CLI 冒烟。Linux 需将生成的四平台清单放在 ZIP 旁；Linux 额外启动隔离的 userspace daemon，使用临时 socket 和新状态目录，不连接现有账号或修改真实系统服务。
+两工作流的发布作业使用共同并发组 `tailnova-core-publication`，且只有发布作业拥有内容写权限。[core_release.py](../tools/core_release.py) 初次创建非 Latest 的预发行草稿，读取并核对远端资产，上传缺失的版本化资产，确认 GitHub 返回的大小、SHA-256 和 uploaded 状态后公开草稿。已存在同名资产必须完全匹配，绝不覆盖；固定 Release 必须允许追加，不可变 Release 将导致发布失败。
+
+资产验证完成后，从最新 main 复核并推进对应公开清单。分支在此期间被推进时，最多尝试三次，均从新 main 重查，不强制推送、不降低版本（桌面含修订）。桌面旧版或相同版本/修订不进入发布。两条工作流不删除历史资产、不替换应用安装包，也不会在核心发布失败时推进清单。
+
+## 更新验证
+
+- Android：Go 主机测试、[候选包检查](../tests/android/check_core.py)，专用设备上核对 `tailscaled.update check`、`tailscaled.update status`、实际更新和回滚。双栈 DNS、SSH 身份与真实网络恢复须另行验收。
+- 桌面：`go -C desktop/updater test -mod=readonly -count=1 ./...` 验证 feed、版本顺序、归档、服务状态、更新及恢复；测试环境变量 `TAILNOVA_TEST_ARCHIVE` 指向本机架构的真实候选 ZIP 可运行额外更新事务检查。Linux 需将候选四平台清单放在 ZIP 同目录，测试在临时状态目录及私有 userspace socket 启动 daemon，不使用实际登录状态。
+- 安全源码回归与专用设备验收的区别、其余测试入口见[运行测试](DEVELOPMENT.md#运行测试)。

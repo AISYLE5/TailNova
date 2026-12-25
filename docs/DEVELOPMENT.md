@@ -1,41 +1,93 @@
 # 开发指南
 
-[安装](../README.md#安装) · [架构](ARCHITECTURE.md) · [本地打包](../tools/README.md) · [核心更新与发布](CORE-UPDATES.md) · [运行检查](#运行检查) · [运行测试](#运行测试)
+[使用说明](../README.md) · [架构](ARCHITECTURE.md) · [核心更新与发布](CORE-UPDATES.md) · [本地打包工具](../tools/README.md) · [测试指南](../tests/README.md)
+
+本文供开发、构建、排查和验收使用；不重复描述传输协议和公开发布机制。
+
+## 版本与接口
+
+- 应用与 Android 模块共用 [module.prop](../android/module/module.prop) 的 version（当前为 1.0.0）和 Android versionCode。版本为规范稳定 x.y.z、每段不超过 65535；versionCode 为正十进制整数且不超过 2100000000。Python 打包时注入 APK 版本；桌面 CMake 同步生成 GUI 与 Windows PE 版本，Debian 包内部版本为 `<应用版本>+ts<核心版本>`。
+- Android 包名为 `com.aisyle.tailnova`，Root 模块 ID 为 `tailnova`；minSdk 26、targetSdk 34、Java 源级别 11。TN1 和 `TailNova-ABI-1` 是独立的本地协议/兼容标识，不是应用版本。修改跨组件接口时同步构建并验证配套 APK、模块及核心。
+- 桌面核心和 Wintun 版本见 [core-lock.json](../desktop/core-lock.json)；Android 上游版本由构建标签指定。公开清单和打包修订见[版本和更新通道](CORE-UPDATES.md#版本和更新通道)。
 
 ## 构建
 
-在仓库根目录运行命令。构建完整模块时，先准备 ARM64 核心。**打包模块不会自动重编译网络核心**。
-
-| 目标 | 命令 | 产物 |
-| --- | --- | --- |
-| 当前平台全部产物 | `python tools/package.py all` | APK、精简模块、完整模块和校验清单；Windows 另含 amd64/arm64 两份 EXE，Linux 另含 amd64/arm64 两份 DEB |
-| 仅 Android | `python tools/package.py android` | APK、精简模块、完整模块和校验清单 |
-| 仅 APK | `python tools/package.py apk` | APK 和校验清单 |
-| 仅 Windows 桌面端 | `python tools/package.py windows` | amd64 和 arm64 两份 EXE 及校验清单（仅 Windows） |
-| 仅 Linux 桌面端 | `python tools/package.py linux` | amd64 和 arm64 两份 DEB 及校验清单（仅 Linux） |
-| ARM64 核心（Linux 或 WSL） | `./tools/android/core/build-binaries.sh v1.106.7` | `dist/tailscale_1.106.7_arm64.tgz`、`SHA256SUMS` 和 `latest.json` |
-
-Linux 桌面打包仅去除包内 GUI 和核心切换助手副本的调试段，保留本地调试构建。各平台和聚合校验清单在成功出包后同步更新。`python tools/clean_build_cache.py` 预览过期的桌面核心、更新器缓存；确认没有其他构建正在运行后可添加 `--apply` 清理，保留当前和每目标上一版本以及不完整缓存，不触及 `dist` 或 `_history`。
-
-Linux 桌面打包会检查归档本身：安装树中的公共目录须为 root 所有、权限为 0755，保证普通用户能访问程序、图标及应用入口。请在干净系统或快照、普通桌面用户身份下验证安装包；不要递归修改系统目录权限。
-
 ### 环境与输入
 
-- 本机打包依赖 Python 3.9+、JDK 17+、Git，以及 Android SDK Platform 34、Build Tools 34.0.0、Android NDK r27d；用 `ANDROID_SDK_ROOT`（或 `ANDROID_HOME`）和 `ANDROID_NDK_HOME` 指定 SDK/NDK 位置。Windows 构建桌面端还需 PowerShell 7、CMake 3.25+、Ninja、NSIS 和适配目标架构的 MinGW-w64（ARM64 使用 LLVM-MinGW）。Linux 桌面端需 CMake 3.20+、Ninja、pkg-config、GTK4 4.10+、libadwaita 1.4+、GLib/GIO 和 zlib 的开发包，以及 `dpkg-dev`（含 `dpkg-shlibdeps`）。详见[打包说明](../tools/README.md#本机依赖)和 [桌面端构建与测试](../desktop/README.md#构建与测试)。
-- [核心构建脚本](../tools/android/core/build-binaries.sh)以指定上游标签为输入。示例使用 1.106.7（Android 当前更新清单版本，独立于桌面核心锁定版本）。脚本面向 Linux（或 WSL），需要 Git、Python 3、上游标签要求的 Go 工具链及常用 Linux 构建工具。修改 [Go 桥接](../tools/android/core/bridge/)、[移植补丁](../tools/android/core/patches/android-core.patch)或核心内的绕行逻辑后，应重新构建核心。
-- 打包工具从 [module-files.txt](../tools/android/module-files.txt) 收集模块文件。同仓库的核心构建脚本会自动更新 `build/seed-bin/tailscaled-arm64`。若使用已核验的外部 Android 核心包，可解出 `tailscaled`，放到 `build/seed-bin/tailscaled-arm64`；也可用 `TS_ANDROID_CORE` 指定单个 ARM64 核心文件。精简包在安装时下载核心，更新源未发布时使用完整包。
+| 目标 | 必需环境 |
+| --- | --- |
+| 通用 | Python 3.9+、Git；Windows 还需 Git for Windows 的 sh |
+| Android APK | JDK 17+、Android SDK Platform 34、Build Tools 34.0.0（AAPT2、D8/R8、zipalign、apksigner） |
+| Android 完整/精简模块 | APK 工具、Android NDK r27d（Windows/Linux x86-64 宿主）、已验证 ARM64 Android 核心种子 |
+| Android Go 核心 | Linux 或 WSL、Git、Python 3、目标上游标签所需的 Go 工具链及常用 Linux 构建工具 |
+| Windows 桌面 | PowerShell 7、Go（符合锁定上游版本要求）、CMake 3.25+、Ninja、NSIS、适配 amd64 的 MinGW-w64 和适配 ARM64 的 LLVM-MinGW |
+| Linux 桌面 | Go（同上）、CMake 3.20+、Ninja、pkg-config、GTK4 4.10+、libadwaita 1.4+、GLib/GIO、zlib 开发包、dpkg-dev（含 dpkg-shlibdeps）；双架构打包需要另一架构的交叉工具链与开发包 |
 
-### APK 与模块接口
+SDK 可用 `ANDROID_SDK_ROOT` 或 `ANDROID_HOME` 指定，也支持仓库本地的 `build/android-14/` 工具和 `build/android-34/android.jar`；NDK 使用 `ANDROID_NDK_HOME` 或 `build/android-ndk-r27d`。Go 主机测试分别遵循 [bridge go.mod](../tools/android/core/go.mod) 和 [updater go.mod](../desktop/updater/go.mod)；构建核心还需满足目标上游 go.mod。详细依赖及环境变量见[打包工具说明](../tools/README.md#本机依赖)、[桌面端构建与测试](../desktop/README.md#构建与测试)。
 
-在 `android/app/` 下，`src/main/java` 编入 APK，`src/module/java` 编入模块的 `bridge.dex`。两边分别编译 `src/shared/java` 的请求格式。修改协议后同步安装 APK、模块和配套核心。
+### 安装包
 
-APK 默认使用 R8，设置 `TAILNOVA_R8=0` 可用 D8 做体积对照。升级沿用原签名，妥善备份 `android/app/keystore/tailnova.jks`，禁止提交密钥。
+在仓库根目录运行（Linux 可用 python3）：
 
-Android 包名为 `com.aisyle.tailnova`，模块 ID 为 `tailnova`。核心只提供 `TailNova-ABI-1` 和 `--tailnova-*` 参数，Android 本地控制协议为 `TN1`。构建时使用 `TAILNOVA_*` 环境变量指定签名和工具选项。
+| 命令 | 产物 |
+| --- | --- |
+| `python tools/package.py all` | APK、完整与精简 Android 模块，以及本机桌面端的 amd64/arm64 安装包 |
+| `python tools/package.py android` | APK、完整与精简 Android 模块 |
+| `python tools/package.py apk` | APK |
+| `python tools/package.py windows` | 两种架构 Windows EXE（仅 Windows） |
+| `python tools/package.py linux` | 两种架构 Linux DEB（仅 Linux） |
+
+[package.py](../tools/package.py) 从统一应用版本派生文件名，完整构建通过后发布到 `dist/`，核对并更新当前版本的各平台与聚合 SHA-256 清单；同名且内容变化的旧产物备份至 `dist/_history/`。每次构建在 `build/work/packages/` 下独立暂存，成功后清理，失败保留打印出的构建目录。工具不安装产物、提交、推送或发布 GitHub Release。
+
+- [Android 构建器](../tools/android/package.py)：先检查种子，AAPT2 处理资源，javac 分别编译 src/main/java（APK）与 src/module/java（模块 bridge.dex），并共用 src/shared/java。APK 默认 R8（`TAILNOVA_R8=0` 改用 D8），模块桥使用 D8；APK 对齐、签名及校验。NDK 编译 ARM64/API 26 的 tn-guard，再按 [module-files.txt](../tools/android/module-files.txt) 打包。**Android 模块打包不会重编译 Go 核心。**
+- Windows [打包器](../desktop/windows/build.ps1)：CMake/Ninja 编译 GUI、验证 PE 架构；准备锁定核心及独立更新器，NSIS [安装脚本](../desktop/windows/package.nsi) 生成 EXE，包含 Wintun 和许可文件。
+- Linux [构建脚本](../desktop/linux/build.sh) 和 [DEB 脚本](../desktop/linux/package.sh)：CMake/Ninja 编译 GUI、准备核心与更新器，组装 CLI、服务单元、桌面入口及安装脚本，利用 dpkg-shlibdeps 生成运行库依赖。只去除包内 GUI 和更新器的调试段，保留本地调试构建；校验包内 ELF 架构、root 所有权及公共目录权限。不要为了测试递归修改系统目录权限。
+
+仅开发本机 GUI 可以运行对应平台原生构建入口：
+
+```powershell
+pwsh -NoProfile -File desktop/windows/build.ps1 -Arch amd64
+```
+
+```sh
+bash desktop/linux/build.sh --arch amd64
+```
+
+按实际主机架构替换 amd64 为 arm64；完整桌面打包仍需两种架构。发布 CMake 构建目录和独立测试目录见 [tools/README.md](../tools/README.md#本地构建目录)。
+
+### 核心种子
+
+**Android**：在 Linux/WSL 中构建指定上游稳定标签，例如：
+
+```sh
+bash tools/android/core/build-binaries.sh v1.106.7
+```
+
+版本仅作调用示例。脚本通过校验后刷新 `build/seed-bin/tailscaled-arm64`。也可用 `TS_ANDROID_CORE` 指定其他已核验的单个 ARM64 `tailscaled`。打包前检查 ELF、ABI、更新通道及必需核心能力，静态检查不能替代实机验收。修改 Go 桥接或移植后应重编译核心并使用完整模块进行验证。
+
+**桌面**：[core.py](../tools/desktop/core.py) 根据 core-lock、目标平台和架构、源码注入和精确 overlay 输入生成缓存键，在 `build/seed-bin/desktop/` 下验证或构建种子；缓存未命中会编译私有 Go 核心。构建校验上游 Go 模块 sum 和 Windows Wintun 固定归档 SHA-256，文件及架构检查通过后写出种子元数据。生产构建与私有核心测试使用同一源码注入及覆盖逻辑。 [updater.py](../tools/desktop/updater.py) 单独维护更新器缓存。
+
+升级本地桌面构建锁时：
+
+```sh
+python tools/desktop/update_core.py 1.106.6
+# 核对输出的候选锁后，才允许写入：
+python tools/desktop/update_core.py 1.106.6 --write
+```
+
+示例使用现有锁版本，实际替换为拟升级的稳定版本。检查升级后的 [公共 CLI 覆盖](../desktop/common/core-cli-overlay.json)、[绕行覆盖](../desktop/common/core-bypass-overlay.json) 及平台专属 overlay 是否仍精确匹配，构建并测试 Windows/Linux 目标，最后按需生成独立核心候选包；锁变更不会自行推进公开更新清单。
+
+### 签名与缓存
+
+APK 默认使用 `android/app/keystore/tailnova.jks`（不存在时生成），可通过 `TAILNOVA_KEYSTORE` 指定已有密钥、通过 `TAILNOVA_KS_PASS` 提供密码。应用升级须沿用签名；密钥、SDK、Go 模块缓存、本地工具、生成制品均不作为源码提交。
+
+`python tools/clean_build_cache.py` 仅预览过期桌面核心及更新器缓存。确认无其他构建任务后可附加 `--apply`，保留当前及每目标最近上一版本和不完整缓存，不触及发布成品及历史备份。
 
 ## 运行检查
 
-在手机 Root 终端执行以下只读命令。
+### Android（Root 终端）
+
+以下命令查询本机状态，不启停服务或替换核心：
 
 ```sh
 cd /data/adb/tailscale || exit 1
@@ -45,59 +97,94 @@ bin/tn-guard api status
 bin/tn-guard api bypass
 ```
 
-| 观察结果 | 含义与下一步 |
+| 结果 | 排查方向 |
 | --- | --- |
-| `guard OK` | 原生监督进程响应正常。若未响应，检查模块启用状态、Root 权限和安装版本 |
-| `TailNova-ABI-1` | 本地核心支持桥接协议。未返回时先检查核心是否启动，再确认完整包实际包含的核心版本 |
-| `Running` 且 `online=true` | 核心报告本机在线。目标设备是否可达仍需单独验证 |
-| `NoState` 或 `online=false` | 启动初期可能尚未同步。持续出现时检查登录状态、网络、DNS 和控制服务器连接 |
-| `active` 小于 `total` | 当前生效的绕行规则少于配置总数，检查暂停状态、接口和地址条件 |
+| `guard OK` | 监督进程可达；失败时检查模块启用状态、Root 权限和安装版本 |
+| `TailNova-ABI-1 <版本>` | 本地核心文件版本/ABI；不代表进程正在运行 |
+| `backend=Running`、本机 `online=true` | 核心报告在线，不能据此判断所有目标设备可达 |
+| `NoState`、`NeedsLogin` 或 `online=false` | 检查核心启动状态、账号、网络、DNS 及控制服务器连接 |
+| 绕行 `active` 小于 `total` | 检查暂停、单条禁用、接口及本机地址条件 |
 
-KernelSU 可能先将新模块放入 `modules_update`。安装后服务可以立即运行，新的开机脚本和系统挂载要在重启后复核。状态文件、备份和原始日志可能包含密钥或设备信息，请勿公开上传。
+KernelSU 可能将模块暂存在 modules_update；安装后若服务已启动，重启后仍应复核新开机脚本与挂载。监督日志与核心日志位于 `/data/adb/tailscale/run/`，可用 `tailscaled.service status` 和 `tailscaled.service log service` 辅助诊断。节点状态、备份、原始日志可能包含密钥和设备信息，不应公开上传。
+
+### Windows / Linux
+
+```powershell
+# Windows PowerShell
+Get-Service TailNovaCore
+tailnova status
+tailnova ip -4
+tailnova version --daemon
+```
+
+```sh
+# Linux
+systemctl status tailnova-core.service
+tailnova status
+tailnova ip -4
+tailnova version --daemon
+```
+
+区分自带系统服务状态、核心登录/IPN 状态、运行 daemon 版本、桌面接收器与发送目标状态。不要用官方客户端的状态作为 TailNova 的状态依据。若服务冲突，按[桌面端说明](../desktop/README.md)处理；独立更新或安装事务中断见[核心更新及恢复](CORE-UPDATES.md#核心更新及恢复)。
 
 ## 模块配置
 
-Root 配置目录为 `/data/adb/tailscale/`。
+Android Root 配置目录为 `/data/adb/tailscale/`，优先使用界面或控制入口修改。
 
-- `udp.port`：单个十进制 UDP 端口，默认请求 41641，冲突时自动分配。设为 0 自动分配，重启守护进程生效。
-- `runtime.conf`：建议权限 0600，每行一个 `键=值`，无空格和引号。无效项忽略，重启设备后所有进程读取新值。
-- `bypass.conf`：每行如 `192.168.1.0/24 wlan0@192.168.1.0/24 tcp 443`。`@` 后为可选的本机地址范围。首行 `paused` 暂停全部，规则前缀 `off ` 停用单条。最多 4096 字节、32 个端口条件，同协议同端口的目标网段不可重叠。Quad100 的 TCP/UDP 53 保留给 DNS。
+| 文件 | 格式与用途 |
+| --- | --- |
+| `udp.port` | 十进制 0–65535，默认请求 41641，0 为自动分配；守护进程重启后生效 |
+| `runtime.conf` | UTF-8 文本，每行 `键=值`、无空格与引号；监督进程启动时读取，建议权限 0600 |
+| `bypass.conf` | 每行一个 IPv4 绕行规则，格式见下方；支持暂停、单条禁用 |
+| `taildrop.dir` | 规范的 `/storage/` 下绝对路径，默认 `/storage/emulated/0/Download/TailNova`；保留路径中的空格 |
 
-| runtime.conf | 默认值 | 范围 |
+| runtime.conf 变量 | 默认 | 有效值 |
 | --- | --- | --- |
 | `TS_UPDATE_AUTO` | true | true / false |
 | `TS_UPDATE_INTERVAL_HOURS` | 24 | 1–168 小时 |
 
-原有监督进程的低频定时器每 90 秒独立补扫收件目录并协调自有绕行规则，不执行网络检测，也不会因网络状态重启核心。更新清单须含正整数 `publishedAtEpoch`，并与仓库、版本、标签和 ARM64 资产名称匹配。网络错误时更新进程释放锁，监督进程约一小时后重试。
+绕行规则样例：
 
-## 剪贴板直传
+```text
+192.168.1.0/24 wlan0@192.168.1.0/24 tcp 443
+off 192.168.2.1 wlan0 udp 123
+```
 
-Windows 托盘进程、Linux 客户端与 Android Root 服务在各自 Tailscale IPv4 地址上监听 TCP 43821。Android 套接字绑定 `tailscale0`，Windows 使用 `TailNova` 网卡的接口索引，Linux 绑定 `tailnova0` 的 IPv4 地址并监听 netlink 地址事件。未登录、接口不可用、Windows 桌面会话断开或 Android 主用户首次解锁前均无法正常接收文本。桌面锁屏期间保留接收监听，暂存最新一条；解锁后确认仍为同一节点身份及内核，再写入剪贴板。Android 订阅网络核心的接口变更事件，在接口地址或索引变化时重启监听。Windows 通过系统地址变更通知重新绑定，Linux 在 `tailnova0` 地址或索引变化时重绑监听。
-
-Android 每次发送选择一个在线目标；Windows 和 Linux 通过主页的「每次选择」「按勾选」切换发送方式，设备开关持久保存多个接收目标，一次剪贴板快照按目标分别投递。离线展示不改变实际连接的在线授权条件。收件端根据真实连接源地址和本机 Tailscale 状态核对账号、节点、平台、在线状态及地址，写入前再次确认。Windows 通过受保护命名管道查询 LocalAPI，读取失败时终止本次操作；Linux 通过自带内核的 Unix LocalAPI 套接字查询；Android 在核心内读取 LocalBackend 状态。三个平台都接受同账号、无标签的在线 Windows、Linux 和 Android 节点，排除本机。桌面自带核心冲突守卫及私有 DNS、防火墙规则由 tests/desktop/core-bypass/check.py 的锁定模块临时副本验证，生产构建与测试使用同一套 exact overlay 和源码注入清单，测试只运行指定 TailNova fixture，不控制实际服务。Linux 的真实事件订阅 fixture 默认跳过；使用独立 dbus-run-session，并在其子进程中将 DBUS_SYSTEM_BUS_ADDRESS 设置为该 session 地址、TAILNOVA_TEST_PRIVATE_DBUS=1 后运行，即可验证模拟 systemd 的两种启动顺序及单位创建事件。已勾选的发送目标不限制接收来源。
-
-**信任范围**　文本依赖 Tailscale 隧道保护，没有独立应用层加密或配对。能访问端口的同账号对端上的程序可以发起写入。请用 Tailscale 访问策略和防火墙限制双方设备与端口，避免将端口转发到其他网络。文件、文件夹和图片仍通过 Taildrop 发送。
-
-[Android 核心](../tools/android/core/bridge/clipboard_android.go)、[Windows 和 Linux 共享的传输层](../desktop/common/protocol.cpp) 使用一次连接一次 HTTP PUT，路径为 `/clipboard/<目标UserID>:<目标NodeID>`。仅接受固定请求头、明确长度和 1–262144 字节的 UTF-8 纯文本，拒绝 NUL。发送端收到 `100 Continue` 才发送正文。Windows/Linux 设置桌面剪贴板成功后返回 `204 No Content`，锁屏期间暂存最新文本后返回 `202 Accepted`；Android 完成系统写入调用后返回 `202 Accepted`，无法确认每个输入法已经读取。三端发送器均识别两种回执，分别显示接收与写入状态。超时或断开后不自动重发。Android 入队回执或完成回执丢失时，仅查询原任务 ID；明确拒绝或队列满时不查询也不重发。
-
-桌面端最多保留一条待写文本，仅在当前用户会话内存中保存；退出接收器或节点身份失效时不能继续写入。Windows 利用既有接收线程和 WTS 会话通知，Linux 利用既有后台状态查询和锁屏通知，不增加常驻进程。
-
-Android 锁屏写入后，[解锁刷新](../android/app/src/module/java/com/aisyle/tailnova/ClipRefresh.java)最多保留最新一条 120 秒。复核网络权限和原剪贴板标记后最多重写一次。系统检查与写入并非原子操作，可能覆盖并发复制的内容。
+第二字段的 `@本机IPv4网段` 可省略，首行可用 `paused` 暂停全部，`off ` 禁用该行。目的及本机网段须为合法 IPv4/CIDR（非默认路由），端口为 1–65535，可用逗号列出多个。限制为 4096 字节、32 个协议/端口条件（含禁用项）；启用的同协议、同端口目的网段不能重叠，Quad100 TCP/UDP 53 保留给 DNS。实现见 [config.go](../tools/android/core/bridge/config.go)。
 
 ## 运行测试
 
-详细目录、统一入口、依赖和安全验收方式见 [测试指南](../tests/README.md)。在仓库根目录运行 `python tests/run.py --list` 查看所有测试组，`python tests/run.py quick` 执行无需桌面编译的便捷测试，`python tests/run.py all` 执行当前平台完整的安全源码回归。已有原生测试二进制可使用 `desktop --no-build`。
+统一入口 [tests/run.py](../tests/run.py) 在仓库根运行，详细依赖、隔离环境和专项夹具见[测试指南](../tests/README.md)。
 
-两端原生测试共享 [desktop-transfer](../tests/desktop/common/desktop-transfer.cpp)、LocalAPI 夹具及确定性数据，验证 256 KiB UTF-8 正文、桌面写入回执、流式收发、取消、身份校验和 ZIP 精确内容。GTK 测试使用私有 Xvfb/D-Bus 会话，Windows 使用独立注册表、文件、服务与 Shell 夹具。真实 Taildrop 仍需在已登录测试设备上验证。Android 的 JVM / SDK 测试集中于 `tests/android/`，Go 测试保留于对应 Go 包。
+| 测试组 | 命令 | 覆盖及依赖 |
+| --- | --- | --- |
+| 查看分组 | `python tests/run.py --list` | 列出入口和要求 |
+| 快速 | `python tests/run.py quick` | Python 离线夹具、JVM、Go 主机 bridge/updater；不需要 SDK 或桌面编译 |
+| Android | `python tests/run.py android` | JVM、SDK34、Go bridge；Linux 额外运行模块及 Guard 夹具 |
+| Android 运行时 | `python tests/run.py android-runtime` | 仅 Linux 的模块脚本、C++20 Guard；不需 JDK/SDK |
+| 桌面 | `python tests/run.py desktop` | 本机原生 C++、传输、UI、隔离安装/服务夹具、Go updater、私有核心测试 |
+| 私有桌面核心 | `python tests/run.py desktop-core` | 锁定上游源码精确 overlay、绕行、会话授权及冲突保护、CLI 编译 |
+| 打包 | `python tests/run.py packaging` | Python 离线打包/缓存/布局/归档/策略夹具 |
+| 成品 | `python tests/run.py artifacts` | 当前版本七个安装包与 SHA-256 清单；只读，存在核心候选时一并校验 |
+| 完整源码回归 | `python tests/run.py all` | 当前宿主安全源码回归，不含真实安装及成品验收 |
 
-| 范围 | 命令 |
-| --- | --- |
-| 快速测试 | `python tests/run.py quick` |
-| Android Java（仅 JDK/需 SDK34） | `python tests/android/test.py jvm` / `python tests/android/test.py sdk` |
-| Android 主机端桥接与运行时 | `python tests/run.py android`；Linux 无 JDK 环境可运行 `python3 tests/run.py android-runtime` |
-| Windows/Linux 原生、协议和 UI | `python tests/run.py desktop` |
-| Python 离线打包/缓存测试 | `python tests/run.py packaging` |
-| 当前版本成品校验 | `python tests/run.py artifacts`（先准备全部七件安装包） |
-| Linux 完整模块模拟安装 | `bash tests/android/install.sh dist/TailNova-1.0.0-full.zip` |
+原生测试已有二进制时可用 `desktop --no-build`、`all --no-build`。Windows 原生测试目录为 `build/windows-tests-<arch>`，Linux 为 `build/linux-tests`，不覆盖发布构建。Go 测试与生产包同目录，其余测试集中在 tests/；Windows 额外运行 Go bridge 与 C++ 原生协议互操作测试。
 
-发布前需覆盖设备重启、切换账号、隧道重建、锁屏与解锁、端口被阻止，以及大文本和文件同时传输。真实安装、专用网络命名空间等验收详细见测试指南；不纳入默认开发机安全测试。核对收到的实际文本和发件端结果。
+常用单项入口：
+
+```sh
+python tests/android/test.py jvm
+python tests/android/test.py sdk
+go -C tools/android/core test -mod=readonly -count=1 ./bridge
+go -C desktop/updater test -mod=readonly -count=1 ./...
+```
+
+Linux GTK 测试由 [gtk-fixture.sh](../tests/desktop/linux/gtk-fixture.sh) 隔离 Xvfb、D-Bus、HOME 和 XDG；不要直接在真实桌面会话运行。Windows 用隔离安装/服务/注册表/Shell 夹具，见 [Windows 专项指南](../tests/desktop/windows/README.md)。公共 [desktop-transfer](../tests/desktop/common/desktop-transfer.cpp) 使用生产协议及解析器、确定性文件数据，覆盖真实协议帧、身份复核、流式收发、取消和 ZIP 内容。
+
+### 发布前验收
+
+默认测试不会安装应用、更改真实服务、登录 Tailnet 或操作真实共享目录。真实设备/VM 验收、真实候选核心切换、专用网络命名空间及服务状态事件测试各有显式入口，不能把源码测试通过等同于实机验证通过。
+
+- 完整 Android 包模拟安装（Linux）：`bash tests/android/install.sh dist/TailNova-1.0.0-full.zip`（按实际应用版本替换文件名）。Android 核心、Windows 安装包架构、Linux DEB 静态校验及真实 daemon 夹具见[制品与专用环境验收](../tests/README.md#制品与专用环境验收)。
+- 使用专用设备验证重启、Root/桌面授权、账号切换、地址变化与隧道重建、核心更新/恢复、锁屏/解锁、多个发送目标、文本与文件并发、取消、端口被阻止、同名收件、绕行与 Taildrive 读写权限。涉及真实系统服务、官方核心冲突或安装器的测试应在快照/测试机运行。
+- 协议及安全边界见[剪贴板直传](ARCHITECTURE.md#剪贴板直传)。核对实际接收内容与发送结果；网络可达性、真实传输速度及资源消耗需通过目标环境实测，不由源码回归推断。
