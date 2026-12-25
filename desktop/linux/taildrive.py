@@ -11,8 +11,7 @@ import http.client
 import socket
 from pathlib import Path
 
-BACKEND = "/usr/lib/tailnova/tailnova-backend"
-SOCKETS = {"official": "/run/tailscale/tailscaled.sock", "private": "/run/tailnova-core/tailscaled.sock"}
+SOCKET = "/run/tailnova-core/tailscaled.sock"
 ZH = os.getenv("LC_ALL", os.getenv("LC_MESSAGES", os.getenv("LANG", ""))).lower().startswith("zh")
 def tr(zh, en): return zh if ZH else en
 def shell(args, timeout=20):
@@ -44,11 +43,6 @@ def dialog(*args):
 
 def info(text):ask("info",text)
 def confirm(text):return ask("confirm",text)=="yes"
-def backend():
-    kind=shell([BACKEND]).strip()
-    if kind not in SOCKETS:raise ValueError(tr("当前网络服务不可用。","Network service unavailable."))
-    return kind
-
 class LocalHTTP(http.client.HTTPConnection):
     def __init__(self,path):
         super().__init__("local-tailscaled.sock",timeout=5)
@@ -60,9 +54,9 @@ class LocalHTTP(http.client.HTTPConnection):
         except BaseException:
             self.sock.close();self.sock=None;raise
 
-def local_request(kind,method,path,body=None,expected=200,limit=32*1024*1024):
+def local_request(method,path,body=None,expected=200,limit=32*1024*1024):
     # No TCP, proxy, environment socket override or elevated caller.
-    conn=LocalHTTP(SOCKETS[kind])
+    conn=LocalHTTP(SOCKET)
     try:
         headers={"Connection":"close"}
         if body is not None:headers["Content-Type"]="application/json" if method!="DELETE" else "text/plain; charset=utf-8"
@@ -87,11 +81,8 @@ def decode_json(raw):
         return out
     return json.loads(raw,object_pairs_hook=unique_dict)
 
-def checked_state(kind=None,scope=None,permission=None):
-    current=backend()
-    if kind is not None and current!=kind:
-        raise ValueError(tr("连接已切换，请刷新。","Connection changed. Refresh first."))
-    st=decode_json(local_request(current,"GET","/localapi/v0/status?peers=false"))
+def checked_state(scope=None,permission=None):
+    st=decode_json(local_request("GET","/localapi/v0/status?peers=false"))
     if not isinstance(st,dict):raise ValueError("Invalid LocalAPI status")
     me=st.get("Self") or {}
     if not isinstance(me,dict):raise ValueError("Invalid LocalAPI self")
@@ -106,7 +97,7 @@ def checked_state(kind=None,scope=None,permission=None):
     caps=set(capmap) if isinstance(capmap,dict) else None
     if permission and (caps is None or permission not in caps):
         raise ValueError(tr("无法确认本机 Taildrive 所需权限。","Required Taildrive permission is not confirmed."))
-    return current,identity,caps
+    return identity,caps
 
 SHARES_PATH="/localapi/v0/drive/shares"
 
@@ -125,28 +116,28 @@ def shares(raw):
         out[name]=(path,who)
     return out
 
-def list_shares(kind):
-    return shares(local_request(kind,"GET",SHARES_PATH,limit=4*1024*1024))
+def list_shares():
+    return shares(local_request("GET",SHARES_PATH,limit=4*1024*1024))
 
-def mutate(kind,scope,action,name,value,current):
+def mutate(scope,action,name,value,current):
     # Validate after all picker/entry/confirmation operations, immediately
     # before mutation. A changed source/share is never silently overwritten.
-    checked_state(kind,scope,"drive:share")
-    latest=list_shares(kind)
+    checked_state(scope,"drive:share")
+    latest=list_shares()
     if action!="add" and (name not in latest or latest[name]!=current.get(name)):
         raise ValueError(tr("共享已变更，请刷新。","Share changed. Refresh first."))
     if action in ("add","rename"):
         target=name if action=="add" else value
         if target in latest:raise ValueError(tr("此名称已经被使用。","This name is already shared."))
-    checked_state(kind,scope,"drive:share")
+    checked_state(scope,"drive:share")
     if action=="add":
         body=json.dumps({"name":name,"path":value},ensure_ascii=False).encode()
-        local_request(kind,"PUT",SHARES_PATH,body,201,4096)
+        local_request("PUT",SHARES_PATH,body,201,4096)
     elif action=="rename":
         body=json.dumps([name,value],ensure_ascii=False).encode()
-        local_request(kind,"POST",SHARES_PATH,body,204,4096)
+        local_request("POST",SHARES_PATH,body,204,4096)
     elif action=="stop":
-        local_request(kind,"DELETE",SHARES_PATH,name.encode(),204,4096)
+        local_request("DELETE",SHARES_PATH,name.encode(),204,4096)
     else:raise ValueError("Invalid share action")
 
 def good_name(n):return bool(n and len(n)<=128 and n==n.strip() and re.fullmatch(r"[a-z0-9_() ]+",n))
@@ -158,24 +149,24 @@ CONSOLE="https://console.tailscale.com/admin/acls/file"
 
 def local_snapshot():
     """One state read and one shares read, with scope checked before displaying rows."""
-    kind,scope,caps=checked_state()
+    scope,caps=checked_state()
     if caps is None or "drive:share" not in caps:
-        return kind,scope,{},"",caps
-    try:current=list_shares(kind)
+        return scope,{},"",caps
+    try:current=list_shares()
     except (OSError,ValueError,TypeError) as e:
-        checked_state(kind,scope,"drive:share")
-        return kind,scope,{},str(e),caps
-    _,_,caps=checked_state(kind,scope,"drive:share")
-    return kind,scope,current,("" if current else tr("尚未共享任何文件夹","No folders shared yet")),caps
+        checked_state(scope,"drive:share")
+        return scope,{},str(e),caps
+    _,caps=checked_state(scope,"drive:share")
+    return scope,current,("" if current else tr("尚未共享任何文件夹","No folders shared yet")),caps
 
 def main():
     if os.getuid()==0:raise SystemExit("Start TailNova as your desktop user.")
     note=""
     while True:
         try:
-            shown_kind,shown_scope,current,message,caps=local_snapshot()
+            shown_scope,current,message,caps=local_snapshot()
         except (OSError,ValueError,TypeError) as e:
-            shown_kind,shown_scope,current,message,caps=None,None,{},str(e),None
+            shown_scope,current,message,caps=None,{},str(e),None
         names=list(current)
         fields=[note,message,*[t for n in names for t in (n,current[n][0])]]
         can_share="drive:share" in (caps or ())
@@ -198,7 +189,7 @@ def main():
             if action=="console":
                 shell(["/usr/bin/gio","open",CONSOLE]);continue
             if not can_share:continue
-            kind,scope,caps=checked_state(shown_kind,shown_scope,"drive:share")
+            scope,caps=checked_state(shown_scope,"drive:share")
             if action=="add":
                 folder=dialog("--file-selection","--directory","--title="+tr("选择要共享的目录","Choose a directory to share"))
                 if not folder:continue
@@ -207,11 +198,11 @@ def main():
                 if confirm(tr("共享以下目录？哪些设备能查看或修改取决于网络管理员设置的权限，本机无法列出完整名单。","Share this folder? The network administrator sets who can view or edit it. This device cannot list every permitted recipient.")+"\n"+folder+"\n→ "+n):
                     directory=Path(folder).resolve(strict=True)
                     if not directory.is_dir():raise ValueError(tr("请选择本地文件夹。","Choose a local folder."))
-                    mutate(kind,scope,"add",n,str(directory),current)
+                    mutate(scope,"add",n,str(directory),current)
             elif action=="rename":
                 n=share_name()
-                if n is not None:mutate(kind,scope,"rename",selected,n,current)
+                if n is not None:mutate(scope,"rename",selected,n,current)
             elif action=="stop" and confirm(tr("停止共享但保留文件：","Stop sharing but keep files:")+" "+selected):
-                mutate(kind,scope,"stop",selected,None,current)
+                mutate(scope,"stop",selected,None,current)
         except (ValueError,OSError,TypeError) as e:info(str(e))
 if __name__=="__main__":main()

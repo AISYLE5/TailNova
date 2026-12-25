@@ -9,15 +9,14 @@
 namespace tn {
 
 namespace {
-Fd openLocal(bool official,Deadline until,WatchCancel cancel=noLocalCancel,bool verified=false){
+Fd openLocal(Deadline until,WatchCancel cancel=noLocalCancel,bool verified=false){
     require(!stopped() && nowMs() < until, "Tailscale 请求超时。");
     Fd fd(::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
     require(bool(fd), "无法连接 Tailscale 服务，请确认TailNova 核心服务已启动并登录。");
     sockaddr_un address{};
     address.sun_family = AF_UNIX;
-    const auto mode=official?Backend::Official:Backend::Private;
-    if(!verified)require(activeBackend()==mode, "Tailscale service is transitioning or unavailable.");
-    string path = mode == Backend::Official ? "/run/tailscale/tailscaled.sock" : "/run/tailnova-core/tailscaled.sock";
+    if(!verified)require(activeBackend()==Backend::Private, "Tailscale service is transitioning or unavailable.");
+    string path = "/run/tailnova-core/tailscaled.sock";
     require(path.size() < sizeof address.sun_path, "Tailscale 套接字路径过长。");
     memcpy(address.sun_path, path.data(), path.size());
     if(::connect(fd.get(),reinterpret_cast<const sockaddr*>(&address),sizeof address)!=0){
@@ -29,10 +28,10 @@ Fd openLocal(bool official,Deadline until,WatchCancel cancel=noLocalCancel,bool 
 }
 }
 namespace {
-void exchangeLocal(bool official,string_view request,Deadline until,WatchCancel cancel,
+void exchangeLocal(string_view request,Deadline until,WatchCancel cancel,
                    unsigned expected,const LocalProducer& produce,const LocalSink& consume,
                    std::optional<uint64_t> length,bool verified){
-    auto fd=openLocal(official,until,cancel,verified);
+    auto fd=openLocal(until,cancel,verified);
     auto write=[&](string_view data){
         while(!data.empty()){
             waitFd(fd.get(),POLLOUT,until,cancel);
@@ -50,27 +49,27 @@ void exchangeLocal(bool official,string_view request,Deadline until,WatchCancel 
             require(n>=0);return size_t(n);
         }
     },expected,consume,length);
-    require(activeBackend()==(official?Backend::Official:Backend::Private));
+    require(activeBackend()==Backend::Private);
 }
-string requestLocal(bool official,string_view request,Deadline until,unsigned expected,bool verified){
-    string body;exchangeLocal(official,request,until,noLocalCancel,expected,{},
+string requestLocal(string_view request,Deadline until,unsigned expected,bool verified){
+    string body;exchangeLocal(request,until,noLocalCancel,expected,{},
         [&](string_view part){body.append(part);},{},verified);return body;
 }
 }
-void localExchange(bool official,string_view request,Deadline until,WatchCancel cancel,
+void localExchange(string_view request,Deadline until,WatchCancel cancel,
                    unsigned expected,const LocalProducer& produce,const LocalSink& consume,
                    std::optional<uint64_t> length){
-    exchangeLocal(official,request,until,cancel,expected,produce,consume,length,false);
+    exchangeLocal(request,until,cancel,expected,produce,consume,length,false);
 }
-string localRequest(bool official,string_view request,Deadline until,unsigned expected){
-    return requestLocal(official,request,until,expected,false);
+string localRequest(string_view request,Deadline until,unsigned expected){
+    return requestLocal(request,until,expected,false);
 }
-string localRequest(bool official,string_view request,Deadline until){
-    return localRequest(official,request,until,200);
+string localRequest(string_view request,Deadline until){
+    return localRequest(request,until,200);
 }
-void watchOutgoing(bool official,WatchCancel cancel,const OutgoingConsumer& consume){
+void watchOutgoing(WatchCancel cancel,const OutgoingConsumer& consume){
     auto until=nowMs()+2000;
-    auto fd=openLocal(official,until,cancel);
+    auto fd=openLocal(until,cancel);
     Stream io(fd.get(),until);io.sendAll(outgoingWatchRequest);
     readOutgoingWatch([&](char* data,int size)->size_t{
         for(;;){
@@ -86,14 +85,11 @@ void watchOutgoing(bool official,WatchCancel cancel,const OutgoingConsumer& cons
         }
     },consume);
 }
-void watchStatus(bool official,int cancel,const std::function<void(StatusEvent,bool)>& changed){
-    auto cancelled=[&]{
-        pollfd fds[]={{cancel,POLLIN,0},{stopFd(),POLLIN,0}};
-        return stopped()||::poll(fds,2,0)!=0;
-    };
-    auto run=[&](bool legacy,bool& connected){
-        auto until=nowMs()+5000;auto fd=openLocal(official,until,cancel);
-        string_view wire=legacy?legacyStatusWatchRequest:statusWatchRequest;
+void watchStatus(int cancel,const std::function<void(StatusEvent,bool)>& changed){
+    bool connected=false;
+    {
+        auto until=nowMs()+5000;auto fd=openLocal(until,cancel);
+        string_view wire=statusWatchRequest;
         while(!wire.empty()){
             waitFd(fd.get(),POLLOUT,until,cancel);
             auto n=::send(fd.get(),wire.data(),wire.size(),MSG_NOSIGNAL);
@@ -108,32 +104,21 @@ void watchStatus(bool official,int cancel,const std::function<void(StatusEvent,b
                 require(n>=0);return size_t(n);
             }
         },[&](string_view raw){
-            if(!connected){connected=true;changed(legacy?StatusEvent::Legacy:StatusEvent::Current,true);}
+            if(!connected){connected=true;changed(StatusEvent::Current,true);}
             else if(statusNotification(raw))changed(StatusEvent::Changed,shareNotification(raw));
         });
-    };
-    bool connected=false;
-    try{run(false,connected);}
-    catch(...){
-        // Read-only compatibility path for older official daemons. Never
-        // downgrade the bundled core or retry a cancelled subscription.
-        if(!connected&&official&&!cancelled()&&activeBackend()==Backend::Official){run(true,connected);return;}
-        throw;
     }
-    if(!connected&&official&&!cancelled()&&activeBackend()==Backend::Official)run(true,connected);
 }
 Network localStatus(int64_t until) {
     const auto mode=activeBackend();require(mode!=Backend::Unavailable);
-    auto net=parseStatus(requestLocal(mode==Backend::Official,statusRequest,until,200,true));
-    net.official=mode==Backend::Official;return net;
+    return parseStatus(requestLocal(statusRequest,until,200,true));
 }
-void runNetworkSet(bool official,const string& identity,const string& flag){
-    const auto mode=official?Backend::Official:Backend::Private;
-    auto check=[&]{auto net=status();require(net.official==official&&net.identity==identity&&net.hasAccount,
+void runNetworkSet(const string& identity,const string& flag){
+    auto check=[&]{auto net=status();require(net.identity==identity&&net.hasAccount,
         tr("内核或账号已切换，请刷新重试。","Backend or account changed. Refresh and try again."));};
-    const string exe=official?officialClient:cli();
+    const string exe=cli();
     auto run=[&](bool elevated,string& output){
-        require(activeBackend()==mode);
+        require(activeBackend()==Backend::Private);
         auto child=elevated?spawn("/usr/bin/pkexec",{"--disable-internal-agent",exe,"set",flag},false,false):
                             spawn(exe,{"set",flag},false,false);
         return child.wait(-1,nowMs()+(elevated?120000:30000),[&](string_view text){
@@ -149,7 +134,7 @@ void runNetworkSet(bool official,const string& identity,const string& flag){
         check();output.clear();code=run(true,output);
     }
     require(code==0,tr("Tailscale 未应用设置，请检查系统授权和设置冲突。","Tailscale did not apply the setting. Check authorization and conflicting settings."));
-    require(activeBackend()==mode);
+    require(activeBackend()==Backend::Private);
 }
 
 } // namespace tn

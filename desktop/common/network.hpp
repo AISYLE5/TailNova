@@ -56,7 +56,6 @@ struct Network {
     vector<Peer> peers;
     string backend;
     bool hasAccount=false;
-    bool official=false; // Backend selected for this status snapshot
     string coreVersion, accountEmail;
     bool driveCapsKnown=false, driveAccess=false, driveShare=false;
 
@@ -95,15 +94,15 @@ Network parseStatus(string_view json);
 string decodeLocalBody(string response);
 Network decodeLocalStatus(string response);
 NetworkPrefs parseNetworkPrefs(string_view json);
-NetworkPrefs localNetworkPrefs(bool official, Deadline until);
-string localRequest(bool official, string_view request, Deadline until);
-string localRequest(bool official,string_view request,Deadline until,unsigned expected);
+NetworkPrefs localNetworkPrefs(Deadline until);
+string localRequest(string_view request, Deadline until);
+string localRequest(string_view request,Deadline until,unsigned expected);
 Network localStatus(Deadline until);
 string normalizeSubnetRoutes(string_view value);
 string normalizeBypassRoutes(string_view value);
 string networkSetArgument(const Network& net, NetworkSetting setting, const string& value);
-Network editNetwork(bool official,const string& identity,NetworkSetting setting,const string& value);
-void runNetworkSet(bool official,const string& identity,const string& flag);
+Network editNetwork(const string& identity,NetworkSetting setting,const string& value);
+void runNetworkSet(const string& identity,const string& flag);
 Network status(Deadline until = 0);
 Adapter tailAdapter();
 class SendProgress;

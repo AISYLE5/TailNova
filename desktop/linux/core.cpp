@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "core.hpp"
+#include "../common/workspace.hpp"
 #include <glib/gstdio.h>
 #include <sys/stat.h>
 #include <cstring>
 #include <algorithm>
 
 #include "../common/status-events.hpp"
-namespace tn { void watchStatus(bool official,int cancel,const std::function<void(StatusEvent,bool)>& changed); }
+namespace tn { void watchStatus(int cancel,const std::function<void(StatusEvent,bool)>& changed); }
 #ifdef GDK_WINDOWING_WAYLAND
 #include <gdk/wayland/gdkwayland.h>
 #endif
@@ -175,7 +176,7 @@ void Core::shutdown() {
 }
 
 void Core::refresh(bool quiet,bool all) {
-    if (refreshing || switchPending || networkPending || quitting) return;
+    if (refreshing || networkPending || quitting) return;
     if (refreshThread.joinable()) refreshThread.join();
     refreshing = true;
     bool withPrefs=all||networkPage;
@@ -185,26 +186,12 @@ void Core::refresh(bool quiet,bool all) {
     refreshThread=std::thread([this,withPrefs,epoch]{
         auto result=ui::Devices::load(withPrefs);
         post([model=std::move(result),withPrefs,epoch](Core& c)mutable{
-            if(epoch==c.statusEpoch&&!c.switchPending)c.networkResult(std::move(model),withPrefs);
+            if(epoch==c.statusEpoch)c.networkResult(std::move(model),withPrefs);
             else {c.refreshing=false;c.syncRefreshUi();c.scheduleRefresh();}
         });
     });
 }
 
-void Core::beginBackendSwitch(Backend target){
-    switchPending=true;switchTarget=target;++statusEpoch;
-    deferredClipboard.reset();++clipboardGeneration;
-    model=ui::Devices::switching(target==Backend::Official);
-    picker.close();stopStatusWatch();collector.reset();listener.pause();source=Backend::Unavailable;
-    applyNetworkUi();
-}
-void Core::finishBackendSwitch(){
-    switchPending=false;switchTarget=Backend::Unavailable;
-    updateBackend();
-    // An in-flight pre-switch read will have its old epoch discarded.
-    refresh(true);
-    applyNetworkUi();
-}
 void Core::networkResult(ui::Devices result,bool withPrefs) {
     refreshing = false;
     model = std::move(result);
@@ -221,12 +208,12 @@ void Core::changeNetworkPreference(NetworkSetting setting,const string& value){
     if(!networkAvailable()){applyNetworkUi();toast(tr("请等待当前网络操作完成后重试。","Wait for the current network operation and try again."),true);return;}
     if(refreshThread.joinable())refreshThread.join();
     networkPending=true;refreshing=true;
-    auto scope=model.identity;auto official=model.official;auto epoch=statusEpoch;
+    auto scope=model.identity;auto epoch=statusEpoch;
     applyNetworkUi();
-    refreshThread=std::thread([this,scope,official,setting,value,epoch]{
+    refreshThread=std::thread([this,scope,setting,value,epoch]{
         struct Result { ui::Devices model; string error; };
         auto result=std::make_shared<Result>();
-        try{result->model=ui::Devices::from(editNetwork(official,scope,setting,value));}
+        try{result->model=ui::Devices::from(editNetwork(scope,setting,value));}
         catch(const Error& e){result->error=e.hasMessage()?e.what():tr("网络设置未完成。","Network setting not completed.");}
         catch(...){result->error=tr("网络设置未完成。","Network setting not completed.");}
         post([result,epoch](Core& c){
@@ -245,7 +232,7 @@ void Core::sendFailed(const string& why) {
 }
 
 void Core::setDefaultPeer(const string& key) {
-    if (switchPending||key == settings.defaultPeer) return;
+    if (key == settings.defaultPeer) return;
     try {
         auto updated = settings;
         updated.defaultPeer = key;
@@ -259,7 +246,6 @@ void Core::setDefaultPeer(const string& key) {
 }
 
 void Core::queuePayload(Payload payload, const string& destination) {
-    if(switchPending){toast(tr("正在切换内核，请完成后再发送。","Switching core. Wait before sending."),true);return;}
     auto task=progress.add(payload);
     try {
         queue.push(Job{std::move(payload),destination,task});
@@ -270,7 +256,6 @@ void Core::queuePayload(Payload payload, const string& destination) {
 
 void Core::requestSend(PathList paths, const string& token) {
     if (quitting || locked) return;
-    if(switchPending){toast(tr("正在切换内核，请完成后再发送。","Switching core. Wait before sending."),true);return;}
     if (settings.defaultPeer.empty()) {
         if (picker.open(std::move(paths), token)) refresh(true);
         return;
@@ -325,7 +310,7 @@ ClipReceipt Core::commitClipboard(ClipboardMessage message) {
         try{
             require(state->life.lock()&&!state->cancelled&&!stopped()&&nowMs()<state->until);
             auto& c=*state->core;
-            require(!c.quitting&&!c.switchPending);
+            require(!c.quitting);
             if(locked.load()){
                 c.deferredClipboard=std::move(state->message);
                 ++c.clipboardGeneration;
@@ -354,7 +339,7 @@ ClipReceipt Core::commitClipboard(ClipboardMessage message) {
 }
 
 void Core::updateBackend() {
-    if(!started||quitting||switchPending)return;
+    if(!started||quitting)return;
     if(backendReading){backendAgain=true;return;}
     if(backendTimer)return;
     backendTimer=g_timeout_add(100,+[](gpointer data)->gboolean{
@@ -363,20 +348,20 @@ void Core::updateBackend() {
 }
 
 void Core::queryBackend(){
-    if(quitting||switchPending||backendReading)return;
+    if(quitting||backendReading)return;
     if(backendThread.joinable())backendThread.join();
     backendReading=true;auto epoch=statusEpoch;
     auto generation=clipboardGeneration;
     auto pending=locked.load()?std::optional<ClipboardMessage>{}:std::exchange(deferredClipboard,{});
     backendThread=std::thread([this,epoch,generation,pending=std::move(pending)]() mutable {
-        Backend current=Backend::Unavailable;Adapter adapter;
-        try{current=activeBackend();adapter=adapterFor(current);}catch(...){}
+        Backend current=Backend::Unavailable;Adapter adapter;bool conflict=false;
+        try{current=activeBackend();adapter=adapterFor(current);conflict=officialServiceConflict();}catch(...){}
         // Reuse the existing backend worker; no extra resident thread or polling.
         if(pending&&!ownsClipboard(*pending))pending.reset();
-        post([current,adapter=std::move(adapter),epoch,generation,pending=std::move(pending)](Core& c) mutable {
+        post([current,conflict,adapter=std::move(adapter),epoch,generation,pending=std::move(pending)](Core& c) mutable {
             c.backendReading=false;
-            if(!c.switchPending&&epoch==c.statusEpoch){
-                c.applyBackend(current,adapter);
+            if(epoch==c.statusEpoch){
+                c.applyBackend(current,adapter,conflict);
                 if(pending&&generation==c.clipboardGeneration){
                     if(locked.load())c.deferredClipboard=std::move(pending);
                     else try{putClipboard(pending->text);++c.clipboardGeneration;}catch(...){}
@@ -387,7 +372,11 @@ void Core::queryBackend(){
     });
 }
 
-void Core::applyBackend(Backend current,const Adapter& adapter){
+void Core::applyBackend(Backend current,const Adapter& adapter,bool conflict){
+    if(serviceConflict!=conflict){
+        serviceConflict=conflict;applyNetworkUi();
+        if(conflict)notify(ui::conflictWarning.get(),title,true);
+    }
     bool changed=source!=current;
     if(changed){
         ++statusEpoch;source=current;
@@ -399,19 +388,19 @@ void Core::applyBackend(Backend current,const Adapter& adapter){
 }
 
 void Core::syncStatusWatch(){
-    auto wanted=started&&windowVisible()&&!switchPending?source:Backend::Unavailable;
+    auto wanted=started&&windowVisible()?source:Backend::Unavailable;
     if(watchedStatus==wanted)return;
     stopStatusWatch();
     if(wanted==Backend::Unavailable||quitting)return;
     statusCancel=makeEvent();watchedStatus=wanted;
     const int cancel=statusCancel.get();const auto generation=watchGeneration;
-    statusThread=std::thread([this,cancel,wanted,generation]{
+    statusThread=std::thread([this,cancel,generation]{
         auto wake=[&](StatusEvent event,bool shares){
             if(shares)sharePosted=true;
             if(event!=StatusEvent::Changed){
-                post([event,generation](Core& c){
+                post([generation](Core& c){
                     if(c.watchGeneration!=generation)return;
-                    c.statusLegacy=event!=StatusEvent::Current;c.updateLegacyTimer();c.scheduleRefresh();
+                    c.scheduleRefresh();
                 });
             }else if(!statusPosted.exchange(true)){
                 post([generation](Core& c){
@@ -425,7 +414,7 @@ void Core::syncStatusWatch(){
             pollfd check{cancel,POLLIN,0};
             if(::poll(&check,1,0)!=0)break;
             try{
-                watchStatus(wanted==Backend::Official,cancel,[&](StatusEvent event,bool shares){delay=1000;wake(event,shares);});
+                watchStatus(cancel,[&](StatusEvent event,bool shares){delay=1000;wake(event,shares);});
             }catch(...){}
             pollfd fds[]={{cancel,POLLIN,0},{stopFd(),POLLIN,0}};
             if(::poll(fds,2,0)!=0)break;
@@ -442,32 +431,21 @@ void Core::stopStatusWatch(){
     ++watchGeneration;
     if(statusCancel)signalEvent(statusCancel.get());
     if(statusThread.joinable())statusThread.join();
-    statusCancel.close();watchedStatus=Backend::Unavailable;statusLegacy=false;
+    statusCancel.close();watchedStatus=Backend::Unavailable;
     sharePosted=false;statusPosted=false;
-    if(legacyTimer){g_source_remove(legacyTimer);legacyTimer=0;}
 }
 void Core::windowActivity(){
-    updateLegacyTimer();
     if(window&&gtk_window_is_active(window))scheduleRefresh();
-}
-void Core::updateLegacyTimer(){
-    const bool enabled=statusLegacy&&windowVisible()&&gtk_window_is_active(window)&&!quitting;
-    if(!enabled&&legacyTimer){g_source_remove(legacyTimer);legacyTimer=0;}
-    if(enabled&&!legacyTimer)legacyTimer=g_timeout_add_seconds(60,+[](gpointer data)->gboolean{
-        auto& c=*static_cast<Core*>(data);
-        if(!c.statusLegacy||!c.windowVisible()||!gtk_window_is_active(c.window)||c.quitting){c.legacyTimer=0;return G_SOURCE_REMOVE;}
-        c.scheduleRefresh();return G_SOURCE_CONTINUE;
-    },this);
 }
 
 void Core::scheduleRefresh(){
     if(!started||quitting||(!windowVisible()&&!picker.window()))return;
     refreshAgain=true;
-    if(refreshing||switchPending||networkPending||refreshTimer)return;
+    if(refreshing||networkPending||refreshTimer)return;
     refreshTimer=g_timeout_add(250,+[](gpointer data)->gboolean{
         auto& c=*static_cast<Core*>(data);c.refreshTimer=0;
         if(c.quitting||(!c.windowVisible()&&!c.picker.window()))return G_SOURCE_REMOVE;
-        if(!c.refreshing&&!c.switchPending&&!c.networkPending&&c.quietRefreshAllowed()){
+        if(!c.refreshing&&!c.networkPending&&c.quietRefreshAllowed()){
             c.refreshAgain=false;
             if(c.sharePosted.exchange(false))c.refreshVisibleShares();
             c.refresh(true);
@@ -478,11 +456,11 @@ void Core::scheduleRefresh(){
 
 void Core::startCollector() {
     collector.reset();
-    if (switchPending||source == Backend::Unavailable) return;
+    if (source == Backend::Unavailable) return;
     collector = std::make_unique<FileCollector>(
         settings.receiveDir, [this](const string& why) {
             if (!quitting && !stopped()) notify(why, tr("自动收件", "Auto-receive"), true);
-        }, source == Backend::Official);
+        });
     collector->start();
 }
 
@@ -518,7 +496,7 @@ void Core::shortcutReady(bool available, const string& description) {
 }
 
 void Core::rebindClipboardListener() {
-    if(!switchPending&&!locked)updateBackend();
+    if(!locked)updateBackend();
 }
 
 void Core::notify(const string& body, const string& heading, bool error) {

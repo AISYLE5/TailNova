@@ -328,9 +328,8 @@ Backend activeBackend() {return Backend::Private;}
 #endif
 
 static localFixture::Inbox inbox;
-void localExchange(bool official,string_view request,Deadline,WatchCancel cancel,unsigned expected,
+void localExchange(string_view request,Deadline,WatchCancel cancel,unsigned expected,
                    const LocalProducer& produce,const LocalSink& consume,std::optional<uint64_t> length){
-    require(!official);
     if(inbox.serve(request,expected,consume,length))return;
     require(expected==200);
     auto upload=localFixture::upload(request,produce);require(upload.peer=="desktop");
@@ -446,9 +445,9 @@ int wmain(int argc, wchar_t** argv)
         require(CreateDirectoryW(dir.c_str(),nullptr));
         {Handle existing(CreateFileW((dir+L"\\collected.txt").c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,0,nullptr));
          require(existing);writeAll(existing,"existing",8);}
-        inbox.shortBody=true;tn::test::rejects([&]{collectInbox(dir,false,nullptr);});
+        inbox.shortBody=true;tn::test::rejects([&]{collectInbox(dir,nullptr);});
         require(!inbox.deleted&&GetFileAttributesW((dir+L"\\collected (1).txt").c_str())==INVALID_FILE_ATTRIBUTES);
-        inbox.shortBody=false;require(collectInbox(dir,false,nullptr)&&inbox.deleted);
+        inbox.shortBody=false;require(collectInbox(dir,nullptr)&&inbox.deleted);
         require(readFile(dir+L"\\collected.txt",32)=="existing");
         require(readFile(dir+L"\\collected (1).txt",32)=="collected");
         require(readFile(dir+L"\\collected (1).txt:Zone.Identifier",128).find("ZoneId=3")!=string::npos);

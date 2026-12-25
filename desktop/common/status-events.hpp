@@ -12,9 +12,7 @@ struct ReceiverNotification {
 ReceiverNotification receiverNotification(string_view json);
 bool sessionNotification(string_view json);
 bool shareNotification(string_view json);
-enum class StatusEvent { Changed, Current, Legacy, Disconnected };
+enum class StatusEvent { Changed, Current, Disconnected };
 inline constexpr string_view statusWatchRequest=
     "GET /localapi/v0/watch-ipn-bus?mask=32786 HTTP/1.0\r\nHost: local-tailscaled.sock\r\nConnection: close\r\n\r\n";
-inline constexpr string_view legacyStatusWatchRequest=
-    "GET /localapi/v0/watch-ipn-bus?mask=18 HTTP/1.0\r\nHost: local-tailscaled.sock\r\nConnection: close\r\n\r\n";
 }

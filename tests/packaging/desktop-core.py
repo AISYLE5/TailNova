@@ -85,6 +85,7 @@ class WindowsSeedTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         self.assertEqual(windows["driveSHA256"], digest(root / "desktop/windows/core-drive.go"))
         self.assertNotIn("driveSHA256", linux)
+        self.assertNotIn("prioritySHA256", windows)
 
     def test_bypass_is_part_of_both_seed_identities(self):
         root = Path(__file__).resolve().parents[2]

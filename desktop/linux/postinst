@@ -6,8 +6,7 @@ if [ "$1" = configure ]; then
         if [ -z "${2:-}" ]; then action=configure-fresh; fi
         /usr/lib/tailnova/tailnova-update --package-service "$action"
     else
-        # Offline images never start or alter a host service. Leave the private
-        # unit blocked until the user selects a core on the running system.
-        systemctl --root="${DPKG_ROOT:-/}" mask tailnova-core.service
+        # Offline images enable only the bundled unit without starting a host service.
+        systemctl --root="${DPKG_ROOT:-/}" enable tailnova-core.service
     fi
 fi

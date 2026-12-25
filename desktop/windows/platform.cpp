@@ -7,7 +7,7 @@ wstring cli() { return known(FOLDERID_ProgramFiles)+L"\\TailNova\\core\\tailscal
 Adapter tailAdapter() {
     auto source=activeBackend();
     if (source==Backend::Unavailable) return {};
-    const wchar_t* adapter=source==Backend::Official?L"Tailscale":L"TailNova";
+    const wchar_t* adapter=L"TailNova";
     ULONG size=16384;
     vector<BYTE> storage(size);
     auto flags=GAA_FLAG_SKIP_ANYCAST|GAA_FLAG_SKIP_MULTICAST|GAA_FLAG_SKIP_DNS_SERVER;

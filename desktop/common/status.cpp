@@ -656,10 +656,9 @@ NetworkPrefs parseNetworkPrefs(string_view json){
     return prefs;
 }
 
-NetworkPrefs localNetworkPrefs(bool official,Deadline until){
+NetworkPrefs localNetworkPrefs(Deadline until){
     static constexpr auto request="GET /localapi/v0/prefs HTTP/1.0\r\nHost: local-tailscaled.sock\r\nConnection: close\r\n\r\n";
-    auto prefs=parseNetworkPrefs(localRequest(official,request,until));
-    if(official)prefs.bypassRoutes.reset();
+    auto prefs=parseNetworkPrefs(localRequest(request,until));
     return prefs;
 }
 
@@ -672,7 +671,7 @@ string networkSetArgument(const Network& net,NetworkSetting setting,const string
         return "--exit-node="+chosen->address();
     }
     if(setting==NetworkSetting::BypassRoutes){
-        require(!net.official&&net.prefs&&net.prefs->bypassRoutes,tr(TN_TEXT("当前内核不支持绕行规则。"),TN_TEXT("Bypass rules are not supported by this core.")));
+        require(net.prefs&&net.prefs->bypassRoutes,tr(TN_TEXT("当前内核不支持绕行规则。"),TN_TEXT("Bypass rules are not supported by this core.")));
         return "--tailnova-bypass-routes="+normalizeBypassRoutes(value);
     }
     if(setting==NetworkSetting::AdvertiseRoutes)return "--advertise-routes="+normalizeSubnetRoutes(value);
@@ -689,24 +688,24 @@ string networkSetArgument(const Network& net,NetworkSetting setting,const string
     return string(flag)+value;
 }
 
-Network editNetwork(bool official,const string& identity,NetworkSetting setting,const string& value){
-    auto same=[&](const Network& n){require(n.official==official&&n.hasAccount&&!identity.empty()&&n.identity==identity,
+Network editNetwork(const string& identity,NetworkSetting setting,const string& value){
+    auto same=[&](const Network& n){require(n.hasAccount&&!identity.empty()&&n.identity==identity,
         tr(TN_TEXT("内核或账号已切换，请刷新重试。"),TN_TEXT("Backend or account changed. Refresh and try again.")));};
     auto before=status();same(before);
     if(setting==NetworkSetting::BypassRoutes){
-        require(!official);before.prefs=localNetworkPrefs(official,nowMs()+5000);same(status());
+        before.prefs=localNetworkPrefs(nowMs()+5000);same(status());
     }
     auto flag=networkSetArgument(before,setting,value);
-    runNetworkSet(official,identity,flag);
+    runNetworkSet(identity,flag);
     auto after=status();same(after);
-    after.prefs=localNetworkPrefs(official,nowMs()+5000);
+    after.prefs=localNetworkPrefs(nowMs()+5000);
     if(setting==NetworkSetting::BypassRoutes)same(status());
     const auto& p=*after.prefs;
     bool applied=false;
     if(setting==NetworkSetting::ExitNode){
         applied=value.empty()?!p.usingExit():(p.autoExit.empty()&&(p.exitID==value||
             (!p.exitIP.empty()&&flag=="--exit-node="+p.exitIP)));
-    }else if(setting==NetworkSetting::BypassRoutes)applied=!official&&p.bypassRoutes&&*p.bypassRoutes==normalizeBypassRoutes(value);
+    }else if(setting==NetworkSetting::BypassRoutes)applied=p.bypassRoutes&&*p.bypassRoutes==normalizeBypassRoutes(value);
     else if(setting==NetworkSetting::AdvertiseRoutes)applied=p.routes==normalizeSubnetRoutes(value);
     else applied=p.enabled(setting)==(value=="true");
     require(applied,tr(TN_TEXT("内核尚未确认设置，请刷新重试。"),TN_TEXT("The core has not confirmed the setting. Refresh and try again.")));

@@ -23,7 +23,7 @@ function Run([string]$Exe, [string[]]$Arguments) {
 # Never inherit opt-ins that address a real installation, daemon, unit or
 # external fixture. Reintroduce only our own paths for the interop process.
 $optIns = @('TN_TEST_INSTALLED_SCM','TAILNOVA_TEST_ARCHIVE','TN_NETNS','TN_TEST_DIR',
-    'TN_TEST_SWITCH_USER_UNITS','TN_NATIVE_TEST','TN_NATIVE_DIR','TN_NATIVE_FIXTURE')
+    'TN_NATIVE_TEST','TN_NATIVE_DIR','TN_NATIVE_FIXTURE')
 $goEnvironment = @{ GOOS='windows'; GOARCH=$arch; GOWORK='off'; GOTOOLCHAIN='local'; GOFLAGS=''; CGO_ENABLED=$(if ($arch -eq 'amd64') {'1'} else {'0'}) }
 $savedEnvironment = @{}
 try {
@@ -38,7 +38,7 @@ try {
     foreach ($test in 'installer-service','install-transaction','registry-cleanup','install-locks','cli-path','start-shortcuts') {
         Run $winPS @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',"$PSScriptRoot/$test.ps1")
     }
-    Run python @("$PSScriptRoot/core-handoff.py")
+    Run python @("$PSScriptRoot/core-drive.py")
     if ($FixturesOnly) {
         Write-Host 'PASS Windows isolated fixtures'
         return

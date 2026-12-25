@@ -116,7 +116,7 @@ func tailnovaRunDrive(args []string) error {
 	}
 	defer watcher.Close()
 	// Status reads use the same user token, protected pipe and actor as the
-	// open watch; no reconnect of the watch and no fallback to the official core.
+	// open watch; no reconnect of the watch.
 	verify := func(ctx context.Context, expected map[string]string) (string, bool) {
 		if !tailnovaDriveActiveSession() {
 			return "", false

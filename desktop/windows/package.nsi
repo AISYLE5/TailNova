@@ -222,8 +222,7 @@ Function WelcomePage
   ${NSD_CreateLabel} 0u 20u 100% 23u "$(SetupIntro)"
   Pop $0
   !insertmacro SectionLabel 52u "$(NetworkTitle)"
-  ${If} $CoreMode == "OfficialRunning"
-  ${OrIf} $CoreMode == "OfficialStopped"
+  ${If} $CoreMode == "Conflict"
     ${NSD_CreateLabel} 0u 67u 100% 34u "$(SetupOfficial)"
   ${Else}
     ${NSD_CreateLabel} 0u 67u 100% 34u "$(SetupPolicy)"
@@ -343,10 +342,10 @@ Section "TailNova"
   !insertmacro Progress "$(ProgressService)"
   !insertmacro CORE Install
   StrCpy $FinishNote "$(OwnFinish)"
-  ${If} $CoreMode == "Official"
+  ${If} $CoreMode == "Conflict"
+  ${OrIf} $CoreMode == "ConflictStopped"
     StrCpy $FinishNote "$(ActiveNotice)"
-  ${ElseIf} $CoreMode == "OfficialStopped"
-  ${OrIf} $CoreMode == "OwnedStopped"
+  ${ElseIf} $CoreMode == "OwnedStopped"
     StrCpy $FinishNote "$(StoppedFinish)"
   ${EndIf}
   WriteRegStr HKLM "${UninstallKey}" "DisplayName" "TailNova"

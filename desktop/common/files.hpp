@@ -24,6 +24,5 @@ InputFile openSendFile(const NativeString& path,uint64_t& size);
 // account and complete transfer before it returns.
 void receiveFileAtomically(const NativeString& directory,const NativeString& name,
                            const LocalProducer& body,const std::function<void()>& beforePublish);
-bool collectInbox(const NativeString& directory,bool official,WatchCancel cancel,
-                  const std::function<bool()>& mayCollect={});
+bool collectInbox(const NativeString& directory,WatchCancel cancel);
 } // namespace tn

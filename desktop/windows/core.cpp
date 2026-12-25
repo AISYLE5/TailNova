@@ -7,6 +7,7 @@
 #include "shortcuts.hpp"
 #include "tray-registration.hpp"
 #include "backend-events.hpp"
+#include "../common/workspace.hpp"
 #include "progress-window.hpp"
 #include "process.hpp"
 #include "transport.hpp"
@@ -91,6 +92,7 @@ std::atomic_bool sessionNotifications=false;
 HANDLE coreRebind=nullptr,fileRebind=nullptr,driveChanged=nullptr;
 std::atomic_bool coreAttached=false;
 Backend lastBackend=Backend::Unavailable;
+std::optional<bool> lastConflict;
 // The upstream Windows file server deliberately runs under the desktop user's
 // token, never LocalSystem. Keep it only for a private core with actual shares.
 // SCM, WTS, IPN and child-exit events drive the lifecycle; no healthy-state poll.
@@ -139,6 +141,13 @@ public:
 void backendChanged(HWND hwnd){
     Backend current=Backend::Unavailable;
     try{current=activeBackend();}catch(...){}
+    bool conflict=false;
+    try{conflict=officialServiceConflict();}catch(...){}
+    if(!lastConflict.has_value()||*lastConflict!=conflict){
+        lastConflict=conflict;
+        if(auto gui=FindWindowW(L"TailNova.UI",nullptr))PostMessageW(gui,conflictChangedMessage,conflict,0);
+        if(conflict)try{worker([]{modernPrompt(nullptr,ui::conflictWarning.get(),title,MB_SETFOREGROUND|MB_ICONWARNING);});}catch(...){}
+    }
     if(lastBackend!=current){
         lastBackend=current;
         if(coreRebind)SetEvent(coreRebind);

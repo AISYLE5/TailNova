@@ -48,8 +48,8 @@ void receiveFileAtomically(const NativeString& path,const NativeString& name,
     require(false,tr("无法为接收的文件选择无冲突文件名。","Cannot choose a non-conflicting receive filename."));
 }
 
-FileCollector::FileCollector(string directory, std::function<void(const string&)> onError, bool official)
-    : directory(std::move(directory)), onError(std::move(onError)), official(official) {}
+FileCollector::FileCollector(string directory, std::function<void(const string&)> onError)
+    : directory(std::move(directory)), onError(std::move(onError)) {}
 FileCollector::~FileCollector() { stop(); }
 
 void FileCollector::start() {
@@ -69,7 +69,7 @@ void FileCollector::run() {
     unsigned backoff=collectorRetryMs;
     while(!stopping(0)){
         try{
-            if(collectInbox(directory,official,cancel.get())){backoff=collectorRetryMs;continue;}
+            if(collectInbox(directory,cancel.get())){backoff=collectorRetryMs;continue;}
         }catch(const std::exception& exc){
             if(!stopping(0)&&onError)onError(exc.what()&&*exc.what()?exc.what():
                 tr("Taildrop 自动收件暂不可用。","Taildrop auto-receive temporarily unavailable."));

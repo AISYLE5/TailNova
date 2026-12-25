@@ -34,16 +34,14 @@ public:
     void refresh(bool quiet=false,bool all=false);
     void refreshAll();
     bool canGlobalRefresh()const {
-        return !refreshing&&!networkPending&&!switchPending&&!accountPending&&!coreUpdatePending&&!networkDialog&&!switchDialog&&!quitting;
+        return !refreshing&&!networkPending&&!accountPending&&!coreUpdatePending&&!networkDialog&&!quitting;
     }
     void syncRefreshUi();
-    void beginBackendSwitch(Backend target);
-    void finishBackendSwitch();
     void applySettingsUi();
     void applyNetworkUi();
     void changeNetworkPreference(NetworkSetting setting,const string& value);
     bool networkAvailable() const {
-        return model.networkEditable()&&!refreshing&&!networkPending&&!switchPending&&!accountPending&&!coreUpdatePending;
+        return model.networkEditable()&&!refreshing&&!networkPending&&!accountPending&&!coreUpdatePending;
     }
 
     void setDefaultPeer(const string& key);
@@ -81,12 +79,8 @@ public:
     GtkWidget* heroSubtitle = nullptr;
     GtkWidget* heroDot = nullptr;
     GtkWidget *refreshButton=nullptr,*refreshLabel=nullptr;
-    vector<GtkWidget*> pageBodies, heroDots, heroSubtitles, heroCounts, rowIcons;
-    GtkWidget *backendRow=nullptr,*backendButton=nullptr,*backendCancel=nullptr;
-    Backend confirmBackend=Backend::Unavailable;
-    bool switchPending=false,switchDialog=false,coreUpdatePending=false;
-    Backend switchTarget=Backend::Unavailable;
-    string backendNotice;
+    vector<GtkWidget*> pageBodies, heroDots, heroSubtitles, heroCounts, heroWarnings, rowIcons;
+    bool serviceConflict=false,coreUpdatePending=false;
     GtkWidget* accountRow=nullptr;
     GtkWidget* accountButton=nullptr;
     GtkWidget* coreVersionRow=nullptr;
@@ -110,18 +104,16 @@ private:
     void subscribeSystemd();
     void recoverSystemBus();
     void detachSystemBus();
-    void applyBackend(Backend current,const Adapter& adapter);
+    void applyBackend(Backend current,const Adapter& adapter,bool conflict);
     void syncStatusWatch();
     void stopStatusWatch();
-    void updateLegacyTimer();
     void refreshVisibleShares();
     bool quietRefreshAllowed() const;
     Backend source = Backend::Unavailable;
     GDBusConnection* systemBus = nullptr;
     guint serviceWatch[2]{},managerWatch=0,ownerWatch=0;
-    guint backendTimer=0,refreshTimer=0,legacyTimer=0,busRetry=0;
+    guint backendTimer=0,refreshTimer=0,busRetry=0;
     uint64_t busEpoch=0;bool busConnecting=false,busSubscribed=false,busSubscribing=false,windowShowing=false;
-    bool statusLegacy=false;
     bool started=false,backendReading=false,backendAgain=false,refreshAgain=false;
     std::thread backendThread,statusThread;
     Fd statusCancel;

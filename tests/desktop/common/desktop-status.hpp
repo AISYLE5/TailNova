@@ -159,14 +159,12 @@ inline void testNetworkPreferences() {
     require(networkSetArgument(net,NetworkSetting::BypassRoutes,"192.0.2.1")=="--tailnova-bypass-routes=192.0.2.1/32");
     require(networkSetArgument(net,NetworkSetting::BypassRoutes,"")=="--tailnova-bypass-routes=");
     model=ui::Devices::from(net);require(model.bypassEditable()&&model.bypassLabel().find(TN_TEXT("2"))!=NativeString::npos);
-    net.official=true;model=ui::Devices::from(net);require(!model.bypassEditable());
-    rejects([&]{networkSetArgument(net,NetworkSetting::BypassRoutes,"192.0.2.1");});
     auto onlyV6=parseStatus(R"({"BackendState":"Running","Self":{"ID":"v6","UserID":42,"Online":true,"TailscaleIPs":["fd7a:115c:a1e0::6"]}})");
     require(onlyV6.hasAccount&&!onlyV6.online&&onlyV6.pc.empty()&&onlyV6.ipv6=="fd7a:115c:a1e0::6");
 }
 
 inline void testDesktopUi() {
-    constexpr ui::Control order[]={ui::Control::Account,ui::Control::Backend,ui::Control::Device,ui::Control::Folder,
+    constexpr ui::Control order[]={ui::Control::Account,ui::Control::Device,ui::Control::Folder,
         ui::Control::Drive,ui::Control::Autostart,ui::Control::AppUpdate,ui::Control::CoreUpdate,ui::Control::Shortcut};
     static_assert(std::size(ui::settings)==std::size(order));
     for(size_t k=0;k<std::size(order);++k)require(ui::settings[k].control==order[k]);
@@ -181,7 +179,7 @@ inline void testDesktopUi() {
                 require(ui::rowTop(page,control,true)+ui::rowHeight(ui::rowFor(control),true)<=ui::sectionHeight(page,true));
             }
         }
-        require(seen.size()==size_t(page==ui::Page::Settings?8:ui::networkCount)&&last<ui::sectionHeight(page,false));
+        require(seen.size()==size_t(page==ui::Page::Settings?7:ui::networkCount)&&last<ui::sectionHeight(page,false));
     }
     auto fresh=ui::Devices::from(parseStatus(R"({"BackendState":"NeedsLogin","Version":"1.106.6-test-build"})"));
     require(fresh.coreVersion==TN_TEXT("1.106.6") && *ui::appVersion());

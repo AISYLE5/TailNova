@@ -12,19 +12,13 @@ import (
 
 func TestSCMIdentity(t *testing.T) {
 	root := `C:\Program Files\TailNova`
-	private, e := identity(root, "private")
-	if e != nil || !private.matches("TailNova networking core", `"C:\Program Files\TailNova\core\tailscaled.exe"`) ||
+	private := identity(root)
+	if !private.matches("TailNova networking core", `"C:\Program Files\TailNova\core\tailscaled.exe"`) ||
 		private.matches("TailNova networking core", `C:\Program Files\TailNova\core\tailscaled.exe --changed`) ||
 		private.matches("Tailscale", private.image) {
-		t.Fatal(private, e)
+		t.Fatal(private)
 	}
-	official, e := identity(root, "official")
-	if e != nil || !official.matches("Tailscale", `c:\program files\tailscale\tailscaled.exe`) || official.matches("Tailscale", private.image) {
-		t.Fatal(official, e)
-	}
-	if _, e := identity(root, "arbitrary"); e == nil {
-		t.Fatal("accepted other service")
-	}
+
 }
 
 func TestSCMConfigText(t *testing.T) {
@@ -56,13 +50,11 @@ func TestInstalledSCMReadOnly(t *testing.T) {
 		t.Fatal(e)
 	}
 	s := platformService{root}
-	for _, kind := range []string{"official", "private"} {
-		st, e := s.state(kind)
-		if e != nil {
-			t.Fatal(kind, e)
-		}
-		t.Logf("%s: present=%v running=%v startable=%v", kind, st.present, st.running, st.startable)
+	st, e := s.state()
+	if e != nil {
+		t.Fatal(e)
 	}
+	t.Logf("TailNova: present=%v running=%v startable=%v", st.present, st.running, st.startable)
 }
 
 func TestSCMControlAcknowledgmentBeforeTransition(t *testing.T) {
@@ -72,36 +64,5 @@ func TestSCMControlAcknowledgmentBeforeTransition(t *testing.T) {
 		if e != nil || got.state != states[len(states)-1] || i != len(states) {
 			t.Fatalf("premature transition: %v %v %d", got, e, i)
 		}
-	}
-}
-
-func TestOfficialStartupBackup(t *testing.T) {
-	s := platformService{t.TempDir()}
-	if m, e := s.originalOfficialMode(); e != nil || m != 0 {
-		t.Fatal(m, e)
-	}
-	if e := s.rememberOfficialMode(modeManual); e != nil {
-		t.Fatal(e)
-	}
-	if m, e := s.enableMode("official"); e != nil || m != modeManual {
-		t.Fatal(m, e)
-	}
-	if e := s.rememberOfficialMode(modeManual); e != nil {
-		t.Fatal(e)
-	}
-	if e := s.rememberOfficialMode(modeAutomatic); e == nil {
-		t.Fatal("overwrote original startup policy")
-	}
-	if e := s.finishPolicy("private"); e != nil {
-		t.Fatal(e)
-	}
-	if m, e := s.originalOfficialMode(); e != nil || m != modeManual {
-		t.Fatal(m, e)
-	}
-	if e := s.finishPolicy("official"); e != nil {
-		t.Fatal(e)
-	}
-	if m, e := s.originalOfficialMode(); e != nil || m != 0 {
-		t.Fatal(m, e)
 	}
 }

@@ -282,19 +282,11 @@ int main(int argc,char** argv){
     assert(gtk_widget_get_sensitive(core.coreUpdateButton));
     // Startup is the only settings switch. Keep the clipboard hotkey editor.
     assert(core.heroDots.size()==3 && core.heroSubtitles.size()==3 && core.pageBodies.size()==3);
-    assert(core.backendRow && core.backendButton && core.backendCancel);
-    g_signal_emit_by_name(core.backendButton,"clicked");assert(core.confirmBackend==tn::Backend::Official && !core.switchPending);
-    g_signal_emit_by_name(core.backendCancel,"clicked");assert(core.confirmBackend==tn::Backend::Unavailable);
-    { // No old account, device, network setting or switch action may escape the pending state.
-        auto saved=core.model;
-        core.beginBackendSwitch(tn::Backend::Official);
-        assert(core.switchPending&&core.model.busy()&&!core.model.signedIn&&core.model.devices.empty()&&core.model.ipv4.empty()&&!core.model.prefs);
-        assert(!core.networkAvailable()&&!gtk_widget_get_sensitive(core.backendButton)&&!gtk_widget_get_sensitive(core.accountButton)&&!gtk_widget_get_sensitive(core.deviceButton)&&!gtk_widget_get_sensitive(core.coreUpdateButton));
-        core.refresh();assert(!core.refreshing&&!gtk_widget_get_sensitive(core.refreshButton));
-        core.refreshAll();assert(!core.refreshing);
-        // Keep fixture entirely offline: don't invoke the real switching helper.
-        core.switchPending=false;core.switchTarget=tn::Backend::Unavailable;core.model=std::move(saved);core.applyNetworkUi();
-    }
+    core.serviceConflict=true;core.applyNetworkUi();
+    assert(gtk_widget_get_visible(core.heroWarnings.front())&&std::string(gtk_label_get_text(GTK_LABEL(core.heroWarnings.front())))==tn::ui::conflictWarning.get());
+    assert(std::string(gtk_label_get_text(GTK_LABEL(core.heroSubtitle)))==core.model.subtitle);
+    assert(gtk_widget_get_sensitive(core.coreUpdateButton));
+    core.serviceConflict=false;core.applyNetworkUi();
     assert(ADW_IS_SWITCH_ROW(core.autostartRow) && switchRows(settings)==1);
     assert(switchRows(GTK_WIDGET(core.window))==6);
     assert(core.networkRows[int(tn::ui::Control::ExitNode)-tn::ui::networkFirst]!=nullptr);
@@ -321,8 +313,8 @@ int main(int argc,char** argv){
         core.model.prefs->exitID="exit";core.applyNetworkUi();
         assert(gtk_widget_get_sensitive(bypass));
         assert(std::string(adw_action_row_get_subtitle(ADW_ACTION_ROW(row(tn::ui::Control::BypassRoutes))))==core.model.bypassLabel());
-        core.model.official=true;core.applyNetworkUi();assert(!gtk_widget_get_sensitive(bypass));
-        core.model.official=false;core.model.prefs->bypassRoutes="";core.applyNetworkUi();
+        core.serviceConflict=true;core.applyNetworkUi();assert(gtk_widget_get_sensitive(bypass));
+        core.serviceConflict=false;core.model.prefs->bypassRoutes="";core.applyNetworkUi();
         assert(gtk_widget_get_sensitive(bypass)); // empty list is supported and clearable
         core.model=std::move(saved);core.applyNetworkUi();
     }
@@ -529,9 +521,9 @@ int main(int argc,char** argv){
     assert(core.settings.defaultPeer.empty());
     gtk_window_present(core.window);
     gtk_stack_set_visible_child_name(stack,"settings");
-    core.model.serviceReady=true;core.model.official=true;core.applyNetworkUi();
-    assert(!gtk_widget_get_sensitive(core.accountButton) && !gtk_widget_get_sensitive(core.coreUpdateButton));
-    core.model.official=false;core.model.state=tn::ui::State::Offline;core.model.signedIn=false;
+    core.model.serviceReady=true;core.serviceConflict=true;core.applyNetworkUi();
+    assert(gtk_widget_get_sensitive(core.accountButton) && gtk_widget_get_sensitive(core.coreUpdateButton));
+    core.serviceConflict=false;core.model.state=tn::ui::State::Offline;core.model.signedIn=false;
     core.applyNetworkUi();
     assert(gtk_widget_get_sensitive(core.accountButton));
     assert(std::string(gtk_button_get_label(GTK_BUTTON(core.accountButton)))=="Sign in");

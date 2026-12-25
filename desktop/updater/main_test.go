@@ -234,3 +234,14 @@ func TestReleaseArchive(t *testing.T) {
 
 // No host package manager or service is touched by fixture transactions.
 func fixtureLock(_ string, _ bool) (func(), error) { return func() {}, nil }
+
+func TestBundledDaemonIdentity(t *testing.T) {
+	if !daemonVersion("Daemon: 1.2.3-TailNova", "1.2.3-TailNova") {
+		t.Fatal("bundled daemon version not detected")
+	}
+	for _, value := range []string{"Daemon: 1.2.3", "Daemon: 1.2.2-TailNova", "Client: 1.2.3-TailNova"} {
+		if daemonVersion(value, "1.2.3-TailNova") {
+			t.Fatalf("accepted foreign or wrong daemon: %s", value)
+		}
+	}
+}

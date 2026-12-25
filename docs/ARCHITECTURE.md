@@ -28,7 +28,7 @@ flowchart TB
         Client["C++ TailNova · 每会话一实例"] <-->|"当前后端受保护的 LocalAPI 管道"| Service["内置 Tailscale 核心服务"]
     end
     subgraph Linux["Linux 桌面"]
-        LClient["C++ TailNova · 单实例"] <-->|"当前后端 Unix LocalAPI 套接字"| LService["用户明确选择的官方或自带核心"]
+        LClient["C++ TailNova · 单实例"] <-->|"自带内核 Unix LocalAPI 套接字"| LService["TailNova 自带核心"]
         LPortal["XDG Portal / 托盘"] <-->|"快捷键、菜单"| LClient
     end
     Client <-->|"TCP 43821 文本"| LClient
@@ -72,16 +72,16 @@ Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父�
 
 ### Windows 客户端
 
-- [状态查询](../desktop/windows/localapi.cpp)访问明确选定核心的受保护管道。GUI 状态订阅只在设置窗口可见时启用，合并 IPN 事件，服务变化由 [SCM 通知](../desktop/windows/backend-events.hpp)驱动；保持连接所需的后台 IPN 会话独立存在。旧官方核心不支持新版通知时采取兼容回退。
+- [状态查询](../desktop/windows/localapi.cpp)访问自带内核的受保护管道。GUI 状态订阅只在设置窗口可见时启用，合并 IPN 事件，服务变化由 [SCM 通知](../desktop/windows/backend-events.hpp)驱动；保持连接所需的后台 IPN 会话独立存在。官方服务状态变化仅用于警告，不改变连接或服务。
 - [后台接收器与托盘](../desktop/windows/core.cpp)由 GUI 启动并按需重建，承载全局快捷键、托盘菜单（打开、发送剪贴板、退出）、剪贴板监听和自动收件。窗口关闭后接收器继续运行，托盘可重新打开窗口。
 
-  自带核心的 Taildrive 文件服务由同一托盘根据真实 IPN 共享快照按需启动：普通用户子命令复用上游 WebDAV FileServer，随机本机回环端口和密钥经私有 LocalAPI 注册并绑定当前用户、账号及 IPN 会话，账号更换先撤销旧注册；共享变更动态更新，最后一个共享撤销或核心、活动桌面会话失效即退出。子进程由独立 Job Object 回收；官方核心交由官方客户端管理，不抢占其地址。
+  自带核心的 Taildrive 文件服务由同一托盘根据真实 IPN 共享快照按需启动：普通用户子命令复用上游 WebDAV FileServer，随机本机回环端口和密钥经私有 LocalAPI 注册并绑定当前用户、账号及 IPN 会话，账号更换先撤销旧注册；共享变更动态更新，最后一个共享撤销或核心、活动桌面会话失效即退出。子进程由独立 Job Object 回收。
 - [界面与交互](../desktop/windows/ui.cpp)使用与 Linux 相同的状态栏和设置卡片。设置窗口没有发送按钮；快捷键、托盘或命令行可以直接发起发送。
 - [发送队列](../desktop/windows/queue.cpp)使用共享队列的文件和文本通道。[文件夹](../desktop/windows/archive.cpp)以 ZIP 流发送。文本授权、锁屏和超时行为见[剪贴板直传](DEVELOPMENT.md#剪贴板直传)。
 
 ### Linux 客户端
 
-- [LocalAPI 和接口发现](../desktop/linux/localapi.cpp)根据 systemd 服务状态使用官方或自带内核的 Unix 套接字，[平台模块](../desktop/linux/platform.cpp)检查对应的 `tailscale0` 或 `tailnova0` 状态和 `100.64.0.0/10` 地址。文件路径、配置和自动启动项使用 XDG 目录。
+- [LocalAPI 和接口发现](../desktop/linux/localapi.cpp)使用自带内核的 Unix 套接字，[平台模块](../desktop/linux/platform.cpp)检查 `tailnova0` 状态和 `100.64.0.0/10` 地址。文件路径、配置和自动启动项使用 XDG 目录。现有 systemd 事件订阅检测官方服务冲突，只提示用户。
 - [传输适配](../desktop/linux/transport.cpp)直接流式读写当前后端的 Unix LocalAPI 套接字；无需收发 CLI。[监听器](../desktop/linux/receiver.cpp)仅在相关 netlink 地址、服务或会话变化时重绑，监听失败后退避重试。服务状态由 systemd D-Bus 属性通知驱动。
 - [剪贴板](../desktop/linux/clipboard.cpp)通过 GDK4 读取文本、图片或文件列表；接收线程把写入请求交给 GLib 主循环。全局快捷键来自 XDG `GlobalShortcuts` 门户，托盘通过 StatusNotifierItem/DBusMenu 暴露操作。
-- [核心与界面](../desktop/linux/core.cpp)维护共享发送队列、自动收件和设置；[界面](../desktop/linux/ui.cpp)使用 GTK4/libadwaita，按需创建、销毁设置窗口。Taildrive 读写使用当前后端 LocalAPI JSON 而非解析命令行表格；共享页隐藏时释放空闲助手，但保留尚未完成的编辑或写入。远程共享页仅复制 WebDAV 地址，不运行远程浏览或挂载助手。「每次询问」使用独立的设备选择窗口，不会打开设置窗口。用法见[桌面客户端说明](../desktop/README.md#发送与接收)。
+- [核心与界面](../desktop/linux/core.cpp)维护共享发送队列、自动收件和设置；[界面](../desktop/linux/ui.cpp)使用 GTK4/libadwaita，按需创建、销毁设置窗口。Taildrive 读写使用自带内核 LocalAPI JSON 而非解析命令行表格；共享页隐藏时释放空闲助手，但保留尚未完成的编辑或写入。远程共享页仅复制 WebDAV 地址，不运行远程浏览或挂载助手。「每次询问」使用独立的设备选择窗口，不会打开设置窗口。用法见[桌面客户端说明](../desktop/README.md#发送与接收)。

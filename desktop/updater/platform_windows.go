@@ -2,15 +2,12 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 	"unsafe"
 )
 
@@ -48,7 +45,7 @@ func lockRoot(root string, _ bool) (func(), error) {
 type platformService struct{ root string }
 
 func (s platformService) active() (bool, error) {
-	v, e := s.state("private")
+	v, e := s.state()
 	if e != nil {
 		return false, e
 	}
@@ -57,9 +54,9 @@ func (s platformService) active() (bool, error) {
 	}
 	return v.running, nil
 }
-func (s platformService) stop() error    { return s.change("private", false) }
-func (s platformService) start() error   { return s.change("private", true) }
-func (s platformService) healthy() error { return s.check("private") }
+func (s platformService) stop() error    { return s.change(false) }
+func (s platformService) start() error   { return s.change(true) }
+func (s platformService) healthy() error { return s.check() }
 
 func msg(s string, flags uint32) uintptr {
 	p, e := syscall.UTF16PtrFromString(s)
@@ -129,51 +126,8 @@ func openAppRelease(url string) error {
 	return nil
 }
 
-// Ask the installed GUI's read-only SCM selector. Reserved exit codes keep
-// crashes or missing files from accidentally authorizing another backend.
-func guiBackend(root string) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, filepath.Join(root, "TailNova.exe"), "--query-backend")
-	err := cmd.Run()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		switch exit.ExitCode() {
-		case 10:
-			return false, nil
-		case 11:
-			return true, nil
-		}
-	}
-	return false, errors.New("network service is changing or could not be verified; retry after it has started")
-}
-func clientFor(root string, args []string) (string, error) {
-	private := filepath.Join(root, "core", files()[0])
-	// Help and the local version are properties of the bundled CLI.
-	if (len(args) == 1 && (args[0] == "--help" || args[0] == "-h")) || (len(args) == 2 && (args[1] == "--help" || args[1] == "-h")) {
-		return private, nil
-	}
-	if len(args) == 0 || len(args) == 1 && args[0] == "version" {
-		return private, nil
-	}
-	shared, e := guiBackend(root)
-	if e != nil {
-		return "", e
-	}
-	if !shared {
-		return private, nil
-	}
-	switch args[0] {
-	case "status", "ip", "ping", "file", "drive", "netcheck", "whois", "version":
-		var pf [260]uint16
-		r, _, _ := syscall.NewLazyDLL("shell32.dll").NewProc("SHGetFolderPathW").Call(0, 0x26, 0, 0, uintptr(unsafe.Pointer(&pf[0])))
-		if r != 0 {
-			return "", errors.New("cannot locate the installed official Tailscale client")
-		}
-		return filepath.Join(syscall.UTF16ToString(pf[:]), "Tailscale", "tailscale.exe"), nil
-	default:
-		return "", errors.New("using the official Tailscale service; manage its account and settings with the official Tailscale app or CLI")
-	}
+func clientFor(root string, _ []string) (string, error) {
+	return filepath.Join(root, "core", files()[0]), nil
 }
 
 type elevatedExit uint32
@@ -181,54 +135,21 @@ type elevatedExit uint32
 func (e elevatedExit) Error() string {
 	return fmt.Sprintf("administrator operation exited with code %d", uint32(e))
 }
-func elevateSwitch(root, target string) int {
-	e := elevateInstalled(root, "--apply-core "+target)
-	if e == nil {
-		return 0
-	}
-	var status elevatedExit
-	if errors.As(e, &status) {
-		return int(status)
-	}
-	if errors.Is(e, syscall.Errno(1223)) {
-		return 7
-	}
-	return 5
-}
-func (s platformService) prepare(k string) error {
-	id, e := identity(s.root, k)
-	if e != nil {
-		return e
-	}
-	return prepareDaemon(s.root, k, filepath.Join(filepath.Dir(id.image), "tailscale.exe"), id.image)
-}
-func (s platformService) check(k string) error {
+func (s platformService) check() error {
 	check := func() error {
-		off, e := s.state("official")
+		st, e := s.state()
 		if e != nil {
 			return e
 		}
-		priv, e := s.state("private")
-		if e != nil {
-			return e
-		}
-		if k == "official" && (!off.running || priv.running || priv.present && priv.startable) || k == "private" && (!priv.running || off.running || off.present && off.startable) {
-			return errors.New("active core changed during handoff")
+		if !st.running {
+			return errors.New("TailNova core is not running")
 		}
 		return nil
 	}
 	if e := check(); e != nil {
 		return e
 	}
-	if k == "official" {
-		id, e := identity(s.root, k)
-		if e != nil {
-			return e
-		}
-		if e := officialHealth(filepath.Join(filepath.Dir(id.image), "tailscale.exe"), check); e != nil {
-			return e
-		}
-	} else if e := privateHealth(s.root, check); e != nil {
+	if e := privateHealth(s.root, check); e != nil {
 		return e
 	}
 	return check()

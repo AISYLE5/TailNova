@@ -1,4 +1,4 @@
-"""Run the production Windows supervisor with an isolated worker, not real SCM mutations."""
+"""Test the bundled per-user file server using isolated fixtures."""
 import json
 import os
 from pathlib import Path
@@ -19,14 +19,12 @@ module = json.loads(sp.check_output(
     cwd=ROOT, env=env,
 ))
 assert module["Sum"] == lock["moduleSum"]
-with diagnostic_directory("core-handoff-") as t:
+with diagnostic_directory("core-drive-") as t:
     files = [
         shutil.copyfile(src, t / src.name)
         for src in (
-            ROOT / "desktop/windows/core-priority.go",
             ROOT / "desktop/windows/core-drive.go",
             Path(__file__).with_name("core-drive-windows_test.go"),
-            Path(__file__).with_name("priority-windows_test.go"),
         )
     ]
     race = ["-race"] if arch == "amd64" else []

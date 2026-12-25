@@ -257,9 +257,8 @@ void testTransfers() {
 
 namespace tn {
 static localFixture::Inbox inbox;
-void localExchange(bool official,string_view request,Deadline,WatchCancel cancel,unsigned expected,
+void localExchange(string_view request,Deadline,WatchCancel cancel,unsigned expected,
                    const LocalProducer& produce,const LocalSink& consume,std::optional<uint64_t> length){
-    require(!official);
     if(inbox.serve(request,expected,consume,length,[&]{
         std::ofstream(::fixture+"/collector.started")<<"started";
         pollfd p{cancel,POLLIN,0};require(cancel>=0&&::poll(&p,1,5000)==1);

@@ -4,17 +4,6 @@
 
 namespace tn {
 int runApplication(int argc,wchar_t** argv) {
-    if (argc==2 && NativeView(argv[1])==L"--query-backend") {
-        // Exit codes only: stable launcher and GUI share a single SCM decision.
-        try {
-            switch (activeBackend()) {
-            case Backend::Private: return 10;
-            case Backend::Official: return 11;
-            default: break;
-            }
-        } catch (...) {}
-        return 12;
-    }
     WSADATA sockets{};
     if (WSAStartup(MAKEWORD(2,2),&sockets)) return 1;
     Finally cleanup{[]{WSACleanup();}};

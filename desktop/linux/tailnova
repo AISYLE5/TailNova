@@ -3,27 +3,9 @@
 # Desktop actions are kept separate from Tailscale network subcommands.
 case ${1-} in
     update)
-        case ${2-} in --recover|--help|-h) ;; *)
-            /usr/lib/tailnova/tailnova-backend --private || {
-                echo "The official service is in use or unavailable. Manage its updates with Tailscale." >&2; exit 1; }
-        esac
         exec /usr/lib/tailnova/tailnova-update "$@" ;;
     gui) shift; exec /usr/lib/tailnova/TailNova "$@" ;;
     --background|--send-clipboard|--send-files|--quit|--check)
         exec /usr/lib/tailnova/TailNova "$@" ;;
 esac
-# Help and the local client version do not use either network service.
-if [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && { [ "$1" = version ] || [ "$1" = --help ] || [ "$1" = -h ]; }; } ||
-   { [ "$#" -eq 2 ] && { [ "$2" = --help ] || [ "$2" = -h ]; }; }; then
-    exec /usr/lib/tailnova/core/tailscale "$@"
-fi
-case $(/usr/lib/tailnova/tailnova-backend) in
-    private) exec /usr/lib/tailnova/core/tailscale "$@" ;;
-    official)
-        case ${1-} in
-            status|ip|ping|file|drive|netcheck|whois|version) exec /usr/bin/tailscale "$@" ;;
-            *) echo "Using official Tailscale. Manage the account and settings with the tailscale CLI." >&2 ;;
-        esac ;;
-    *) echo "Cannot determine the active network service; retry once it is ready." >&2 ;;
-esac
-exit 1
+exec /usr/lib/tailnova/core/tailscale "$@"

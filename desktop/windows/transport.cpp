@@ -2,22 +2,9 @@
 #include "../common/files.hpp"
 #include "transport.hpp"
 #include <bcrypt.h>
-#include <tlhelp32.h>
 namespace tn {
 namespace {
-bool officialTrayInSession() {
-    DWORD session=0;
-    if (!ProcessIdToSessionId(GetCurrentProcessId(),&session)) return true;
-    Handle snap(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0));
-    PROCESSENTRY32W item{};item.dwSize=sizeof item;
-    if (!snap || !Process32FirstW(snap,&item)) return true;
-    do {
-        DWORD other=0;
-        if (!_wcsicmp(item.szExeFile,L"tailscale-ipn.exe") &&
-            ProcessIdToSessionId(item.th32ProcessID,&other) && other==session) return true;
-    } while (Process32NextW(snap,&item));
-    return false;
-}
+
 namespace file {
 wstring directory(const wstring& path){
     wstring absolute(32768,0);auto n=GetFullPathNameW(path.c_str(),DWORD(absolute.size()),absolute.data(),nullptr);
@@ -38,9 +25,7 @@ void collectFiles(HANDLE rebind) {
         try{
             source=activeBackend();
             if(source!=Backend::Unavailable){
-                const bool official=source==Backend::Official;
-                auto dir=official?known(FOLDERID_Downloads):wide(receiveDir());
-                retry=!collectInbox(dir,official,rebind,official?std::function<bool()>([]{return !officialTrayInSession();}):std::function<bool()>{});
+                retry=!collectInbox(wide(receiveDir()),rebind);
                 backoff=collectorRetryMs;
                 if(!retry)continue;
             }

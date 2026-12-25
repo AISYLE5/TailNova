@@ -72,7 +72,7 @@ Adapter tailAdapter() { return adapterFor(activeBackend()); }
 
 Adapter adapterFor(Backend mode) {
     if (mode == Backend::Unavailable) return {};
-    const auto* interfaceName = mode == Backend::Official ? "tailscale0" : "tailnova0";
+    const auto* interfaceName = "tailnova0";
     unsigned index = if_nametoindex(interfaceName);
     if (!index) return {};
     Fd sock(::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0));

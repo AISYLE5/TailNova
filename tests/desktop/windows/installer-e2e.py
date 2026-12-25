@@ -54,8 +54,8 @@ def main():
         lang=os.environ.get('TN_WIZARD_TEST_LANG','')
         assert lang in ('','1033','2052')
         if lang:nsi=nsi.replace('Function .onInit\n','Function .onInit\n  StrCpy $LANGUAGE '+lang+'\n')
-        service=os.environ.get('TN_WIZARD_TEST_SERVICE','Official')
-        assert service in ('Official','Owned')
+        service=os.environ.get('TN_WIZARD_TEST_SERVICE','Conflict')
+        assert service in ('Conflict','Owned')
 
         for old,new,expected in [
                 ('RequestExecutionLevel admin','RequestExecutionLevel user',1),
@@ -125,7 +125,7 @@ try {
     exit 0
 } catch {[Console]::Error.WriteLine($_.Exception.Message);exit 1}
 """
-        (t/'core-service.ps1').write_text(isolated.replace('@ROOT@',str(install).replace("'","''")).replace('@SERVICE@',service).replace('@PROBE@','OfficialRunning' if service=='Official' else 'OfficialStopped'),'utf-8')
+        (t/'core-service.ps1').write_text(isolated.replace('@ROOT@',str(install).replace("'","''")).replace('@SERVICE@',service).replace('@PROBE@','Conflict' if service=='Conflict' else 'Absent'),'utf-8')
         setup=t/'fixture.exe'
         gui=ROOT/('build/native-arm64' if arch=='arm64' else 'build/native')/'TailNova.exe'
         def compile_fixture(target,file):
@@ -205,17 +205,12 @@ try {
             for flags,expected in [(['update','--help'],b'--check'),(['up','--help'],b'tailnova up'),(['status','--help'],b'--json'),(['version'],str(json.loads((seed/'seed.json').read_text())['lock']['version']).encode())]:
                 q=sp.run([cli,*flags],capture_output=True,timeout=10)
                 assert q.returncode==0 and expected in q.stdout+q.stderr,(flags,q.returncode)
-            # Test the public read-only CLI against the official service, without
-            # compromising the private CLI used for core updates and health checks.
-            if original and original['State']=='Running':
-                official=Path(original['PathName'].strip('"')).with_name('tailscale.exe')
-                actual=json.loads(sp.check_output([cli,'status','--json'],timeout=15))
-                ref=json.loads(sp.check_output([official,'status','--json'],timeout=15))
-                assert (actual['BackendState'],actual['Self']['ID'])==(ref['BackendState'],ref['Self']['ID'])
-                assert sp.run([install/'TailNova.exe','--query-backend']).returncode==11
-                if not dedicated or dedicated=='Stopped':
-                    assert sp.run([install/'core/tailscale.exe','version','--daemon'],capture_output=True,timeout=18).returncode!=0
-                print('PASS: same official backend and node via the public CLI; private health checks remain isolated')
+            # With the bundled daemon absent, the public CLI must fail rather
+            # than reporting the official service's identity.
+            if original and original['State']=='Running' and (not dedicated or dedicated=='Stopped'):
+                assert sp.run([cli,'status','--json'],capture_output=True,timeout=15).returncode!=0
+                assert sp.run([install/'core/tailscale.exe','version','--daemon'],capture_output=True,timeout=18).returncode!=0
+                print('PASS: public CLI does not fall back to official service')
             expected_entries=['TailNova.lnk'] if pin_test else []
             assert sorted(x.name for x in (t/'programs').iterdir())==expected_entries
             retarget=chose_desktop and args.retarget

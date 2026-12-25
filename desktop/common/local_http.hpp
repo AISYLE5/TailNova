@@ -16,7 +16,7 @@ inline constexpr WatchCancel noLocalCancel=-1;
 #endif
 // Writes the request and streams the response on the selected protected endpoint.
 // A caller receiving a file must provide the expected length; other bodies are bounded.
-void localExchange(bool official,string_view request,Deadline until,WatchCancel cancel,
+void localExchange(string_view request,Deadline until,WatchCancel cancel,
                    unsigned expected,const LocalProducer& produce,const LocalSink& consume,
                    std::optional<uint64_t> length={});
 inline string localHttpRequest(string_view method,string_view path,string_view body={}){

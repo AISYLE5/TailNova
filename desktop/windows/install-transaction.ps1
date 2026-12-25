@@ -61,11 +61,6 @@ function Stop-SetupForRollback([string]$Root,$State) {
 }
 function Resume-SetupService($State) {
     if (!$State.Owned) {return}
-    if (Official-Selected (Read-Scm Tailscale)) {
-        Set-Service -Name $script:dedicated -StartupType Disabled
-        Stop-Scm (Read-Scm $script:dedicated)
-        return
-    }
     $mode=@{Auto='Automatic';Manual='Manual';Disabled='Disabled'}[[string]$State.Mode]
     if (!$mode) {throw 'Invalid prior service state'}
     Set-Service -Name $script:dedicated -StartupType $mode

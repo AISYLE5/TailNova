@@ -102,13 +102,13 @@ try:
     labels={s:h for h,s in ct}; cn=zh in labels
     language=os.environ.get('TN_WIZARD_TEST_LANG')
     if language:assert cn==(language=='2052')
-    shared=os.environ.get('TN_WIZARD_TEST_SERVICE','Official')=='Official'
+    shared=os.environ.get('TN_WIZARD_TEST_SERVICE','Conflict')=='Conflict'
     network='网络服务' if cn else 'Network service'
     meta=next(s for s in labels if s.startswith('Windows ') and ' · ' in s)
     assert meta.count('1.0.0')==1
     content=next(s for s in labels if s.startswith(('在 Windows','Send text')))
-    policy=next(s for s in labels if s.startswith(('官方 Tailscale 正在运行','Tailscale is running','官方 Tailscale 未运行','When Tailscale is not running')))
-    assert shared==(policy.startswith(('官方 Tailscale 正在运行','Tailscale is running')))
+    policy=next(s for s in labels if s.startswith(('警告：检测到官方','Warning: official','TailNova 只使用','TailNova connects only')))
+    assert shared==policy.startswith(('警告','Warning'))
     blocks=[labels['设备间传送' if cn else 'Send between devices'],labels[content],labels[network],labels[policy]]
     check_column(w,blocks)
     assert_plain(w);capture(w,filename)
@@ -142,9 +142,9 @@ try:
         w,ct=readpage(lambda s:s in ('TailNova 已安装','TailNova is installed'))
         assert_plain(w)
         page='\\n'.join(label for _,label in ct); labels={s:h for h,s in ct}
-        assert ('正在使用官方' in page or 'using the official Tailscale service' in page)==shared, page
+        assert ('检测到官方' in page or 'official Tailscale service conflict' in page)==shared, page
         assert ('网络服务已启动' in page or 'TailNova network service is running' in page)==(not shared), page
-        text=next(s for s in labels if s.startswith(('TailNova 正在使用','TailNova is using','TailNova 网络','The TailNova network')))
+        text=next(s for s in labels if s.startswith(('警告：检测到官方','Warning: official','TailNova 网络','The TailNova network')))
         blocks=[labels[network],labels[text]]
         assert not any(term in page.lower() for term in ('快捷方式','固定','开始菜单','shortcut','pinned','start menu')),page
         check_column(w,blocks)

@@ -9,40 +9,25 @@ Devices Devices::load(bool withPrefs) {
     try {
         auto net=status();
         if(withPrefs&&net.hasAccount&&!net.identity.empty()){
-            try{net.prefs=localNetworkPrefs(net.official,nowMs()+5000);}catch(...){}
+            try{net.prefs=localNetworkPrefs(nowMs()+5000);}catch(...){}
         }
         return from(std::move(net));
     } catch (...) {
         Devices result;
         result.state = State::Failed;
-        try {
-            auto source=activeBackend();
-            result.backendKnown=source!=Backend::Unavailable;
-            result.official=source==Backend::Official;
-        } catch(...) {}
-        if(result.official)
-            result.subtitle=tr(TN_TEXT("无法连接官方 Tailscale，请检查登录状态或访问权限。"),TN_TEXT("Cannot reach the official Tailscale service. Check sign-in and access."));
-        else result.subtitle=tr(TN_TEXT("暂时无法连接内核"),TN_TEXT("Core unavailable"));
+        result.subtitle=tr(TN_TEXT("暂时无法连接内核"),TN_TEXT("Core unavailable"));
         return result;
     }
 }
 
-Devices Devices::switching(bool official) {
-    Devices result;
-    result.subtitle=official?tr(TN_TEXT("正在切换到官方 Tailscale…"),TN_TEXT("Switching to official Tailscale…")):
-        tr(TN_TEXT("正在切换到自带内核…"),TN_TEXT("Switching to bundled core…"));
-    return result;
-}
 Devices Devices::from(Network net) {
     Devices result;
-    result.backendKnown=true;
     result.coreVersion=nativeString(net.coreVersion);
     result.identity=std::move(net.identity);result.ipv4=net.pc;result.ipv6=std::move(net.ipv6);
     result.exitNodes=std::move(net.exitNodes);result.prefs=std::move(net.prefs);
     result.signedIn=net.hasAccount;
     if(result.signedIn)result.accountEmail=nativeString(net.accountEmail);
     result.serviceReady=!net.backend.empty();
-    result.official=net.official;
     if (!net.online) {
         result.state = State::Offline;
         result.subtitle = net.backend=="NeedsLogin" ? tr(TN_TEXT("等待登录"),TN_TEXT("Not signed in")) :
@@ -81,7 +66,6 @@ NativeString Devices::routeLabel() const {
 }
 
 NativeString Devices::bypassLabel() const {
-    if(official)return tr(TN_TEXT("官方内核不支持"),TN_TEXT("Official core does not support bypass"));
     if(!prefs)return unavailable.get();
     if(!prefs->bypassRoutes)return tr(TN_TEXT("此内核不支持"),TN_TEXT("Unsupported by this core"));
     const auto& rules=*prefs->bypassRoutes;

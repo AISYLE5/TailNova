@@ -383,21 +383,6 @@ func recoverCore(root string, s Service) error {
 
 // Check the actual LocalAPI, not just a running service or a signed-in
 // account. version --daemon also works on a freshly installed logged-out node.
-func prepareDaemon(root, target, cli, daemon string) error {
-	for _, path := range []string{cli, daemon} {
-		if path == "" {
-			continue
-		}
-		if info, e := os.Stat(path); e != nil || !info.Mode().IsRegular() {
-			return fmt.Errorf("%w: missing %s", missingCore, path)
-		}
-	}
-	if target == "private" {
-		_, _, e := loadSeed(filepath.Join(root, "core"))
-		return e
-	}
-	return nil
-}
 func daemonVersion(output string, expected string) bool {
 	for _, line := range strings.Split(output, "\n") {
 		line = strings.TrimSpace(line)
@@ -405,10 +390,7 @@ func daemonVersion(output string, expected string) bool {
 			continue
 		}
 		version := strings.TrimSpace(strings.TrimPrefix(line, "Daemon: "))
-		if expected != "" {
-			return version == expected
-		}
-		return version != "" && !strings.HasSuffix(version, "-TailNova")
+		return expected != "" && version == expected
 	}
 	return false
 }
@@ -446,9 +428,6 @@ func privateHealth(root string, stillSelected func() error) error {
 		return e
 	}
 	return waitDaemon(filepath.Join(root, "core", files()[0]), expected.Version+"-TailNova", stillSelected)
-}
-func officialHealth(cli string, stillSelected func() error) error {
-	return waitDaemon(cli, "", stillSelected)
 }
 func health(root string) error       { return privateHealth(root, nil) }
 func update(root, flag string) error { return runUpdate(root, flag, platformService{root}, lockRoot) }
@@ -604,9 +583,6 @@ func main() {
 	}
 	if len(args) > 0 && args[0] == "--package-service" {
 		os.Exit(packageServiceCLI(root, args))
-	}
-	if len(args) > 0 && (args[0] == "--switch-core" || args[0] == "--apply-core") {
-		os.Exit(switchCLI(root, args))
 	}
 	if len(args) > 0 && args[0] == "update" {
 		if len(args) > 2 {

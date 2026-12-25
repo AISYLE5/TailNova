@@ -51,10 +51,9 @@ void bindSocket(SocketId fd, const Adapter& local, unsigned short port);
 ClipReceipt sendConnected(const Adapter& local, const Peer& peer, const string& text, Deadline until,SendProgress* progress=nullptr);
 
 // The peer is authorized before accepting its bytes. Retain the receiving
-// account and core so a pending clipboard cannot cross an account switch.
+// account identity so a pending clipboard cannot cross an account switch.
 struct ClipboardMessage {
     string text,identity;
-    bool official=false;
 };
 bool ownsClipboard(const ClipboardMessage& message);
 using ClipboardCommit=std::function<ClipReceipt(ClipboardMessage)>;

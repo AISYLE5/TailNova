@@ -76,13 +76,13 @@ Root 配置目录为 `/data/adb/tailscale/`。
 
 Windows 托盘进程、Linux 客户端与 Android Root 服务在各自 Tailscale IPv4 地址上监听 TCP 43821。Android 套接字绑定 `tailscale0`，Windows 使用 `TailNova` 网卡的接口索引，Linux 绑定 `tailnova0` 的 IPv4 地址并监听 netlink 地址事件。未登录、接口不可用、Windows 桌面会话断开或 Android 主用户首次解锁前均无法正常接收文本。桌面锁屏期间保留接收监听，暂存最新一条；解锁后确认仍为同一节点身份及内核，再写入剪贴板。Android 订阅网络核心的接口变更事件，在接口地址或索引变化时重启监听。Windows 通过系统地址变更通知重新绑定，Linux 在 `tailnova0` 地址或索引变化时重绑监听。
 
-每次发送选择一个在线目标，可以切换同账号的多台设备。收件端根据真实连接源地址和本机 Tailscale 状态核对账号、节点、平台、在线状态及地址，写入前再次确认。Windows 通过受保护命名管道查询 LocalAPI，读取失败时终止本次操作；Linux 通过官方 LocalAPI Unix 套接字查询；Android 在核心内读取 LocalBackend 状态。三个平台都接受同账号、无标签的在线 Windows、Linux 和 Android 节点，排除本机。默认发送目标不限制接收来源。
+每次发送选择一个在线目标，可以切换同账号的多台设备。收件端根据真实连接源地址和本机 Tailscale 状态核对账号、节点、平台、在线状态及地址，写入前再次确认。Windows 通过受保护命名管道查询 LocalAPI，读取失败时终止本次操作；Linux 通过自带内核的 Unix LocalAPI 套接字查询；Android 在核心内读取 LocalBackend 状态。三个平台都接受同账号、无标签的在线 Windows、Linux 和 Android 节点，排除本机。默认发送目标不限制接收来源。
 
 **信任范围**　文本依赖 Tailscale 隧道保护，没有独立应用层加密或配对。能访问端口的同账号对端上的程序可以发起写入。请用 Tailscale 访问策略和防火墙限制双方设备与端口，避免将端口转发到其他网络。文件、文件夹和图片仍通过 Taildrop 发送。
 
 [Android 核心](../tools/android/core/bridge/clipboard_android.go)、[Windows 和 Linux 共享的传输层](../desktop/common/protocol.cpp) 使用一次连接一次 HTTP PUT，路径为 `/clipboard/<目标UserID>:<目标NodeID>`。仅接受固定请求头、明确长度和 1–262144 字节的 UTF-8 纯文本，拒绝 NUL。发送端收到 `100 Continue` 才发送正文。Windows/Linux 设置桌面剪贴板成功后返回 `204 No Content`，锁屏期间暂存最新文本后返回 `202 Accepted`；Android 完成系统写入调用后返回 `202 Accepted`，无法确认每个输入法已经读取。三端发送器均识别两种回执，分别显示接收与写入状态。超时或断开后不自动重发。
 
-桌面端最多保留一条待写文本，仅在当前用户会话内存中保存；退出接收器、切换内核或节点身份失效时不能继续写入。Windows 利用既有接收线程和 WTS 会话通知，Linux 利用既有后台状态查询和锁屏通知，不增加常驻进程。
+桌面端最多保留一条待写文本，仅在当前用户会话内存中保存；退出接收器或节点身份失效时不能继续写入。Windows 利用既有接收线程和 WTS 会话通知，Linux 利用既有后台状态查询和锁屏通知，不增加常驻进程。
 
 Android 锁屏写入后，[解锁刷新](../android/app/src/module/java/com/aisyle/tailnova/ClipRefresh.java)最多保留最新一条 120 秒。复核网络权限和原剪贴板标记后最多重写一次。系统检查与写入并非原子操作，可能覆盖并发复制的内容。
 

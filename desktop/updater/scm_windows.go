@@ -11,15 +11,14 @@ import (
 	"unsafe"
 )
 
-// Use SCM directly. A handoff must not launch a new PowerShell/CIM host
+// Use SCM directly. Core updates must not launch a new PowerShell/CIM host
 // for every status, stop and start operation.
 const (
-	scmConnect          = 0x0001
-	serviceQueryConfig  = 0x0001
-	serviceChangeConfig = 0x0002
-	serviceQueryStatus  = 0x0004
-	serviceStart        = 0x0010
-	serviceStop         = 0x0020
+	scmConnect         = 0x0001
+	serviceQueryConfig = 0x0001
+	serviceQueryStatus = 0x0004
+	serviceStart       = 0x0010
+	serviceStop        = 0x0020
 
 	serviceControlStop  = 1
 	serviceStopped      = 1
@@ -34,16 +33,15 @@ const (
 )
 
 var (
-	scmDLL          = syscall.NewLazyDLL("advapi32.dll")
-	scmOpenManager  = scmDLL.NewProc("OpenSCManagerW")
-	scmOpenService  = scmDLL.NewProc("OpenServiceW")
-	scmClose        = scmDLL.NewProc("CloseServiceHandle")
-	scmQueryConfig  = scmDLL.NewProc("QueryServiceConfigW")
-	scmQueryStatus  = scmDLL.NewProc("QueryServiceStatus")
-	scmStart        = scmDLL.NewProc("StartServiceW")
-	scmControl      = scmDLL.NewProc("ControlService")
-	scmChangeConfig = scmDLL.NewProc("ChangeServiceConfigW")
-	queryImage      = syscall.NewLazyDLL("kernel32.dll").NewProc("QueryFullProcessImageNameW")
+	scmDLL         = syscall.NewLazyDLL("advapi32.dll")
+	scmOpenManager = scmDLL.NewProc("OpenSCManagerW")
+	scmOpenService = scmDLL.NewProc("OpenServiceW")
+	scmClose       = scmDLL.NewProc("CloseServiceHandle")
+	scmQueryConfig = scmDLL.NewProc("QueryServiceConfigW")
+	scmQueryStatus = scmDLL.NewProc("QueryServiceStatus")
+	scmStart       = scmDLL.NewProc("StartServiceW")
+	scmControl     = scmDLL.NewProc("ControlService")
+	queryImage     = syscall.NewLazyDLL("kernel32.dll").NewProc("QueryFullProcessImageNameW")
 )
 
 type scmConfig struct {
@@ -58,14 +56,8 @@ type scmStatus struct {
 
 type serviceIdentity struct{ name, display, image string }
 
-func identity(root, kind string) (serviceIdentity, error) {
-	switch kind {
-	case "private":
-		return serviceIdentity{"TailNovaCore", "TailNova networking core", filepath.Join(root, "core", "tailscaled.exe")}, nil
-	case "official":
-		return serviceIdentity{"Tailscale", "Tailscale", filepath.Join(filepath.Dir(root), "Tailscale", "tailscaled.exe")}, nil
-	}
-	return serviceIdentity{}, errors.New("unknown backend")
+func identity(root string) serviceIdentity {
+	return serviceIdentity{"TailNovaCore", "TailNova networking core", filepath.Join(root, "core", "tailscaled.exe")}
 }
 func (s serviceIdentity) matches(display, image string) bool {
 	return strings.EqualFold(display, s.display) &&
@@ -88,11 +80,8 @@ func configText(buf []byte, p *uint16) (string, error) {
 	return "", errors.New("unterminated service configuration")
 }
 
-func openSCM(root, kind string, access uint32) (syscall.Handle, bool, error) {
-	id, e := identity(root, kind)
-	if e != nil {
-		return 0, false, e
-	}
+func openSCM(root string, access uint32) (syscall.Handle, bool, error) {
+	id := identity(root)
 	manager, _, e := scmOpenManager.Call(0, 0, scmConnect)
 	if manager == 0 {
 		return 0, false, fmt.Errorf("open service manager: %w", e)
@@ -162,7 +151,7 @@ func waitSCMState(query func() (scmStatus, error), maxWait time.Duration, target
 			}
 		case serviceStartPending, serviceStopPending:
 		default:
-			return s, fmt.Errorf("service is not in a switchable state: %d", s.state)
+			return s, fmt.Errorf("service is not in a stable state: %d", s.state)
 		}
 		if !time.Now().Before(deadline) {
 			return s, errors.New("service transition timed out")
@@ -180,12 +169,9 @@ func waitSCMState(query func() (scmStatus, error), maxWait time.Duration, target
 func waitSCM(h syscall.Handle, maxWait time.Duration, target uint32) (scmStatus, error) {
 	return waitSCMState(func() (scmStatus, error) { return readSCMStatus(h) }, maxWait, target)
 }
-func (s platformService) state(kind string) (unitState, error) {
-	id, e := identity(s.root, kind)
-	if e != nil {
-		return unitState{}, e
-	}
-	h, present, e := openSCM(s.root, kind, 0)
+func (s platformService) state() (unitState, error) {
+	id := identity(s.root)
+	h, present, e := openSCM(s.root, 0)
 	if e != nil || !present {
 		return unitState{}, e
 	}
@@ -200,16 +186,13 @@ func (s platformService) state(kind string) (unitState, error) {
 	}
 	return unitState{true, status.state == serviceRunning, mode != serviceDisabled}, nil
 }
-func (s platformService) change(kind string, on bool) error {
-	id, e := identity(s.root, kind)
-	if e != nil {
-		return e
-	}
+func (s platformService) change(on bool) error {
+	id := identity(s.root)
 	access := uint32(serviceStop)
 	if on {
 		access = serviceStart
 	}
-	h, present, e := openSCM(s.root, kind, access)
+	h, present, e := openSCM(s.root, access)
 	if e != nil {
 		return e
 	}
@@ -235,23 +218,6 @@ func (s platformService) change(kind string, on bool) error {
 		return missingCore
 	}
 	if on {
-		// Verify the other service cannot be restarted just before invoking SCM.
-		other := opposite(kind)
-		st, e := s.state(other)
-		if e != nil {
-			return e
-		}
-		if st.running || st.present && st.startable {
-			return errors.New("other core is not disabled")
-		}
-		oid, e := identity(s.root, other)
-		if e != nil {
-			return e
-		}
-		if e := waitDaemonExit(oid.image); e != nil {
-			return e
-		}
-
 		ok, _, e := scmStart.Call(uintptr(h), 0, 0)
 		if ok == 0 && !errors.Is(e, errServiceAlreadyRunning) {
 			return fmt.Errorf("start %s: %w", id.name, e)
@@ -280,7 +246,7 @@ func (s platformService) change(kind string, on bool) error {
 }
 
 // SCM may report STOPPED before its process exits; the upstream service also
-// owns a separate /subproc daemon. Do not hand off DNS/routes until both exit.
+// owns a separate /subproc daemon. Wait for these TailNova processes to exit before replacing the core.
 func daemonExists(image string) (bool, error) {
 	snapshot, e := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
 	if e != nil {
@@ -339,57 +305,4 @@ func waitDaemonExit(image string) error {
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-}
-func (s platformService) mode(k string) (uint32, error) {
-	id, e := identity(s.root, k)
-	if e != nil {
-		return 0, e
-	}
-	h, present, e := openSCM(s.root, k, 0)
-	if e != nil {
-		return 0, e
-	}
-	if !present {
-		return 0, missingCore
-	}
-	defer scmClose.Call(uintptr(h))
-	return verifiedConfig(h, id)
-}
-func (s platformService) setMode(k string, mode uint32) error {
-	if mode < modeAutomatic || mode > modeDisabled {
-		return errors.New("invalid service startup mode")
-	}
-	id, e := identity(s.root, k)
-	if e != nil {
-		return e
-	}
-	h, p, e := openSCM(s.root, k, serviceChangeConfig)
-	if e != nil {
-		return e
-	}
-	if !p {
-		return missingCore
-	}
-	defer scmClose.Call(uintptr(h))
-	old, e := verifiedConfig(h, id)
-	if e != nil {
-		return e
-	}
-	if old == mode {
-		return nil
-	}
-
-	const noChange = 0xffffffff
-	ok, _, e := scmChangeConfig.Call(uintptr(h), noChange, uintptr(mode), noChange, 0, 0, 0, 0, 0, 0, 0)
-	if ok == 0 {
-		return fmt.Errorf("configure %s startup: %w", id.name, e)
-	}
-	actual, e := verifiedConfig(h, id)
-	if e != nil {
-		return e
-	}
-	if actual != mode {
-		return errors.New("service startup policy changed externally")
-	}
-	return nil
 }

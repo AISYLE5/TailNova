@@ -42,7 +42,7 @@ Optional icon-cache notification requires both `--notify` and
 
 Do not use these as part of the normal developer-host suite. Use a Windows test
 machine with the expected installer toolchain, existing build and core artifacts, and
-the supported official or private networking service. The E2E fixture rewrites
+an official or bundled service for read-only checks. The E2E fixture rewrites
 installer destinations and mocks service mutation, but it exercises actual NSIS,
 creates temporary user registry entries and shortcuts, and reads live backend
 status. Keep it away from a real user's desktop/account. The explicit
@@ -57,7 +57,7 @@ python tests/desktop/windows/shell-actions.py --dedicated-test-machine <TailNova
 
 The wizard options are `--mode none|pin|desktop|both`, `--finish open|close|x`,
 `--pin-result pinned|unconfirmed`; `--retarget` requires the wizard with a desktop
-link. Set `TN_WIZARD_TEST_LANG=1033|2052` and `TN_WIZARD_TEST_SERVICE=Official|Owned`
+link. Set `TN_WIZARD_TEST_LANG=1033|2052` and `TN_WIZARD_TEST_SERVICE=Conflict|Owned`
 for the language/backend variants. The wizard requires pywin32 and Pillow.
 `shortcuts-wizard.py` is the E2E runner's internal UI driver; it accepts only a
 generated `windows-setup-*/fixture.exe` in `build/work/tests`, and must not be used

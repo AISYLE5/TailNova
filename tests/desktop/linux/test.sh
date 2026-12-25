@@ -57,5 +57,4 @@ run 'GTK HiDPI resize' bash "$suite/gtk-fixture.sh" "$fixture" 2 "$build/account
 run 'Mock Taildrive policy and LocalAPI' python3 "$suite/taildrive.py"
 run_optional 'Taildrive workspace pipe' python3 "$suite/drive-workspace.py"
 run 'Debian package layout' python3 "$suite/deb-layout.py"
-run_optional 'Isolated user-systemd backend handoff' python3 "$suite/backend-handoff.py"
 echo 'PASS Linux desktop suite (including explicitly reported skips)'

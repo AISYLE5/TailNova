@@ -121,7 +121,7 @@ struct OutgoingTransfer {
 };
 std::optional<vector<OutgoingTransfer>> parseOutgoingFiles(string_view json);
 using OutgoingConsumer=std::function<void(std::optional<vector<OutgoingTransfer>>)>;
-void watchOutgoing(bool official,WatchCancel cancel,const OutgoingConsumer& consume);
+void watchOutgoing(WatchCancel cancel,const OutgoingConsumer& consume);
 // InitialState (2) forces a subscription acknowledgement even when the
 // daemon has no previous outgoing files. NoPrivateKeys (16), OutgoingFiles (64).
 inline constexpr string_view outgoingWatchRequest=
@@ -195,7 +195,7 @@ class OutgoingWatch {
 #endif
     std::thread worker;
 public:
-    OutgoingWatch(bool official,const string& peer,std::shared_ptr<SendProgress>);
+    OutgoingWatch(const string& peer,std::shared_ptr<SendProgress>);
     ~OutgoingWatch();
     void start(size_t first,vector<OutgoingItem> items);
     void finish(size_t confirmed);

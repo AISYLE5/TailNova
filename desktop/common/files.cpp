@@ -21,7 +21,7 @@ struct SendItem {
     std::unique_ptr<Folder> folder;
     const string* png=nullptr;
 };
-void sendLocalFile(bool official,string_view peer,const NativeString& name,
+void sendLocalFile(string_view peer,const NativeString& name,
                    std::optional<uint64_t> length,const LocalProducer& body,SendProgress* progress){
     auto filename=utf8(name);require(validTaildropName(filename));
     require(!peer.empty()&&peer.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")==peer.npos);
@@ -31,7 +31,7 @@ void sendLocalFile(bool official,string_view peer,const NativeString& name,
     string head="PUT "+path+(length?" HTTP/1.0\r\n":" HTTP/1.1\r\n")+
         "Host: local-tailscaled.sock\r\nConnection: close\r\nContent-Type: application/octet-stream\r\n"+
         (length?"Content-Length: "+std::to_string(*length)+"\r\n":"Transfer-Encoding: chunked\r\n")+"\r\n";
-    localExchange(official,head,nowMs()+transferTimeoutMs,progress?progress->cancelEvent():noLocalCancel,200,
+    localExchange(head,nowMs()+transferTimeoutMs,progress?progress->cancelEvent():noLocalCancel,200,
         [&](const LocalSink& write){
             uint64_t count=0;
             body([&](string_view part){
@@ -99,7 +99,7 @@ bool sendFiles(const Payload& item,const string& key,std::shared_ptr<SendProgres
     require(!files.empty());
 
     std::unique_ptr<OutgoingWatch> watcher;
-    string identity;bool official=false;size_t confirmed=0;
+    string identity;size_t confirmed=0;
     for(auto& file:files){
         if(progress)progress->checkCancelled();
         auto net=status();auto peer=net.find(key);
@@ -108,12 +108,12 @@ bool sendFiles(const Payload& item,const string& key,std::shared_ptr<SendProgres
         auto colon=peer->key.find(':');require(colon!=string::npos);
         auto stable=peer->key.substr(colon+1);
         if(!confirmed){
-            identity=net.identity;official=net.official;
+            identity=net.identity;
             if(progress){
                 progress->target(peer->name);
-                try{watcher=std::make_unique<OutgoingWatch>(official,stable,progress);}catch(...){}
+                try{watcher=std::make_unique<OutgoingWatch>(stable,progress);}catch(...){}
             }
-        }else require(net.identity==identity&&net.official==official,
+        }else require(net.identity==identity,
             tr(TN_TEXT("发送期间连接内核或账号发生变化，请核对已收到的项目。"),TN_TEXT("Backend or account changed during sending. Check received items.")));
         std::optional<uint64_t> length;
         InputFile source;
@@ -122,7 +122,7 @@ bool sendFiles(const Payload& item,const string& key,std::shared_ptr<SendProgres
         if(watcher)watcher->start(confirmed+1,{{file.name,length}});
         else if(progress)progress->file(confirmed+1,file.name,length);
         try{
-            sendLocalFile(official,stable,file.name,length,[&](const LocalSink& write){
+            sendLocalFile(stable,file.name,length,[&](const LocalSink& write){
                 if(file.folder)file.folder->writeTo(write,progress.get());
                 else if(file.png)write(*file.png);
                 else{
@@ -137,7 +137,7 @@ bool sendFiles(const Payload& item,const string& key,std::shared_ptr<SendProgres
                 }
             },progress.get());
             // Never claim an uncertain request as success after profile changes.
-            auto current=status();require(current.identity==identity&&current.official==official);
+            auto current=status();require(current.identity==identity);
             ++confirmed;
             if(watcher)watcher->finish(confirmed);else if(progress)progress->confirmed(confirmed);
         }catch(const Error& e){
@@ -148,38 +148,35 @@ bool sendFiles(const Payload& item,const string& key,std::shared_ptr<SendProgres
     }
     return true;
 }
-bool collectInbox(const NativeString& directory,bool official,WatchCancel cancel,
-                  const std::function<bool()>& mayCollect){
+bool collectInbox(const NativeString& directory,WatchCancel cancel){
     cancellation(cancel);
     auto snapshot=status();
-    require(snapshot.official==official&&snapshot.hasAccount&&validPeerKey(snapshot.identity));
+    require(snapshot.hasAccount&&validPeerKey(snapshot.identity));
     auto identity=snapshot.identity;
     auto validate=[&]{
         cancellation(cancel);
-        auto current=status();require(current.official==official&&current.hasAccount&&current.identity==identity);
+        auto current=status();require(current.hasAccount&&current.identity==identity);
     };
     string json;
     auto endpoint="/localapi/v0/files/?waitsec="+std::to_string(collectorWaitSeconds);
-    localExchange(official,localHttpRequest("GET",endpoint),nowMs()+collectorWaitSeconds*1000ULL+10000,
+    localExchange(localHttpRequest("GET",endpoint),nowMs()+collectorWaitSeconds*1000ULL+10000,
         cancel,200,{},[&](string_view p){json.append(p);});
     auto waiting=parseWaitingFiles(json);
     if(waiting.empty())return true;
     bool ok=true;
     for(auto& file:waiting){
         validate();
-        if(mayCollect&&!mayCollect())return false; // official tray owns this inbox
         if(!validTaildropName(file.name)){ok=false;continue;} // leave unsafe names on daemon
         auto path="/localapi/v0/files/"+urlFileSegment(file.name);
         // Receive into a private temporary file, validate before publish and
         // delete only after fsync + no-replace publish succeeded.
-        auto before=[&]{validate();require(!mayCollect||mayCollect());};
+        auto before=[&]{validate();};
         receiveFileAtomically(directory,nativeString(file.name),[&](const LocalSink& write){
-            localExchange(official,localHttpRequest("GET",path),nowMs()+transferTimeoutMs,
+            localExchange(localHttpRequest("GET",path),nowMs()+transferTimeoutMs,
                 cancel,200,{},write,file.size);
         },before);
         validate();
-        if(mayCollect&&!mayCollect())return false;
-        localExchange(official,localHttpRequest("DELETE",path),nowMs()+5000,cancel,204,{},{});
+        localExchange(localHttpRequest("DELETE",path),nowMs()+5000,cancel,204,{},{});
     }
     return ok;
 }

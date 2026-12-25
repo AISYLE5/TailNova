@@ -82,8 +82,7 @@ def tests(source, system, files, go, go_test=False, cli_build=False):
                 (HERE / "router.go.fixture", "wgengine/router/tailnova_bypass_test.go"),
                 (ROOT / "desktop/common/accountflow.go", "cmd/tailscale/cli/tailnova_account.go")]
         if system == "windows":
-            copy.extend([(ROOT / "desktop/windows/core-priority.go", "cmd/tailscaled/tailnova_priority_windows.go"),
-                         (ROOT / "desktop/windows/core-drive.go", "cmd/tailscaled/tailnova_drive_windows.go")])
+            copy.append((ROOT / "desktop/windows/core-drive.go", "cmd/tailscaled/tailnova_drive_windows.go"))
         for src, dest in copy:
             shutil.copyfile(src, stage / dest)
         pattern = "^TestTailNova(Bypass|DriveProfileRegistration)" if system == "windows" else "^TestTailNovaBypass"

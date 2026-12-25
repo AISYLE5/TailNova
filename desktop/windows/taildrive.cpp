@@ -36,8 +36,8 @@ struct Share {
     wstring name, line, path;
     bool operator==(const Share&)const=default;
 };
-vector<Share> listedShares(Backend kind) {
-    auto response=localRequest(kind==Backend::Official,localHttpRequest("GET",driveSharesPath),nowMs()+5000);
+vector<Share> listedShares() {
+    auto response=localRequest(localHttpRequest("GET",driveSharesPath),nowMs()+5000);
     vector<Share> out;
     for(auto& e:parseDriveShares(response)){
         // Canonical record identity includes the access username, not a
@@ -47,7 +47,7 @@ vector<Share> listedShares(Backend kind) {
     }
     return out;
 }
-void editShare(Backend kind,int action,const wstring& old,const wstring& name,const wstring& path) {
+void editShare(int action,const wstring& old,const wstring& name,const wstring& path) {
     string method,body;unsigned expected=204;
     if(action==TD_SHARE){
         method="PUT";expected=201;
@@ -55,7 +55,7 @@ void editShare(Backend kind,int action,const wstring& old,const wstring& name,co
     }else if(action==TD_RENAME){
         method="POST";body="["+driveJsonString(utf8(old))+","+driveJsonString(utf8(name))+"]";
     }else {method="DELETE";body=utf8(old);}
-    localRequest(kind==Backend::Official,localHttpRequest(method,driveSharesPath,body),nowMs()+5000,expected);
+    localRequest(localHttpRequest(method,driveSharesPath,body),nowMs()+5000,expected);
 }
 wstring localFolder(HWND w) {
     ComPtr<IFileOpenDialog> f;
@@ -83,9 +83,8 @@ wstring localFolder(HWND w) {
 }
 Network driveState(Backend k) {
     require(k!=Backend::Unavailable);
-    auto n=parseStatus(localRequest(k==Backend::Official,localHttpRequest("GET","/localapi/v0/status?peers=false"),nowMs()+5000));
-    n.official=k==Backend::Official;
-    if (n.backend != "Running" || n.identity.empty() || n.official != (k == Backend::Official))
+    auto n=parseStatus(localRequest(localHttpRequest("GET","/localapi/v0/status?peers=false"),nowMs()+5000));
+    if (n.backend != "Running" || n.identity.empty())
         fail(msg(L"网络服务未连接或已切换。", L"Backend disconnected or changed."));
     return n;
 }
@@ -591,7 +590,7 @@ void run(HWND h, State &s, int action, wstring old = {}, wstring name = {}, wstr
             if (action != TD_REFRESH) {
                 if (kind != shown || r->scope != shownScope)
                     fail(msg(L"服务已切换，请刷新。", L"Backend changed. Refresh first."));
-                auto before = listedShares(kind);
+                auto before = listedShares();
                 bool exists = false;
                 for (auto &e : before) {
                     if (e.name == old && e.line==expectedRow)
@@ -604,16 +603,15 @@ void run(HWND h, State &s, int action, wstring old = {}, wstring name = {}, wstr
                 auto fresh=driveState(kind);requireDrive(fresh,true);
                 if (fresh.identity != shownScope)
                     fail(msg(L"账号已切换，请刷新。", L"Account changed. Refresh first."));
-                editShare(kind,action,old,name,path);
+                editShare(action,old,name,path);
             }
-            r->shares = listedShares(kind);
+            r->shares = listedShares();
             auto final=driveState(kind);
             if (final.identity!=r->scope||!final.driveCapsKnown||!final.driveShare){r->capsKnown=r->access=r->share=false;r->scope.clear();
                 fail(msg(L"账号或权限已切换，请刷新。",L"Account or permissions changed. Refresh first."));}
             r->access=final.driveAccess;
             r->listed = true;
-            r->note = (kind == Backend::Official ? msg(L"官方 Tailscale", L"Official Tailscale")
-                                                 : msg(L"自带内核", L"Bundled core")) +
+            r->note = msg(L"自带内核", L"Bundled core") +
                       L" · " + std::to_wstring(r->shares.size()) +
                       msg(L" 个我共享的文件夹", L" local shares");
         } catch (const wstring &e) {
@@ -1013,7 +1011,7 @@ void testTaildriveManager(const wstring &fixture) {
     if (GetEnvironmentVariableW(L"TN_TEST_SHELL_PICKER", nullptr, 0)) {
         // Capture the real controls before interacting, without switching desktops.
         SetDlgItemTextW(h, TD_MESSAGE,
-                        tr(L"官方 Tailscale · 0 个我共享的文件夹", L"Official Tailscale · 0 local shares"));
+                        tr(L"自带内核 · 0 个我共享的文件夹", L"Bundled core · 0 local shares"));
         for (int view : {0,1,2}) {
             int mode = view == 1 ? 1 : 0;
             SendMessageW(h, WM_COMMAND, view >= 2 ? TD_REMOTE_TAB : TD_LOCAL_TAB, 0);

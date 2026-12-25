@@ -30,7 +30,7 @@ constexpr int navCompactBelow = 540, groupTitleHeight = 27, groupGap = 16, actio
 inline constexpr Label refreshAll{TN_TEXT("刷新全部（F5）"),TN_TEXT("Refresh all (F5)")};
 inline constexpr Label refreshShort{TN_TEXT("刷新"),TN_TEXT("Refresh")};
 inline constexpr Label refreshing{TN_TEXT("正在刷新…"),TN_TEXT("Refreshing…")};
-enum class Control { Account, Backend, Device, Folder, Drive, Autostart, AppUpdate, CoreUpdate, Shortcut,
+enum class Control { Account, Device, Folder, Drive, Autostart, AppUpdate, CoreUpdate, Shortcut,
     ExitNode, ExitLAN, BypassRoutes, AcceptDNS, AdvertiseRoutes, AdvertiseExit, AcceptRoutes, ShieldsUp, AdminConsole, DNSConsole, IPv4, IPv6 };
 inline constexpr int networkFirst=int(Control::ExitNode), networkCount=int(Control::IPv6)-networkFirst+1;
 constexpr bool networkControl(Control c){return int(c)>=networkFirst;}
@@ -62,7 +62,6 @@ struct Row {
 };
 constexpr Row settings[] = {
     {Control::Account, {TN_TEXT("账号"), TN_TEXT("Account")}, 62},
-    {Control::Backend, {TN_TEXT("连接内核"), TN_TEXT("Connection backend")}, 66},
     {Control::Device, {TN_TEXT("默认发送设备"), TN_TEXT("Default sending device")}, 60},
     {Control::Folder, {TN_TEXT("接收文件夹"), TN_TEXT("Receive folder")}, 60},
     {Control::Drive, {TN_TEXT("共享文件夹"), TN_TEXT("Shared folders")}, 60},
@@ -135,11 +134,10 @@ struct Devices {
     NativeString exitLabel() const;
     NativeString routeLabel() const;
     NativeString bypassLabel() const;
-    bool bypassEditable() const {return networkEditable()&&!official&&prefs->bypassRoutes.has_value();}
+    bool bypassEditable() const {return networkEditable()&&prefs->bypassRoutes.has_value();}
     static NativeString exitPeerLabel(const ExitPeer&);
     static Devices load(bool withPrefs=false);
     static Devices from(Network net);
-    static Devices switching(bool official);
     void select(const string& saved);
     Text unavailableReason() const {
         return state == State::Connected ? noDevices.get() : subtitle.c_str();
@@ -151,7 +149,7 @@ struct Devices {
     }
     Text coreVersionLabel() const { return coreVersion.empty() ? tr(TN_TEXT("版本暂不可用"),TN_TEXT("Version unavailable")) : coreVersion.c_str(); }
     bool signedIn=false;
-    bool serviceReady=false, official=false, backendKnown=false;
+    bool serviceReady=false;
     bool busy() const { return state == State::Loading; }
     bool available() const { return state == State::Connected && !devices.empty(); }
     int count() const { return int(devices.size()); }

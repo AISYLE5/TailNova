@@ -3,7 +3,7 @@
 from pathlib import Path
 import io,sys,tarfile,unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[3]))
-from tools.desktop.check_deb_layout import REQUIRED, REMOVED_EXTENSION_DIR, check_stream
+from tools.desktop.check_deb_layout import REQUIRED, REMOVED_EXTENSION_DIR, RETIRED_SELECTOR, check_stream
 
 def fixture(modes, omit=(), ownership=None, extra=()):
     b=io.BytesIO()
@@ -32,6 +32,9 @@ class Layout(unittest.TestCase):
                            (REMOVED_EXTENSION_DIR+"/extensions/tailnova-nautilus.py", tarfile.REGTYPE)):
             with self.subTest(path=path), self.assertRaisesRegex(ValueError, "Removed file-manager extension"):
                 check_stream(fixture({}, extra=((path, kind),)))
+    def test_retired_selector(self):
+        with self.assertRaisesRegex(ValueError,"Retired backend selector"):
+            check_stream(fixture({},extra=((RETIRED_SELECTOR,tarfile.REGTYPE),)))
     def test_wrong_owner(self):
         with self.assertRaisesRegex(ValueError,"Non-public directory"):
             check_stream(fixture({},ownership={"usr":(1000,1000)}))

@@ -139,7 +139,7 @@ bool sendText(const string& key, const string& text,SendProgress* progress) {
 bool ownsClipboard(const ClipboardMessage& message){
     try{
         auto current=status(nowMs()+5000);
-        return current.hasAccount&&current.identity==message.identity&&current.official==message.official;
+        return current.hasAccount&&current.identity==message.identity;
     }catch(...){return false;}
 }
 
@@ -166,10 +166,10 @@ void receiveText(SocketId fd,const Adapter& binding,const string& remote,
     require(io.pending.size() == size && validText(io.pending));
     auto current = status(io.until);
     auto peer = current.byAddress(remote);
-    require(connected(current,binding) && current.identity==net.identity && current.official==net.official &&
+    require(connected(current,binding) && current.identity==net.identity  &&
             peer && current.find(sender->key)==peer && tailAdapter()==binding &&
             available() && nowMs()<io.until);
-    auto receipt=commit({std::move(io.pending),current.identity,current.official});
+    auto receipt=commit({std::move(io.pending),current.identity});
     require(receipt!=ClipReceipt::Rejected);
     io.sendAll(receipt==ClipReceipt::Written?writtenReply:acceptedReply);
 }

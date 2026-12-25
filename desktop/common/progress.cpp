@@ -286,11 +286,11 @@ void OutgoingMatch::observe(const std::optional<vector<OutgoingTransfer>>& snaps
     if(index!=current.current)progress->file(index,item.item.name,size);
     progress->bytes(index,item.sent,size,item.finished);
 }
-OutgoingWatch::OutgoingWatch(bool official,const string& peer,std::shared_ptr<SendProgress> p)
+OutgoingWatch::OutgoingWatch(const string& peer,std::shared_ptr<SendProgress> p)
     : progress(std::move(p)),match(peer,progress){
     if(!cancel)return;
-    try{worker=std::thread([this,official]{
-        try{watchOutgoing(official,event(),[this](auto snapshot){
+    try{worker=std::thread([this]{
+        try{watchOutgoing(event(),[this](auto snapshot){
             std::lock_guard guard(lock);
             match.observe(snapshot);
             if(!started){started=true;ready.notify_all();}

@@ -24,32 +24,19 @@ function Delete-Scm($Name) {
     & "$env:SystemRoot\System32\sc.exe" delete $Name | Out-Null
     if ($LASTEXITCODE) { throw "Could not remove $Name." }
 }
-function Official-Selected($Other) {
-    return ($Other -and ($Other.State -ne 'Stopped' -or $Other.StartMode -ne 'Disabled'))
-}
-function Restore-Official([string]$Root) {
-    $marker=Join-Path $Root '.official-start-mode'
-    Assert-SetupPath $marker
-    if (![IO.File]::Exists($marker)) {return}
-    $original=[IO.File]::ReadAllText($marker)
-    if ($original -notin '2','3') {throw 'Invalid official startup backup'}
-    $other=Read-Scm Tailscale
-    if ($other) {
-        $image=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Tailscale\tailscaled.exe'
-        if (!(Path-Matches $other $image 'Tailscale')) {throw 'TN_OTHER'}
-        if ($other.StartMode -eq 'Disabled') {
-            $mode=if($original -eq '2'){'Automatic'}else{'Manual'}
-            Set-Service -Name Tailscale -StartupType $mode
-        }
+function Official-Conflict {
+    try {
+        $other=Read-Scm Tailscale
+        return ($other -and ($other.State -ne 'Stopped' -or $other.StartMode -eq 'Auto'))
+    } catch {
+        # A failed warning query must never block maintenance of our own core.
+        return $false
     }
-    [IO.File]::Delete($marker)
 }
 function Wait-CoreApi($Binary) {
     $cli=Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($Binary))) 'core\tailscale.exe'
     $until=[DateTime]::UtcNow.AddSeconds(45)
     do {
-        $other=Read-Scm Tailscale
-        if (Official-Selected $other) {throw 'Official service became enabled during private startup.'}
         $p=New-Object Diagnostics.Process
         $p.StartInfo.FileName=$cli
         $p.StartInfo.Arguments='version --daemon'
@@ -87,15 +74,12 @@ function Invoke-TailNovaCore([string]$Operation,$Prior=$null) {
         return 'CleanRegistration'
     }
     $binary=Join-Path $pf 'TailNova\core\tailscaled.exe'
-    $officialImage=Join-Path $pf 'Tailscale\tailscaled.exe'
     $ours=Read-Scm $script:dedicated
-    $other=Read-Scm Tailscale
     $owned=Path-Matches $ours $binary $script:label
-    $official=Path-Matches $other $officialImage 'Tailscale'
-    $unknown=($ours -and !$owned) -or ($other -and !$official)
+    $unknown=($ours -and !$owned)
     if ($Operation -eq 'Probe') {
         if ($unknown) {return 'Unknown'}
-        if ($official -and (Official-Selected $other)) {if ($other.State -eq 'Running') {return 'OfficialRunning'}; return 'OfficialStopped'}
+        if (Official-Conflict) {return 'Conflict'}
         if ($owned) {return 'Owned'}
         return 'Absent'
     }
@@ -112,7 +96,7 @@ function Invoke-TailNovaCore([string]$Operation,$Prior=$null) {
             }
             Test-ReplaceablePayload $root
         } catch {
-            if ($owned -and !(Official-Selected (Read-Scm Tailscale))) {
+            if ($owned) {
                 Set-Service -Name $script:dedicated -StartupType $priorMode
                 if ($wasRunning) {Start-Service $script:dedicated -ErrorAction Stop}
             }
@@ -120,29 +104,23 @@ function Invoke-TailNovaCore([string]$Operation,$Prior=$null) {
         }
         if ($Operation -eq 'Prepare') {return 'Prepared'}
         if ($owned) {Delete-Scm $script:dedicated}
-        Restore-Official $root
         return 'Removed'
     }
     if ($unknown) {throw 'TN_OTHER'}
     if (!(Test-Path -LiteralPath $binary -PathType Leaf)) {throw 'TN_MISSING'}
     $created=$false
     try {
-        $useOfficial=Official-Selected $other
-        $mode=if($useOfficial){'Disabled'}else{'Automatic'}
+        $mode=if($Prior -and $Prior.Owned){@{Auto='Automatic';Manual='Manual';Disabled='Disabled'}[[string]$Prior.Mode]}else{'Automatic'}
         if (!$owned) {
             New-Service -Name $script:dedicated -BinaryPathName ('"'+$binary+'"') -DisplayName $script:label -StartupType $mode | Out-Null
             $created=$true
         } else {Set-Service -Name $script:dedicated -StartupType $mode}
-        if ($useOfficial) {
-            Stop-Scm (Read-Scm $script:dedicated)
-            if($other.State -eq 'Running'){return 'Official'}
-            return 'OfficialStopped'
-        }
-        if ($Prior -and $Prior.Owned -and !$Prior.Running -and $Prior.Mode -ne 'Disabled') {return 'OwnedStopped'}
-        if (Official-Selected (Read-Scm Tailscale)) {throw 'Official service became enabled during setup.'}
+        if ($Prior -and $Prior.Owned -and !$Prior.Running) {if (Official-Conflict) {return 'ConflictStopped'}; return 'OwnedStopped'}
         Start-Service -Name $script:dedicated
         (Get-Service $script:dedicated).WaitForStatus('Running',[TimeSpan]::FromSeconds(30))
-        return (Wait-CoreApi $binary)
+        [void](Wait-CoreApi $binary)
+        if (Official-Conflict) {return 'Conflict'}
+        return 'Owned'
     } catch {
         $why=$_
         $failed=Read-Scm $script:dedicated

@@ -25,18 +25,16 @@ SIZE windowSize(int width,int height,UINT dpi) {
 
 enum {
     peerId=2,receiveDirId=4,autostartId=5,
-    recordId=6,accountId=9,coreUpdateId=10,appUpdateId=11,driveId=12,backendId=13,networkId=20,firstId=100
+    recordId=6,accountId=9,coreUpdateId=10,appUpdateId=11,driveId=12,networkId=20,firstId=100
 };
 constexpr UINT statusFeedMessage=WM_APP+96;
-constexpr UINT_PTR legacyStatusTimer=45,statusDebounceTimer=47;
+constexpr UINT_PTR statusDebounceTimer=47;
 struct StatusFeed{
     Handle cancel{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
     std::atomic<HWND> target=nullptr;
     std::atomic_bool pending=false,sharesDirty=false;
-    std::atomic<StatusEvent> connection=StatusEvent::Disconnected;
     UINT_PTR token=0;
-    void publish(StatusEvent event,bool shares){
-        if(event!=StatusEvent::Changed)connection=event;
+    void publish(StatusEvent,bool shares){
         if(shares)sharesDirty=true;
         if(!pending.exchange(true)){
             auto w=target.load();
@@ -45,9 +43,8 @@ struct StatusFeed{
     }
     void stop(){target=nullptr;if(cancel)SetEvent(cancel);}
 };
-struct Result { ui::Devices model; bool withPrefs=false; std::atomic_bool ready=false; };
+struct Result { ui::Devices model; bool withPrefs=false; std::optional<bool> conflict; uint64_t conflictEpoch=0; std::atomic_bool ready=false; };
 struct EditResult { ui::Devices model; wstring error; std::atomic_bool ready=false; };
-struct SwitchResult { DWORD code=5; std::atomic_bool ready=false; };
 struct RouteInput { wstring value; bool bypass=false; };
 INT_PTR CALLBACK routeDialog(HWND dialog,UINT msg,WPARAM wp,LPARAM lp){
     auto* input=reinterpret_cast<RouteInput*>(GetWindowLongPtrW(dialog,DWLP_USER));
@@ -82,15 +79,14 @@ struct Window:Canvas {
     bool editing=false,invalid=false;
     DWORD code=defaultKey;
     wstring shortcutHint,logoutAccount;
-    bool confirmLogout=false,confirmCore=false,wantOfficial=false;
-    wstring coreNotice;
-    std::shared_ptr<SwitchResult> coreSwitch;
+    bool confirmLogout=false,serviceConflict=false,conflictKnown=false;
+    uint64_t conflictEpoch=0;
     Color c=day;
     vector<Area> hits;
     ui::Devices model;
     std::shared_ptr<Result> query;
     std::shared_ptr<StatusFeed> statusFeed;
-    bool statusDirty=false,statusScheduled=false,legacyStatus=false,driveDirty=false;
+    bool statusDirty=false,statusScheduled=false,driveDirty=false;
     std::shared_ptr<EditResult> netEdit;
     bool networkMenu=false;
     Rect exitBounds{};
@@ -108,7 +104,7 @@ struct Window:Canvas {
     int bar=0,driveHeight=660,returnScroll=0,driveViewHeight=-1;bool formLayout=false,guideOnly=false;
 #include "scroll-rail.inc"
     static constexpr int refreshId=90;
-    bool canRefresh()const{return !coreSwitch&&!query&&!netEdit&&!accountProcess&&!updateProcess&&!networkMenu&&!editing;}
+    bool canRefresh()const{return !query&&!netEdit&&!accountProcess&&!updateProcess&&!networkMenu&&!editing;}
     void syncRefreshControl(){
         if(!refreshButton)return;
         bool enabled=canRefresh(),busy=bool(query);
@@ -121,7 +117,7 @@ struct Window:Canvas {
     }
     void refreshGlobal(){
         if(!canRefresh())return;
-        closePicker();confirmCore=confirmLogout=false;
+        closePicker();confirmLogout=false;
 #ifdef TN_RESIZE_TEST
         if(fixture){++fixtureRefreshes;repaint();return;}
 #endif
@@ -184,12 +180,12 @@ struct Window:Canvas {
         }
     }
     void switchPage(ui::Page next){
-        if(next==page||(coreSwitch&&next==ui::Page::Shares))return;
+        if(next==page)return;
         if(next==ui::Page::Shares && !drive){
             drive=createDrivePage(clip,driveState,fixture,fixtureResources);if(!drive)return;
             ShowWindow(drive,SW_SHOWNOACTIVATE);
         }
-        confirmCore=false;confirmLogout=false;closePicker();cancelEdit();focus=hover=pressed=0;scroll=0;page=next;
+        confirmLogout=false;closePicker();cancelEdit();focus=hover=pressed=0;scroll=0;page=next;
         if(page!=ui::Page::Shares){if(drive)SendMessageW(drive,TN_DRIVE_VISIBILITY,FALSE,0);ShowWindow(clip,SW_HIDE);}
         if(page==ui::Page::Network&&!fixture)reload(true);
         RECT r{};GetClientRect(hwnd,&r);
@@ -220,7 +216,7 @@ struct Window:Canvas {
     }
     int bodyHeight() const {return ui::sectionHeight(page,compact);}
     int rowCount() const { return model.rows(false); }
-    Rect deviceBounds{},keyBounds{},backendBounds{};
+    Rect deviceBounds{},keyBounds{};
     float origin=0,right=0,pad=ui::inset,labelX=ui::inset+18;
     bool compact=false;
     int total=ui::sectionHeight(ui::Page::Settings,false),cardTop=ui::headerHeight;
@@ -264,7 +260,7 @@ struct Window:Canvas {
         code=hotkey();
     }
     bool visibleStatus()const{return !fixture&&hwnd&&IsWindowVisible(hwnd)&&!IsIconic(hwnd);}
-    bool canStatusRefresh()const{return visibleStatus()&&!coreSwitch&&!query&&!netEdit&&!editing&&!open&&!accountProcess&&!updateProcess&&!networkMenu;}
+    bool canStatusRefresh()const{return visibleStatus()&&!query&&!netEdit&&!editing&&!open&&!accountProcess&&!updateProcess&&!networkMenu;}
     void scheduleStatus(){
         if(statusDirty&&!statusScheduled&&canStatusRefresh()){
             statusScheduled=SetTimer(hwnd,statusDebounceTimer,500,nullptr)!=0;
@@ -276,8 +272,8 @@ struct Window:Canvas {
     }
     void stopStatusFeed(){
         if(statusFeed){statusFeed->stop();statusFeed.reset();}
-        if(hwnd&&IsWindow(hwnd)){KillTimer(hwnd,legacyStatusTimer);KillTimer(hwnd,statusDebounceTimer);}
-        statusDirty=statusScheduled=legacyStatus=driveDirty=false;
+        if(hwnd&&IsWindow(hwnd)){KillTimer(hwnd,statusDebounceTimer);}
+        statusDirty=statusScheduled=driveDirty=false;
     }
     void startStatusFeed(){
         if(!visibleStatus()||statusFeed)return;
@@ -285,18 +281,12 @@ struct Window:Canvas {
         auto feed=std::make_shared<StatusFeed>();require(bool(feed->cancel));
         feed->token=++next;feed->target=hwnd;statusFeed=feed;
         try{worker([feed]{watchStatusEvents(feed->cancel,[feed](StatusEvent event,bool shares){feed->publish(event,shares);});});}
-        catch(...){feed->stop();statusFeed.reset();SetTimer(hwnd,legacyStatusTimer,60000,nullptr);}
+        catch(...){feed->stop();statusFeed.reset();}
     }
     void statusNotified(UINT_PTR token){
         if(!statusFeed||statusFeed->token!=token)return;
         statusFeed->pending=false;
         if(!visibleStatus())return;
-        // The legacy watch has no peer deltas. Poll only the visible settings
-        // as a bounded fallback for older official cores.
-        bool legacy=statusFeed->connection==StatusEvent::Legacy;
-        if(legacy!=legacyStatus){legacyStatus=legacy;
-            if(legacy)SetTimer(hwnd,legacyStatusTimer,60000,nullptr);else KillTimer(hwnd,legacyStatusTimer);}
-
         invalidateStatus(statusFeed->sharesDirty.exchange(false));
     }
     void repaint() { syncRefreshControl();scheduleStatus();InvalidateRect(hwnd,nullptr,FALSE); }
@@ -319,12 +309,14 @@ struct Window:Canvas {
         repaint();
     }
     void reload(bool quiet=false,bool all=false) {
-        if(coreSwitch || query || netEdit || (quiet && (editing || open || accountProcess || networkMenu)))return;
+        if(query || netEdit || (quiet && (editing || open || accountProcess || networkMenu)))return;
         if(!quiet){open=false;readSettings();model={};if(all)model.subtitle=ui::refreshing.get();}
         query=std::make_shared<Result>();
         query->withPrefs=all||page==ui::Page::Network;
-        worker([q=query,w=hwnd] {
+        query->conflictEpoch=conflictEpoch;
+        worker([q=query,w=hwnd,checkConflict=all||!conflictKnown] {
             q->model=ui::Devices::load(q->withPrefs);
+            if(checkConflict)q->conflict=officialServiceConflict();
             q->ready=true;
             PostMessageW(w,WM_APP+5,0,0);
         });
@@ -332,56 +324,28 @@ struct Window:Canvas {
     }
     void loaded() {
         if (!query || !query->ready) return;
-        if(coreSwitch){query.reset();return;}
         if(open||networkMenu){query.reset();return;} // keep open choices tied to their snapshot
         bool withPrefs=query->withPrefs;
         model=std::move(query->model);
-        if(model.official||!model.signedIn||model.accountEmail!=logoutAccount)confirmLogout=false;
+        if(query->conflict.has_value()&&query->conflictEpoch==conflictEpoch){serviceConflict=*query->conflict;conflictKnown=true;}
+        if(!model.signedIn||model.accountEmail!=logoutAccount)confirmLogout=false;
         model.select(defaultPeer());
         query.reset();
         offset=0;
         if(page==ui::Page::Network&&!withPrefs&&!fixture)reload(true);
         repaint();
     }
-    void switching(bool target){
-        query.reset();closePicker();confirmLogout=false;stopStatusFeed();model=ui::Devices::switching(target);
-        if(drive){DestroyWindow(drive);drive=nullptr;driveState.reset();}
-        EnableWindow(tabs[(int)ui::Page::Shares],FALSE);
-        repaint();
-    }
-    void switchLoaded(){
-        if(!coreSwitch||!coreSwitch->ready)return;
-        DWORD code=coreSwitch->code;coreSwitch.reset();
-        EnableWindow(tabs[(int)ui::Page::Shares],TRUE);
-        coreNotice=code?ui::backendResult(code):L"";
-        if(!fixture){reload();startStatusFeed();}
-        repaint();
-    }
-    void beginSwitch(){
-        auto exe=known(FOLDERID_ProgramFiles)+L"\\TailNova\\bin\\tailnova.exe";
-        auto result=std::make_shared<SwitchResult>();
-        coreSwitch=result;
-        try{worker([q=result,w=hwnd,exe,target=wantOfficial]{
-            try{
-                auto p=launch(exe,target?L"--switch-core official":L"--switch-core private",true);
-                p.input.close();
-                if(WaitForSingleObject(p.process,INFINITE)==WAIT_OBJECT_0)GetExitCodeProcess(p.process,&q->code);
-            }catch(...){}
-            q->ready=true;PostMessageW(w,WM_APP+7,0,0);
-        });}catch(...){coreSwitch.reset();throw;}
-        switching(wantOfficial);
-    }
     bool networkAvailable() const {
-        return model.networkEditable()&&!query&&!netEdit&&!coreSwitch&&!accountProcess&&!updateProcess;
+        return model.networkEditable()&&!query&&!netEdit&&!accountProcess&&!updateProcess;
     }
-    void startNetworkEdit(ui::Control control,const string& value,const string& scope,bool official){
-        if(!networkAvailable()||model.identity!=scope||model.official!=official||
+    void startNetworkEdit(ui::Control control,const string& value,const string& scope){
+        if(!networkAvailable()||model.identity!=scope||
                 (control==ui::Control::BypassRoutes&&!model.bypassEditable()))return;
         if(fixture)return;
         netEdit=std::make_shared<EditResult>();
         auto change=ui::setting(control);
-        try{worker([q=netEdit,w=hwnd,change,value,scope,official]{
-            try{q->model=ui::Devices::from(editNetwork(official,scope,change,value));}
+        try{worker([q=netEdit,w=hwnd,change,value,scope]{
+            try{q->model=ui::Devices::from(editNetwork(scope,change,value));}
             catch(const Error& e){q->error=e.why?e.why:tr(L"网络设置未完成。",L"Network setting not completed.");}
             catch(...){q->error=tr(L"网络设置未完成。",L"Network setting not completed.");}
             q->ready=true;PostMessageW(w,WM_APP+6,0,0);
@@ -410,10 +374,10 @@ struct Window:Canvas {
             return;
         }
         if(!networkAvailable()||(control==ui::Control::BypassRoutes&&!model.bypassEditable()))return;
-        auto scope=model.identity;bool official=model.official;
+        auto scope=model.identity;
         auto prefs=*model.prefs;
         if(ui::networkToggle(control)){
-            startNetworkEdit(control,prefs.enabled(ui::setting(control))?"false":"true",scope,official);
+            startNetworkEdit(control,prefs.enabled(ui::setting(control))?"false":"true",scope);
             return;
         }
         networkMenu=true;Finally done{[&]{networkMenu=false;}};
@@ -432,7 +396,7 @@ struct Window:Canvas {
             if(selected>0&&size_t(selected)<=ids.size()){
                 auto& id=ids[selected-1];
                 if((id.empty()&&prefs.usingExit())||(!id.empty()&&(prefs.exitID!=id||!prefs.autoExit.empty())))
-                    startNetworkEdit(control,id,scope,official);
+                    startNetworkEdit(control,id,scope);
             }
         }else if(control==ui::Control::AdvertiseRoutes||control==ui::Control::BypassRoutes){
             const bool bypass=control==ui::Control::BypassRoutes;
@@ -441,7 +405,7 @@ struct Window:Canvas {
             if(DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(NET_ROUTES_DIALOG),hwnd,routeDialog,
                     reinterpret_cast<LPARAM>(&input))==IDOK){
                 auto value=bypass?normalizeBypassRoutes(utf8(input.value)):normalizeSubnetRoutes(utf8(input.value));
-                if(value!=previous)startNetworkEdit(control,value,scope,official);
+                if(value!=previous)startNetworkEdit(control,value,scope);
             }
         }
     }
@@ -473,10 +437,12 @@ struct Window:Canvas {
         text(ui::sections[(int)which].get(),{pad,10,right,43},c.ink,Title);
         box({pad,48,right,82},10,c.panel,contrastMode()?c.line:0);
         auto dot=model.state==ui::State::Connected?c.good:model.state==ui::State::Failed?c.bad:c.muted;
-        box({pad+12,61,pad+20,69},4,dot);
+        box({pad+12,serviceConflict?53.0f:61.0f,pad+20,serviceConflict?61.0f:69.0f},4,dot);
         auto count=compact?wstring{}:ui::deviceCountLabel(model);
-        text(model.subtitle,{pad+28,48,count.empty()?right-12:right-150,82},c.ink,Small);
-        if(!count.empty())text(count,{right-150,48,right-12,82},c.muted,Small,false,true);
+        const float lineEnd=serviceConflict?65.0f:82.0f;
+        text(model.subtitle,{pad+28,48,count.empty()?right-12:right-150,lineEnd},c.ink,Small);
+        if(!count.empty())text(count,{right-150,48,right-12,lineEnd},c.muted,Small,false,true);
+        if(serviceConflict)text(ui::conflictWarning.get(),{pad+12,65,right-12,82},c.bad,Small);
     }
     void group(const ui::Label& title,int y){
         text(title.get(),{pad+2,float(y),right,float(y+ui::groupTitleHeight-4)},c.muted,Medium);
@@ -545,19 +511,13 @@ struct Window:Canvas {
         switch(spec.control){
         case ui::Control::Account:
             id=accountId;sub=accountProcess?tr(L"正在处理账号请求…",L"Working…"):model.accountLabel();
-            caption=model.official?tr(L"打开 Tailscale",L"Open Tailscale"):model.signedIn?tr(L"退出登录",L"Sign out"):tr(L"登录账号",L"Sign in");
+            caption=model.signedIn?tr(L"退出登录",L"Sign out"):tr(L"登录账号",L"Sign in");
             if(confirmLogout){sub=tr(L"此设备将断开连接；按 Esc 可取消。",L"This device will disconnect. Esc cancels.");caption=tr(L"确认退出",L"Confirm sign out");}
-            enabled=(model.serviceReady||model.official)&&!accountProcess&&!netEdit;primary=!model.signedIn;break;
-        case ui::Control::Backend:
-            id=backendId;backendBounds=action;enabled=!coreSwitch&&!accountProcess&&!updateProcess&&!netEdit&&!model.busy();
-            caption=confirmCore?ui::confirmSwitch():ui::needsCoreChoice(model)?ui::chooseBackend():ui::backendAction(model.official);
-            sub=coreSwitch?model.subtitle:confirmCore?wstring(ui::switchTarget(wantOfficial))+L" · "+ui::switchWarning():
-                coreNotice.empty()?ui::backendName(model.official,model.backendKnown):coreNotice;
-            break;
+            enabled=model.serviceReady&&!accountProcess&&!netEdit;primary=!model.signedIn;break;
         case ui::Control::AppUpdate:case ui::Control::CoreUpdate:{
             bool app=spec.control==ui::Control::AppUpdate;
-            id=app?appUpdateId:coreUpdateId;sub=app?ui::appVersion():model.official?L"Tailscale · "+wstring(model.coreVersionLabel()):wstring(model.coreVersionLabel());
-            enabled=app?!appCheckProcess:(!updateProcess&&!netEdit&&model.serviceReady&&!model.official);
+            id=app?appUpdateId:coreUpdateId;sub=app?ui::appVersion():wstring(model.coreVersionLabel());
+            enabled=app?!appCheckProcess:(!updateProcess&&!netEdit&&model.serviceReady);
             caption=tr(L"检查更新",L"Check updates");break;}
         case ui::Control::Device:
             id=peerId;deviceBounds={pad,y,right,y+spec.height};
@@ -566,8 +526,8 @@ struct Window:Canvas {
         case ui::Control::Drive:
             id=driveId;sub=tr(L"本机共享和网络驱动器",L"Local shares and network drives");caption=tr(L"管理",L"Manage");break;
         case ui::Control::Folder:
-            id=receiveDirId;sub=model.official?tr(L"由官方 Tailscale 接收（下载文件夹）",L"Received by Tailscale in Downloads"):recvPath;
-            caption=ui::change.get();enabled=!model.official;break;
+            id=receiveDirId;sub=recvPath;
+            caption=ui::change.get();enabled=true;break;
         case ui::Control::Shortcut:
             id=recordId;keyBounds=action;bad=invalid;
             sub=shortcutHint.empty()?keyLabel(code):shortcutHint;
@@ -705,7 +665,6 @@ struct Window:Canvas {
     }
     void action(int id) {
         if(id!=accountId)confirmLogout=false;
-        if(id!=backendId)confirmCore=false;
         if (editing && id!=recordId) cancelEdit();
         if (open && id<firstId && id!=peerId) { closePicker(); return; }
         try {
@@ -736,37 +695,15 @@ struct Window:Canvas {
                 auto p=launch(exe,args,true);appCheckProcess=std::move(p.process);
                 SetTimer(hwnd,44,300,nullptr);repaint();break;
             }
-            case backendId: {
-                if(coreSwitch||accountProcess||updateProcess||netEdit||model.busy())break;
-                if(!confirmCore){
-                    if(ui::needsCoreChoice(model)){
-                        POINT pt{MulDiv(int(origin+backendBounds.left),dpi,96),MulDiv(int(backendBounds.bottom)+bar-scroll,dpi,96)};
-                        ClientToScreen(hwnd,&pt);
-                        auto chosen=flyout::show(hwnd,pt,{{1,flyout::Kind::Desktop,ui::switchTarget(true),L""},
-                            {2,flyout::Kind::Desktop,ui::switchTarget(false),L""}});
-                        if(chosen!=1&&chosen!=2)break;
-                        wantOfficial=chosen==1;
-                    }else wantOfficial=!model.official;
-                    confirmCore=true;coreNotice.clear();break;
-                }
-                confirmCore=false;if(fixture)break;
-                beginSwitch();break;
-            }
             case coreUpdateId: {
-                if(coreSwitch || updateProcess || netEdit || !model.serviceReady || activeBackend()!=Backend::Private)break;
+                if(updateProcess || netEdit || !model.serviceReady || activeBackend()!=Backend::Private)break;
                 auto exe=known(FOLDERID_ProgramFiles)+L"\\TailNova\\bin\\tailnova.exe";
                 auto p=launch(exe,chinese?L"update --ui-zh":L"update --ui-en",true);
                 updateProcess=std::move(p.process);SetTimer(hwnd,43,300,nullptr);repaint();break;
             }
             case accountId: {
-                if(coreSwitch||netEdit)break;
-                if (accountProcess || (!model.serviceReady && !model.official)) break;
-                if (model.official) {
-                    if (activeBackend()!=Backend::Official) break;
-                    const auto exe=known(FOLDERID_ProgramFilesX64)+L"\\Tailscale\\tailscale-ipn.exe";
-                    require(reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd,L"open",exe.c_str(),nullptr,nullptr,SW_SHOWNORMAL))>32);
-                    break;
-                }
+                if(netEdit)break;
+                if (accountProcess || !model.serviceReady) break;
                 if (activeBackend()!=Backend::Private) break;
                 if(model.signedIn){
                     if(!confirmLogout || logoutAccount!=model.accountEmail){confirmLogout=true;logoutAccount=model.accountEmail;break;}
@@ -780,7 +717,7 @@ struct Window:Canvas {
             }
             case recordId: changeKey();break;
             case receiveDirId: {
-                if (model.official || activeBackend()!=Backend::Private) break;
+                if (activeBackend()!=Backend::Private) break;
                 auto folder=chooseFolder();
                 if (!folder.empty() && folder!=recvPath) { setReceiveDir(utf8(folder)); recvPath=folder; }
                 break;
@@ -798,7 +735,6 @@ struct Window:Canvas {
     bool key(int k) {
         if(GetKeyState(VK_CONTROL)<0 && k>=49 && k<49+ui::pageCount){switchPage((ui::Page)(k-49));return true;}
         if (k==VK_ESCAPE) {
-            if(confirmCore){confirmCore=false;repaint();return true;}
             if(confirmLogout){confirmLogout=false;repaint();return true;}
             if (open) { closePicker(); return true; }
             if (editing) { cancelEdit(); repaint(); return true; }
@@ -867,7 +803,7 @@ struct Window:Canvas {
         }
         case WM_SIZE: {
             if(wp==SIZE_MINIMIZED){if(drive)SendMessageW(drive,TN_DRIVE_VISIBILITY,FALSE,0);stopStatusFeed();return 0;}
-            if(!coreSwitch)startStatusFeed();
+            startStatusFeed();
             if(drive&&page==ui::Page::Shares&&visibleStatus())SendMessageW(drive,TN_DRIVE_VISIBILITY,TRUE,0);
             hits.clear();
             hover=pressed=0;
@@ -954,7 +890,6 @@ struct Window:Canvas {
                 },(LPARAM)hwnd);
                 return 0;
             }
-            if(wp==legacyStatusTimer){invalidateStatus(true);return 0;}
             if(wp==statusDebounceTimer){
                 KillTimer(hwnd,statusDebounceTimer);statusScheduled=false;
                 if(statusDirty&&canStatusRefresh()){
@@ -979,10 +914,10 @@ struct Window:Canvas {
             return 0;
         case WM_SHOWWINDOW:
             if(!wp){if(drive)SendMessageW(drive,TN_DRIVE_VISIBILITY,FALSE,0);stopStatusFeed();}
-            else if(!coreSwitch){startStatusFeed();if(drive&&page==ui::Page::Shares)SendMessageW(drive,TN_DRIVE_VISIBILITY,TRUE,0);}
+            else {startStatusFeed();if(drive&&page==ui::Page::Shares)SendMessageW(drive,TN_DRIVE_VISIBILITY,TRUE,0);}
             break;
         case WM_ACTIVATE:
-            if(LOWORD(wp)!=WA_INACTIVE&&!fixture&&!coreSwitch){
+            if(LOWORD(wp)!=WA_INACTIVE&&!fixture){
                 startStatusFeed();invalidateStatus();
                 if(page==ui::Page::Shares&&drive)PostMessageW(drive,TN_DRIVE_CHECK,0,0);
             }
@@ -990,14 +925,14 @@ struct Window:Canvas {
         case statusFeedMessage:statusNotified(wp);return 0;
         case backendChangedMessage:
             stopStatusFeed();
-            if(!coreSwitch){query.reset();closePicker();confirmLogout=false;model={};startStatusFeed();invalidateStatus(true);repaint();}
+            {query.reset();closePicker();confirmLogout=false;model={};startStatusFeed();invalidateStatus(true);repaint();}
             return 0;
         case TN_DRIVE_REMEASURE:
             if(page==ui::Page::Shares){RECT r{};GetClientRect(hwnd,&r);SendMessageW(hwnd,WM_SIZE,0,MAKELPARAM(r.right,r.bottom));}
             return 0;
         case WM_APP+5: loaded(); return 0;
         case WM_APP+6: networkLoaded(); return 0;
-        case WM_APP+7: switchLoaded(); return 0;
+        case conflictChangedMessage:++conflictEpoch;serviceConflict=wp!=0;conflictKnown=true;repaint();return 0;
         case WM_MOUSEMOVE: {
             TRACKMOUSEEVENT t{sizeof t,TME_LEAVE,hwnd,0}; TrackMouseEvent(&t);
             int id=hit(x,y);
@@ -1148,9 +1083,6 @@ void verifyWindowResize() {
     SendMessageW(s.tabs[(int)ui::Page::Shares],BM_CLICK,0,0);refresh();
     auto embedded=s.drive;require(embedded && GetAncestor(embedded,GA_ROOT)==wnd && IsWindowVisible(embedded));
     SendMessageW(s.tabs[0],BM_CLICK,0,0);require(!IsWindowVisible(embedded)&&s.page==ui::Page::Settings);
-    s.model.state=ui::State::Offline;s.model.backendKnown=s.model.serviceReady=true;s.model.official=false;s.action(backendId);require(s.confirmCore && s.wantOfficial && !s.coreSwitch);
-    require(s.key(VK_ESCAPE) && !s.confirmCore);s.model.official=true;s.action(backendId);require(s.confirmCore && !s.wantOfficial);
-    s.key(VK_ESCAPE);s.model.official=false;
     SendMessageW(s.tabs[(int)ui::Page::Shares],BM_CLICK,0,0);require(s.drive==embedded&&IsWindowVisible(embedded));
     SendMessageW(s.tabs[0],BM_CLICK,0,0);require(s.page==ui::Page::Settings&&!IsWindowVisible(embedded));
     Network net;net.online=true;net.hasAccount=true;net.accountEmail="demo@example.test";net.coreVersion="1.106.6";net.backend="Running";net.peers={{"one","100.64.0.2",L"Demo"}};
@@ -1160,27 +1092,8 @@ void verifyWindowResize() {
     s.switchPage(ui::Page::Network);
     {RECT r{};GetClientRect(wnd,&r);auto dc=GetDC(wnd);s.draw(dc,r);ReleaseDC(wnd,dc);
         for(int i=0;i<ui::networkCount;++i)require(std::any_of(s.hits.begin(),s.hits.end(),[&](const Area& a){return a.id==networkId+i;}));}
-    { // The configured private feature becomes non-interactive on official core.
-        s.model.official=true;
-        RECT r{};GetClientRect(wnd,&r);auto dc=GetDC(wnd);s.draw(dc,r);ReleaseDC(wnd,dc);
-        auto id=networkId+int(ui::Control::BypassRoutes)-ui::networkFirst;
-        require(!s.model.bypassEditable()&&std::none_of(s.hits.begin(),s.hits.end(),[&](const Area& a){return a.id==id;}));
-        s.model.official=false;
-    }
     s.switchPage(ui::Page::Settings);
-    { // An in-flight handoff must not display or use the previous account.
-        auto old=s.model;
-        s.query=std::make_shared<Result>();s.query->model=old;s.query->ready=true;
-        s.coreSwitch=std::make_shared<SwitchResult>();
-        s.switching(true);
-        require(s.model.busy()&&!s.model.signedIn&&s.model.devices.empty()&&s.model.ipv4.empty()&&!s.model.prefs&&!s.query);
-        s.reload();s.loaded();s.switchPage(ui::Page::Shares);
-        require(!s.query&&s.page==ui::Page::Settings&&!s.networkAvailable()&&!IsWindowEnabled(s.tabs[(int)ui::Page::Shares])&&!IsWindowEnabled(s.refreshButton));
-        int before=s.fixtureRefreshes;s.refreshGlobal();require(s.fixtureRefreshes==before);
-        s.coreSwitch->code=8;s.coreSwitch->ready=true;s.switchLoaded();
-        require(!s.coreSwitch&&IsWindowEnabled(s.tabs[(int)ui::Page::Shares])&&s.coreNotice==ui::backendResult(8));
-        s.coreNotice.clear();s.model=std::move(old);
-    }
+    s.serviceConflict=true;require(s.model.bypassEditable());s.serviceConflict=false;
     { // Render the real bundled brand icon, not a substitute glyph.
         auto outer=windowSize(840,630,s.dpi);
         SetWindowPos(wnd,nullptr,0,0,outer.cx,outer.cy,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOMOVE);

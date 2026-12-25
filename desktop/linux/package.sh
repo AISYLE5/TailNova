@@ -40,7 +40,6 @@ for file in LICENSE THIRD-PARTY.md seed.json; do
     install -m 0644 "$seed/$file" "$stage/usr/lib/tailnova/core/$file"
 done
 install -m 0644 "$root/desktop/linux/tailnova-core.service" "$stage/usr/lib/systemd/system/"
-install -m 0755 "$(dirname "$binary")/tailnova-backend" "$stage/usr/lib/tailnova/tailnova-backend"
 for hook in preinst prerm; do install -m 0755 "$root/desktop/linux/package-prepare" "$stage/DEBIAN/$hook"; done
 for hook in postinst postrm; do install -m 0755 "$root/desktop/linux/$hook" "$stage/DEBIAN/$hook"; done
 updater=$(python3 "$root/tools/desktop/updater.py" linux "$arch")
@@ -57,7 +56,7 @@ install -m 0644 "$root/LICENSE" "$stage/usr/share/doc/tailnova/copyright"
 # stripped. Use the target toolchain even during cross packaging.
 triplet=$(dpkg-architecture -a"$arch" -qDEB_HOST_GNU_TYPE)
 strip_tool=$(command -v "$triplet-strip") || { echo "install binutils-$triplet" >&2; exit 1; }
-"$strip_tool" --strip-debug "$stage/usr/lib/tailnova/TailNova" "$stage/usr/lib/tailnova/tailnova-backend"
+"$strip_tool" --strip-debug "$stage/usr/lib/tailnova/TailNova"
 # Compute the versioned runtime dependencies from the actual ELF, not from the
 # minimum source build target (GTK/GIO/libstdc++ ABIs differ by distribution).
 cat > "$scratch/debian/control" <<'BUILD_CONTROL'
@@ -97,7 +96,7 @@ python3 - "$stage/usr/lib/tailnova" "$arch" <<'VERIFY_ELF'
 from pathlib import Path
 import sys
 base=Path(sys.argv[1]); machine={"amd64":62,"arm64":183}[sys.argv[2]]
-for path in ("TailNova","tailnova-backend","tailnova-update","core/tailscale","core/tailscaled"):
+for path in ("TailNova","tailnova-update","core/tailscale","core/tailscaled"):
     with (base/path).open("rb") as f: header=f.read(20)
     if header[:6]!=b"\x7fELF\x02\x01" or int.from_bytes(header[18:20],"little")!=machine:
         raise SystemExit("Wrong binary architecture for "+path)

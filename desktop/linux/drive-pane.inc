@@ -9,7 +9,7 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
     ui::ShareArea area=ui::ShareArea::Local;
     vector<string> snapshot;
     GSubprocess *process{};GDataInputStream *input{};GCancellable *cancel=g_cancellable_new();
-    bool closed=false,pending=false,suspended=false,formFlow=false;string helper;
+    bool closed=false,pending=false,formFlow=false;string helper;
     ~DrivePane(){g_clear_object(&input);g_clear_object(&process);g_clear_object(&cancel);}
     void cancelRetry(){if(recheck){g_source_remove(recheck);recheck=0;}}
     // A cached stable frame may remain visible while a fresh helper starts or
@@ -31,10 +31,10 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
     }
     void windowHidden(){hidden();} // preserve an in-progress edit/write, never interrupt it on minimize
     void armRetry(){
-        if(recheck||closed||suspended||!visible()||(!onlyGuide&&!unavailableFrame))return;
+        if(recheck||closed||!visible()||(!onlyGuide&&!unavailableFrame))return;
         recheck=g_timeout_add_seconds(8,+[](gpointer data)->gboolean{
             auto s=static_cast<DrivePane*>(data);
-            if(s->closed||s->suspended||!s->visible()||(!s->onlyGuide&&!s->unavailableFrame)){
+            if(s->closed||!s->visible()||(!s->onlyGuide&&!s->unavailableFrame)){
                 s->recheck=0;return G_SOURCE_REMOVE;
             }
             auto window=gtk_widget_get_root(s->root);
@@ -78,12 +78,12 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
     // Global refresh updates an already-open sharing workspace without losing
     // an in-progress rename or confirmation form.
     void refresh(){
-        if(closed||suspended||!visible())return;
+        if(closed||!visible())return;
         if(!process){start();return;}
         if(pending&&stable())send("refresh");
     }
     void send(const char* value){
-        if(closed || suspended || !pending || !process)return;
+        if(closed || !pending || !process)return;
         pending=false;enableActions(body,false);gchar* b64=value?g_base64_encode((const guchar*)value,strlen(value)):nullptr;
         string line=string(b64?b64:"-")+"\n";g_free(b64);GError* e=nullptr;
         // Direct replies are small and the child is already blocked in readline.
@@ -255,16 +255,8 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
             g_clear_error(&e);g_free(raw);
         },hold);
     }
-    void suspendForSwitch(){
-        suspended=true;formFlow=false;cancelRetry();dropHelper();
-        canShare=canAccess=false;snapshot.clear();loading(tr("正在切换内核…","Switching core…"));
-    }
-    void resumeAfterSwitch(){
-        suspended=false;
-        if(visible())start();
-    }
     void start(){
-        if(closed||suspended||!visible())return;
+        if(closed||!visible())return;
         dropHelper();formFlow=false;if(!stable())loading(ui::share::checking.get());
         GError* e=nullptr;process=g_subprocess_new(GSubprocessFlags(G_SUBPROCESS_FLAGS_STDIN_PIPE|G_SUBPROCESS_FLAGS_STDOUT_PIPE),&e,
                    "/usr/bin/python3",helper.c_str(),nullptr);
