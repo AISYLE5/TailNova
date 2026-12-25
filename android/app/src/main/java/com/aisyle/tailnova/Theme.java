@@ -12,6 +12,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowInsetsController;
 
 /** Only operational status, warnings and errors carry hue. */
 final class Theme {
@@ -99,19 +100,39 @@ final class Theme {
 		w.setStatusBarColor(Color.TRANSPARENT);
 		w.setNavigationBarColor(surface);
 		View decor = w.getDecorView();
-		int flags = decor.getSystemUiVisibility();
-		if (isDark) {
-			flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-			if (Build.VERSION.SDK_INT >= 26) {
-				flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+		boolean light = !isDark;
+		if (Build.VERSION.SDK_INT >= 30) {
+			WindowInsetsController controller = w.getInsetsController();
+			if (controller != null) {
+				setBarAppearance(controller, light);
+			} else {
+				// A window created before setContentView may not yet be attached.
+				decor.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+					@Override
+					public void onViewAttachedToWindow(View v) {
+						v.removeOnAttachStateChangeListener(this);
+						WindowInsetsController attached = w.getInsetsController();
+						if (attached != null) setBarAppearance(attached, light);
+					}
+					@Override public void onViewDetachedFromWindow(View v) {}
+				});
 			}
 		} else {
-			flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-			if (Build.VERSION.SDK_INT >= 26) {
-				flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-			}
+			setLegacyBarAppearance(decor, light);
 		}
-		decor.setSystemUiVisibility(flags);
+	}
+
+	private static void setBarAppearance(WindowInsetsController controller, boolean light) {
+		int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+				| WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+		controller.setSystemBarsAppearance(light ? mask : 0, mask);
+	}
+
+	@SuppressWarnings("deprecation") // API 26–29 do not expose WindowInsetsController.
+	private static void setLegacyBarAppearance(View decor, boolean light) {
+		int mask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+		int flags = decor.getSystemUiVisibility();
+		decor.setSystemUiVisibility(light ? flags | mask : flags & ~mask);
 	}
 
 	// -------------------------------------------------------------- palette

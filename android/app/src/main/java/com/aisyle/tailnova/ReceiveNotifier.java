@@ -35,6 +35,16 @@ public class ReceiveNotifier extends android.app.Activity {
 		if (intent != null && ACTION.equals(intent.getAction())) {
 			post(getApplicationContext());
 		}
+		if (android.os.Build.VERSION.SDK_INT >= 34) {
+			overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0);
+			finish();
+		} else {
+			finishWithoutLegacyAnimation();
+		}
+	}
+
+	@SuppressWarnings("deprecation") // API 26–33 lack overrideActivityTransition.
+	private void finishWithoutLegacyAnimation() {
 		finish();
 		overridePendingTransition(0, 0);
 	}

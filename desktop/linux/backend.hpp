@@ -7,9 +7,11 @@ enum class Backend { Unavailable, Private };
 inline constexpr char officialUnitPath[] = "/org/freedesktop/systemd1/unit/tailscaled_2eservice";
 inline constexpr char privateUnitPath[] = "/org/freedesktop/systemd1/unit/tailnova_2dcore_2eservice";
 
-constexpr bool officialConflict(std::string_view active,std::string_view policy){
+// UnitFileState is only startup policy. A stopped, enabled official service
+// cannot conflict with TailNova until it really becomes active/changing.
+constexpr bool officialConflict(std::string_view active){
     return active=="active"||active=="activating"||active=="deactivating"||active=="reloading"||
-           policy=="enabled"||policy=="enabled-runtime";
+           active=="refreshing"||active=="maintenance";
 }
 Backend activeBackend();
 bool officialServiceConflict();

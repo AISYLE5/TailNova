@@ -2,6 +2,7 @@
 // Real desktop sockets and protocol, with loopback peers and an in-memory clipboard.
 #include "../../../desktop/common/protocol.hpp"
 #include "../../../desktop/common/progress.hpp"
+#include "../../../desktop/common/jobs.hpp"
 #include "mock-daemon.hpp"
 #include <cstdio>
 #include <future>
@@ -11,6 +12,7 @@
 
 namespace tn {
 thread_local bool receiving = false;
+thread_local unsigned receiverIndex=2;
 #ifdef _WIN32
 std::atomic_bool locked = false;
 HANDLE stopping = nullptr;
@@ -26,7 +28,7 @@ Adapter tailAdapter() {
     require(GetBestInterface(htonl(INADDR_LOOPBACK), &loopback) == NO_ERROR);
     index = loopback;
 #endif
-    return {receiving ? "127.0.0.2" : "127.0.0.1", index};
+    return {receiving ? "127.0.0."+std::to_string(receiverIndex) : "127.0.0.1", index};
 }
 
 #ifdef _WIN32
@@ -35,9 +37,11 @@ Backend activeBackend() {return Backend::Private;}
 
 Network localStatus(Deadline until) {
     require(nowMs() < until);
-    return receiving
-        ? parseStatus(R"({"BackendState":"Running","Self":{"ID":"b","UserID":42,"Online":true,"TailscaleIPs":["127.0.0.2"]},"Peer":{"a":{"ID":"a","UserID":42,"OS":"windows","Online":true,"TailscaleIPs":["127.0.0.1"]}}})")
-        : parseStatus(R"({"BackendState":"Running","Self":{"ID":"a","UserID":42,"Online":true,"TailscaleIPs":["127.0.0.1"]},"Peer":{"b":{"ID":"b","UserID":42,"OS":"linux","Online":true,"TailscaleIPs":["127.0.0.2"]}}})");
+    if(receiving){
+        if(receiverIndex==3)return parseStatus(R"({"BackendState":"Running","Self":{"ID":"c","UserID":42,"Online":true,"TailscaleIPs":["127.0.0.3"]},"Peer":{"a":{"ID":"a","UserID":42,"OS":"windows","Online":true,"TailscaleIPs":["127.0.0.1"]}}})");
+        return parseStatus(R"({"BackendState":"Running","Self":{"ID":"b","UserID":42,"Online":true,"TailscaleIPs":["127.0.0.2"]},"Peer":{"a":{"ID":"a","UserID":42,"OS":"windows","Online":true,"TailscaleIPs":["127.0.0.1"]}}})");
+    }
+    return parseStatus(R"({"BackendState":"Running","Self":{"ID":"a","UserID":42,"Online":true,"TailscaleIPs":["127.0.0.1"]},"Peer":{"b":{"ID":"b","UserID":42,"OS":"linux","Online":true,"TailscaleIPs":["127.0.0.2"]},"c":{"ID":"c","UserID":42,"OS":"android","Online":true,"TailscaleIPs":["127.0.0.3"]},"d":{"ID":"d","HostName":"Offline test","UserID":42,"OS":"linux","Online":false,"TailscaleIPs":["127.0.0.4"]}}})");
 }
 } // namespace tn
 
@@ -57,15 +61,15 @@ void closeSocket(SocketId fd) {
 #endif
 }
 
-void receive(std::promise<void>& ready,std::promise<void>* pending=nullptr) {
-    receiving = true;
+void receive(std::promise<void>& ready,std::promise<void>* pending=nullptr,unsigned which=2) {
+    receiving = true;receiverIndex=which;
     SocketId server = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     require(server != SocketId(-1));
     Finally cleanup{[&] { closeSocket(server); }};
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(clipPort);
-    addr.sin_addr.s_addr = htonl(0x7f000002);
+    addr.sin_addr.s_addr = htonl(0x7f000000|which);
     int reuse = 1;
     require(!setsockopt(server, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<char*>(&reuse), sizeof reuse));
     require(!bind(server, reinterpret_cast<sockaddr*>(&addr), sizeof addr) && !listen(server, 1));
@@ -149,6 +153,36 @@ int main(int argc, char** argv) {
                 require(cancel->snapshot().phase==SendPhase::Cancelled);
                 peer.get();
                 puts("ok: cancel closes the pending clipboard connection without sending the body");
+
+                // Two independent real loopback recipients, one offline
+                // destination and one cancelled task share a captured snapshot.
+                std::promise<void> leftReady,rightReady;
+                auto l=leftReady.get_future(),r=rightReady.get_future();
+                auto left=std::async(std::launch::async,[&]{receive(leftReady,nullptr,2);});
+                auto right=std::async(std::launch::async,[&]{receive(rightReady,nullptr,3);});
+                require(l.wait_for(std::chrono::seconds(3))==std::future_status::ready&&
+                    r.wait_for(std::chrono::seconds(3))==std::future_status::ready);
+                l.get();r.get();
+                auto offline=book.add(item),first=book.add(item),second=book.add(item),skipped=book.add(item);
+                skipped->requestCancel();
+                Job batch;batch.item=item;
+                batch.recipients={{"42:d",offline},{"42:b",first},{"42:e",skipped},{"42:c",second}};
+                bool rejected=false;
+                try{
+                    batch.deliverRecipients([&](const string& key,const std::shared_ptr<SendProgress>& task){
+                        if(!task->preparing())return false;
+                        try{
+                            require(sendText(key,batch.item.text,task.get()));
+                            task->complete();return true;
+                        }catch(...){task->fail(TN_TEXT("Delivery unavailable"));throw;}
+                    });
+                }catch(const Error&){rejected=true;}
+                left.get();right.get();
+                require(rejected&&offline->snapshot().phase==SendPhase::Failed&&offline->snapshot().target==TN_TEXT("Offline test")&&
+                   skipped->snapshot().phase==SendPhase::Cancelled&&
+                   first->snapshot().phase==SendPhase::Complete&&second->snapshot().phase==SendPhase::Complete&&
+                   first->snapshot().sent==message.size()&&second->snapshot().sent==message.size());
+                puts("ok: one clipboard snapshot reaches two loopback recipients; offline and cancelled destinations remain independent");
             }
         }
         puts("PASS desktop-transfer");

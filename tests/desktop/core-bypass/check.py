@@ -40,7 +40,7 @@ def check(source, system, gofmt):
     # requires a caller-specified already cached checkout, no downloads.
     if not (source / "go.mod").read_text("utf8").startswith("module tailscale.com\n"):
         raise ValueError("not a Tailscale source checkout")
-    for field in ("bypassOverlaySHA256", "bypassSHA256", "bypassRouterSHA256"):
+    for field in ("bypassOverlaySHA256", "bypassSHA256", "bypassRouterSHA256", "conflictGuardSHA256"):
         assert field in lock
     files = overlays(source, system)
     assert "TailNovaBypassRoutes []netip.Prefix" in files["ipn/prefs.go"]
@@ -52,7 +52,7 @@ def check(source, system, gofmt):
         for name, text in files.items():
             if name.endswith(".go"):
                 subprocess.run([str(gofmt)], input=text.encode("utf8"), stdout=subprocess.DEVNULL, check=True)
-        for path in (ROOT / "desktop/common/core-bypass.go", ROOT / "desktop/common/core-bypass-router.go", HERE / "prefs.go.fixture", HERE / "router.go.fixture"):
+        for path in (ROOT / "desktop/common/core-bypass.go", ROOT / "desktop/common/core-bypass-router.go", HERE / "prefs.go.fixture", HERE / "router.go.fixture", ROOT / "desktop" / system / "core-conflict.go", HERE.parent / "core-conflict" / (system + ".go.fixture")):
             subprocess.run([str(gofmt)], input=path.read_bytes(), stdout=subprocess.DEVNULL, check=True)
     print(f"PASS {system}: exact core overlays, cache identity and Go source syntax")
     return files
@@ -80,14 +80,20 @@ def tests(source, system, files, go, go_test=False, cli_build=False):
                 (ROOT / "desktop/common/core-bypass-router.go", "wgengine/router/tailnova_bypass.go"),
                 (HERE / "prefs.go.fixture", "ipn/ipnlocal/tailnova_bypass_test.go"),
                 (HERE / "router.go.fixture", "wgengine/router/tailnova_bypass_test.go"),
-                (ROOT / "desktop/common/accountflow.go", "cmd/tailscale/cli/tailnova_account.go")]
+                (ROOT / "desktop/common/accountflow.go", "cmd/tailscale/cli/tailnova_account.go"),
+                (ROOT / "desktop" / system / "core-conflict.go", "cmd/tailscaled/tailnova_conflict_" + system + ".go"),
+                (HERE.parent / "core-conflict" / (system + ".go.fixture"), "cmd/tailscaled/tailnova_conflict_" + system + "_test.go")]
         if system == "windows":
             copy.append((ROOT / "desktop/windows/core-drive.go", "cmd/tailscaled/tailnova_drive_windows.go"))
         for src, dest in copy:
             shutil.copyfile(src, stage / dest)
-        pattern = "^TestTailNova(Bypass|DriveProfileRegistration)" if system == "windows" else "^TestTailNovaBypass"
+        pattern = "^TestTailNova(Bypass|DriveProfileRegistration|Conflict)" if system == "windows" else "^TestTailNova(Bypass|Conflict)"
         if go_test:
-            subprocess.run([str(go), "test", "-p=1", "-count=1", "-timeout=120s", "-mod=readonly", "-tags=ts_omit_clientupdate", "-run", pattern, "./ipn/ipnlocal", "./wgengine/router"], cwd=stage, env=offline_env(), check=True)
+            packages = ["./ipn/ipnlocal", "./wgengine/router", "./cmd/tailscaled", "./net/dns"]
+            if system == "linux":
+                packages += ["./util/linuxfw", "./wgengine/router/osrouter"]
+            subprocess.run([str(go), "test", "-p=1", "-count=1", "-timeout=120s", "-mod=readonly",
+                            "-tags=ts_omit_clientupdate", "-run", pattern, *packages], cwd=stage, env=offline_env(), check=True)
         if cli_build:
             subprocess.run([str(go), "build", "-p=1", "-mod=readonly", "-tags=ts_omit_clientupdate", "-o", str(Path(tmp) / ("tailscale.exe" if system == "windows" else "tailscale")), "./cmd/tailscale"], cwd=stage, env=offline_env(), check=True)
             print(f"PASS {system}: private CLI compiles")

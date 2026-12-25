@@ -1,19 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 #include "native.hpp"
+#include "../common/theme.hpp"
 #include <d2d1.h>
 #include <dwrite.h>
 
 namespace tn::visual {
 using Rect=D2D1_RECT_F;
-struct Color {
-    unsigned bg,panel,ink,muted,line,accent,tint,button,hoverButton,onButton,good,bad;
-};
-// The only chromatic roles are connection/error indicators. Controls stay neutral.
-inline constexpr Color day{0xffffff,0xf6f6f6,0x191919,0x595959,0xe5e5e5,0x343434,0xececec,
-                    0x303030,0x494949,0xffffff,0x187546,0xb3292d};
-inline constexpr Color night{0x000000,0x181818,0xf5f5f5,0xb8b8b8,0x383838,0xe2e2e2,0x383838,
-                      0xe2e2e2,0xffffff,0x191919,0x61d399,0xff8689};
+using Color=ui::Palette;
+inline constexpr Color day=ui::light,night=ui::dark;
 inline bool isDark() {
     DWORD light=1,n=sizeof light;
     RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
@@ -31,7 +26,7 @@ inline unsigned systemRole(int index){
 inline Color palette(bool dark){
     if(!contrastMode())return dark?night:day;
     auto bg=systemRole(COLOR_WINDOW),fg=systemRole(COLOR_WINDOWTEXT),sel=systemRole(COLOR_HIGHLIGHT);
-    return {bg,bg,fg,fg,fg,fg,systemRole(COLOR_BTNFACE),sel,sel,systemRole(COLOR_HIGHLIGHTTEXT),fg,fg};
+    return {bg,bg,fg,fg,fg,fg,systemRole(COLOR_BTNFACE),sel,sel,systemRole(COLOR_HIGHLIGHTTEXT),fg,fg,bg};
 }
 inline wstring keyLabel(DWORD code) {
     if (!code) return tr(L"已停用",L"Disabled");

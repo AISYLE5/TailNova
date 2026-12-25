@@ -45,9 +45,38 @@ for operation, name, value, shown, expected in [
         assert (a[0],a[3])==expected[:2] and a[1]==d.SHARES_PATH
         body=a[2].decode()
         assert (body if a[0]=="DELETE" else json.loads(body))==expected[2]
-with tempfile.TemporaryDirectory() as tmp,user(),patch.object(d,"local_snapshot",return_value=("1:n1",{},"",{"drive:share"})),patch.object(d,"checked_state",return_value=state()),patch.object(d,"ask",side_effect=["add",None]),patch.object(d,"dialog",return_value=tmp),patch.object(d,"share_name",return_value="docs"),patch.object(d,"confirm",return_value=True),patch.object(d,"mutate") as calls:
+with tempfile.TemporaryDirectory() as tmp,user(),patch.object(d,"local_snapshot",return_value=("1:n1",{},"",{"drive:share"})),patch.object(d,"checked_state",return_value=state()),patch.object(d,"ask",side_effect=["add",tmp,"docs",None]) as ask,patch.object(d,"mutate") as calls:
     d.main()
     calls.assert_called_once_with("1:n1","add","docs",str(Path(tmp).resolve()),{})
+    assert [call.args[0] for call in ask.call_args_list]==["workspace-local","pick-folder","add-form","workspace-local"]
+    assert ask.call_args_list[2].args[1:]==(str(Path(tmp).resolve()),[""])
+# Stop is immediate; cancelling the single explicit add form never mutates.
+shown={"docs":("/old","user")}
+with user(),patch.object(d,"local_snapshot",return_value=("1:n1",shown,"",{"drive:share"})),patch.object(d,"checked_state",return_value=state()),patch.object(d,"ask",side_effect=["stop:0",None]) as ask,patch.object(d,"mutate") as calls:
+    d.main()
+    assert [call.args[0] for call in ask.call_args_list]==["workspace-local","workspace-local"]
+    calls.assert_called_once_with("1:n1","stop","docs",None,shown)
+with tempfile.TemporaryDirectory() as tmp,user(),patch.object(d,"local_snapshot",return_value=("1:n1",{},"",{"drive:share"})),patch.object(d,"checked_state",return_value=state()),patch.object(d,"ask",side_effect=["add",tmp,None,None]),patch.object(d,"mutate") as calls:
+    d.main();calls.assert_not_called()
+with tempfile.TemporaryDirectory() as tmp,user(),patch.object(d,"local_snapshot",return_value=("1:n1",{},"",{"drive:share"})),patch.object(d,"checked_state",return_value=state()),patch.object(d,"choose_directory",return_value=tmp),patch.object(d,"ask",side_effect=["add","../bad","ok",None]),patch.object(d,"mutate") as calls:
+    d.main();calls.assert_not_called()
+with user(),patch.object(d,"local_snapshot",return_value=("1:n1",{},"",{"drive:share"})),patch.object(d,"checked_state",return_value=state()),patch.object(d,"ask",side_effect=["add",None,None]),patch.object(d,"mutate") as calls:
+    # The system picker can be cancelled without revealing or publishing a folder.
+    d.main();calls.assert_not_called()
+if d.os.name!="nt":
+    with tempfile.TemporaryDirectory() as tmp,user(),patch.object(d,"local_snapshot",return_value=("1:n1",{},"",{"drive:share"})),patch.object(d,"checked_state",return_value=state()),patch.object(d,"ask",side_effect=["add","ok",None]),patch.object(d,"mutate") as calls:
+        root=Path(tmp);a=root/"original";b=root/"other";a.mkdir();b.mkdir()
+        chosen=root/"selected";chosen.symlink_to(a,target_is_directory=True)
+        def changed(*_):
+            chosen.unlink();chosen.symlink_to(b,target_is_directory=True);return "docs"
+        with patch.object(d,"choose_directory",return_value=str(chosen)),patch.object(d,"share_form",side_effect=changed):
+            d.main()
+        calls.assert_not_called()
+with patch.object(d,"checked_state",return_value=state()),patch.object(d,"list_shares",return_value={"docs":("/changed","user")}),patch.object(d,"local_request") as calls:
+    try:d.mutate("1:n1","stop","docs",None,shown)
+    except ValueError:pass
+    else:raise AssertionError("stale path accepted")
+    calls.assert_not_called()
 with user(),patch.object(d,"local_snapshot",return_value=(None,{},"",None)),patch.object(d,"ask",side_effect=["advanced",None]),patch.object(d,"shell") as called:
     d.main();called.assert_not_called()
 # Exercise actual Unix socket framing against an isolated local fixture.

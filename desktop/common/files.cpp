@@ -103,7 +103,10 @@ bool sendFiles(const Payload& item,const string& key,std::shared_ptr<SendProgres
     for(auto& file:files){
         if(progress)progress->checkCancelled();
         auto net=status();auto peer=net.find(key);
-        if(!peer&&!confirmed)return false;
+        if(!peer&&!confirmed){
+            if(progress)if(auto* display=net.offlineDisplayPeer(key))progress->target(display->name);
+            return false;
+        }
         require(peer);checkedAdapter(net,*peer);
         auto colon=peer->key.find(':');require(colon!=string::npos);
         auto stable=peer->key.substr(colon+1);

@@ -252,6 +252,24 @@ type Service interface {
 	healthy() error
 }
 
+// A platform returns this only after positively identifying an official
+// service conflict and ensuring that our own service is stopped. It is not a
+// successful health check; the new files can still be installed safely.
+var errCoreConflict = errors.New("bundled core paused by official Tailscale")
+var errCoreStopped = errors.New("bundled core stopped normally")
+
+func resumeCore(s Service, verify bool) error {
+	err := s.start()
+	if err == nil && verify {
+		err = s.healthy()
+	}
+	if errors.Is(err, errCoreConflict) || errors.Is(err, errCoreStopped) {
+		fmt.Fprintln(os.Stderr, err)
+		return nil // deliberately remains stopped; never restart old core
+	}
+	return err
+}
+
 func swap(root, stage string, s Service) error {
 	cur, old := filepath.Join(root, "core"), filepath.Join(root, ".core-previous")
 	if _, e := os.Lstat(old); e == nil {
@@ -270,7 +288,7 @@ func swap(root, stage string, s Service) error {
 	}
 	restart := func(cause error) error {
 		if live {
-			if x := s.start(); x != nil {
+			if x := resumeCore(s, false); x != nil {
 				return fmt.Errorf("%v; restarting previous service failed: %w", cause, x)
 			}
 		}
@@ -294,10 +312,7 @@ func swap(root, stage string, s Service) error {
 		return restart(e)
 	}
 	if live {
-		e = s.start()
-		if e == nil {
-			e = s.healthy()
-		}
+		e = resumeCore(s, true)
 		if e != nil {
 			if x := recoverCore(root, s); x != nil {
 				return fmt.Errorf("update failed: %v; rollback failed: %w", e, x)
@@ -336,10 +351,7 @@ func recoverCore(root string, s Service) error {
 			return e
 		}
 		if live {
-			if e = s.start(); e != nil {
-				return e
-			}
-			if e = s.healthy(); e != nil {
+			if e = resumeCore(s, true); e != nil {
 				return e
 			}
 		}
@@ -368,10 +380,7 @@ func recoverCore(root string, s Service) error {
 		return e
 	}
 	if live {
-		if e = s.start(); e != nil {
-			return e
-		}
-		if e = s.healthy(); e != nil {
+		if e = resumeCore(s, true); e != nil {
 			return e
 		}
 	}

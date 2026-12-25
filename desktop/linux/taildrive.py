@@ -33,16 +33,11 @@ def ask(kind,title,choices=()):
     except (ValueError,UnicodeError):raise SystemExit("Invalid UI reply")
 
 
-def dialog(*args):
-    if "--file-selection" in args:
-        # OS folder picker only. TailNova navigation, text entry and confirms stay inline.
-        p=subprocess.run(["/usr/bin/zenity","--title=TailNova · Taildrive",*args],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,text=True)
-        return p.stdout.rstrip("\r\n") if p.returncode==0 else None
-    if "--entry" in args:return ask("entry",next(x[7:] for x in args if x.startswith("--text=")))
-    raise ValueError("Unsupported form")
+def choose_directory():
+    # GTK owns the native folder picker; helper receives only the selected path.
+    return ask("pick-folder",tr("选择要共享的文件夹","Choose a directory to share"))
 
 def info(text):ask("info",text)
-def confirm(text):return ask("confirm",text)=="yes"
 class LocalHTTP(http.client.HTTPConnection):
     def __init__(self,path):
         super().__init__("local-tailscaled.sock",timeout=5)
@@ -141,10 +136,12 @@ def mutate(scope,action,name,value,current):
     else:raise ValueError("Invalid share action")
 
 def good_name(n):return bool(n and len(n)<=128 and n==n.strip() and re.fullmatch(r"[a-z0-9_() ]+",n))
-def share_name():
-    n=dialog("--entry","--text="+tr("共享名称：小写英文字母、数字、空格、下划线或括号","Share name: lowercase letters, digits, spaces, underscores or parentheses"))
+def share_form(kind,path,previous=""):
+    # A non-null valid name is the explicit response to the visible UI form.
+    n=ask(kind,path,[previous])
     if n is not None and not good_name(n):raise ValueError(tr("名称格式无效。","Invalid share name."))
     return n
+
 CONSOLE="https://console.tailscale.com/admin/acls/file"
 
 def local_snapshot():
@@ -191,18 +188,23 @@ def main():
             if not can_share:continue
             scope,caps=checked_state(shown_scope,"drive:share")
             if action=="add":
-                folder=dialog("--file-selection","--directory","--title="+tr("选择要共享的目录","Choose a directory to share"))
+                folder=choose_directory()
                 if not folder:continue
-                n=share_name()
+                directory=Path(folder).resolve(strict=True)
+                if not directory.is_dir():raise ValueError(tr("请选择本地文件夹。","Choose a local folder."))
+                observed=directory.stat()
+                n=share_form("add-form",str(directory))
                 if n is None:continue
-                if confirm(tr("共享以下目录？哪些设备能查看或修改取决于网络管理员设置的权限，本机无法列出完整名单。","Share this folder? The network administrator sets who can view or edit it. This device cannot list every permitted recipient.")+"\n"+folder+"\n→ "+n):
-                    directory=Path(folder).resolve(strict=True)
-                    if not directory.is_dir():raise ValueError(tr("请选择本地文件夹。","Choose a local folder."))
-                    mutate(scope,"add",n,str(directory),current)
+                resolved=Path(folder).resolve(strict=True)
+                latest=resolved.stat()
+                if (resolved!=directory or not resolved.is_dir() or
+                    (observed.st_dev,observed.st_ino)!=(latest.st_dev,latest.st_ino)):
+                    raise ValueError(tr("文件夹已变更，请重新选择。","Folder changed. Choose it again."))
+                mutate(scope,"add",n,str(resolved),current)
             elif action=="rename":
-                n=share_name()
-                if n is not None:mutate(scope,"rename",selected,n,current)
-            elif action=="stop" and confirm(tr("停止共享但保留文件：","Stop sharing but keep files:")+" "+selected):
+                n=share_form("rename-form",current[selected][0],selected)
+                if n is not None and n!=selected:mutate(scope,"rename",selected,n,current)
+            elif action=="stop":
                 mutate(scope,"stop",selected,None,current)
         except (ValueError,OSError,TypeError) as e:info(str(e))
 if __name__=="__main__":main()

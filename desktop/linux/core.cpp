@@ -13,13 +13,16 @@ namespace tn { void watchStatus(int cancel,const std::function<void(StatusEvent,
 #endif
 
 namespace tn {
-Core::Core(GtkApplication* app)
+Core::Core(GtkApplication* app,std::function<void(const Job&)> delivery)
     : app(app),progress(app),
       settings(loadSettings()),
-      queue([](const Job& job) { if (!stopped()) job.deliver(); },
+      queue(delivery?delivery:std::function<void(const Job&)>([](const Job& job) { if (!stopped()) job.deliver(); }),
             [this](const string& why) { sendFailed(why); }),
       listener([this](ClipboardMessage message) { return commitClipboard(std::move(message)); },
                [this](const string& why) { notify(why, tr("剪贴板", "Clipboard"), true); }) {
+    // An injected delivery runs only the existing queue (the isolated GTK test
+    // uses this without starting system watchers, collectors or network services).
+    if(delivery)queue.start();
     shortcutText = acceleratorLabel(settings.hotkey);
     if(app)g_object_set_data(G_OBJECT(app),"tn-background-core",this);
 }
@@ -33,7 +36,7 @@ constexpr const char* managerIface="org.freedesktop.systemd1.Manager";
 constexpr const char* dbusName="org.freedesktop.DBus";
 bool watchedUnit(const char* unit){return !strcmp(unit,"tailscaled.service")||!strcmp(unit,"tailnova-core.service");}
 bool watchedProperty(const char* key){
-    return !strcmp(key,"LoadState")||!strcmp(key,"ActiveState")||!strcmp(key,"UnitFileState")||
+    return !strcmp(key,"LoadState")||!strcmp(key,"ActiveState")||
            !strcmp(key,"NeedDaemonReload")||!strcmp(key,"InvocationID");
 }
 
@@ -195,7 +198,6 @@ void Core::refresh(bool quiet,bool all) {
 void Core::networkResult(ui::Devices result,bool withPrefs) {
     refreshing = false;
     model = std::move(result);
-    model.select(settings.defaultPeer);
     applyNetworkUi();
     picker.devicesUpdated(model);
     if(networkPage&&!withPrefs)refresh(true);
@@ -231,64 +233,121 @@ void Core::sendFailed(const string& why) {
            tr("发送失败", "Send failed"), true);
 }
 
-void Core::setDefaultPeer(const string& key) {
-    if (key == settings.defaultPeer) return;
-    try {
-        auto updated = settings;
-        updated.defaultPeer = key;
-        saveSettings(updated);
-        settings = std::move(updated);
-        model.select(key);
-    } catch (const Error& error) {
-        notify(error.what(), title, true);
-    }
+void Core::setSendMode(SendMode mode){
+    if(updatingUi||quitting)return;
+    if(settings.sendMode!=mode)try{
+        auto updated=settings;updated.sendMode=mode;saveSettings(updated);settings=std::move(updated);
+    }catch(const Error& e){notify(e.what(),title,true);}
+    // Changing mode never alters the saved switches; clicking the active mode
+    // again must not leave both choices visually off.
     applyNetworkUi();
 }
 
-void Core::queuePayload(Payload payload, const string& destination) {
-    auto task=progress.add(payload);
+
+void Core::setPeerChecked(const string& key,bool checked) {
+    if(updatingUi||quitting)return;
+    // A stable row must correspond to a currently displayed trusted device.
+    bool known=false;
+    for(int i=0;i<model.totalCount();++i)if(auto* d=model.device(i);d&&d->key==key){known=true;break;}
+    if(!known)return;
     try {
-        queue.push(Job{std::move(payload),destination,task});
-    }catch(const std::exception& exc){
-        task->fail(exc.what());sendFailed(exc.what());
-    }catch(...){task->fail(ui::transferFailed.get());sendFailed({});}
+        auto updated=settings;
+        const bool was=containsPeerKey(updated.selectedPeers,key);
+        if(was!=checked){
+            if(!togglePeerKey(updated.selectedPeers,key,checked)){
+                toast(tr("已达到可勾选设备数量上限。","The device selection limit has been reached."),true);
+            }else{
+                saveSettings(updated);
+                settings=std::move(updated);
+            }
+        }
+    }catch(const Error& e){notify(e.what(),title,true);}
+    applyNetworkUi();
+}
+
+void Core::clearPeerSelection(){
+    if(quitting||settings.selectedPeers.empty())return;
+    try{
+        auto updated=settings;updated.selectedPeers.clear();saveSettings(updated);settings=std::move(updated);
+    }catch(const Error& e){notify(e.what(),title,true);}
+    applyNetworkUi();
+}
+
+void Core::queuePayload(Payload payload,const string& destination) {
+    queuePayload(std::move(payload),PeerKeys{destination});
+}
+void Core::queuePayload(Payload payload,const PeerKeys& destinations) {
+    if(destinations.empty()||quitting||locked)return;
+    // One immutable clipboard/file snapshot, with independent progress and cancellation
+    // for each recipient. Transport revalidates the stable key immediately before sending.
+    Job job;job.item=std::move(payload);
+    try {
+        for(const auto& key:destinations){
+            auto task=progress.add(job.item);
+            auto name=key;
+            for(int i=0;i<model.totalCount();++i)if(auto* d=model.device(i);d&&d->key==key){
+                name=d->name.empty()?d->label:d->name;break;
+            }
+            task->target(name);
+            job.recipients.push_back({key,task});
+        }
+        // Retain progress handles until admission succeeds; the queue accepts one batch.
+        auto recipients=job.recipients;
+        try{queue.push(std::move(job));}
+        catch(const std::exception& exc){
+            for(auto& r:recipients)if(r.progress)r.progress->fail(exc.what());
+            sendFailed(exc.what());
+        }catch(...){
+            for(auto& r:recipients)if(r.progress)r.progress->fail(ui::transferFailed.get());
+            sendFailed({});
+        }
+    }catch(const std::exception& exc){job.failAll(exc.what());sendFailed(exc.what());}
+    catch(...){job.failAll(ui::transferFailed.get());sendFailed({});}
 }
 
 void Core::requestSend(PathList paths, const string& token) {
-    if (quitting || locked) return;
-    if (settings.defaultPeer.empty()) {
-        if (picker.open(std::move(paths), token)) refresh(true);
+    if(quitting||locked||(paths.empty()&&clipboardPending))return;
+    // Choose-each-time deliberately ignores remembered switches; checked mode
+    // never falls back to a picker when its recipient list is empty.
+    if(settings.sendMode==SendMode::ChooseEachTime){
+        if(picker.open(std::move(paths),token)){
+            // A visible Home already has a useful device model; don't leave the
+            // picker blank during a fresh LocalAPI read.
+            if(windowVisible()&&model.available())picker.devicesUpdated(model);
+            refresh(true);
+        }
         return;
     }
-    if (!paths.empty()) {
-        Payload payload;
-        payload.paths = std::move(paths);
-        queuePayload(std::move(payload), settings.defaultPeer);
+    auto destinations=settings.selectedPeers; // immutable recipients for this action
+    if(destinations.empty()){showNoCheckedRecipients();return;}
+    if(!paths.empty()){
+        Payload payload;payload.paths=std::move(paths);
+        queuePayload(std::move(payload),destinations);
         return;
     }
 #ifdef GDK_WINDOWING_WAYLAND
-    if(GDK_IS_WAYLAND_DISPLAY(gdk_display_get_default()) &&
-       (!window||!gtk_window_is_active(window))) {
-        // Use a short-lived, visible surface for the compositor-authorized
-        // clipboard read; the preferences window stays exactly as it was.
-        picker.open({}, token, settings.defaultPeer);
+    if(GDK_IS_WAYLAND_DISPLAY(gdk_display_get_default())&&(!window||!gtk_window_is_active(window))){
+        // Wayland provides clipboard offers to the active surface only.
+        // The temporary surface captures ONCE for all checked destinations.
+        picker.open({},token,std::move(destinations));
         return;
     }
 #endif
-    captureClipboard(settings.defaultPeer);
+    captureClipboard(destinations);
 }
 
-void Core::captureClipboard(const string& destination) {
-    if (clipboardPending) return;
-    clipboardPending = true;
-    tn::captureClipboard([this,life=lifetime(),destination](Payload payload,string error) {
+void Core::captureClipboard(const PeerKeys& destinations) {
+    if(clipboardPending||destinations.empty())return;
+    clipboardPending=true;
+    tn::captureClipboard([this,life=lifetime(),destinations](Payload payload,string error){
         if(!life.lock()||quitting)return;
         clipboardPending=false;
-        if (!error.empty()) {
-            notify(error, tr("发送失败", "Send failed"), true);
+        if(locked)return;
+        if(!error.empty()){
+            notify(error,tr("发送失败","Send failed"),true);
             return;
         }
-        queuePayload(std::move(payload), destination);
+        queuePayload(std::move(payload),destinations);
     });
 }
 
@@ -375,7 +434,15 @@ void Core::queryBackend(){
 void Core::applyBackend(Backend current,const Adapter& adapter,bool conflict){
     if(serviceConflict!=conflict){
         serviceConflict=conflict;applyNetworkUi();
-        if(conflict)notify(ui::conflictWarning.get(),title,true);
+        if(conflict&&app){
+            const string message=string(ui::conflictWarning.get())+" "+tr("请在主页查看并复制恢复命令。","See Home for the recovery commands.");
+            toast(message,true);
+            auto* note=g_notification_new(title);
+            g_notification_set_body(note,message.c_str());
+            g_notification_set_default_action(note,"app.show-recovery");
+            g_notification_add_button(note,tr("查看恢复命令","Show recovery commands"),"app.show-recovery");
+            g_application_send_notification(G_APPLICATION(app),"service-conflict",note);g_object_unref(note);
+        }else if(app)g_application_withdraw_notification(G_APPLICATION(app),"service-conflict");
     }
     bool changed=source!=current;
     if(changed){

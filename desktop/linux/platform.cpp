@@ -112,8 +112,11 @@ Settings loadSettings() {
     GKeyFile* file = g_key_file_new();
     Finally free{[&] { g_key_file_free(file); }};
     if (!g_key_file_load_from_file(file, configFile().c_str(), G_KEY_FILE_NONE, nullptr)) return settings;
-    if (char* value = g_key_file_get_string(file, "general", "default_peer", nullptr)) {
-        if (validPeerKey(value)) settings.defaultPeer = value;
+    if(char* value=g_key_file_get_string(file,"general","selected_peers",nullptr)){
+        settings.selectedPeers=parsePeerKeys(value);g_free(value);
+    }
+    if(char* value=g_key_file_get_string(file,"general","send_mode",nullptr)){
+        settings.sendMode=!strcmp(value,"checked")?SendMode::Checked:SendMode::ChooseEachTime;
         g_free(value);
     }
     if (char* value = g_key_file_get_string(file, "general", "receive_dir", nullptr)) {
@@ -133,7 +136,8 @@ void saveSettings(const Settings& settings) {
     g_free(directory);
     GKeyFile* file = g_key_file_new();
     Finally free{[&] { g_key_file_free(file); }};
-    g_key_file_set_string(file, "general", "default_peer", settings.defaultPeer.c_str());
+    g_key_file_set_string(file, "general", "selected_peers", serializePeerKeys(settings.selectedPeers).c_str());
+    g_key_file_set_string(file,"general","send_mode",settings.sendMode==SendMode::Checked?"checked":"choose_each_time");
     g_key_file_set_string(file, "general", "receive_dir", settings.receiveDir.c_str());
     g_key_file_set_string(file, "general", "hotkey", settings.hotkey.c_str());
     GError* error = nullptr;

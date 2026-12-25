@@ -149,7 +149,10 @@ void SendProgress::bytes(size_t i,uint64_t count,std::optional<uint64_t> size,bo
             s.speed.reset();sampleAt=now;sampleBytes=s.sent;
         }else if(auto elapsed=now-*sampleAt;elapsed>=std::chrono::milliseconds(200)){
             auto rate=static_cast<long double>(s.sent-sampleBytes)/std::chrono::duration<long double>(elapsed).count();
-            s.speed=rate>=UINT64_MAX?UINT64_MAX:uint64_t(rate);
+            // 2^64 is exactly representable even when long double is IEEE double
+            // (Windows ARM64); converting UINT64_MAX to floating point can round up.
+            // Keep the integer conversion strictly below its exclusive upper bound.
+            s.speed=rate>=0x1p64L?UINT64_MAX:uint64_t(rate);
             sampleAt=now;sampleBytes=s.sent;
         }
         s.phase=(finished||(size&&s.sent>=*size))?SendPhase::Confirming:SendPhase::Sending;

@@ -217,9 +217,7 @@ final class ReceiveFolderOpener {
 	 * chosen local directory as a {@code path} extra instead of a SAF tree.
 	 */
 	static String pickedPath(Intent data) {
-		if (data == null || data.getExtras() == null) return null;
-		Object path = data.getExtras().get("path");
-		return path instanceof String ? (String) path : null;
+		return data == null ? null : data.getStringExtra("path");
 	}
 
 	private static boolean available(Context context, ComponentName component) {

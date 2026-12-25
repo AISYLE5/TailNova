@@ -10,6 +10,11 @@ int runApplication(int argc,wchar_t** argv) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if (FAILED(OleInitialize(nullptr))) return 1;
     Finally ole{[]{OleUninitialize();}};
+    if(argc==3 && (NativeView(argv[1])==L"--updater-prompt-info"||NativeView(argv[1])==L"--updater-prompt-confirm")){
+        NativeView lang(argv[2]);
+        if(lang!=L"zh"&&lang!=L"en")return 2;
+        return runUpdaterPrompt(NativeView(argv[1])==L"--updater-prompt-confirm",lang==L"zh");
+    }
     auto mode=command(argc,argv);
     if(argc==2||argc==3){
         NativeView flag(argv[1]);
@@ -30,10 +35,7 @@ int runApplication(int argc,wchar_t** argv) {
             ensureReceiver();
             dialog();
         } else if (mode==Command::SendClipboard) {
-            ensureReceiver();
-            auto receiver=FindWindowExW(HWND_MESSAGE,nullptr,L"TailNova.Receiver",shortcutName);
-            require(receiver && PostMessageW(receiver,WM_APP+8,0,0),
-                tr(L"后台接收器未就绪。",L"The background receiver is not ready."));
+            requestClipboardSend();
         } else if (mode==Command::SendFiles) {
             return sendFiles(argv+2,argv+argc);
         } else if (mode==Command::Quit) {

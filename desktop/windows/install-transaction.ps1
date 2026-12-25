@@ -64,7 +64,13 @@ function Resume-SetupService($State) {
     $mode=@{Auto='Automatic';Manual='Manual';Disabled='Disabled'}[[string]$State.Mode]
     if (!$mode) {throw 'Invalid prior service state'}
     Set-Service -Name $script:dedicated -StartupType $mode
-    if ($State.Running -and (Read-Scm $script:dedicated).State -ne 'Running') {Start-Service -Name $script:dedicated -ErrorAction Stop}
+    if ($State.Running -and (Read-Scm $script:dedicated).State -ne 'Running' -and !(Official-Conflict)) {
+        try {Start-Service -Name $script:dedicated -ErrorAction Stop} catch {
+            # Never restart a rolled-back older core while official Tailscale
+            # is active, including if the conflict arrived at the start call.
+            if (!(Official-Conflict)) {throw}
+        }
+    }
 }
 function Restore-SetupWork([string]$Root,[string]$Work) {
     Assert-SetupPath $Work

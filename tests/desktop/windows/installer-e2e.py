@@ -55,12 +55,12 @@ def main():
         assert lang in ('','1033','2052')
         if lang:nsi=nsi.replace('Function .onInit\n','Function .onInit\n  StrCpy $LANGUAGE '+lang+'\n')
         service=os.environ.get('TN_WIZARD_TEST_SERVICE','Conflict')
-        assert service in ('Conflict','Owned')
+        assert service in ('Conflict','ConflictStopped','Owned','OwnedStopped')
 
         for old,new,expected in [
                 ('RequestExecutionLevel admin','RequestExecutionLevel user',1),
                 ('SetCompressor /SOLID lzma','SetCompressor zlib',1),
-                ('"$PROGRAMFILES64\\TailNova"',f'"{install}"',3),
+                ('"$PROGRAMFILES64\\TailNova"',f'"{install}"',4),
                 ('$SMPROGRAMS',str(t/'programs'),3),
                 ('Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TailNova',key,1),
                 ('$DESKTOP',str(t/'desktop'),4),
@@ -114,7 +114,6 @@ function Publish-SetupFile($src,$dst,$bak) {
 }
 try {
     switch ($Action) {
-        'Probe' {[Console]::Out.Write('@PROBE@')}
         'Install' {[Console]::Out.Write([string](Invoke-SetupTransaction $root $Payload))}
         'Remove' {$null=Invoke-SetupRemoval $root}
         'AddCli' {}
@@ -125,7 +124,7 @@ try {
     exit 0
 } catch {[Console]::Error.WriteLine($_.Exception.Message);exit 1}
 """
-        (t/'core-service.ps1').write_text(isolated.replace('@ROOT@',str(install).replace("'","''")).replace('@SERVICE@',service).replace('@PROBE@','Conflict' if service=='Conflict' else 'Absent'),'utf-8')
+        (t/'core-service.ps1').write_text(isolated.replace('@ROOT@',str(install).replace("'","''")).replace('@SERVICE@','ConflictStopped' if service=='Conflict' else service),'utf-8')
         setup=t/'fixture.exe'
         gui=ROOT/('build/native-arm64' if arch=='arm64' else 'build/native')/'TailNova.exe'
         def compile_fixture(target,file):
@@ -180,7 +179,7 @@ try {
             mode=args.mode
             finish=args.finish
             if args.wizard:
-                # An optional UI driver exercises Welcome -> Install -> Finish.
+                # An optional UI driver exercises Install options -> Progress -> Finish.
                 capture = ROOT/'build/diagnostics/screenshots/windows'/f'wizard-{lang or "system"}-{service}-{mode}'/'welcome.png'
                 capture.parent.mkdir(parents=True,exist_ok=True)
                 sp.run([sys.executable,driver,DEDICATED,setup,capture,mode,finish,result],check=True,timeout=130)

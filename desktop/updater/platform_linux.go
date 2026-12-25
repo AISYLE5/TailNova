@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -75,9 +76,8 @@ func (s platformService) active() (bool, error) {
 	}
 	return st.running, nil
 }
-func (s platformService) stop() error    { return s.change(false) }
-func (s platformService) start() error   { return s.change(true) }
-func (s platformService) healthy() error { return s.check() }
+func (s platformService) start() error   { return s.operations().start(os.Stderr) }
+func (s platformService) healthy() error { return s.operations().check(os.Stderr) }
 
 func notice(zh bool, s string) {
 	exec.Command("/usr/bin/zenity", "--info", "--no-markup", "--title=TailNova", "--width=420", "--text="+s).Run()
@@ -229,27 +229,61 @@ func waitDaemonExit(image string) error {
 		time.Sleep(150 * time.Millisecond)
 	}
 }
-func (s platformService) change(on bool) error {
-	if on {
-		current, e := s.state()
-		if e != nil {
-			return e
-		}
-		if !current.present || !current.startable {
-			return missingCore
-		}
-		if _, e := systemctl("start", coreUnit); e != nil {
-			return e
-		}
-		current, e = s.state()
-		if e != nil {
-			return e
-		}
-		if !current.running {
-			return errors.New("TailNova core did not start")
-		}
-		return nil
+
+// Keep startup and health checks identical for the updater and package
+// configuration; only the destination for non-fatal diagnostics differs.
+type linuxServiceOperations struct {
+	command  func(...string) (string, error)
+	state    func() (unitState, error)
+	waitExit func() error
+	health   func(func() error) error
+}
+
+func (s platformService) operations() linuxServiceOperations {
+	return linuxServiceOperations{
+		command:  systemctl,
+		state:    s.state,
+		waitExit: func() error { return waitDaemonExit(s.daemonPath()) },
+		health:   func(check func() error) error { return privateHealth(s.root, check) },
 	}
+}
+
+func (s linuxServiceOperations) conflictStopped() error {
+	if err := s.waitExit(); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: resolve the official service conflict, then start TailNova manually / 请解决官方服务冲突后手动启动 TailNova", errCoreConflict)
+}
+
+func (s linuxServiceOperations) start(out io.Writer) error {
+	current, e := s.state()
+	if e != nil {
+		return e
+	}
+	if !current.present || !current.startable {
+		return missingCore
+	}
+	if !current.running && warnOfficialConflict(s.command, out) {
+		return s.conflictStopped()
+	}
+	_, startErr := s.command("start", coreUnit)
+	current, e = s.state()
+	if e != nil {
+		return e
+	}
+	if !current.running && coreConflictStopped(s.command, out) {
+		return s.conflictStopped()
+	}
+	if startErr != nil {
+		return startErr
+	}
+	if !current.running {
+		return errors.New("TailNova core did not start")
+	}
+	return nil
+}
+
+func (s platformService) stop() error {
 	st, e := s.inspectUnit()
 	if e != nil {
 		return e
@@ -268,13 +302,16 @@ func (s platformService) change(on bool) error {
 	}
 	return waitDaemonExit(s.daemonPath())
 }
-func (s platformService) check() error {
+func (s linuxServiceOperations) check(out io.Writer) error {
 	check := func() error {
 		st, e := s.state()
 		if e != nil {
 			return e
 		}
 		if !st.running {
+			if coreConflictStopped(s.command, out) {
+				return s.conflictStopped()
+			}
 			return errors.New("TailNova core is not running")
 		}
 		return nil
@@ -282,7 +319,10 @@ func (s platformService) check() error {
 	if e := check(); e != nil {
 		return e
 	}
-	if e := privateHealth(s.root, check); e != nil {
+	if e := s.health(check); e != nil {
+		if stateErr := check(); errors.Is(stateErr, errCoreConflict) {
+			return stateErr
+		}
 		return e
 	}
 	return check()
@@ -304,27 +344,63 @@ func packageServiceCLI(root string, args []string) int {
 	return 0
 }
 
-// Read-only conflict reporting; never alter official Tailscale.
-func warnOfficialConflict() {
-	out, e := systemctl("show", "-p", "ActiveState", "-p", "UnitFileState", "tailscaled.service")
-	if e != nil {
-		return
-	}
-	if strings.Contains(out, "ActiveState=active") || strings.Contains(out, "ActiveState=activating") ||
-		strings.Contains(out, "ActiveState=deactivating") || strings.Contains(out, "ActiveState=reloading") ||
-		strings.Contains(out, "UnitFileState=enabled") {
-		fmt.Fprintln(os.Stderr, "WARNING: Official Tailscale service conflict detected. Resolve it manually. / 警告：检测到官方 Tailscale 服务冲突，请自行处理。")
+// ActiveState is an observed unit state, not UnitFileState/startup policy.
+// Compare one complete systemctl value rather than searching for prefixes.
+func officialConflictState(active string) bool {
+	switch active {
+	case "active", "activating", "deactivating", "reloading", "refreshing", "maintenance":
+		return true
+	default:
+		return false
 	}
 }
 
+// Read-only conflict reporting; never alter either service's state or policy.
+// The package path discards diagnostics; the updater retains manual advice.
+// Inject the read-only query/output in tests so an actual systemd is not needed.
+func warnOfficialConflict(query func(...string) (string, error), out io.Writer) bool {
+	active, e := query("show", "--property=ActiveState", "--value", "tailscaled.service")
+	if e != nil || !officialConflictState(active) {
+		return false
+	}
+	fmt.Fprintln(out, "WARNING: The official Tailscale service is not fully stopped; TailNova will remain stopped. / 警告：官方 Tailscale 服务尚未完全停止，TailNova 将保持停止。")
+	fmt.Fprintln(out, "Stop the official service manually, then start TailNova manually: / 请手动停止官方服务，然后手动启动 TailNova：")
+	fmt.Fprintln(out, "sudo systemctl stop tailscaled.service")
+	fmt.Fprintln(out, "sudo systemctl start tailnova-core.service")
+	return true
+}
+
+// The core exits 78 after an observed conflict, and its sole ExecCondition
+// skips the start when admission is blocked. Read the latched result so an
+// official service that quickly stops cannot trigger an automatic retry.
+func coreConflictStopped(query func(...string) (string, error), out io.Writer) bool {
+	if warnOfficialConflict(query, out) {
+		return true
+	}
+	value, err := query("show", "-p", "Result", "-p", "ExecMainStatus", coreUnit)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(value, "\n") {
+		if line == "Result=exec-condition" || line == "ExecMainStatus=78" {
+			fmt.Fprintln(out, "TailNova startup blocked by service conflict safety; start TailNova manually after resolving the conflict. / TailNova 因服务冲突保护未启动，请解决冲突后手动启动。")
+			return true
+		}
+	}
+	return false
+}
+
 func (s platformService) packageService(action string) error {
+	return s.operations().packageService(action)
+}
+
+func (s linuxServiceOperations) packageService(action string) error {
 	switch action {
 	case "configure-fresh", "configure-upgrade":
-		if _, e := systemctl("daemon-reload"); e != nil {
+		if _, e := s.command("daemon-reload"); e != nil {
 			return e
 		}
-		warnOfficialConflict()
-		st, e := s.inspectUnit()
+		st, e := s.state()
 		if e != nil {
 			return e
 		}
@@ -332,20 +408,24 @@ func (s platformService) packageService(action string) error {
 			return missingCore
 		}
 		if action == "configure-fresh" {
-			if _, e := systemctl("enable", coreUnit); e != nil {
+			if _, e := s.command("enable", coreUnit); e != nil {
 				return e
 			}
-			if e := s.start(); e != nil {
+			if e := s.start(io.Discard); e != nil {
+				if errors.Is(e, errCoreConflict) {
+					return nil
+				}
 				return e
 			}
-			return s.healthy()
+			if e := s.check(io.Discard); !errors.Is(e, errCoreConflict) {
+				return e
+			}
+			return nil
 		}
-		if st.running {
-			fmt.Fprintln(os.Stderr, "TailNova: restart the bundled service manually when convenient to load the upgraded core. / TailNova：升级后请在方便时自行重启自带服务以加载新内核。")
-		}
+
 		return nil
 	case "remove":
-		st, e := s.inspectUnit()
+		st, e := s.state()
 		if e != nil {
 			return e
 		}
@@ -355,7 +435,7 @@ func (s platformService) packageService(action string) error {
 		if st.running {
 			return errors.New("stop tailnova-core.service manually before removing TailNova")
 		}
-		_, e = systemctl("disable", coreUnit)
+		_, e = s.command("disable", coreUnit)
 		return e
 	default:
 		return errors.New("unknown package service operation")

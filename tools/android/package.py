@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import zipfile
 
@@ -29,6 +30,14 @@ def argfile(work, name, files, *, quote=True):
     lines = [f'"{p.as_posix()}"' if quote else p.as_posix() for p in sorted(files)]
     (work / name).write_bytes(("\n".join(lines) + "\n").encode())
     return "@" + name
+
+
+def signer_java_options(java):
+    # apksigner's Conscrypt loads a JNI library. JDKs with the native-access
+    # option require this opt-in; older Java launchers (e.g. 11) reject it.
+    flag = "--enable-native-access=ALL-UNNAMED"
+    probe = subprocess.run([str(java), flag, "-version"], capture_output=True)
+    return [flag] if probe.returncode == 0 else []
 
 
 def build_apk(work, version, code):
@@ -73,7 +82,7 @@ def build_apk(work, version, code):
                           ("module-dex", (APP / "src/module/java",))):
         sources = shared + [file for root in roots for file in root.rglob("*.java")]
         output = work / (folder + "-classes")
-        run(javac, "-parameters", "-encoding", "UTF-8", "--release", "11", "-classpath", jar,
+        run(javac, "-parameters", "-encoding", "UTF-8", "--release", "11", "-Xlint:deprecation", "-classpath", jar,
             "-d", output, argfile(work, folder + "-sources.txt", sources), cwd=work)
         classes = output.rglob("*.class")
         (work / folder).mkdir()
@@ -91,7 +100,7 @@ def build_apk(work, version, code):
     align = require(bt / f"zipalign{EXE}")
     run(align, "-p", "4", "base.apk", "aligned.apk", cwd=work)
     apk = work / f"TailNova-{version}.apk"
-    sign = [java, "-jar", require(bt / "lib/apksigner.jar")]
+    sign = [java, *signer_java_options(java), "-jar", require(bt / "lib/apksigner.jar")]
     env = dict(os.environ)
     env["TAILNOVA_KS_PASS"] = ks_pass
     run(*sign, "sign", "--ks", key, "--ks-pass", "env:TAILNOVA_KS_PASS",

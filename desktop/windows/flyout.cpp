@@ -16,9 +16,11 @@ Rows devices(const ui::Devices& model) {
 }
 Rows tray(DWORD shortcut) {
     return {{0,Kind::Heading,L"TailNova",L""},
-            {ui::Open,Kind::Open,tr(L"打开主窗口",L"Open TailNova"),L""},
+            {ui::Open,Kind::Open,ui::tray[0].label.get(),L""},
             {ui::Send,Kind::Send,ui::send.get(),shortcut?keyLabel(shortcut):L""},
-            {ui::Progress,Kind::Progress,tr(L"发送进度",L"Send progress"),L""},
+            {ui::Files,Kind::Files,ui::sendFilesLabel.get(),L""},
+            {ui::ReceiveFolder,Kind::Folder,ui::openFolderLabel.get(),L""},
+            {ui::Progress,Kind::Progress,ui::progressLabel.get(),L""},
             {0,Kind::Divider,L"",L""},
             {ui::Quit,Kind::Quit,tr(L"退出",L"Quit TailNova"),L""}};
 }
@@ -32,10 +34,10 @@ int width(const Rows& rows){
 }
 int height(const Row& row){
     switch(row.kind){
-    case Kind::Heading:return 42;
+    case Kind::Heading:return 44;
     case Kind::Divider:return 9;
-    case Kind::Desktop:case Kind::Mobile:return 54;
-    default:return 38;
+    case Kind::Desktop:case Kind::Mobile:return 58;
+    default:return 40;
     }
 }
 namespace {
@@ -51,6 +53,8 @@ void glyph(Canvas& cv,Kind k,float x,float y,unsigned ink){
     case Kind::Send:line(1,8,16.5f,1.5f);line(16.5f,1.5f,11.5f,16.5f);
         line(11.5f,16.5f,7.5f,11);line(7.5f,11,1,8);line(7.5f,11,16.5f,1.5f);break;
     case Kind::Progress:box(1,3,17,15,2);line(4,9,12,9);break;
+    case Kind::Files:box(4,1,14,17,1);line(7,5,12,5);line(7,9,12,9);break;
+    case Kind::Folder:cv.folder(x,y,ink);break;
     case Kind::Quit:line(8,2,2,2);line(2,2,2,16);line(2,16,8,16);line(7,9,17,9);
         line(13,5,17,9);line(13,13,17,9);break;
     case Kind::Edit:line(3,13,13,3);line(13,3,16,6);line(16,6,6,16);line(6,16,2,17);line(2,17,3,13);break;
@@ -64,7 +68,7 @@ void glyph(Canvas& cv,Kind k,float x,float y,unsigned ink){
 }
 }
 void draw(Canvas& cv,HDC target,RECT r,UINT dpi,const Row& row,bool dark,bool selected){
-    const auto& c=dark?night:day;
+    const auto c=palette(dark);
     float w=(r.right-r.left)*96.f/dpi,h=(r.bottom-r.top)*96.f/dpi;
     cv.begin(target,r,float(dpi));
     cv.dc->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -79,10 +83,11 @@ void draw(Canvas& cv,HDC target,RECT r,UINT dpi,const Row& row,bool dark,bool se
         if(selected)cv.box({5,2,w-5,h-2},12,c.tint);
         if(row.kind==Kind::Desktop||row.kind==Kind::Mobile){
             const float top=(h-32)/2;
-            cv.box({14,top,46,top+32},8,selected?c.panel:c.bg);
+            cv.box({14,top,46,top+32},8,selected?c.panel:c.tint);
             glyph(cv,row.kind,21,top+7,c.accent);
-            cv.text(row.label,{56,5,w-14,h/2+3},c.ink,Canvas::Medium);
-            cv.text(row.detail,{56,h/2,w-14,h-5},c.muted,Canvas::Small);
+            cv.text(row.label,{56,5,w-28,h/2+3},c.ink,Canvas::Medium);
+            cv.text(row.detail,{56,h/2,w-28,h-5},c.muted,Canvas::Small);
+            cv.text(L"\uE76C",{w-26,0,w-8,h},c.muted,Canvas::Symbol,true);
         }else{
             glyph(cv,row.kind,15,(h-18)/2,c.accent);
             // Shortcuts keep their own lane; long localized labels are ellipsized.

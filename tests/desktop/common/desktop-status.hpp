@@ -69,6 +69,8 @@ inline void testPeerStatus() {
             "a":{"ID":"a","HostName":"test\u673a","UserID":9007199254740993,"OS":"android","Online":true,"TailscaleIPs":["::1","100.64.0.2"]},
             "b":{"ID":"b","UserID":9007199254740992,"OS":"android","Online":true,"TailscaleIPs":["100.64.0.3"]},
             "c":{"ID":"c","UserID":9007199254740993,"OS":"android","Online":false,"TailscaleIPs":["100.64.0.4"]},
+            "other-offline":{"ID":"other-offline","UserID":9007199254740992,"OS":"linux","Online":false,"TailscaleIPs":["100.64.0.11"]},
+            "tag-offline":{"ID":"tag-offline","UserID":9007199254740993,"OS":"linux","Tags":["tag:server"],"Online":false,"TailscaleIPs":["100.64.0.12"]},
             "win":{"ID":"win","UserID":9007199254740993,"OS":"Windows","Online":true,"TailscaleIPs":["100.64.0.9"]},
             "mac":{"ID":"mac","UserID":9007199254740993,"OS":"darwin","Online":true,"TailscaleIPs":["100.64.0.10"]},
             "d":{"ID":"d","UserID":9007199254740993,"OS":"linux","Online":true,"TailscaleIPs":["100.64.0.5"]},
@@ -83,6 +85,13 @@ inline void testPeerStatus() {
     require(!net.byAddress("100.64.0.3"));
     require(!net.byAddress("100.64.0.8"));
     require(net.peers.size() == 3);
+    require(net.offlinePeers.size()==1&&net.offlinePeers.front().key=="9007199254740993:c");
+    require(!net.find("9007199254740993:c")&&!net.byAddress("100.64.0.4"));
+    auto uiModel=ui::Devices::from(net);
+    require(uiModel.count()==3&&uiModel.totalCount()==4&&!uiModel.device(3)->online);
+    require(uiModel.device(3)->address==TN_TEXT("100.64.0.4")&&!uiModel.device(4));
+    require(uiModel.onlineSelection({"9007199254740993:c","9007199254740993:a","9007199254740992:b"})==
+        PeerKeys{"9007199254740993:a"});
     require(net.find("9007199254740993:a"));
     auto phone = net.find("9007199254740993:a");
     require(phone->android && phone->name == TN_TEXT("test机"));
@@ -164,12 +173,15 @@ inline void testNetworkPreferences() {
 }
 
 inline void testDesktopUi() {
-    constexpr ui::Control order[]={ui::Control::Account,ui::Control::Device,ui::Control::Folder,
-        ui::Control::Drive,ui::Control::Autostart,ui::Control::AppUpdate,ui::Control::CoreUpdate,ui::Control::Shortcut};
+    constexpr ui::Control order[]={ui::Control::Account,ui::Control::Folder,
+        ui::Control::Autostart,ui::Control::AppUpdate,ui::Control::CoreUpdate,ui::Control::Shortcut};
     static_assert(std::size(ui::settings)==std::size(order));
     for(size_t k=0;k<std::size(order);++k)require(ui::settings[k].control==order[k]);
     for(auto page:{ui::Page::Settings,ui::Page::Network}){
-        std::set<ui::Control> seen;int last=ui::headerHeight;
+        std::set<ui::Control> seen;int last=ui::sectionTop;
+        require(ui::sectionTop==12);
+        for(bool compact:{false,true})
+            require(ui::rowTop(page,ui::groups(page).front().controls.front(),compact)==ui::sectionTop+ui::groupTitleHeight);
         for(const auto& group:ui::groups(page)){
             require(!group.controls.empty()&&*group.title.get());
             for(auto control:group.controls){
@@ -179,8 +191,33 @@ inline void testDesktopUi() {
                 require(ui::rowTop(page,control,true)+ui::rowHeight(ui::rowFor(control),true)<=ui::sectionHeight(page,true));
             }
         }
-        require(seen.size()==size_t(page==ui::Page::Settings?7:ui::networkCount)&&last<ui::sectionHeight(page,false));
+        require(seen.size()==size_t(page==ui::Page::Settings?4:ui::networkCount)&&last<ui::sectionHeight(page,false));
+        if(page==ui::Page::Settings)require(!seen.contains(ui::Control::Folder)&&!seen.contains(ui::Control::Shortcut));
     }
+    // The warning is actionable and purely advisory; the command is a literal
+    // instruction for the user, not something the software executes.
+    auto conflict=ui::conflictMessage();
+    require(conflict.starts_with(ui::conflictWarning.get()));
+    // Exact, individually copyable commands: never copy prose or combine them.
+    for(auto text:{ui::conflictAdvice.zh,ui::conflictAdvice.en}){
+        NativeView advice(text),stop(ui::stopOfficialCommand),start(ui::startCoreCommand);
+        require(!stop.empty()&&!start.empty()&&stop!=start);
+        require(stop.find(TN_TEXT("\n"))==NativeView::npos&&start.find(TN_TEXT("\n"))==NativeView::npos);
+        require(advice.find(stop)!=NativeView::npos&&advice.find(start)!=NativeView::npos&&advice.find(stop)<advice.find(start));
+    }
+    require(NativeView(ui::coreStartAdvice.zh).find(ui::startCoreCommand)!=NativeView::npos);
+    require(NativeView(ui::coreStartAdvice.en).find(ui::startCoreCommand)!=NativeView::npos);
+    require(NativeView(ui::share::webdavAddress)==TN_TEXT("http://100.100.100.100:8080/"));
+    require(*ui::copyStopCommand.get()&&*ui::copyStartCommand.get()&&*ui::share::webdavCopied.get()&&*ui::share::stopHint.get());
+#ifdef _WIN32
+    require(conflict.find(TN_TEXT("Stop-Service -Name Tailscale"))!=NativeString::npos);
+    require(conflict.find(TN_TEXT("Start-Service -Name TailNovaCore"))!=NativeString::npos);
+    require(NativeString(ui::coreStartAdvice.get()).find(TN_TEXT("Start-Service -Name TailNovaCore"))!=NativeString::npos);
+#else
+    require(conflict.find(TN_TEXT("sudo systemctl stop tailscaled.service"))!=NativeString::npos);
+    require(conflict.find(TN_TEXT("sudo systemctl start tailnova-core.service"))!=NativeString::npos);
+    require(NativeString(ui::coreStartAdvice.get()).find(TN_TEXT("sudo systemctl start tailnova-core.service"))!=NativeString::npos);
+#endif
     auto fresh=ui::Devices::from(parseStatus(R"({"BackendState":"NeedsLogin","Version":"1.106.6-test-build"})"));
     require(fresh.coreVersion==TN_TEXT("1.106.6") && *ui::appVersion());
 
@@ -207,29 +244,34 @@ inline void testDesktopUi() {
             command(3, args) == Command::SendFiles);
 
     ui::Devices model;
-    require(model.busy() && !model.available() && !model.choice(0, false));
-    Network net;
-    net.pc = "100.64.0.1";
-    net.peers.push_back({"123:b", "100.64.0.2", TN_TEXT("Desktop")});
-    model = ui::Devices::from(net);
-    require(!model.available() && !model.count());
-    net.online = true;
-    model = ui::Devices::from(std::move(net));
-    model.select("123:missing");
-    require(model.available() && !model.destination() && model.selected == 2);
-    require(model.rows(false) == 3 && model.rows(true) == 1 && model.count() == 1);
-    require(!model.choice(2, false) && !model.choice(1, true) && !model.choice(-1, true));
-    require(*model.choice(0, true) == "123:b" && model.selected == 2);
-    require(NativeView(model.label(0, true)) == TN_TEXT("Desktop · 100.64.0.2"));
-    model.select(*model.choice(1, false));
-    require(model.destination() && model.selected == 1 && model.rows(false) == 2);
-    model.select(*model.choice(0, false));
-    require(!model.selected && !model.destination());
+    require(model.busy()&&!model.available()&&!model.onlineChoice(0));
+    Network net;net.pc="100.64.0.1";net.hasAccount=true;
+    net.peers.push_back({"123:b","100.64.0.2",TN_TEXT("Desktop")});
+    net.peers.push_back({"123:c","100.64.0.3",TN_TEXT("Phone"),true});
+    net.offlinePeers.push_back({"123:d","100.64.0.4",TN_TEXT("Offline laptop")});
+    model=ui::Devices::from(net);
+    require(!model.available()&&!model.count()&&model.totalCount()==3);
+    net.online=true;model=ui::Devices::from(std::move(net));
+    require(model.available()&&model.count()==2&&model.totalCount()==3);
+    require(!model.device(-1)&&model.device(0)->online&&!model.device(2)->online);
+    require(!model.onlineChoice(2)&&!model.onlineChoice(-1));
+    require(*model.onlineChoice(0)=="123:b"&&NativeView(model.devices[0].label)==TN_TEXT("Desktop · 100.64.0.2"));
+    PeerKeys checked;
+    require(togglePeerKey(checked,"123:b",true)&&togglePeerKey(checked,"123:c",true)&&togglePeerKey(checked,"123:d",true));
+    require(!togglePeerKey(checked,"123:b",true)&&!togglePeerKey(checked,"0:bad",true));
+    require(containsPeerKey(checked,"123:d")&&model.onlineSelection(checked)==PeerKeys{"123:b","123:c"});
+    require(parsePeerKeys(serializePeerKeys(checked))==checked);
+    require(parsePeerKeys("123:b\n123:b\ninvalid\r\n123:d\n")==PeerKeys{"123:b","123:d"});
+    require(togglePeerKey(checked,"123:c",false)&&!containsPeerKey(checked,"123:c"));
+    require(model.onlineSelection(checked)==PeerKeys{"123:b"}); // offline remains selected and is never substituted
+    PeerKeys full;
+    for(size_t i=0;i<maxSelectedPeers;++i)require(togglePeerKey(full,"123:"+std::to_string(i),true));
+    require(!togglePeerKey(full,"123:overflow",true)&&parsePeerKeys(serializePeerKeys(full))==full);
 
     string actions;
     for (auto& item : ui::tray)
-        ui::activate(item.action, [&]{ actions += 'o'; }, [&]{ actions += 's'; }, [&]{ actions += 'p'; }, [&]{ actions += 'q'; });
-    require(actions == "ospq");
+        ui::activate(item.action, [&]{ actions += 'o'; }, [&]{ actions += 's'; }, [&]{ actions += 'f'; }, [&]{ actions += 'r'; }, [&]{ actions += 'p'; }, [&]{ actions += 'q'; });
+    require(actions == "osfrpq");
 }
 
 inline void testSendProgress(){
@@ -288,6 +330,17 @@ inline void testSendProgress(){
     speed->bytes(2,200,{},false,now-std::chrono::seconds(4));
     require(!speed->snapshot().speed); // stale measurements are not shown
 
+    // Saturate at 2^64 before converting to uint64_t, including targets where
+    // long double has the same precision as double (Windows ARM64).
+    auto high=book.add(p);require(high->preparing());high->file(1,TN_TEXT("large.bin"),{});
+    high->bytes(1,0,{},false,now-std::chrono::seconds(1));
+    high->bytes(1,uint64_t(1)<<63,{},false,now);
+    require(high->snapshot().speed==(uint64_t(1)<<63));
+    auto saturated=book.add(p);require(saturated->preparing());saturated->file(1,TN_TEXT("large.bin"),{});
+    saturated->bytes(1,0,{},false,now-std::chrono::milliseconds(200));
+    saturated->bytes(1,UINT64_MAX,{},false,now);
+    require(saturated->snapshot().speed==UINT64_MAX);
+
     // Cancel affects exactly the selected ID, including a task waiting in line.
     auto queued=book.add(p),next=book.add(p);
     Jobs jobs; jobs.push(Job{p,"peer",queued});jobs.push(Job{p,"peer",next});
@@ -304,6 +357,28 @@ inline void testSendProgress(){
     book.cancel(speed->snapshot().id);require(speed->snapshot().terminal());
     next->complete();book.cancel(next->snapshot().id);
     require(next->snapshot().phase==SendPhase::Complete&&!next->cancelRequested());
+
+    // One batch reserves a single payload's bytes but one slot per target.
+    auto cancelled=book.add(p),failed=book.add(p),sent=book.add(p);
+    Job batch;batch.item=p;batch.recipients={{"123:a",cancelled},{"123:b",failed},{"123:c",sent}};
+    require(batch.recipientCount()==3&&!batch.allCancelled());
+    cancelled->requestCancel();
+    jobs.push(std::move(batch));require(jobs.pop(batch)&&batch.recipientCount()==3);
+    vector<string> visited;
+    rejects([&]{batch.deliverRecipients([&](const string& key,const std::shared_ptr<SendProgress>& task){
+        if(!task->preparing())return false;
+        visited.push_back(key);
+        if(key=="123:b"){task->fail(TN_TEXT("offline"));throw Error{};}
+        task->complete();return true;
+    });});
+    require(visited==vector<string>{"123:b","123:c"}&&sent->snapshot().phase==SendPhase::Complete&&
+        failed->snapshot().phase==SendPhase::Failed&&cancelled->snapshot().phase==SendPhase::Cancelled);
+    jobs.finish();
+    Job limit;limit.item=p;
+    for(size_t i=0;i<maxSelectedPeers;++i)limit.recipients.push_back({"123:"+std::to_string(i),{}});
+    jobs.push(std::move(limit));rejects([&]{jobs.push(Job{p,"123:extra"});});jobs.clear();
+    auto a=book.add(p),b=book.add(p);Job both;both.item=p;both.recipients={{"123:a",a},{"123:b",b}};
+    a->requestCancel();b->requestCancel();require(both.allCancelled()&&!both.deliver()); // no network
 }
 
 } // namespace tn::test

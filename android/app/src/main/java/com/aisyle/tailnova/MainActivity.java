@@ -337,17 +337,20 @@ public class MainActivity extends Activity {
 		}
 		String a = in.getAction();
 		if (android.content.Intent.ACTION_SEND.equals(a)) {
-			android.net.Uri u = in.getParcelableExtra(android.content.Intent.EXTRA_STREAM);
+			Uri u = sharedStream(in);
 			if (u != null && "content".equals(u.getScheme())) {
 				pendingUris.add(u);
 			} else {
 				addSharedText(in.getStringExtra(android.content.Intent.EXTRA_TEXT));
 			}
 		} else if (android.content.Intent.ACTION_SEND_MULTIPLE.equals(a)) {
-			ArrayList<android.net.Uri> list =
-					in.getParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM);
+			ArrayList<?> list = sharedStreams(in);
 			if (list != null) {
-				for (Uri uri : list) if (uri != null && "content".equals(uri.getScheme())) pendingUris.add(uri);
+				for (Object item : list) {
+					if (item instanceof Uri && "content".equals(((Uri) item).getScheme())) {
+						pendingUris.add((Uri) item);
+					}
+				}
 			}
 			addSharedText(in.getStringExtra(android.content.Intent.EXTRA_TEXT));
 		}
@@ -355,6 +358,25 @@ public class MainActivity extends Activity {
 			dirty[TAB_SEND] = true;
 			refresh();
 		}
+	}
+
+	// API 26–32 lack typed getters; API 33 has a Parcelable type-checking bug
+	// (b/232589966). Validate externally supplied values on these versions.
+	@SuppressWarnings("deprecation")
+	private static Uri sharedStream(Intent in) {
+		if (android.os.Build.VERSION.SDK_INT >= 34) {
+			return in.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+		}
+		android.os.Parcelable value = in.getParcelableExtra(Intent.EXTRA_STREAM);
+		return value instanceof Uri ? (Uri) value : null;
+	}
+
+	@SuppressWarnings("deprecation") // Same API 26–33 compatibility as sharedStream.
+	private static ArrayList<?> sharedStreams(Intent in) {
+		if (android.os.Build.VERSION.SDK_INT >= 34) {
+			return in.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri.class);
+		}
+		return in.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
 	}
 
 	private void addSharedText(String text) {
@@ -724,10 +746,11 @@ public class MainActivity extends Activity {
 				left = bars.left;
 				right = bars.right;
 			} else {
-				top = insets.getSystemWindowInsetTop();
-				bottom = insets.getSystemWindowInsetBottom();
-				left = insets.getSystemWindowInsetLeft();
-				right = insets.getSystemWindowInsetRight();
+				android.graphics.Rect bars = legacySystemInsets(insets);
+				top = bars.top;
+				bottom = bars.bottom;
+				left = bars.left;
+				right = bars.right;
 			}
 			v.setPadding(baseLeft + left, baseTop + top, baseRight + right,
 					v.getPaddingBottom());
@@ -749,6 +772,14 @@ public class MainActivity extends Activity {
 		});
 		navBar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> reserveNavSpace(v));
 		header.requestApplyInsets();
+	}
+
+	// WindowInsets.Type and getInsets are unavailable below API 30.
+	@SuppressWarnings("deprecation")
+	private static android.graphics.Rect legacySystemInsets(android.view.WindowInsets insets) {
+		return new android.graphics.Rect(insets.getSystemWindowInsetLeft(),
+				insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(),
+				insets.getSystemWindowInsetBottom());
 	}
 
 	// Give the last row of every page enough scroll range to clear the overlay.

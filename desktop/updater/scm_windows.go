@@ -20,12 +20,15 @@ const (
 	serviceStart       = 0x0010
 	serviceStop        = 0x0020
 
-	serviceControlStop  = 1
-	serviceStopped      = 1
-	serviceStartPending = 2
-	serviceStopPending  = 3
-	serviceRunning      = 4
-	serviceDisabled     = 4
+	serviceControlStop     = 1
+	serviceStopped         = 1
+	serviceStartPending    = 2
+	serviceStopPending     = 3
+	serviceRunning         = 4
+	serviceContinuePending = 5
+	servicePausePending    = 6
+	servicePaused          = 7
+	serviceDisabled        = 4
 
 	errServiceAlreadyRunning = syscall.Errno(1056)
 	errServiceNotActive      = syscall.Errno(1062)
@@ -122,6 +125,38 @@ func verifiedConfig(h syscall.Handle, id serviceIdentity) (uint32, error) {
 	}
 	return cfg.startType, nil
 }
+
+// Official Tailscale is queried with SERVICE_QUERY_STATUS only, never by the
+// mutating TailNova service path. Installation policy is irrelevant.
+func officialConflictState(state uint32) bool {
+	return state >= serviceStartPending && state <= servicePaused
+}
+
+func officialSCMConflict() (bool, error) {
+	manager, _, e := scmOpenManager.Call(0, 0, scmConnect)
+	if manager == 0 {
+		return false, fmt.Errorf("query official service manager: %w", e)
+	}
+	defer scmClose.Call(manager)
+	name, _ := syscall.UTF16PtrFromString("Tailscale")
+	h, _, e := scmOpenService.Call(manager, uintptr(unsafe.Pointer(name)), serviceQueryStatus)
+	if h == 0 {
+		if errors.Is(e, errServiceMissing) {
+			return false, nil
+		}
+		return false, fmt.Errorf("query official service status: %w", e)
+	}
+	defer scmClose.Call(h)
+	status, err := readSCMStatus(syscall.Handle(h))
+	if err != nil {
+		return false, err
+	}
+	if status.state != serviceStopped && !officialConflictState(status.state) {
+		return false, fmt.Errorf("unexpected official service state: %d", status.state)
+	}
+	return officialConflictState(status.state), nil
+}
+
 func readSCMStatus(h syscall.Handle) (scmStatus, error) {
 	var s scmStatus
 	ok, _, e := scmQueryStatus.Call(uintptr(h), uintptr(unsafe.Pointer(&s)))
@@ -136,6 +171,7 @@ func readSCMStatus(h syscall.Handle) (scmStatus, error) {
 // the first observation of either stable state.
 func waitSCMState(query func() (scmStatus, error), maxWait time.Duration, target uint32) (scmStatus, error) {
 	deadline := time.Now().Add(maxWait)
+	sawStarting := false
 	for {
 		s, e := query()
 		if e != nil {
@@ -146,14 +182,25 @@ func waitSCMState(query func() (scmStatus, error), maxWait time.Duration, target
 			if target == 0 || s.state == target {
 				return s, nil
 			}
-			if target == serviceRunning && s.state == serviceStopped && s.exitCode != 0 {
-				return s, fmt.Errorf("service stopped while starting (exit %d)", s.exitCode)
+			if target == serviceRunning && s.state == serviceStopped {
+				if s.exitCode != 0 {
+					return s, fmt.Errorf("service stopped while starting (exit %d)", s.exitCode)
+				}
+				if sawStarting {
+					return s, errCoreStopped
+				}
 			}
 		case serviceStartPending, serviceStopPending:
+			sawStarting = true
 		default:
 			return s, fmt.Errorf("service is not in a stable state: %d", s.state)
 		}
 		if !time.Now().Before(deadline) {
+			if target == serviceRunning && s.state == serviceStopped && s.exitCode == 0 {
+				// StartService acknowledged but the observer never saw the
+				// brief START_PENDING state. No failure was reported.
+				return s, errCoreStopped
+			}
 			return s, errors.New("service transition timed out")
 		}
 		delay := time.Duration(s.waitHint) * time.Millisecond / 10
@@ -186,6 +233,24 @@ func (s platformService) state() (unitState, error) {
 	}
 	return unitState{true, status.state == serviceRunning, mode != serviceDisabled}, nil
 }
+func (s platformService) stoppedCleanly() (bool, error) {
+	h, present, err := openSCM(s.root, 0)
+	if err != nil || !present {
+		return false, err
+	}
+	defer scmClose.Call(uintptr(h))
+	if _, err = verifiedConfig(h, identity(s.root)); err != nil {
+		return false, err
+	}
+	status, err := readSCMStatus(h)
+	if err != nil || status.state != serviceStopped || status.exitCode != 0 {
+		return false, err
+	}
+	if err = waitDaemonExit(identity(s.root).image); err != nil {
+		return false, err
+	}
+	return true, nil
+}
 func (s platformService) change(on bool) error {
 	id := identity(s.root)
 	access := uint32(serviceStop)
@@ -204,7 +269,13 @@ func (s platformService) change(on bool) error {
 	if e != nil {
 		return e
 	}
-	status, e := waitSCM(h, 8*time.Second, 0)
+	transitionWait := 8 * time.Second
+	if !on {
+		// Our guard may already be gracefully stopping the networking
+		// child when this installer/update operation observes a conflict.
+		transitionWait = 40 * time.Second
+	}
+	status, e := waitSCM(h, transitionWait, 0)
 	if e != nil {
 		return e
 	}
@@ -218,6 +289,11 @@ func (s platformService) change(on bool) error {
 		return missingCore
 	}
 	if on {
+		if conflict, err := officialSCMConflict(); err != nil {
+			return fmt.Errorf("%w: %v", errObservedConflict, err)
+		} else if conflict {
+			return errObservedConflict
+		}
 		ok, _, e := scmStart.Call(uintptr(h), 0, 0)
 		if ok == 0 && !errors.Is(e, errServiceAlreadyRunning) {
 			return fmt.Errorf("start %s: %w", id.name, e)
@@ -232,7 +308,16 @@ func (s platformService) change(on bool) error {
 	if on {
 		want = serviceRunning
 	}
-	status, e = waitSCM(h, 40*time.Second, want)
+	status, e = waitSCMState(func() (scmStatus, error) {
+		if on {
+			if conflict, err := officialSCMConflict(); err != nil {
+				return scmStatus{}, fmt.Errorf("%w: %v", errObservedConflict, err)
+			} else if conflict {
+				return scmStatus{}, errObservedConflict
+			}
+		}
+		return readSCMStatus(h)
+	}, 40*time.Second, want)
 	if e != nil {
 		return e
 	}

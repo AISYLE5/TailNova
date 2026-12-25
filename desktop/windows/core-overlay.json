@@ -4,6 +4,46 @@
       "const serviceName = \"Tailscale\"",
       "const serviceName = \"TailNovaCore\"",
       1
+    ],
+    [
+      "svcAccepts := svc.AcceptStop | svc.AcceptSessionChange\n\n\tctx, cancel := context.WithCancel(context.Background())",
+      "// TailNova never lets its own child start while the official service\n\t// is active (or its status cannot be safely monitored).\n\twatch, watchErr := tailnovaWatchOfficial()\n\tif watchErr != nil {\n\t\tlog.Printf(\"TailNova cannot monitor official Tailscale; leaving our service stopped: %v\", watchErr)\n\t\treturn false, windows.NO_ERROR\n\t}\n\tdefer watch.close()\n\tif conflict, err := watch.check(); conflict || err != nil {\n\t\tlog.Printf(\"TailNova leaving our service stopped (official Tailscale conflict=%v, check=%v)\", conflict, err)\n\t\treturn false, windows.NO_ERROR\n\t}\n\tsvcAccepts := svc.AcceptStop | svc.AcceptSessionChange\n\tctx, cancel := context.WithCancel(context.Background())",
+      1
+    ],
+    [
+      "permitPolicyLocks()\n\n\tfor {\n\t\tselect {\n\t\tcase <-doneCh:",
+      "permitPolicyLocks()\n\n\tstoppingForConflict := false\n\tconflictEvents := watch.changed\n\tfor {\n\t\tselect {\n\t\tcase <-conflictEvents:\n\t\t\tif conflict, err := watch.check(); conflict || err != nil {\n\t\t\t\tlog.Printf(\"TailNova stopping our own service (official Tailscale conflict=%v, check=%v)\", conflict, err)\n\t\t\t\tstoppingForConflict = true\n\t\t\t\tconflictEvents = nil\n\t\t\t\tchanges <- svc.Status{State: svc.StopPending}\n\t\t\t\tsyslogf(\"Service stop pending (official Tailscale conflict)\")\n\t\t\t\tcancel() // Existing parent/child shutdown: close stdin and await doneCh.\n\t\t\t}\n\t\tcase <-doneCh:",
+      1
+    ],
+    [
+      "log.Printf(\"Got Windows Service event: %v\", cmdName(cmd.Cmd))\n\t\t\tswitch cmd.Cmd {",
+      "log.Printf(\"Got Windows Service event: %v\", cmdName(cmd.Cmd))\n\t\t\tif stoppingForConflict {\n\t\t\t\tif cmd.Cmd == svc.Interrogate {\n\t\t\t\t\tchanges <- cmd.CurrentStatus\n\t\t\t\t}\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\tswitch cmd.Cmd {",
+      1
+    ],
+    [
+      "proc.p.Signal(sig)",
+      "if proc.p != nil {\n\t\t\t\tproc.p.Signal(sig)\n\t\t\t}",
+      1
+    ],
+    [
+      "proc.wStdin.Close()",
+      "if proc.wStdin != nil {\n\t\t\t\tproc.wStdin.Close()\n\t\t\t}",
+      1
+    ],
+    [
+      "for {\n\t\tstartTime := time.Now()",
+      "for {\n\t\tif ctx.Err() != nil {\n\t\t\treturn\n\t\t}\n\t\tselect {\n\t\tcase <-done:\n\t\t\treturn\n\t\tdefault:\n\t\t}\n\t\tstartTime := time.Now()",
+      1
+    ],
+    [
+      "proc.wStdin = wStdin\n\t\t\tproc.mu.Unlock()",
+      "proc.wStdin = wStdin\n\t\t\t// Cancellation may predate cmd.Start and the pipe assignment.\n\t\t\tif ctx.Err() != nil {\n\t\t\t\twStdin.Close()\n\t\t\t}\n\t\t\tselect {\n\t\t\tcase <-done:\n\t\t\t\twStdin.Close()\n\t\t\tdefault:\n\t\t\t}\n\t\t\tproc.mu.Unlock()",
+      1
+    ],
+    [
+      "if os.Getenv(\"TS_DEBUG_RESTART_CRASHED\") == \"0\" {",
+      "if ctx.Err() != nil {\n\t\t\treturn\n\t\t}\n\t\tselect {\n\t\tcase <-done:\n\t\t\treturn\n\t\tdefault:\n\t\t}\n\t\tif os.Getenv(\"TS_DEBUG_RESTART_CRASHED\") == \"0\" {",
+      1
     ]
   ],
   "cmd/tailscaled/tailscaled.go": [
@@ -198,6 +238,79 @@
     [
       "func inRemove(ip netip.Addr) bool {",
       "// TailNova private drive registration: entirely synthetic profiles, actors and\n// file-server endpoint. No SCM service or real filesystem server is accessed.\ntype tailnovaDriveTestRemote struct {\n\taddr string\n\tsawClear bool\n}\nfunc (f *tailnovaDriveTestRemote) SetFileServerAddr(addr string) { f.addr = addr }\nfunc (f *tailnovaDriveTestRemote) SetShares(shares []*drive.Share) { if len(shares)==0 { f.sawClear=true } }\nfunc (f *tailnovaDriveTestRemote) ServeHTTPWithPerms(drive.Permissions, http.ResponseWriter, *http.Request) {}\nfunc (f *tailnovaDriveTestRemote) Close() error { return nil }\n\nfunc TestTailNovaDriveProfileRegistration(t *testing.T) {\n\tsys:=tsd.NewSystemWithBus(eventbustest.NewBus(t))\n\tfs:=new(tailnovaDriveTestRemote)\n\tsys.Set(driveremoteAsInterface(fs))\n\tb:=newTestLocalBackendWithSys(t,sys)\n\tctx,cancel:=context.WithCancel(t.Context())\n\tdefer cancel()\n\tactor:=&ipnauth.TestActor{UID:\"S-1-5-21-fixture\"}\n\tother:=&ipnauth.TestActor{UID:\"S-1-5-21-other\"}\n\tconst mask=ipn.NotifyInitialState|ipn.NotifyInitialDriveShares\n\told:= &watchSession{sessionID:\"old\",ctx:ctx,owner:actor,mask:mask,driveProfileValid:true,ch:make(chan *ipn.Notify,100)}\n\tfresh:= &watchSession{sessionID:\"new\",ctx:t.Context(),owner:actor,mask:mask,driveProfileValid:true,ch:make(chan *ipn.Notify,100)}\n\tidentity := func(stable tailcfg.StableNodeID) string { return string(stable)+\"/\"+tailcfg.UserID(42).String() }\n\tsetProfile := func(id tailcfg.StableNodeID) {\n\t\tb.mu.Lock()\n\t\tdefer b.mu.Unlock()\n\t\tprefs:=b.pm.CurrentPrefs().AsStruct()\n\t\tprefs.WantRunning=false\n\t\tprefs.DriveShares=[]*drive.Share{{Name:\"same\",Path:\"C:\\\\fixture\"}}\n\t\tif err:=b.pm.setPrefsNoPermCheck(prefs.View());err!=nil { t.Fatal(err) }\n\t\tb.currentNode().SetNetMap(&netmap.NetworkMap{AllCaps:set.Of(nodecap.TaildriveShare),SelfNode:(&tailcfg.Node{\n\t\t\tStableID:id,User:42,CapMap:tailcfg.NodeCapMap{nodecap.TaildriveShare:nil},\n\t\t}).View()})\n\t\tb.state=ipn.Running\n\t}\n\tsetProfile(\"first\")\n\tb.mu.Lock()\n\tmak.Set(&b.notifyWatchers,old.sessionID,old)\n\tb.mu.Unlock()\n\taddr:=strings.Repeat(\"a\",64)+\"|127.0.0.1:12345\"\n\tassertDenied:=func(session,identity string,a ipnauth.Actor){\n\t\tt.Helper()\n\t\tif b.DriveSetServerAddr(addr,session,identity,a)==nil {t.Fatal(\"unsafe registration accepted\")}\n\t}\n\tassertDenied(\"\",identity(\"first\"),actor)\n\tassertDenied(\"old\",identity(\"first\"),other)\n\tassertDenied(\"old\",identity(\"wrong\"),actor)\n\tif err:=b.DriveSetServerAddr(addr,\"old\",identity(\"first\"),actor);err!=nil{t.Fatal(err)}\n\tb.mu.Lock()\n\tif fs.addr!=addr || b.driveServerSession!=\"old\"{b.mu.Unlock();t.Fatal(\"address not bound\")}\n\tfs.sawClear=false\n\tif err:=b.resetForProfileChangeLocked();err!=nil{b.mu.Unlock();t.Fatal(err)}\n\tif fs.addr!=\"\" || b.driveServerSession!=\"\" || !fs.sawClear || old.driveProfileValid {\n\t\tb.mu.Unlock();t.Fatal(\"reset left old registration or shares usable\")\n\t}\n\tmak.Set(&b.notifyWatchers,fresh.sessionID,fresh)\n\tb.mu.Unlock()\n\tsetProfile(\"second\")\n\tassertDenied(\"old\",identity(\"first\"),actor)\n\tassertDenied(\"old\",identity(\"second\"),actor)\n\tassertDenied(\"new\",identity(\"first\"),actor)\n\tif err:=b.DriveSetServerAddr(addr,\"new\",identity(\"second\"),actor);err!=nil{t.Fatal(err)}\n\tb.mu.Lock()\n\tb.tailnovaClearDriveSessionLocked(\"old\")\n\tif fs.addr!=addr || b.driveServerSession!=\"new\"{b.mu.Unlock();t.Fatal(\"old session cleared replacement\")}\n\tb.tailnovaClearDriveSessionLocked(\"new\")\n\tif fs.addr!=\"\" || b.driveServerSession!=\"\"{b.mu.Unlock();t.Fatal(\"owner exit did not clear\")}\n\tb.mu.Unlock()\n\tassertDenied(\"new\",identity(\"second\"),actor)\n}\n\n// Explicit conversion ensures the fake is installed in tsd's drive subsystem.\nfunc driveremoteAsInterface(f *tailnovaDriveTestRemote) drive.FileSystemForRemote { return f }\n\nfunc inRemove(ip netip.Addr) bool {",
+      1
+    ]
+  ],
+  "wgengine/router/osrouter/router_windows.go": [
+    [
+      "Tailscale-In",
+      "TailNova-In",
+      7
+    ],
+    [
+      "Tailscale-Process",
+      "TailNova-Process",
+      8
+    ]
+  ],
+  "net/dns/manager_windows.go": [
+    [
+      "TailscaleHostsSectionStart",
+      "TailNovaHostsSectionStart",
+      1
+    ],
+    [
+      "TailscaleHostsSectionEnd",
+      "TailNovaHostsSectionEnd",
+      1
+    ],
+    [
+      "MagicDNS entries for Tailscale.",
+      "MagicDNS entries for TailNova.",
+      1
+    ],
+    [
+      "tailscale-hosts.tmp",
+      "tailnova-hosts.tmp",
+      1
+    ],
+    [
+      "return atomicfile.Rename(tmpFile, hostsFile)",
+      "// Avoid overwriting another application's concurrently updated hosts file.\n\tcurrent, currentErr := os.ReadFile(hostsFile)\n\tif currentErr != nil && !errors.Is(currentErr, fs.ErrNotExist) {\n\t\treturn currentErr\n\t}\n\tif !bytes.Equal(current, b) {\n\t\treturn errors.New(\"hosts file changed concurrently; retrying\")\n\t}\n\treturn atomicfile.Rename(tmpFile, hostsFile)",
+      1
+    ]
+  ],
+  "net/dns/manager_windows_test.go": [
+    [
+      "TailscaleHostsSectionStart",
+      "TailNovaHostsSectionStart",
+      4
+    ],
+    [
+      "TailscaleHostsSectionEnd",
+      "TailNovaHostsSectionEnd",
+      4
+    ],
+    [
+      "MagicDNS entries for Tailscale.",
+      "MagicDNS entries for TailNova.",
+      4
+    ],
+    [
+      "func TestHostFileNewLines(t *testing.T) {",
+      "func TestTailNovaConflictHostsOwnership(t *testing.T) {\n\tofficial := []byte(\"# TailscaleHostsSectionStart\\r\\n100.64.1.1 official\\r\\n# TailscaleHostsSectionEnd\\r\\n\")\n\ttailnova := []byte(\"# TailNovaHostsSectionStart\\r\\n100.64.1.2 private\\r\\n# TailNovaHostsSectionEnd\\r\\n\")\n\tin := append(append([]byte{}, official...), tailnova...)\n\tgot, err := setTailscaleHosts(logger.Discard, in, nil)\n\tif err != nil || string(got) != string(official) {\n\t\tt.Fatalf(\"private removal altered official hosts: %q (%v)\", got, err)\n\t}\n}\n\nfunc TestHostFileNewLines(t *testing.T) {",
+      1
+    ]
+  ],
+  "net/dns/nrpt_windows.go": [
+    [
+      "{5abe529b-675b-4486-8459-25a634dacc23}",
+      "{e50dac09-e0ec-4afb-8d4a-45e48df850e0}",
+      1
+    ],
+    [
+      "db.ruleIDs = winutil.GetRegStrings(nrptRuleIDValueName, []string{nrptSingleRuleID})",
+      "db.ruleIDs = winutil.GetRegStrings(nrptRuleIDValueName, []string{nrptSingleRuleID})\n\t// Never operate on the official client's legacy fixed ID, even if a\n\t// pre-isolation private registry value happened to contain it.\n\tids := db.ruleIDs[:0]\n\tfor _, id := range db.ruleIDs {\n\t\tif !strings.EqualFold(id, \"{5abe529b-675b-4486-8459-25a634dacc23}\") {\n\t\t\tids = append(ids, id)\n\t\t}\n\t}\n\tdb.ruleIDs = ids",
       1
     ]
   ]

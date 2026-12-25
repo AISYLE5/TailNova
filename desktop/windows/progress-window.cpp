@@ -8,7 +8,7 @@ namespace {
 constexpr UINT updateMessage=WM_APP+30;
 constexpr UINT_PTR hideTimer=1,speedTimer=2,updateTimer=3;
 constexpr ULONGLONG updateInterval=100;
-constexpr int widthDip=400,rowHeight=82,headHeight=44;
+constexpr int widthDip=420,rowHeight=88,headHeight=48;
 constexpr int dismissId=100,cancelId=101;
 }
 struct ProgressWindow::View {
@@ -164,7 +164,7 @@ struct ProgressWindow::View {
         cv.begin(item.hDC,item.rcItem,float(dpi));cv.dc->SetTransform(D2D1::Matrix3x2F::Identity());
         auto bg=item.CtlID==dismissId?c.bg:c.panel;cv.dc->Clear(D2D1::ColorF(bg));
         float w=float(item.rcItem.right-item.rcItem.left)*96.f/dpi,h=float(item.rcItem.bottom-item.rcItem.top)*96.f/dpi;
-        cv.box({1,1,w-1,h-1},6,item.itemState&ODS_SELECTED?c.line:c.tint,
+        cv.box({1,1,w-1,h-1},8,item.itemState&ODS_SELECTED?c.line:c.tint,
             item.itemState&ODS_FOCUS?c.ink:0);
         wchar_t caption[32]{};GetWindowTextW(item.hwndItem,caption,32);
         cv.text(caption,{2,1,w-2,h-1},c.ink,visual::Canvas::Small,true);
@@ -175,7 +175,7 @@ struct ProgressWindow::View {
         auto& cv=*canvas;auto c=visual::palette(visual::isDark());cv.begin(dc,r,float(dpi));
         cv.dc->SetTransform(D2D1::Matrix3x2F::Identity());cv.dc->Clear(D2D1::ColorF(c.bg));
         float right=float(r.right-r.left)*96.f/dpi;
-        cv.text(tr(L"发送进度",L"Send progress"),{14,4,132,40},c.ink,visual::Canvas::Medium);
+        cv.text(tr(L"发送进度",L"Send progress"),{14,4,136,42},c.ink,visual::Canvas::Heading);
         wstring summary;
         if(listing.active||listing.queued){
             summary=std::to_wstring(listing.active)+tr(L" 发送中",L" sending")+
@@ -184,8 +184,13 @@ struct ProgressWindow::View {
         }else summary=listing.rows.empty()?tr(L"暂无任务",L"No sends"):tr(L"最近发送",L"Recent sends");
         cv.text(summary,{132,4,right-70,40},c.muted,visual::Canvas::Small,false,true);
         float y=headHeight;
+        if(listing.rows.empty()){
+            cv.box({12,y,right-12,y+rowHeight-6},12,c.panel,c.line);
+            cv.text(tr(L"暂无发送任务",L"No transfers yet"),{24,y+8,right-24,y+38},c.ink,visual::Canvas::Medium);
+            cv.text(tr(L"发送文件或剪贴板后将在这里显示进度。",L"File and clipboard transfers appear here."),{24,y+38,right-24,y+67},c.muted,visual::Canvas::Small);
+        }
         for(auto& row:listing.rows){
-            cv.box({12,y,right-12,y+rowHeight-6},10,c.panel);
+            cv.box({12,y,right-12,y+rowHeight-6},12,c.panel,c.line);
             auto name=row.file.empty()?row.label:row.file;
             float edge=row.cancellable()?right-86:right-22;
             cv.text(name,{22,y+3,edge,y+25},c.ink,visual::Canvas::Medium);
@@ -194,10 +199,10 @@ struct ProgressWindow::View {
             auto color=row.phase==SendPhase::Failed?c.bad:row.phase==SendPhase::Complete?c.good:c.muted;
             cv.text(state,{22,y+25,right-22,y+43},color,visual::Canvas::Small);
             auto fraction=row.fraction();
-            cv.box({22,y+45,right-22,y+51},3,c.line);
+            cv.box({22,y+46,right-22,y+54},3,c.line);
             if(fraction&&*fraction>0){
                 float x=22+float(*fraction)*(right-44);
-                cv.box({22,y+45,x,y+51},3,row.phase==SendPhase::Complete?c.good:c.accent);
+                cv.box({22,y+46,x,y+54},3,row.phase==SendPhase::Complete?c.good:c.accent);
             }
             auto speed=sendSpeed(row);
             cv.text(sendDetail(row),{22,y+52,speed.empty()?right-22:right-124,y+74},color,visual::Canvas::Small);

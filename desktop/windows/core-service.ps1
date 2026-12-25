@@ -1,5 +1,5 @@
-# Elevated installer helper; Probe is read-only. No account state is copied.
-param([ValidateSet('Probe','Install','Remove','AddCli','RemoveCli','CleanRegistration')][string]$Action = 'Probe', [string]$Payload)
+# Elevated installer helper. No account state is copied.
+param([ValidateSet('Install','Remove','AddCli','RemoveCli','CleanRegistration')][string]$Action, [string]$Payload)
 $ErrorActionPreference = 'Stop'
 $script:dedicated = 'TailNovaCore'
 $script:label = 'TailNova networking core'
@@ -27,16 +27,46 @@ function Delete-Scm($Name) {
 function Official-Conflict {
     try {
         $other=Read-Scm Tailscale
-        return ($other -and ($other.State -ne 'Stopped' -or $other.StartMode -eq 'Auto'))
+        # A stopped service may be set to Auto without competing for networking.
+        # An existing service in an unknown/unreported state is not verified
+        # stopped, so fail closed without blocking file installation.
+        return ($other -and $other.State -ne 'Stopped')
     } catch {
-        # A failed warning query must never block maintenance of our own core.
-        return $false
+        # Fail closed for networking, not for installation. Files can be
+        # installed, but no prior or new TailNova core may start when the
+        # official service status cannot be safely determined.
+        return $true
     }
+}
+# A conflict discovered after the initial probe is still a successful install.
+# Stop only our verified service and never control Tailscale.
+function Conflict-StopOwn($Binary) {
+    if (!(Official-Conflict)) {return $false}
+    $until=[DateTime]::UtcNow.AddSeconds(30)
+    do {
+        $s=Read-Scm $script:dedicated
+        if (!(Path-Matches $s $Binary $script:label)) {throw 'TN_OTHER'}
+        if ($s.State -eq 'Stopped') {Test-ReplaceablePayload ([IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($Binary)));return $true}
+        if ($s.State -in 'Running','Paused') {Stop-Scm $s;continue}
+        Start-Sleep -Milliseconds 300
+    } while ([DateTime]::UtcNow -lt $until)
+    throw 'The bundled TailNova service did not stop after the conflict.'
+}
+function Clean-OwnStopped($Binary) {
+    $s=Read-Scm $script:dedicated
+    if (!(Path-Matches $s $Binary $script:label)) {throw 'TN_OTHER'}
+    if ($s.State -ne 'Stopped' -or $null -eq $s.ExitCode -or $s.ExitCode -ne 0) {return $false}
+    # A zero SCM exit is only a safe stopped install once the bundled image
+    # and child are no longer held open.
+    Test-ReplaceablePayload ([IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($Binary)))
+    return $true
 }
 function Wait-CoreApi($Binary) {
     $cli=Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($Binary))) 'core\tailscale.exe'
     $until=[DateTime]::UtcNow.AddSeconds(45)
     do {
+        if (Conflict-StopOwn $Binary) {return 'ConflictStopped'}
+        if (Clean-OwnStopped $Binary) {return 'OwnedStopped'}
         $p=New-Object Diagnostics.Process
         $p.StartInfo.FileName=$cli
         $p.StartInfo.Arguments='version --daemon'
@@ -77,12 +107,6 @@ function Invoke-TailNovaCore([string]$Operation,$Prior=$null) {
     $ours=Read-Scm $script:dedicated
     $owned=Path-Matches $ours $binary $script:label
     $unknown=($ours -and !$owned)
-    if ($Operation -eq 'Probe') {
-        if ($unknown) {return 'Unknown'}
-        if (Official-Conflict) {return 'Conflict'}
-        if ($owned) {return 'Owned'}
-        return 'Absent'
-    }
     if ($ours -and !$owned) { throw 'TN_OTHER' }
     if ($Operation -in 'Prepare','Remove') {
         if ($Operation -eq 'Prepare' -and $unknown) {throw 'TN_OTHER'}
@@ -98,7 +122,7 @@ function Invoke-TailNovaCore([string]$Operation,$Prior=$null) {
         } catch {
             if ($owned) {
                 Set-Service -Name $script:dedicated -StartupType $priorMode
-                if ($wasRunning) {Start-Service $script:dedicated -ErrorAction Stop}
+                if ($wasRunning -and !(Official-Conflict)) {Start-Service $script:dedicated -ErrorAction Stop}
             }
             throw
         }
@@ -115,11 +139,33 @@ function Invoke-TailNovaCore([string]$Operation,$Prior=$null) {
             New-Service -Name $script:dedicated -BinaryPathName ('"'+$binary+'"') -DisplayName $script:label -StartupType $mode | Out-Null
             $created=$true
         } else {Set-Service -Name $script:dedicated -StartupType $mode}
-        if ($Prior -and $Prior.Owned -and !$Prior.Running) {if (Official-Conflict) {return 'ConflictStopped'}; return 'OwnedStopped'}
-        Start-Service -Name $script:dedicated
-        (Get-Service $script:dedicated).WaitForStatus('Running',[TimeSpan]::FromSeconds(30))
-        [void](Wait-CoreApi $binary)
-        if (Official-Conflict) {return 'Conflict'}
+        if (Conflict-StopOwn $binary) {return 'ConflictStopped'}
+        if ($Prior -and $Prior.Owned -and !$Prior.Running) {return 'OwnedStopped'}
+        try {
+            Start-Service -Name $script:dedicated
+        } catch {
+            if (Conflict-StopOwn $binary) {return 'ConflictStopped'}
+            throw
+        }
+        $until=[DateTime]::UtcNow.AddSeconds(30)
+        do {
+            if (Conflict-StopOwn $binary) {return 'ConflictStopped'}
+            if (Clean-OwnStopped $binary) {return 'OwnedStopped'}
+            if ((Read-Scm $script:dedicated).State -eq 'Running') {break}
+            Start-Sleep -Milliseconds 300
+        } while ([DateTime]::UtcNow -lt $until)
+        if ((Read-Scm $script:dedicated).State -ne 'Running') {
+            if (Conflict-StopOwn $binary) {return 'ConflictStopped'}
+            throw 'The bundled TailNova service did not start.'
+        }
+        try {
+            $result=Wait-CoreApi $binary
+        } catch {
+            if (Conflict-StopOwn $binary) {return 'ConflictStopped'}
+            throw
+        }
+        if ($result -eq 'ConflictStopped' -or (Conflict-StopOwn $binary)) {return 'ConflictStopped'}
+        if ($result -eq 'OwnedStopped' -or (Clean-OwnStopped $binary)) {return 'OwnedStopped'}
         return 'Owned'
     } catch {
         $why=$_
@@ -135,6 +181,7 @@ function Invoke-TailNovaCore([string]$Operation,$Prior=$null) {
 }
 if ($MyInvocation.InvocationName -ne '.') {
     try {
+        if (!$Action) {throw 'No installer operation was specified.'}
         if ($Action -eq 'Remove') {
             $root=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'TailNova'
             [Console]::Out.Write((Invoke-SetupRemoval $root))

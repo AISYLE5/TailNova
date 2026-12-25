@@ -122,7 +122,10 @@ bool sendText(const string& key, const string& text,SendProgress* progress) {
     auto net = status(until);
     if(progress)progress->checkCancelled();
     auto peer = net.find(key);
-    if (!peer) return false;
+    if (!peer) {
+        if(progress)if(auto* display=net.offlineDisplayPeer(key))progress->target(display->name);
+        return false;
+    }
     auto local = checkedAdapter(net, *peer);
     if(progress){progress->target(peer->name);progress->file(1,tr(TN_TEXT("剪贴板文字"),TN_TEXT("Clipboard text")),text.size());}
     try {

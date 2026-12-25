@@ -63,16 +63,11 @@ bool officialServiceConflict(){
     SC_HANDLE mgr=OpenSCManagerW(nullptr,nullptr,SC_MANAGER_CONNECT);
     if(!mgr)return false;
     Finally closeManager{[&]{CloseServiceHandle(mgr);}};
-    SC_HANDLE svc=OpenServiceW(mgr,L"Tailscale",SERVICE_QUERY_STATUS|SERVICE_QUERY_CONFIG);
+    SC_HANDLE svc=OpenServiceW(mgr,L"Tailscale",SERVICE_QUERY_STATUS);
     if(!svc)return false;
     Finally closeService{[&]{CloseServiceHandle(svc);}};
     SERVICE_STATUS status{};
-    if(QueryServiceStatus(svc,&status)&&status.dwCurrentState!=SERVICE_STOPPED)return true;
-    DWORD size=0;QueryServiceConfigW(svc,nullptr,0,&size);
-    if(!size||size>8192)return false;
-    vector<BYTE> buf(size);
-    auto cfg=reinterpret_cast<QUERY_SERVICE_CONFIGW*>(buf.data());
-    return QueryServiceConfigW(svc,cfg,size,&size)&&cfg->dwStartType==SERVICE_AUTO_START;
+    return QueryServiceStatus(svc,&status)&&officialServiceActive(status.dwCurrentState);
 }
 namespace {
 Handle openLocal(bool verified=false){

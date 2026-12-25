@@ -128,8 +128,12 @@ int main(int argc, char** argv) {
     }
     try {
         resetRuntime();
-        static_assert(officialConflict("active","disabled")&&officialConflict("inactive","enabled"));
-        static_assert(!officialConflict("inactive","disabled")&&!officialConflict("","masked"));
+        static_assert(officialConflict("active")&&officialConflict("activating"));
+        static_assert(officialConflict("deactivating")&&officialConflict("reloading"));
+        static_assert(officialConflict("refreshing")&&officialConflict("maintenance"));
+        static_assert(!officialConflict("inactive")&&!officialConflict("failed"));
+        static_assert(!officialConflict("")&&!officialConflict("enabled")&&!officialConflict("active-extra"));
+        static_assert(!officialConflict("ActiveState=active")&&!officialConflict("inactive\nUnitFileState=enabled"));
         testLocalStatus();
         testPeerStatus();
         testNetworkPreferences();

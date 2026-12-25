@@ -21,7 +21,7 @@ struct ProgressWindow::View {
     GtkApplication* app;
     std::shared_ptr<Dispatch> dispatch=std::make_shared<Dispatch>(this);
     GtkWindow* win=nullptr;
-    GtkWidget *summary=nullptr,*list=nullptr;
+    GtkWidget *empty=nullptr,*summary=nullptr,*list=nullptr;
     std::map<uint64_t,Row> rows;
     guint hide=0,speedTimer=0,updateTimer=0;
     int64_t lastRender=0;
@@ -140,13 +140,13 @@ struct ProgressWindow::View {
         // Independent notification; do not present or resize the settings window.
         // Wayland compositors decide placement/stacking for standalone toplevels.
         gtk_window_set_decorated(win,FALSE);gtk_window_set_resizable(win,FALSE);
-        gtk_window_set_hide_on_close(win,TRUE);gtk_window_set_default_size(win,400,-1);
+        gtk_window_set_hide_on_close(win,TRUE);gtk_window_set_default_size(win,420,-1);
         gtk_widget_add_css_class(GTK_WIDGET(win),"tn-window");
         auto box=gtk_box_new(GTK_ORIENTATION_VERTICAL,6);
         for(auto margin:{gtk_widget_set_margin_start,gtk_widget_set_margin_end,gtk_widget_set_margin_top,gtk_widget_set_margin_bottom})margin(box,12);
-        gtk_widget_set_size_request(box,376,-1);gtk_window_set_child(win,box);
+        gtk_widget_set_size_request(box,396,-1);gtk_window_set_child(win,box);
         auto header=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,8);gtk_box_append(GTK_BOX(box),header);
-        label(header,tr("发送进度","Send progress"),"heading");
+        label(header,tr("发送进度","Send progress"),"tn-home-title");
         summary=label(header,"","dim-label",false);
         auto close=gtk_button_new_with_label(tr("隐藏","Hide"));gtk_widget_add_css_class(close,"flat");
         gtk_box_append(GTK_BOX(header),close);
@@ -154,7 +154,11 @@ struct ProgressWindow::View {
         g_signal_connect(win,"close-request",G_CALLBACK(+[](GtkWindow*,gpointer data)->gboolean{
             static_cast<View*>(data)->dismiss();return TRUE;
         }),this);
-        list=gtk_box_new(GTK_ORIENTATION_VERTICAL,6);gtk_box_append(GTK_BOX(box),list);
+        empty=gtk_box_new(GTK_ORIENTATION_VERTICAL,6);gtk_widget_add_css_class(empty,"tn-home-card");
+        label(empty,tr("暂无发送任务","No transfers yet"),"heading");
+        label(empty,tr("发送文件或剪贴板后将在这里显示进度。","File and clipboard transfers appear here."),"dim-label");
+        gtk_box_append(GTK_BOX(box),empty);
+        list=gtk_box_new(GTK_ORIENTATION_VERTICAL,8);gtk_box_append(GTK_BOX(box),list);
 #if defined(TN_PROGRESS_X11) && defined(GDK_WINDOWING_X11)
         nativeNotification();
 #endif
@@ -222,6 +226,7 @@ struct ProgressWindow::View {
             if(listing.hidden)title+=" · +"+std::to_string(listing.hidden);
         }else title=listing.rows.empty()?tr("暂无任务","No sends"):tr("最近发送","Recent sends");
         set(summary,title);
+        gtk_widget_set_visible(empty,listing.rows.empty());
         for(auto it=rows.begin();it!=rows.end();){
             auto found=std::find_if(listing.rows.begin(),listing.rows.end(),[&](const SendInfo& row){return row.id==it->first;});
             if(found==listing.rows.end()){gtk_box_remove(GTK_BOX(list),it->second.card);it=rows.erase(it);}else ++it;

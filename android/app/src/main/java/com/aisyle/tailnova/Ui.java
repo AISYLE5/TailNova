@@ -161,6 +161,7 @@ final class Ui {
 			}
 
 			@Override
+			@SuppressWarnings("deprecation") // Drawable still requires this abstract override.
 			public int getOpacity() {
 				return android.graphics.PixelFormat.TRANSLUCENT;
 			}

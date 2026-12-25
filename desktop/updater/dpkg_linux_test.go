@@ -80,3 +80,29 @@ func TestPackageHooksRefuseUnfinishedCore(t *testing.T) {
 		t.Fatalf("fresh install: %s %v", out, e)
 	}
 }
+
+// Offline package installation emits no service-related text on success. Use a
+// private root and fake systemctl so this test never contacts the host manager.
+func TestPackageOfflinePostinstSilent(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin")
+	if err := os.Mkdir(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	fake := "#!/bin/sh\nset -eu\ntest \"$#\" = 3\ntest \"$1\" = \"--root=$DPKG_ROOT\"\ntest \"$2\" = enable\ntest \"$3\" = tailnova-core.service\nprintf 'created boot link\\n'\nprintf 'fixture service diagnostic\\n' >&2\nexit \"$TN_TEST_EXIT\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(fake), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"0", "9"} {
+		cmd := exec.Command("/bin/sh", filepath.Join("..", "linux", "postinst"), "configure")
+		cmd.Env = append(os.Environ(), "PATH="+bin, "DPKG_ROOT="+root, "TN_TEST_EXIT="+status)
+		out, err := cmd.CombinedOutput()
+		if status == "0" {
+			if err != nil || len(out) != 0 {
+				t.Fatalf("successful offline package leaked output: %q %v", out, err)
+			}
+		} else if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 9 || !strings.Contains(string(out), "fixture service diagnostic") {
+			t.Fatalf("offline package failure lost diagnostic/exit code: %q %v", out, err)
+		}
+	}
+}

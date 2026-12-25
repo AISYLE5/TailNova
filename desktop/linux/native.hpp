@@ -82,7 +82,8 @@ void captureClipboard(ClipboardCallback callback);
 
 // Command-line configuration (platform.cpp).
 struct Settings {
-    string defaultPeer;
+    PeerKeys selectedPeers;
+    SendMode sendMode=SendMode::ChooseEachTime;
     string receiveDir;
     string hotkey = defaultAccelerator;
 };
@@ -95,6 +96,8 @@ string acceleratorLabel(const string& accelerator);
 // Application hooks shared by UI and background services (app.cpp).
 void showWindow();
 void sendClipboardFromUi();
+void sendFilesFromUi();
+void openReceiveFolderFromUi();
 void showSendProgress();
 void showMessage(const string& body, const string& heading = title, bool error = false);
 void quitApplication();

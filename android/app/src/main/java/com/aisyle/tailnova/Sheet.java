@@ -119,7 +119,7 @@ public final class Sheet {
 			w.setGravity(bottom ? Gravity.BOTTOM : Gravity.CENTER);
 			// A number field inside a card must not end up under the
 			// keyboard with its Save button out of reach.
-			w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+			resizeForKeyboard(w);
 		}
 		d.setContentView(card);
 		d.setOnShowListener(x -> {
@@ -130,6 +130,14 @@ public final class Sheet {
 				setEntryPose(false);
 			}
 		});
+	}
+
+	@SuppressWarnings("deprecation")
+	private static void resizeForKeyboard(Window w) {
+		// These floating, decor-fitted dialogs use the platform's IME resize
+		// behavior from API 26 onward. The edge-to-edge Insets alternative
+		// requires a non-decor-fitted window and would change card positioning.
+		w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
 	}
 
 	/** A centred card, the default popup. */

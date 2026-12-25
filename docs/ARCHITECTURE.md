@@ -60,11 +60,11 @@ Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父�
 
 两端同一职责的模块使用相同文件名，由[桌面构建清单](../desktop/common/desktop.cmake)统一列出。例如，`app.cpp` 负责命令分发，`core.cpp` 协调后台任务，`socket.cpp` 适配系统套接字。平台专属功能单独列在各自的构建文件里。
 
-[desktop/common](../desktop/common/) 由两端的 CMake 工程直接编译。[状态解析](../desktop/common/status.cpp)统一筛选同账号、无标签、在线的 Windows、Linux 和 Android 对端，排除本机。[剪贴板协议](../desktop/common/protocol.cpp)负责绑定本机 Tailscale 地址、套接字读写、握手、长度与 UTF-8 校验、接收前身份复核，并区分已接收与已写入回执。三个平台之间及同平台设备均可互传。活动桌面锁屏时仍接收文本，在内存中只保留最新一条，解锁后复核接收账号和内核再写入剪贴板。
+[desktop/common](../desktop/common/) 由两端的 CMake 工程直接编译。[状态解析](../desktop/common/status.cpp)统一筛选同账号、无标签的 Windows、Linux 和 Android 对端，排除本机。离线设备放在独立的展示列表中，不进入原有在线传输授权查找表。[剪贴板协议](../desktop/common/protocol.cpp)负责绑定本机 Tailscale 地址、套接字读写、握手、长度与 UTF-8 校验、接收前身份复核，并区分已接收与已写入回执。三个平台之间及同平台设备均可互传。活动桌面锁屏时仍接收文本，在内存中只保留最新一条，解锁后复核接收账号和内核再写入剪贴板。
 
-[任务队列](../desktop/common/jobs.hpp)统一计算两条独立文本/文件通道的总任务数和内存容量，计入正在传输的任务。[文件发送](../desktop/common/files.cpp)从当前后端状态校验目标后直接向 LocalAPI 写入文件流，普通文件使用已知长度，图片和[流式 ZIP](../desktop/common/zip.cpp)无需暂存；已压缩或不可有效压缩的条目使用 STORE，其余使用 DEFLATE。先校验原生 PNG，尽量保留原始编码。收件以临时文件写入、同步、原子无覆盖发布并再次确认身份后删除核心副本。两端共用有界 HTTP 流式解析、进度合并与状态事件筛选。平台层负责文件、套接字与管道、网络接口、系统剪贴板和界面。
+[任务队列](../desktop/common/jobs.hpp)统一计算两条独立文本/文件通道的总任务数和内存容量，计入正在传输的任务。多设备发送只保存一份剪贴板快照（或文件路径列表），按收件人计入队列目标数；每个目标独立复核连接、取消和显示进度，单个失败不阻断后续目标。[文件发送](../desktop/common/files.cpp)从当前后端状态校验目标后直接向 LocalAPI 写入文件流，普通文件使用已知长度，图片和[流式 ZIP](../desktop/common/zip.cpp)无需暂存；已压缩或不可有效压缩的条目使用 STORE，其余使用 DEFLATE。先校验原生 PNG，尽量保留原始编码。收件以临时文件写入、同步、原子无覆盖发布并再次确认身份后删除核心副本。两端共用有界 HTTP 流式解析、进度合并与状态事件筛选。平台层负责文件、套接字与管道、网络接口、系统剪贴板和界面。
 
-[共享界面定义](../desktop/common/ui.hpp)控制状态栏、设置卡片、控件顺序、主要尺寸、中英文文案和托盘命令。[设备列表](../desktop/common/ui.cpp)统一生成连接状态、在线数量和设备标签。默认设备列表允许「每次询问」和已保存的离线项，临时发送列表只显示在线设备。临时选择仅用于当前任务。两端窗口均可缩放，共用默认宽度、最小内容尺寸、页边距和内容宽度上限。宽屏下内容居中，高度不足时可纵向滚动。Windows 用 Direct2D 绘制并处理命中测试，Linux 用 GTK4 原生控件按主题调整高度。
+[共享界面定义](../desktop/common/ui.hpp)与 [workspace.hpp](../desktop/common/workspace.hpp) 统一四页导航、主页常用操作、设置卡片、控件顺序、响应式断点、主要尺寸、中英文文案和托盘命令；[theme.hpp](../desktop/common/theme.hpp) 定义两端深浅色语义色板。[设备列表](../desktop/common/ui.cpp)统一生成连接状态、在线数量和设备标签。主页在线/离线设备使用开关按稳定账号与节点 ID 勾选并持久保存，支持多台设备。发送方式独立保存：「每次选择」始终打开仅含在线设备的临时发送列表，临时选择仅用于当前任务；「按勾选」只发送给已勾选的稳定 ID，无勾选时提示。两种模式切换不改变设备开关。两端窗口均可缩放，窄窗口自动折叠侧栏，共用最小内容尺寸、页边距和内容宽度上限。宽屏下内容居中，高度不足时可纵向滚动。Windows 用 Direct2D 绘制并处理命中测试，Linux 用 GTK4 原生控件按主题调整高度。
 
 桌面自带核心的绕行规则通过现有 profile Prefs 保存，网络页只显示配置状态。规则仅在使用非管理员强制指定的出口节点时应用；核心验证目的 IPv4 范围和 Tailnet 路由冲突，Linux 复用策略路由 throw，Windows 复用隧道路由与 WFP 排除范围，保留默认路由防泄漏意图，不新增后台程序。
 
@@ -72,16 +72,16 @@ Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父�
 
 ### Windows 客户端
 
-- [状态查询](../desktop/windows/localapi.cpp)访问自带内核的受保护管道。GUI 状态订阅只在设置窗口可见时启用，合并 IPN 事件，服务变化由 [SCM 通知](../desktop/windows/backend-events.hpp)驱动；保持连接所需的后台 IPN 会话独立存在。官方服务状态变化仅用于警告，不改变连接或服务。
-- [后台接收器与托盘](../desktop/windows/core.cpp)由 GUI 启动并按需重建，承载全局快捷键、托盘菜单（打开、发送剪贴板、退出）、剪贴板监听和自动收件。窗口关闭后接收器继续运行，托盘可重新打开窗口。
+- [状态查询](../desktop/windows/localapi.cpp)访问自带内核的受保护管道。GUI 状态订阅只在设置窗口可见时启用，合并 IPN 事件，服务变化由 [SCM 通知](../desktop/windows/backend-events.hpp)驱动；保持连接所需的后台 IPN 会话独立存在。官方服务的 SCM 实际活动状态用于桌面警告及自带内核的启动/运行保护；已停止的官方服务无论启动类型如何都不判为当前冲突。自带核心 SCM 父进程在启动子进程前登记服务通知并复核状态，官方活动时优雅结束自身服务及子进程，避免失败重启，不对官方服务发控制指令。内核采用专属网卡 GUID、入站防火墙规则名称、NRPT 规则标识和 hosts 区段，避免启动和退出时清理官方资源。
+- [后台接收器与托盘](../desktop/windows/core.cpp)由 GUI 启动并按需重建，承载全局快捷键、托盘菜单（打开、发送剪贴板、发送文件、接收目录、发送进度、退出）、剪贴板监听和自动收件。窗口关闭后接收器继续运行，托盘可重新打开窗口。
 
   自带核心的 Taildrive 文件服务由同一托盘根据真实 IPN 共享快照按需启动：普通用户子命令复用上游 WebDAV FileServer，随机本机回环端口和密钥经私有 LocalAPI 注册并绑定当前用户、账号及 IPN 会话，账号更换先撤销旧注册；共享变更动态更新，最后一个共享撤销或核心、活动桌面会话失效即退出。子进程由独立 Job Object 回收。
-- [界面与交互](../desktop/windows/ui.cpp)使用与 Linux 相同的状态栏和设置卡片。设置窗口没有发送按钮；快捷键、托盘或命令行可以直接发起发送。
+- [界面与交互](../desktop/windows/ui.cpp)使用 Direct2D、DirectWrite 和 Win32 原生焦点控件实现与 Linux 统一的四页导航、卡片、主题和快捷操作。主页和托盘复用后台发送入口；快捷键或命令行也可直接发起发送。共享配置和重命名在同一共享卡片内完成，目录选择使用系统文件夹选择器。应用自绘提示窗口复用 Direct2D/DirectWrite 的主题与 Win32 键盘焦点控件，更新器按需通过安装目录中的 GUI 和受限的标准输入管道显示提示，不建立常驻进程；系统文件选择器与 UAC 保持系统原生。
 - [发送队列](../desktop/windows/queue.cpp)使用共享队列的文件和文本通道。[文件夹](../desktop/windows/archive.cpp)以 ZIP 流发送。文本授权、锁屏和超时行为见[剪贴板直传](DEVELOPMENT.md#剪贴板直传)。
 
 ### Linux 客户端
 
-- [LocalAPI 和接口发现](../desktop/linux/localapi.cpp)使用自带内核的 Unix 套接字，[平台模块](../desktop/linux/platform.cpp)检查 `tailnova0` 状态和 `100.64.0.0/10` 地址。文件路径、配置和自动启动项使用 XDG 目录。现有 systemd 事件订阅检测官方服务冲突，只提示用户。
+- [LocalAPI 和接口发现](../desktop/linux/localapi.cpp)使用自带内核的 Unix 套接字，[平台模块](../desktop/linux/platform.cpp)检查 `tailnova0` 状态和 `100.64.0.0/10` 地址。文件路径、配置和自动启动项使用 XDG 目录。现有桌面 systemd 事件订阅只根据官方服务的 ActiveState 实际活动值检测冲突，不把 UnitFileState 已启用视为当前冲突。自带守护进程自身在网络初始化前监听官方服务事件，官方活动时取消自身运行上下文并以预期退出状态停止，systemd 不因冲突重启；不启动或停止官方服务，不依赖桌面窗口或接收器。Linux 路由表、策略优先级、fwmark、netfilter 链和 DNS 备份/记录使用 TailNova 专属标识；冲突清理不会因共享标识删除官方规则。操作系统服务通知和网络配置仍是异步的，无法保证两个服务启动竞争时没有任何瞬时重叠。
 - [传输适配](../desktop/linux/transport.cpp)直接流式读写当前后端的 Unix LocalAPI 套接字；无需收发 CLI。[监听器](../desktop/linux/receiver.cpp)仅在相关 netlink 地址、服务或会话变化时重绑，监听失败后退避重试。服务状态由 systemd D-Bus 属性通知驱动。
 - [剪贴板](../desktop/linux/clipboard.cpp)通过 GDK4 读取文本、图片或文件列表；接收线程把写入请求交给 GLib 主循环。全局快捷键来自 XDG `GlobalShortcuts` 门户，托盘通过 StatusNotifierItem/DBusMenu 暴露操作。
-- [核心与界面](../desktop/linux/core.cpp)维护共享发送队列、自动收件和设置；[界面](../desktop/linux/ui.cpp)使用 GTK4/libadwaita，按需创建、销毁设置窗口。Taildrive 读写使用自带内核 LocalAPI JSON 而非解析命令行表格；共享页隐藏时释放空闲助手，但保留尚未完成的编辑或写入。远程共享页仅复制 WebDAV 地址，不运行远程浏览或挂载助手。「每次询问」使用独立的设备选择窗口，不会打开设置窗口。用法见[桌面客户端说明](../desktop/README.md#发送与接收)。
+- [核心与界面](../desktop/linux/core.cpp)维护共享发送队列、自动收件和设置；[界面](../desktop/linux/ui.cpp)使用 GTK4/libadwaita，按需创建、销毁设置窗口。Taildrive 读写使用自带内核 LocalAPI JSON 而非解析命令行表格；共享页隐藏时释放空闲助手，但保留尚未完成的编辑或写入。同一共享板块按权限显示本机目录列表与独立可复制的只读 WebDAV 地址，不运行远程浏览或挂载助手。文件夹行直接提供重命名和停止共享；停止共享无二次确认，仍在执行前重新验证当前账号、权限与共享路径，不删除本地文件；新建共享在系统目录选择后于同一共享卡片内填写名称、核对路径及访问权限说明，再点击开始共享；重命名同样在本页完成，不另开配置或确认窗口。每次选择模式使用临时设备选择器，按需保留 Wayland 剪贴板激活表面。用法见[桌面客户端说明](../desktop/README.md#发送与接收)。

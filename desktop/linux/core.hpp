@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #pragma once
-#include "../common/ui.hpp"
+#include "../common/workspace.hpp"
 #include "queue.hpp"
 #include "send-picker.hpp"
 #include "receiver.hpp"
@@ -14,7 +14,7 @@
 namespace tn {
 class Core {
 public:
-    explicit Core(GtkApplication* app);
+    explicit Core(GtkApplication* app,std::function<void(const Job&)> delivery={});
     ~Core();
 
     void start();
@@ -44,11 +44,16 @@ public:
         return model.networkEditable()&&!refreshing&&!networkPending&&!accountPending&&!coreUpdatePending;
     }
 
-    void setDefaultPeer(const string& key);
+    void setSendMode(SendMode mode);
+    void setPeerChecked(const string& key,bool checked);
+    void clearPeerSelection();
     void requestSend(PathList paths = {}, const string& activationToken = {});
     void queuePayload(Payload payload, const string& destination);
-    void captureClipboard(const string& destination);
+    void queuePayload(Payload payload, const PeerKeys& destinations);
+    void captureClipboard(const PeerKeys& destinations);
     void setReceiveDir(const string& directory);
+    void selectSendFiles();
+    void openReceiveFolder();
     void setAutostart(bool enabled);
     void shortcutReady(bool available, const string& description);
     void rebindClipboardListener();
@@ -66,19 +71,27 @@ public:
     bool networkPage=false, networkPending=false, networkDialog=false;
     GtkWidget *networkRows[ui::networkCount]{},*networkActions[ui::networkCount]{};
     GtkWidget* exitButton=nullptr;
-    vector<std::pair<string,string>> exitChoices,deviceChoices;
+    vector<std::pair<string,string>> exitChoices;
     bool updatingUi = false;
     std::atomic_bool quitting = false;
-    bool clipboardPending = false;
+    bool clipboardPending = false, fileDialogPending = false;
 
     GtkWindow* window = nullptr;
     bool compactLayout=false;
     struct ActionSize { GtkWidget* widget; const char* label; const char* icon; const char* context; };
     vector<ActionSize> adaptiveActions;
     GtkWidget* toastOverlay = nullptr;
+    GObject* noCheckedToast=nullptr; // weak reference to the transient native notice
     GtkWidget* heroSubtitle = nullptr;
     GtkWidget* heroDot = nullptr;
     GtkWidget *refreshButton=nullptr,*refreshLabel=nullptr;
+    GtkWidget *sidebar=nullptr,*sidebarScroll=nullptr,*brandLabel=nullptr,*navVersion=nullptr,*pageTitle=nullptr;
+    GtkWidget *navButtons[ui::pageCount]{},*navLabels[ui::pageCount]{};
+    GtkWidget *homeActions=nullptr,*homeSend=nullptr,*homeProgress=nullptr;
+    GtkWidget *homeMode=nullptr,*chooseMode=nullptr,*checkedMode=nullptr;
+    GtkWidget *commandActions=nullptr,*copyStop=nullptr,*copyStart=nullptr;
+    GtkWidget *homeAccount=nullptr,*homeInfo=nullptr,*homeDevices=nullptr,*homeFolder=nullptr,*homeClear=nullptr;
+    vector<std::pair<string,string>> homePeerRows;
     vector<GtkWidget*> pageBodies, heroDots, heroSubtitles, heroCounts, heroWarnings, rowIcons;
     bool serviceConflict=false,coreUpdatePending=false;
     GtkWidget* accountRow=nullptr;
@@ -86,8 +99,6 @@ public:
     GtkWidget* coreVersionRow=nullptr;
     GtkWidget* coreUpdateButton=nullptr;
     bool accountPending=false;
-    GtkWidget* peerRow = nullptr;
-    GtkWidget* deviceButton = nullptr;
     GtkWidget* shortcutRow = nullptr;
     GtkWidget* receiveDirRow = nullptr;
     GtkWidget* autostartRow = nullptr;
@@ -96,6 +107,8 @@ public:
 
 private:
     void sendFailed(const string& why);
+    void showNoCheckedRecipients();
+    void dismissNoCheckedRecipients();
     void networkResult(ui::Devices result,bool withPrefs);
     void startCollector();
     void queryBackend();

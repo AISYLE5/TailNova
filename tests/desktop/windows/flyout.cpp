@@ -16,20 +16,20 @@ ui::Devices fixture(){
 }
 int px(int n,UINT dpi){return MulDiv(n,dpi,96);}
 void preview(const flyout::Rows& devices,const flyout::Rows& actions,UINT dpi,const wchar_t* path){
-    int w=px(358+flyout::width(actions),dpi),h=px(468,dpi);
+    int w=px(358+flyout::width(actions),dpi),h=px(652,dpi);
     BITMAPINFO bi{}; bi.bmiHeader={sizeof(BITMAPINFOHEADER),w,-h,1,32,BI_RGB};
     void* bits=nullptr;auto dc=CreateCompatibleDC(nullptr);
     auto bm=CreateDIBSection(dc,&bi,DIB_RGB_COLORS,&bits,nullptr,0);expect(dc&&bm&&bits,"create offscreen surface");
     auto prev=SelectObject(dc,bm);
     visual::Canvas canvas;
     for(int band=0;band<2;++band){
-        const bool dark=band==1;RECT bandRect{0,px(234*band,dpi),w,px(234*(band+1),dpi)};
+        const bool dark=band==1;RECT bandRect{0,px(326*band,dpi),w,px(326*(band+1),dpi)};
         auto bg=CreateSolidBrush(dark?RGB(22,22,22):RGB(239,239,239));
         FillRect(dc,&bandRect,bg);DeleteObject(bg);
         for(int col=0;col<2;++col){
             const auto& rows=col?actions:devices;
             const int x=col?342:16,width=flyout::width(rows);
-            int y=234*band+14;
+            int y=326*band+14;
             for(size_t i=0;i<rows.size();++i){
                 RECT r{px(x,dpi),px(y,dpi),px(x+width,dpi),px(y+flyout::height(rows[i]),dpi)};
                 flyout::draw(canvas,dc,r,dpi,rows[i],dark,i==2);
@@ -39,8 +39,8 @@ void preview(const flyout::Rows& devices,const flyout::Rows& actions,UINT dpi,co
     }
     GdiFlush();
     auto pixel=[&](int x,int y){return static_cast<const DWORD*>(bits)[px(y,dpi)*w+px(x,dpi)]&0xffffff;};
-    expect(pixel(18,16)==visual::day.panel && pixel(18,250)==visual::night.panel,"light/dark panels");
-    expect(pixel(280,123)==visual::day.tint && pixel(280,357)==visual::night.tint,"selected rows");
+    expect(pixel(18,16)==visual::day.panel && pixel(18,342)==visual::night.panel,"light/dark panels");
+    expect(pixel(280,123)==visual::day.tint && pixel(280,449)==visual::night.tint,"selected rows");
     if(path){
         auto f=_wfopen(path,L"wb");expect(f!=nullptr,"open preview");const DWORD n=DWORD(w*h*4);
         BITMAPFILEHEADER bf{0x4d42,DWORD(sizeof bf+sizeof bi.bmiHeader+n),0,0,DWORD(sizeof bf+sizeof bi.bmiHeader)};
@@ -106,8 +106,8 @@ int wmain(int argc,wchar_t** argv){
     chinese=true;
     auto model=fixture();auto devices=flyout::devices(model);auto actions=flyout::tray(defaultKey);
     expect(devices.size()==4&&devices[2].kind==flyout::Kind::Mobile,"mobile row");
-    expect(devices[2].detail==L"100.64.0.11"&&*model.choice(devices[2].id-1,true)=="b","choice maps to stable peer key");
-    expect(actions.size()==6 && actions[1].id==ui::Open && actions[2].id==ui::Send && actions[3].id==ui::Progress && actions.back().id==ui::Quit,"tray commands");
+    expect(devices[2].detail==L"100.64.0.11"&&*model.onlineChoice(devices[2].id-1)=="b","choice maps to stable peer key");
+    expect(actions.size()==8 && actions[1].id==ui::Open && actions[2].id==ui::Send && actions[3].id==ui::Files && actions[4].id==ui::ReceiveFolder && actions[5].id==ui::Progress && actions.back().id==ui::Quit,"tray commands");
     expect(!actions[2].detail.empty()&&flyout::tray(0)[2].detail.empty(),"actual shortcut only");
     preview(devices,actions,96,nullptr);
     preview(devices,actions,144,argc==2?argv[1]:nullptr);

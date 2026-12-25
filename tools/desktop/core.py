@@ -89,6 +89,7 @@ def cache_identity(system):
     account_src = ROOT / "desktop/common/accountflow.go"
     lock = dict(lock, accountFlowSHA256=digest(account_src), cliOverlaySHA256=digest(cli_overlay), **{system+"OverlaySHA256":digest(overlay), system+"BuildTags":"ts_omit_clientupdate"})
     lock.update(bypassOverlaySHA256=digest(bypass_overlay), bypassSHA256=digest(bypass_src), bypassRouterSHA256=digest(bypass_router_src))
+    lock["conflictGuardSHA256"] = digest(ROOT / "desktop" / system / "core-conflict.go")
     if system == "windows":
         lock["driveSHA256"] = digest(ROOT / "desktop/windows/core-drive.go")
     cache_id = hashlib.sha256(json.dumps(lock, sort_keys=True).encode()).hexdigest()[:16]
@@ -132,6 +133,8 @@ def prepare(system, arch):
         shutil.copyfile(account_src, src / "cmd/tailscale/cli/tailnova_account.go")
         shutil.copyfile(bypass_src, src / "ipn/ipnlocal/tailnova_bypass.go")
         shutil.copyfile(bypass_router_src, src / "wgengine/router/tailnova_bypass.go")
+        shutil.copyfile(ROOT / "desktop" / system / "core-conflict.go",
+                        src / "cmd/tailscaled" / ("tailnova_conflict_" + system + ".go"))
         if system == "windows":
             shutil.copyfile(ROOT / "desktop/windows/core-drive.go", src / "cmd/tailscaled/tailnova_drive_windows.go")
         for profile in (overlay, cli_overlay, bypass_overlay):

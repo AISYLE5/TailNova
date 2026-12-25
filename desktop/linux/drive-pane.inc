@@ -2,11 +2,12 @@
 // The helper performs scoped LocalAPI publication work as the desktop user. GTK renders its
 // interaction in the current stack page (also works on native Wayland).
 struct DrivePane:std::enable_shared_from_this<DrivePane> {
-    GtkWidget *root{},*body{},*entry{},*localList{};
-    GtkWidget *hero{};bool homeFrame=false,onlyGuide=false,unavailableFrame=false,canShare=false,canAccess=false;guint recheck=0;
+    GtkWidget *root{},*body{},*entry{},*localList{},*formRow{},*addButton{},*copyAddress{};
+    bool editing=false;
+    Core* core{};vector<GtkWidget*> adaptiveRows;bool compact=false;
+    bool homeFrame=false,onlyGuide=false,unavailableFrame=false,canShare=false,canAccess=false;guint recheck=0;
     string issue;
     bool stable()const{return homeFrame||onlyGuide||unavailableFrame;}
-    ui::ShareArea area=ui::ShareArea::Local;
     vector<string> snapshot;
     GSubprocess *process{};GDataInputStream *input{};GCancellable *cancel=g_cancellable_new();
     bool closed=false,pending=false,formFlow=false;string helper;
@@ -42,8 +43,22 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
             return G_SOURCE_CONTINUE;
         },this);
     }
+    void editActions(bool active){
+        editing=active;
+        if(addButton){
+            // Reserve the native button's width and height while editing; do
+            // not expose an invisible duplicate action to keyboard or AT.
+            gtk_widget_set_opacity(addButton,active?0:1);
+            gtk_widget_set_can_target(addButton,!active);
+            gtk_widget_set_focusable(addButton,!active);
+            gtk_accessible_update_state(GTK_ACCESSIBLE(addButton),GTK_ACCESSIBLE_STATE_HIDDEN,active,-1);
+        }
+        // WebDAV uses the already displayed fixed address, never the helper
+        // pipe, so copying it cannot change the in-progress publication.
+        if(active&&copyAddress)gtk_widget_set_sensitive(copyAddress,TRUE);
+    }
     void stableFrame(){
-        formFlow=false;
+        formFlow=false;editActions(false);
         if(!visible()){cancelRetry();dropHelper();return;}
         if(onlyGuide||unavailableFrame)armRetry();else cancelRetry();
     }
@@ -58,9 +73,9 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
         if(style)gtk_widget_add_css_class(w,style);
         gtk_box_append(b,w);return w;
     }
-    void clear(){entry=localList=nullptr;while(auto w=gtk_widget_get_first_child(body))gtk_box_remove(GTK_BOX(body),w);}
+    void clear(){adaptiveRows.clear();entry=localList=formRow=addButton=copyAddress=nullptr;while(auto w=gtk_widget_get_first_child(body))gtk_box_remove(GTK_BOX(body),w);}
     void loading(const char* message){
-        homeFrame=onlyGuide=unavailableFrame=false;clear();if(hero)gtk_widget_set_visible(hero,TRUE);
+        homeFrame=onlyGuide=unavailableFrame=false;clear();
         label(GTK_BOX(body),message,"dim-label");
     }
     void unavailable(const char* message){
@@ -80,7 +95,7 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
     void refresh(){
         if(closed||!visible())return;
         if(!process){start();return;}
-        if(pending&&stable())send("refresh");
+        if(pending&&stable()&&!formFlow)send("refresh");
     }
     void send(const char* value){
         if(closed || !pending || !process)return;
@@ -92,110 +107,119 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
         }
         // A read-only refresh must not replace an already confirmed page with
         // a guide or loading frame. Keep it until the helper supplies a result.
-        if(!value||strcmp(value,"refresh")||!stable()){
+        if(homeFrame&&(!value||strcmp(value,"refresh"))){
+            if(!editing&&value&&(!strcmp(value,"add")||g_str_has_prefix(value,"rename:")))editActions(true);
+            else if(editing)editActions(true);
+            formFlow=true;cancelRetry(); // keep rows visible and disabled until new workspace
+        }else if(!value||strcmp(value,"refresh")||!stable()){
             formFlow=true;cancelRetry();loading(tr("正在读取…","Loading…"));
         }
         read();
     }
-    GtkWidget* action(const string& title,const string& reply,const char* icon=nullptr,GtkWidget* card=nullptr,const char* subtitle=nullptr){
-        auto b=gtk_button_new();auto box=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,12);
-        if(icon)gtk_box_append(GTK_BOX(box),gtk_image_new_from_icon_name(icon));
-        auto words=gtk_box_new(GTK_ORIENTATION_VERTICAL,3);gtk_widget_set_hexpand(words,TRUE);gtk_box_append(GTK_BOX(box),words);
-        label(GTK_BOX(words),title.c_str());if(subtitle&&*subtitle)label(GTK_BOX(words),subtitle,"dim-label");
-        gtk_box_append(GTK_BOX(box),gtk_image_new_from_icon_name("go-next-symbolic"));
-        gtk_button_set_child(GTK_BUTTON(b),box);gtk_widget_add_css_class(b,"tn-work-row");
-        g_object_set_data_full(G_OBJECT(b),"tn-answer",g_strdup(reply.c_str()),g_free);
-        g_signal_connect(b,"clicked",G_CALLBACK(+[](GtkButton* w,gpointer data){
-            auto *p=static_cast<DrivePane*>(data);auto val=static_cast<const char*>(g_object_get_data(G_OBJECT(w),"tn-answer"));
-            if(!strcmp(val,"!local") || !strcmp(val,"!remote")){
-                const auto target=!strcmp(val,"!local")?ui::ShareArea::Local:ui::ShareArea::Remote;
-                if(target!=p->area){p->area=target;p->home();}
-            }else if(!strcmp(val,"!entry")){string answer=gtk_editable_get_text(GTK_EDITABLE(p->entry));p->send(answer.c_str());}
-            else {string answer=val;p->send(answer=="!cancel"?nullptr:answer.c_str());}
-        }),this);if(card&&GTK_IS_LIST_BOX(card))gtk_list_box_append(GTK_LIST_BOX(card),b);else gtk_box_append(GTK_BOX(card?card:body),b);return b;
-    }
     GtkWidget* small(GtkBox* box,const char* caption,const char* reply){
-        auto b=action(caption,reply,nullptr,GTK_WIDGET(box));
-        gtk_button_set_label(GTK_BUTTON(b),caption);
-        gtk_widget_remove_css_class(b,"tn-work-row");
-        return b;
+        auto* b=gtk_button_new_with_label(caption);
+        g_object_set_data_full(G_OBJECT(b),"tn-answer",g_strdup(reply),g_free);
+        g_signal_connect(b,"clicked",G_CALLBACK(+[](GtkButton* w,gpointer data){
+            auto* p=static_cast<DrivePane*>(data);auto* val=static_cast<const char*>(g_object_get_data(G_OBJECT(w),"tn-answer"));
+            if(!gtk_widget_is_sensitive(GTK_WIDGET(w)))return;
+            if(!strcmp(val,"!entry")){
+                if(p->entry) {string answer=gtk_editable_get_text(GTK_EDITABLE(p->entry));p->send(answer.c_str());}
+            }else{
+                string answer=val;p->send(answer=="!cancel"?nullptr:answer.c_str());
+            }
+        }),this);
+        gtk_box_append(box,b);return b;
     }
     static void inset(GtkWidget* w,int x,int y){
         gtk_widget_set_margin_start(w,x);gtk_widget_set_margin_end(w,x);
         gtk_widget_set_margin_top(w,y);gtk_widget_set_margin_bottom(w,y);
     }
+    void setCompact(bool small){
+        compact=small;
+        for(auto row:adaptiveRows)gtk_orientable_set_orientation(GTK_ORIENTABLE(row),small?GTK_ORIENTATION_VERTICAL:GTK_ORIENTATION_HORIZONTAL);
+    }
+    GtkBox* adaptive(GtkBox* parent,int spacing){
+        auto* box=gtk_box_new(compact?GTK_ORIENTATION_VERTICAL:GTK_ORIENTATION_HORIZONTAL,spacing);
+        gtk_box_append(parent,box);adaptiveRows.push_back(box);return GTK_BOX(box);
+    }
+    GtkBox* listRow(int vertical=10){
+        auto* row=gtk_list_box_row_new();gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row),FALSE);
+        auto* box=gtk_box_new(GTK_ORIENTATION_VERTICAL,6);inset(box,12,vertical);
+        gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row),box);gtk_list_box_append(GTK_LIST_BOX(localList),row);
+        return GTK_BOX(box);
+    }
     void folderRow(size_t i){
-        auto row=gtk_list_box_row_new();gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row),FALSE);
-        auto line=GTK_BOX(gtk_box_new(GTK_ORIENTATION_HORIZONTAL,10));inset(GTK_WIDGET(line),12,8);
-        gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row),GTK_WIDGET(line));gtk_list_box_append(GTK_LIST_BOX(localList),row);
-        auto ico=gtk_image_new_from_icon_name("folder-symbolic");gtk_image_set_pixel_size(GTK_IMAGE(ico),20);gtk_box_append(line,ico);
-        auto words=GTK_BOX(gtk_box_new(GTK_ORIENTATION_VERTICAL,2));gtk_widget_set_hexpand(GTK_WIDGET(words),TRUE);gtk_box_append(line,GTK_WIDGET(words));
-        auto name=label(words,snapshot[i].c_str(),"heading"),path=label(words,snapshot[i+1].c_str(),"dim-label");
-        for(auto w:{name,path}){gtk_label_set_wrap(GTK_LABEL(w),FALSE);gtk_label_set_ellipsize(GTK_LABEL(w),PANGO_ELLIPSIZE_MIDDLE);
-            gtk_label_set_max_width_chars(GTK_LABEL(w),1);gtk_widget_set_tooltip_text(w,gtk_label_get_text(GTK_LABEL(w)));}
-        auto menu=GTK_MENU_BUTTON(gtk_menu_button_new());gtk_menu_button_set_icon_name(menu,"view-more-symbolic");
-        gtk_menu_button_set_has_frame(menu,FALSE);gtk_widget_set_valign(GTK_WIDGET(menu),GTK_ALIGN_CENTER);gtk_box_append(line,GTK_WIDGET(menu));
-        const std::string desc=std::string(ui::share::more.get())+" · "+snapshot[i];
-        gtk_widget_set_tooltip_text(GTK_WIDGET(menu),desc.c_str());gtk_accessible_update_property(GTK_ACCESSIBLE(menu),GTK_ACCESSIBLE_PROPERTY_LABEL,desc.c_str(),-1);
-        auto pop=gtk_popover_new();auto items=GTK_BOX(gtk_box_new(GTK_ORIENTATION_VERTICAL,2));inset(GTK_WIDGET(items),4,4);
-        gtk_popover_set_child(GTK_POPOVER(pop),GTK_WIDGET(items));gtk_menu_button_set_popover(menu,pop);
-        const std::string idx=std::to_string((i-3)/2);
-        for(auto item:{std::pair{ui::share::rename.get(),std::string("rename:")+idx},std::pair{ui::share::stop.get(),std::string("stop:")+idx}}){
-            auto b=gtk_button_new_with_label(item.first);gtk_widget_add_css_class(b,"flat");gtk_box_append(items,b);
-            g_object_set_data_full(G_OBJECT(b),"tn-row-action",g_strdup(item.second.c_str()),g_free);
-            g_signal_connect(b,"clicked",G_CALLBACK(+[](GtkButton* b,gpointer data){
-                std::string cmd=static_cast<const char*>(g_object_get_data(G_OBJECT(b),"tn-row-action"));
-                auto pop=gtk_widget_get_ancestor(GTK_WIDGET(b),GTK_TYPE_POPOVER);if(pop)gtk_popover_popdown(GTK_POPOVER(pop));
-                static_cast<DrivePane*>(data)->send(cmd.c_str());
-            }),this);
+        auto* line=adaptive(listRow(),10);
+        auto* identity=GTK_BOX(gtk_box_new(GTK_ORIENTATION_HORIZONTAL,10));
+        gtk_widget_set_hexpand(GTK_WIDGET(identity),TRUE);gtk_box_append(line,GTK_WIDGET(identity));
+        auto* ico=gtk_image_new_from_icon_name("folder-symbolic");gtk_image_set_pixel_size(GTK_IMAGE(ico),20);
+        gtk_widget_add_css_class(ico,"tn-peer-icon");gtk_widget_set_valign(ico,GTK_ALIGN_START);gtk_box_append(identity,ico);
+        auto* words=GTK_BOX(gtk_box_new(GTK_ORIENTATION_VERTICAL,2));gtk_widget_set_hexpand(GTK_WIDGET(words),TRUE);gtk_box_append(identity,GTK_WIDGET(words));
+        auto* name=label(words,snapshot[i].c_str(),"heading");
+        auto* path=label(words,snapshot[i+1].c_str(),"dim-label");
+        for(auto* w:{name,path}){
+            gtk_label_set_selectable(GTK_LABEL(w),TRUE);
+            gtk_label_set_max_width_chars(GTK_LABEL(w),1);
+            gtk_widget_set_tooltip_text(w,gtk_label_get_text(GTK_LABEL(w)));
         }
-        auto right=gtk_gesture_click_new();gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(right),GDK_BUTTON_SECONDARY);
-        g_signal_connect_swapped(right,"pressed",G_CALLBACK(+[](GtkMenuButton* b){gtk_menu_button_popup(b);}),menu);
-        gtk_widget_add_controller(row,GTK_EVENT_CONTROLLER(right));
+        auto* actions=GTK_BOX(gtk_box_new(GTK_ORIENTATION_HORIZONTAL,6));
+        gtk_widget_set_halign(GTK_WIDGET(actions),GTK_ALIGN_END);gtk_widget_set_valign(GTK_WIDGET(actions),GTK_ALIGN_CENTER);
+        gtk_box_append(line,GTK_WIDGET(actions));
+        const auto idx=std::to_string((i-3)/2);
+        auto* rename=small(actions,ui::share::rename.get(),("rename:"+idx).c_str());
+        auto* stop=small(actions,ui::share::stop.get(),("stop:"+idx).c_str());
+        gtk_widget_add_css_class(stop,"tn-share-danger");
+        gtk_widget_set_tooltip_text(stop,ui::share::stopHint.get());
+        for(auto* b:{rename,stop}){
+            auto desc=string(gtk_button_get_label(GTK_BUTTON(b)))+" · "+snapshot[i];
+            gtk_accessible_update_property(GTK_ACCESSIBLE(b),GTK_ACCESSIBLE_PROPERTY_LABEL,desc.c_str(),-1);
+        }
     }
     void home(){
-        clear();homeFrame=true;onlyGuide=unavailableFrame=false;if(hero)gtk_widget_set_visible(hero,TRUE);
-        if(!canShare)area=ui::ShareArea::Remote;else if(!canAccess)area=ui::ShareArea::Local;
-        const bool local=area==ui::ShareArea::Local;
-        auto nav=GTK_BOX(gtk_box_new(GTK_ORIENTATION_HORIZONTAL,4));gtk_widget_set_margin_bottom(GTK_WIDGET(nav),8);gtk_box_append(GTK_BOX(body),GTK_WIDGET(nav));
-        auto a=small(nav,ui::share::local.get(),"!local"),b=small(nav,ui::share::remote.get(),"!remote");
-        for(auto w:{a,b}){gtk_widget_add_css_class(w,"tn-share-tab");
-            gtk_accessible_update_state(GTK_ACCESSIBLE(w),GTK_ACCESSIBLE_STATE_PRESSED,(w==a)==local,-1);}
-        gtk_widget_add_css_class(local?a:b,"tn-current");
-        gtk_widget_set_visible(a,canShare);gtk_widget_set_visible(b,canAccess);
+        clear();homeFrame=true;onlyGuide=unavailableFrame=false;
         if(!snapshot[1].empty())label(GTK_BOX(body),snapshot[1].c_str(),"dim-label");
-        if(local){
-            auto bar=GTK_BOX(gtk_box_new(GTK_ORIENTATION_HORIZONTAL,8));gtk_box_append(GTK_BOX(body),GTK_WIDGET(bar));
-            auto heading=label(bar,ui::share::folders.get(),"title-3");gtk_widget_set_hexpand(heading,TRUE);
-            auto add=small(bar,ui::share::add.get(),"add");gtk_widget_add_css_class(add,"tn-action");
+        localList=gtk_list_box_new();gtk_widget_add_css_class(localList,"boxed-list");gtk_widget_add_css_class(localList,"tn-section-card");gtk_widget_add_css_class(localList,"tn-share-list");
+        gtk_list_box_set_selection_mode(GTK_LIST_BOX(localList),GTK_SELECTION_NONE);gtk_box_append(GTK_BOX(body),localList);
+        if(canShare){
+            auto* head=listRow();
+            auto* bar=adaptive(head,8);
+            auto* heading=label(bar,ui::share::folders.get(),"title-3");gtk_widget_set_hexpand(heading,TRUE);
+            auto* add=addButton=small(bar,ui::share::add.get(),"add");gtk_widget_add_css_class(add,"tn-primary");gtk_widget_set_valign(add,GTK_ALIGN_CENTER);
+            gtk_widget_set_halign(add,GTK_ALIGN_END);
+            label(head,ui::share::stopHint.get(),"dim-label");
+        }
+        if(canAccess){
+            auto* row=listRow();
+            label(row,ui::share::webdavLabel.get(),"heading");
+            auto* slot=adaptive(row,8);
+            auto* address=label(slot,ui::share::webdavAddress,"tn-address-slot");
+            gtk_label_set_selectable(GTK_LABEL(address),TRUE);
+            gtk_label_set_max_width_chars(GTK_LABEL(address),1);
+            gtk_widget_set_hexpand(address,TRUE);
+            gtk_widget_set_direction(address,GTK_TEXT_DIR_LTR);
+            auto* copy=copyAddress=gtk_button_new_with_label(ui::share::copyWebdav.get());
+            gtk_widget_set_valign(copy,GTK_ALIGN_CENTER);gtk_widget_set_halign(copy,GTK_ALIGN_END);
+            gtk_widget_add_css_class(copy,"tn-action");gtk_box_append(slot,copy);
+            g_signal_connect(copy,"clicked",G_CALLBACK(+[](GtkWidget* button,gpointer data){
+                auto* pane=static_cast<DrivePane*>(data);
+                gdk_clipboard_set_text(gtk_widget_get_clipboard(button),ui::share::webdavAddress);
+                pane->core->toast(ui::share::webdavCopied.get());
+            }),this);
+        }
+        if(canShare){
             if(snapshot.size()>3){
-                localList=gtk_list_box_new();gtk_widget_add_css_class(localList,"boxed-list");gtk_widget_add_css_class(localList,"tn-share-list");
-                gtk_list_box_set_selection_mode(GTK_LIST_BOX(localList),GTK_SELECTION_NONE);gtk_box_append(GTK_BOX(body),localList);
                 for(size_t i=3;i+1<snapshot.size();i+=2)folderRow(i);
             }else{
-                auto empty=GTK_BOX(gtk_box_new(GTK_ORIENTATION_VERTICAL,4));gtk_widget_add_css_class(GTK_WIDGET(empty),"tn-empty");
-                gtk_box_append(GTK_BOX(body),GTK_WIDGET(empty));
-                if(snapshot[2].empty()||snapshot[2]==tr("尚未共享任何文件夹","No folders shared yet")){
+                auto* empty=listRow(14);
+                if(snapshot[2].empty()||snapshot[2]==tr("\u5c1a\u672a\u5171\u4eab\u4efb\u4f55\u6587\u4ef6\u5939","No folders shared yet")){
                     label(empty,ui::share::noFolders.get(),"heading");label(empty,ui::share::emptyHint.get(),"dim-label");
                 }else label(empty,snapshot[2].c_str(),"dim-label");
             }
-        }else{
-            label(GTK_BOX(body),tr("WebDAV 地址","WebDAV address"),"title-3");
-            auto url=label(GTK_BOX(body),ui::share::webdavAddress,"monospace");
-            gtk_label_set_selectable(GTK_LABEL(url),TRUE);
-            gtk_widget_set_direction(url,GTK_TEXT_DIR_LTR);
-            label(GTK_BOX(body),tr("使用支持 WebDAV 的客户端访问共享。","Use a WebDAV client to access shared folders."),"dim-label");
-            auto copy=gtk_button_new_with_label(ui::share::copyWebdav.get());
-            gtk_widget_set_halign(copy,GTK_ALIGN_START);gtk_widget_add_css_class(copy,"tn-action");
-            gtk_box_append(GTK_BOX(body),copy);
-            g_signal_connect(copy,"clicked",G_CALLBACK(+[](GtkWidget* button,gpointer){
-                gdk_clipboard_set_text(gtk_widget_get_clipboard(button),ui::share::webdavAddress);
-            }),nullptr);
         }
     }
     void guide(){
         if(onlyGuide&&gtk_widget_get_first_child(body))return;
-        clear();homeFrame=unavailableFrame=false;onlyGuide=true;if(hero)gtk_widget_set_visible(hero,FALSE);
+        clear();homeFrame=unavailableFrame=false;onlyGuide=true;
         label(GTK_BOX(body),ui::share::setupNote.get());
         address();policyCode();
     }
@@ -213,6 +237,71 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
         gtk_label_set_selectable(GTK_LABEL(code),TRUE);
         gtk_widget_set_hexpand(code,TRUE);
     }
+    void closeForm(){
+        entry=nullptr;
+        if(formRow&&localList)gtk_list_box_remove(GTK_LIST_BOX(localList),formRow);
+        formRow=nullptr;
+    }
+    GtkBox* inlineForm(){
+        closeForm();
+        formRow=gtk_list_box_row_new();gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(formRow),FALSE);
+        auto* box=gtk_box_new(GTK_ORIENTATION_VERTICAL,6);inset(box,12,12);gtk_widget_add_css_class(box,"tn-share-form");
+        gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(formRow),box);
+        gtk_list_box_insert(GTK_LIST_BOX(localList),formRow,canShare?1:0);
+        enableActions(body,false);if(editing)editActions(true);
+        return GTK_BOX(box);
+    }
+    static bool validName(const char* name){
+        const size_t n=strlen(name);
+        if(!n||n>128||name[0]==' '||name[n-1]==' ')return false;
+        for(const char* p=name;*p;++p)if(!((*p>='a'&&*p<='z')||(*p>='0'&&*p<='9')||*p=='_'||*p==' '||*p=='('||*p==')'))return false;
+        return true;
+    }
+    void chooseDirectory(const string& caption){
+        closeForm();enableActions(body,false);if(editing)editActions(true);
+        auto* dialog=gtk_file_dialog_new();gtk_file_dialog_set_title(dialog,caption.c_str());
+        auto* hold=new std::shared_ptr<DrivePane>(shared_from_this());
+        gtk_file_dialog_select_folder(dialog,core->window,cancel,+[](GObject* o,GAsyncResult* r,gpointer data){
+            std::unique_ptr<std::shared_ptr<DrivePane>> hold(static_cast<std::shared_ptr<DrivePane>*>(data));auto pane=*hold;
+            GError* error=nullptr;auto* folder=gtk_file_dialog_select_folder_finish(GTK_FILE_DIALOG(o),r,&error);
+            if(!pane->closed&&pane->pending&&pane->formFlow){
+                auto* path=folder?g_file_get_path(folder):nullptr;
+                if(path&&g_utf8_validate(path,-1,nullptr))pane->send(path);
+                else{
+                    if(folder||(error&&!g_error_matches(error,G_IO_ERROR,G_IO_ERROR_CANCELLED)&&!g_error_matches(error,GTK_DIALOG_ERROR,GTK_DIALOG_ERROR_DISMISSED)))
+                        pane->core->toast(tr("无法选择本地文件夹。","Could not choose a local folder."),true);
+                    pane->send(nullptr);
+                }
+                g_free(path);
+            }
+            g_clear_error(&error);g_clear_object(&folder);g_object_unref(o);
+        },hold);
+    }
+    void editForm(bool add,const vector<string>& fields){
+        auto* form=inlineForm();
+        label(form,add?tr("添加共享","Add shared folder"):tr("重命名共享","Rename shared folder"),"heading");
+        label(form,tr("文件夹","Folder"),"dim-label");
+        auto* path=label(form,fields[0].c_str(),"tn-address-slot");
+        gtk_label_set_selectable(GTK_LABEL(path),TRUE);gtk_label_set_max_width_chars(GTK_LABEL(path),1);
+        label(form,tr("共享名称","Share name"),"heading");
+        entry=gtk_entry_new();gtk_entry_set_max_length(GTK_ENTRY(entry),128);
+        gtk_entry_set_placeholder_text(GTK_ENTRY(entry),tr("共享名称","Share name"));
+        gtk_accessible_update_property(GTK_ACCESSIBLE(entry),GTK_ACCESSIBLE_PROPERTY_LABEL,tr("共享名称","Share name"),-1);
+        gtk_box_append(form,entry);gtk_editable_set_text(GTK_EDITABLE(entry),fields[1].c_str());
+        label(form,tr("共享名称：小写英文字母、数字、空格、下划线或括号","Share name: lowercase letters, digits, spaces, underscores or parentheses"),"dim-label");
+        if(add)label(form,tr("哪些设备能查看或修改取决于网络管理员设置的权限；本机无法列出所有获准用户。","The network administrator sets who can view or edit this folder. This device cannot list every permitted recipient."),"dim-label");
+        auto* actions=GTK_BOX(gtk_box_new(GTK_ORIENTATION_HORIZONTAL,8));gtk_widget_set_halign(GTK_WIDGET(actions),GTK_ALIGN_END);gtk_box_append(form,GTK_WIDGET(actions));
+        small(actions,tr("取消","Cancel"),"!cancel");
+        auto* submit=small(actions,add?tr("开始共享","Start sharing"):tr("保存","Save"),"!entry");gtk_widget_add_css_class(submit,"tn-primary");
+        g_signal_connect(entry,"changed",G_CALLBACK(+[](GtkEditable* e,gpointer b){
+            gtk_widget_set_sensitive(GTK_WIDGET(b),validName(gtk_editable_get_text(e)));
+        }),submit);
+        gtk_widget_set_sensitive(submit,validName(gtk_editable_get_text(GTK_EDITABLE(entry))));
+        g_signal_connect(entry,"activate",G_CALLBACK(+[](GtkEntry*,gpointer b){
+            if(gtk_widget_is_sensitive(GTK_WIDGET(b)))g_signal_emit_by_name(b,"clicked");
+        }),submit);
+        gtk_widget_grab_focus(entry);
+    }
     void frame(string line){
         auto split=g_strsplit(line.c_str(),"\t",-1);vector<string> fields;
         for(int i=1;split[i];++i){gsize count=0;auto raw=g_base64_decode(split[i],&count);
@@ -228,19 +317,20 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
             if(!(homeFrame&&canShare==share&&canAccess==access&&snapshot==fields&&gtk_widget_get_first_child(body))){
                 canShare=share;canAccess=access;snapshot=std::move(fields);home();
             }
-            stableFrame();return;
+            closeForm();enableActions(body,true);stableFrame();return;
         }
-        formFlow=true;cancelRetry();homeFrame=onlyGuide=unavailableFrame=false;clear();if(hero)gtk_widget_set_visible(hero,TRUE);
-        label(GTK_BOX(body),fields[0].c_str(),"heading");
-        if(type=="menu"){
-            for(size_t i=1;i<fields.size();++i)action(fields[i],std::to_string(i-1));
-        }else if(type=="entry"){
-            entry=gtk_entry_new();gtk_entry_set_max_length(GTK_ENTRY(entry),128);gtk_box_append(GTK_BOX(body),entry);
-            action(tr("继续","Continue"),"!entry");gtk_widget_grab_focus(entry);
-        }else if(type=="confirm")action(tr("确认","Confirm"),"yes");
-        else if(type=="info"){action(tr("返回","Back"),"ok");return;}
-        else {problem("Invalid form");return;}
-        action(tr("取消并返回","Cancel and go back"),"!cancel");
+        if(homeFrame&&localList){
+            formFlow=true;cancelRetry();
+            if(type=="pick-folder"&&fields.size()==1){chooseDirectory(fields[0]);return;}
+            if((type=="add-form"||type=="rename-form")&&fields.size()==2){editForm(type=="add-form",fields);return;}
+            if(type=="info"&&fields.size()==1){
+                auto* form=inlineForm();label(form,fields[0].c_str(),"tn-dot-error");
+                auto* actions=GTK_BOX(gtk_box_new(GTK_ORIENTATION_HORIZONTAL,6));gtk_widget_set_halign(GTK_WIDGET(actions),GTK_ALIGN_END);gtk_box_append(form,GTK_WIDGET(actions));
+                auto* back=small(actions,tr("返回","Back"),"ok");gtk_widget_grab_focus(back);return;
+            }
+            problem(tr("无法读取共享操作。","Invalid sharing action."));return;
+        }
+        problem(tr("无法读取共享操作。","Invalid sharing action."));
     }
     void read(){
         if(closed)return;
@@ -263,8 +353,8 @@ struct DrivePane:std::enable_shared_from_this<DrivePane> {
         if(!process){problem(e?e->message:"Taildrive");g_clear_error(&e);return;}
         input=g_data_input_stream_new(g_subprocess_get_stdout_pipe(process));read();
     }
-    static GtkWidget* create(const char* helper){
-        auto p=std::make_shared<DrivePane>();auto root=gtk_box_new(GTK_ORIENTATION_VERTICAL,12);p->root=root;p->helper=helper;
+    static GtkWidget* create(Core& core,const char* helper){
+        auto p=std::make_shared<DrivePane>();auto root=gtk_box_new(GTK_ORIENTATION_VERTICAL,12);p->root=root;p->helper=helper;p->core=&core;p->compact=core.compactLayout;
         p->body=gtk_box_new(GTK_ORIENTATION_VERTICAL,8);gtk_box_append(GTK_BOX(root),p->body);
         p->loading(ui::share::checking.get());
         auto hold=new std::shared_ptr<DrivePane>(p);

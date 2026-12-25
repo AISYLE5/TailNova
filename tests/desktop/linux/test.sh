@@ -7,7 +7,7 @@ build="$root/build/linux-tests"
 # Explicit preview and negative-case flags belong to separate runs. A stale
 # exported flag must not change the default suite or write an external preview.
 unset TN_TEST_WORKSPACE_PREVIEW TN_TEST_SETUP_ONLY TN_TEST_UNAVAILABLE TN_TEST_REFLOW \
-      TN_TEST_FOLDERS_PREVIEW TN_TEST_DENY_FILE
+      TN_TEST_FOLDERS_PREVIEW TN_TEST_DENY_FILE TN_TEST_CAPABILITY TN_TEST_EMPTY_SHARES TN_TEST_CHINESE TN_TEST_ADD_FORM_PREVIEW TN_TEST_NATIVE_PICKER
 
 usage() { echo "usage: $0 [--no-build]"; }
 case "${1:-}" in
@@ -53,7 +53,10 @@ run 'Independent ZIP verification' python3 "$suite/../common/fixture.py" verify 
 run 'GTK clipboard' bash "$suite/gtk-fixture.sh" "$fixture" 1 "$build/clipboard-test" \
     "$fixture/image.png" "$fixture/test & 文本.txt" "$fixture/测试目录/中文.txt"
 run 'GTK account, sharing, palette and lifecycle' bash "$suite/gtk-fixture.sh" "$fixture" 1 "$build/account-ui-test"
+run 'GTK native folder picker' env TN_TEST_NATIVE_PICKER=1 GIO_USE_VFS=local GIO_USE_VOLUME_MONITOR=unix bash "$suite/gtk-fixture.sh" "$fixture" 1 "$build/account-ui-test" --sharing-native-picker
 run 'GTK HiDPI resize' bash "$suite/gtk-fixture.sh" "$fixture" 2 "$build/account-ui-test" --resize-only
+run 'GTK sharing: publication-only' env TN_TEST_CAPABILITY=share bash "$suite/gtk-fixture.sh" "$fixture" 1 "$build/account-ui-test" --sharing-permissions
+run 'GTK sharing: access-only' env TN_TEST_CAPABILITY=access bash "$suite/gtk-fixture.sh" "$fixture" 1 "$build/account-ui-test" --sharing-permissions
 run 'Mock Taildrive policy and LocalAPI' python3 "$suite/taildrive.py"
 run_optional 'Taildrive workspace pipe' python3 "$suite/drive-workspace.py"
 run 'Debian package layout' python3 "$suite/deb-layout.py"

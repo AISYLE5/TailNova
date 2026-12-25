@@ -406,6 +406,40 @@ bool validPeerKey(string_view key) {
     return colon != string_view::npos && validUser(key.substr(0, colon)) && validNodeId(key.substr(colon + 1));
 }
 
+bool containsPeerKey(const PeerKeys& keys,string_view key) {
+    return std::find(keys.begin(),keys.end(),key)!=keys.end();
+}
+bool togglePeerKey(PeerKeys& keys,const string& key,bool checked) {
+    if(!validPeerKey(key))return false;
+    auto it=std::find(keys.begin(),keys.end(),key);
+    if(checked){
+        if(it!=keys.end()||keys.size()>=maxSelectedPeers)return false;
+        keys.push_back(key);return true;
+    }
+    if(it==keys.end())return false;
+    keys.erase(it);return true;
+}
+PeerKeys parsePeerKeys(string_view text) {
+    PeerKeys keys;
+    // A corrupt/foreign value must not allocate an arbitrary list.
+    if(text.size()>32768)return keys;
+    while(!text.empty()&&keys.size()<maxSelectedPeers){
+        auto end=text.find('\n');auto item=text.substr(0,end);
+        if(!item.empty()&&item.back()=='\r')item.remove_suffix(1);
+        togglePeerKey(keys,string(item),true);
+        if(end==string_view::npos)break;
+        text.remove_prefix(end+1);
+    }
+    return keys;
+}
+string serializePeerKeys(const PeerKeys& keys){
+    PeerKeys valid;
+    for(const auto& key:keys)togglePeerKey(valid,key,true);
+    string value;
+    for(const auto& key:valid){if(!value.empty())value+='\n';value+=key;}
+    return value;
+}
+
 Network parseStatus(string_view s) {
     require(!s.empty() && validUtf8(s));
     Reader r{s};
@@ -486,23 +520,32 @@ Network parseStatus(string_view s) {
             net.exitNodes.push_back({p.id,p.ip,p.ipv6,nativeString(p.name.empty()?p.id:p.name),p.online});
         bool android = equalAscii(p.os, "android");
         if (!android && !equalAscii(p.os, "windows") && !equalAscii(p.os, "linux")) continue;
-        if (p.user != owner || p.tagged || !p.online ||
-            p.ip.empty() || p.ip == net.pc || !validNodeId(p.id) || owner + ":" + p.id == net.identity)
+        if (selfTagged||p.user != owner || p.tagged ||
+            (!p.ip.empty()&&p.ip == net.pc) || !validNodeId(p.id) || owner + ":" + p.id == net.identity)
             continue;
-        net.peers.push_back({owner + ":" + p.id, p.ip, nativeString(p.name.empty() ? p.id : p.name), android});
+        // Offline peers are retained exclusively for UI selection. Never
+        // broaden Network::find/byAddress, which guard the transfer protocol.
+        if(!p.online){
+            net.offlinePeers.push_back({owner+":"+p.id,p.ip.empty()?p.ipv6:p.ip,
+                nativeString(p.name.empty()?p.id:p.name),android});
+        }else if(!p.ip.empty()){
+            net.peers.push_back({owner + ":" + p.id, p.ip, nativeString(p.name.empty() ? p.id : p.name), android});
+        }
     }
     std::sort(net.exitNodes.begin(),net.exitNodes.end(),[](const ExitPeer& a,const ExitPeer& b){
         if(a.online!=b.online)return a.online>b.online;
         return a.name!=b.name?a.name<b.name:a.id<b.id;
     });
-    std::sort(net.peers.begin(), net.peers.end(), [](const Peer& a, const Peer& b) {
+    auto peerOrder=[](const Peer& a, const Peer& b) {
 #ifdef _WIN32
         int cmp = _wcsicmp(a.name.c_str(), b.name.c_str());
 #else
         int cmp = g_ascii_strcasecmp(a.name.c_str(), b.name.c_str());
 #endif
         return cmp != 0 ? cmp < 0 : a.key < b.key;
-    });
+    };
+    std::sort(net.peers.begin(),net.peers.end(),peerOrder);
+    std::sort(net.offlinePeers.begin(),net.offlinePeers.end(),peerOrder);
     return net;
 }
 

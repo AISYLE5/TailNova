@@ -118,6 +118,16 @@ void onStartup(GApplication* gtkApp, gpointer data) {
     g_set_application_name(title);
     g_application_hold(gtkApp);app->held=true;
     app->core=std::make_unique<Core>(GTK_APPLICATION(gtkApp));
+    auto* recovery=g_simple_action_new("show-recovery",nullptr);
+    g_signal_connect(recovery,"activate",G_CALLBACK(+[](GSimpleAction*,GVariant*,gpointer data){
+        auto& a=*static_cast<App*>(data);if(!a.core||a.core->quitting)return;
+        a.core->presentWindow();
+        if(a.core->window){
+            auto* stack=GTK_STACK(g_object_get_data(G_OBJECT(a.core->window),"tn-workspace-stack"));
+            if(stack)gtk_stack_set_visible_child_name(stack,"home");
+        }
+    }),app);
+    g_action_map_add_action(G_ACTION_MAP(gtkApp),G_ACTION(recovery));g_object_unref(recovery);
     initUiStyle();
     initLockWatcher(*app);
     app->core->start();
@@ -155,6 +165,8 @@ void sendClipboardFromUi() {
     instance->core->requestSend();
 }
 
+void sendFilesFromUi(){if(instance&&instance->core&&!instance->core->quitting)instance->core->selectSendFiles();}
+void openReceiveFolderFromUi(){if(instance&&instance->core&&!instance->core->quitting)instance->core->openReceiveFolder();}
 void showSendProgress(){
     if(instance&&instance->core&&!instance->core->quitting)instance->core->progress.show();
 }

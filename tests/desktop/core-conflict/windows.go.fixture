@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package main
+
+import (
+	"os"
+	"testing"
+
+	"golang.org/x/sys/windows"
+)
+
+func TestTailNovaConflictOfficialStates(t *testing.T) {
+	for _, state := range []uint32{windows.SERVICE_START_PENDING, windows.SERVICE_STOP_PENDING,
+		windows.SERVICE_RUNNING, windows.SERVICE_CONTINUE_PENDING, windows.SERVICE_PAUSE_PENDING, windows.SERVICE_PAUSED} {
+		if !tailnovaOfficialActive(state) {
+			t.Fatalf("active state missed: %d", state)
+		}
+	}
+	for _, state := range []uint32{0, windows.SERVICE_STOPPED, 8, ^uint32(0)} {
+		if tailnovaOfficialActive(state) {
+			t.Fatalf("non-active state accepted: %d", state)
+		}
+	}
+}
+
+func TestTailNovaConflictWatchNotification(t *testing.T) {
+	// The synthetic watch exercises SCM callbacks without any SCM handle or
+	// control. A stopped/absent official service does not block TailNova.
+	for _, mask := range []uintptr{windows.SERVICE_NOTIFY_START_PENDING, windows.SERVICE_NOTIFY_RUNNING,
+		windows.SERVICE_NOTIFY_STOP_PENDING, windows.SERVICE_NOTIFY_CONTINUE_PENDING,
+		windows.SERVICE_NOTIFY_PAUSE_PENDING, windows.SERVICE_NOTIFY_PAUSED} {
+		w := &tailnovaConflictWatch{changed: make(chan struct{}, 1)}
+		if conflict, err := w.check(); conflict || err != nil {
+			t.Fatal(conflict, err)
+		}
+		w.notified(windows.SERVICE_NOTIFY_STOPPED, 0)
+		if conflict, err := w.check(); conflict || err != nil {
+			t.Fatal("stopped", conflict, err)
+		}
+		w.notified(mask, 0)
+		// Coalesced notifications may include a stop; a fast start/stop must
+		// not erase a previously seen activation before our own shutdown.
+		w.notified(windows.SERVICE_NOTIFY_STOPPED, 0)
+		select {
+		case <-w.changed:
+		default:
+			t.Fatal("no wakeup")
+		}
+		if conflict, err := w.check(); !conflict || err != nil {
+			t.Fatal("missed activation", mask, conflict, err)
+		}
+	}
+	w := &tailnovaConflictWatch{changed: make(chan struct{}, 1)}
+	w.notified(windows.SERVICE_NOTIFY_CREATED|windows.SERVICE_NOTIFY_DELETED, 1)
+	if !w.inventory.Load() || w.active.Load() {
+		t.Fatal("inventory event mistaken for activation")
+	}
+	w.inventory.Store(false)
+	w.notified(windows.SERVICE_NOTIFY_DELETE_PENDING, 0)
+	if !w.inventory.Load() || w.active.Load() {
+		t.Fatal("delete-pending must refresh inventory")
+	}
+}
+
+// Explicitly opt in to testing the actual Windows SCM notification ABI. Only
+// inventory/status observation and unsubscribe are involved; never start,
+// stop or modify any installed service.
+func TestTailNovaConflictSCMReadOnly(t *testing.T) {
+	if os.Getenv("TN_TEST_INSTALLED_SCM") != "1" {
+		t.Skip("opt-in read-only SCM subscription")
+	}
+	w, err := tailnovaWatchOfficial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.close()
+	conflict, err := w.check()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("official status subscribed; active=%v", conflict)
+}

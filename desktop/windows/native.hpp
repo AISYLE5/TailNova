@@ -20,6 +20,16 @@
 namespace tn {
 enum class Backend { Private, Unavailable };
 Backend activeBackend();
+// Only live SCM states indicate a potential network conflict. A stopped
+// service's configured startup mode is deliberately irrelevant.
+constexpr bool officialServiceActive(DWORD state){
+    switch(state){
+    case SERVICE_START_PENDING: case SERVICE_STOP_PENDING: case SERVICE_RUNNING:
+    case SERVICE_CONTINUE_PENDING: case SERVICE_PAUSE_PENDING: case SERVICE_PAUSED:
+        return true;
+    default:return false;
+    }
+}
 bool officialServiceConflict();
 void maintainCoreSession(HANDLE rebind,std::atomic_bool& attached,HANDLE fileChanged,
                          const std::function<void(bool)>& publishing);
@@ -109,8 +119,10 @@ void notify(const wchar_t*);
 using ClipboardObject=HRESULT (WINAPI*)(IDataObject**);
 void encodeImage(Payload&);
 void putClipboard(HWND,const wstring&);
-string defaultPeer();
-void setPeer(const string&);
+PeerKeys selectedPeers();
+void setSelectedPeers(const PeerKeys&);
+SendMode sendMode();
+void setSendMode(SendMode);
 DWORD hotkey();
 bool saveKey(DWORD);
 string receiveDir();

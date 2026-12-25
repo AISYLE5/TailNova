@@ -1,0 +1,210 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/godbus/dbus/v5"
+)
+
+func TestTailNovaConflictAdmission(t *testing.T) {
+	for _, state := range []string{"inactive", "failed", "active", "activating", "deactivating", "reloading", "refreshing", "maintenance", "unknown"} {
+		t.Run(state, func(t *testing.T) {
+			err := tailnovaCheckOfficial(context.Background(), func(context.Context) (string, error) { return state, nil })
+			want := state != "inactive" && state != "failed"
+			if errors.Is(err, errTailnovaConflict) != want {
+				t.Fatalf("state %s: %v", state, err)
+			}
+		})
+	}
+	err := tailnovaCheckOfficial(context.Background(), func(context.Context) (string, error) { return "", errors.New("bus lost") })
+	if !errors.Is(err, errTailnovaConflict) {
+		t.Fatal(err)
+	}
+}
+
+func TestTailNovaConflictLateActivation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events := make(chan *dbus.Signal, 4)
+	result := make(chan error, 1)
+	queryCalls := 0
+	go tailnovaWatchOfficial(ctx, make(chan struct{}), events,
+		func(context.Context) (string, error) { queryCalls++; return "inactive", nil },
+		func(err error) { result <- err })
+	events <- &dbus.Signal{Name: tailnovaManager + ".UnitNew", Body: []any{"unrelated.service"}}
+	// A transient activation is still a conflict even if the subsequent
+	// current-state query would already be inactive again.
+	events <- &dbus.Signal{Name: tailnovaProperties + ".PropertiesChanged", Path: tailnovaOfficialPath,
+		Body: []any{tailnovaSystemd + ".Unit", map[string]dbus.Variant{"ActiveState": dbus.MakeVariant("activating")}, []string{}}}
+	select {
+	case err := <-result:
+		if !errors.Is(err, errTailnovaConflict) || queryCalls != 0 {
+			t.Fatalf("late activation: %v, queries %d", err, queryCalls)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no self-stop")
+	}
+}
+
+func TestTailNovaConflictEventQueryAndDisconnect(t *testing.T) {
+	for _, disconnect := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(context.Background())
+		events := make(chan *dbus.Signal, 1)
+		closed := make(chan struct{})
+		result := make(chan error, 1)
+		go tailnovaWatchOfficial(ctx, closed, events,
+			func(context.Context) (string, error) { return "active", nil }, func(err error) { result <- err })
+		if disconnect {
+			close(closed)
+		} else {
+			events <- &dbus.Signal{Name: tailnovaManager + ".UnitNew", Body: []any{tailnovaOfficialUnit}}
+		}
+		select {
+		case err := <-result:
+			if !errors.Is(err, errTailnovaConflict) {
+				t.Fatal(err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("no self-stop")
+		}
+		cancel()
+	}
+}
+
+// This fake exports only the three read/subscription methods used by the
+// guard. No service-control methods exist, and no real unit can be affected.
+type tailnovaFakeSystemd struct {
+	mu      sync.Mutex
+	present bool
+	state   string
+	calls   []string
+}
+
+func (f *tailnovaFakeSystemd) configure(present bool, state string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.present, f.state, f.calls = present, state, nil
+}
+
+func (f *tailnovaFakeSystemd) Subscribe() *dbus.Error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "Subscribe")
+	return nil
+}
+
+func (f *tailnovaFakeSystemd) GetUnit(name string) (dbus.ObjectPath, *dbus.Error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "GetUnit")
+	if name != tailnovaOfficialUnit || f.calls[0] != "Subscribe" {
+		return "", dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{"expected official unit and subscription before query"})
+	}
+	if !f.present {
+		return "", dbus.NewError(tailnovaSystemd+".NoSuchUnit", []any{"fake unit not loaded"})
+	}
+	return tailnovaOfficialPath, nil
+}
+
+func (f *tailnovaFakeSystemd) Get(iface, name string) (dbus.Variant, *dbus.Error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "Get")
+	if !f.present || iface != tailnovaSystemd+".Unit" || name != "ActiveState" {
+		return dbus.Variant{}, dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{"expected fake ActiveState"})
+	}
+	return dbus.MakeVariant(f.state), nil
+}
+
+func (f *tailnovaFakeSystemd) activate(t *testing.T, conn *dbus.Conn, appeared bool) {
+	t.Helper()
+	f.mu.Lock()
+	f.present, f.state = true, "active"
+	f.mu.Unlock()
+	var err error
+	if appeared {
+		err = conn.Emit(tailnovaManagerPath, tailnovaManager+".UnitNew", tailnovaOfficialUnit, tailnovaOfficialPath)
+	} else {
+		err = conn.Emit(tailnovaOfficialPath, tailnovaProperties+".PropertiesChanged", tailnovaSystemd+".Unit",
+			map[string]dbus.Variant{"ActiveState": dbus.MakeVariant("active")}, []string{})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTailNovaConflictPrivateDBus(t *testing.T) {
+	// Opt-in only under dbus-run-session. Require matching temporary session
+	// and alternate system addresses; never connect to /run/dbus/system_bus_socket.
+	if os.Getenv("TAILNOVA_TEST_PRIVATE_DBUS") != "1" {
+		t.Skip("launch explicitly inside a private dbus-run-session")
+	}
+	addr := os.Getenv("DBUS_SESSION_BUS_ADDRESS")
+	if addr == "" || os.Getenv("DBUS_SYSTEM_BUS_ADDRESS") != addr ||
+		!(strings.HasPrefix(addr, "unix:path=/tmp/dbus-") || strings.HasPrefix(addr, "unix:abstract=/tmp/dbus-")) ||
+		strings.Contains(addr, ";") {
+		t.Fatal("refusing to use a non-private or ambiguous D-Bus address")
+	}
+	conn, err := dbus.Connect(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	name, err := conn.RequestName(tailnovaSystemd, dbus.NameFlagDoNotQueue)
+	if err != nil || name != dbus.RequestNameReplyPrimaryOwner {
+		t.Fatalf("fake systemd must exclusively own the name on the private bus: %v, %v", name, err)
+	}
+	fake := new(tailnovaFakeSystemd)
+	if err := conn.Export(fake, tailnovaManagerPath, tailnovaManager); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Export(fake, tailnovaOfficialPath, tailnovaProperties); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("initial_active", func(t *testing.T) {
+		fake.configure(true, "active")
+		_, closeGuard, err := tailnovaConflictGuard(false)
+		if closeGuard != nil {
+			defer closeGuard()
+		}
+		if !errors.Is(err, errTailnovaConflict) {
+			t.Fatalf("admission error: %v", err)
+		}
+	})
+	for _, c := range []struct {
+		name    string
+		present bool
+	}{
+		{"inactive_then_active", true},
+		{"missing_then_appears_active", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fake.configure(c.present, "inactive")
+			ctx, closeGuard, err := tailnovaConflictGuard(false)
+			if err != nil {
+				t.Fatalf("expected admission: %v", err)
+			}
+			defer closeGuard()
+			select {
+			case <-ctx.Done():
+				t.Fatalf("premature stop: %v", context.Cause(ctx))
+			default:
+			}
+			fake.activate(t, conn, !c.present)
+			select {
+			case <-ctx.Done():
+				if !errors.Is(context.Cause(ctx), errTailnovaConflict) {
+					t.Fatal(context.Cause(ctx))
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("guard did not cancel after fake systemd activation")
+			}
+		})
+	}
+}

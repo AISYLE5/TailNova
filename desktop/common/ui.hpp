@@ -14,8 +14,21 @@ inline constexpr Label setKey{TN_TEXT("设置"), TN_TEXT("Set")};
 inline constexpr Label change{TN_TEXT("更改…"), TN_TEXT("Change…")};
 inline constexpr Label chooseFolder{TN_TEXT("选择接收文件夹"), TN_TEXT("Choose the receive folder")};
 inline constexpr Label send{TN_TEXT("发送剪贴板"), TN_TEXT("Send clipboard")};
-inline constexpr Label ask{TN_TEXT("每次询问"), TN_TEXT("Ask every time")};
-inline constexpr Label offline{TN_TEXT("已保存设备 · 离线"), TN_TEXT("Saved device · offline")};
+inline constexpr Label sendFilesLabel{TN_TEXT("发送文件"),TN_TEXT("Send files")};
+inline constexpr Label progressLabel{TN_TEXT("发送进度"),TN_TEXT("Send progress")};
+inline constexpr Label receiveFolderLabel{TN_TEXT("接收目录"),TN_TEXT("Receive folder")};
+inline constexpr Label openFolderLabel{TN_TEXT("打开接收目录"),TN_TEXT("Open receive folder")};
+inline constexpr Label devicesLabel{TN_TEXT("设备列表"),TN_TEXT("Devices")};
+inline constexpr Label onlineLabel{TN_TEXT("在线"),TN_TEXT("Online")};
+inline constexpr Label offlineLabel{TN_TEXT("离线"),TN_TEXT("Offline")};
+inline constexpr Label selectDevicesHint{TN_TEXT("设备开关会保存，仅用于按勾选发送"),TN_TEXT("Device switches are saved for Use selected")};
+inline constexpr Label sendModeLabel{TN_TEXT("发送方式"),TN_TEXT("Send mode")};
+inline constexpr Label sendChooseEachTime{TN_TEXT("每次选择"),TN_TEXT("Choose each time")};
+inline constexpr Label sendChecked{TN_TEXT("按勾选"),TN_TEXT("Use selected")};
+inline constexpr Label noCheckedRecipients{TN_TEXT("请先在主页设备列表选择至少一台接收设备，或改为每次选择。"),TN_TEXT("Select at least one recipient on Home, or choose recipients each time.")};
+inline constexpr Label thisDevice{TN_TEXT("本机"),TN_TEXT("This device")};
+inline constexpr Label quickActions{TN_TEXT("快捷操作"),TN_TEXT("Quick actions")};
+
 inline constexpr Label noDevices{TN_TEXT("没有可用的在线设备。"), TN_TEXT("No online devices available.")};
 inline constexpr Label autostartFailed{TN_TEXT("无法更新自动启动设置。"), TN_TEXT("Cannot update autostart.")};
 inline constexpr Label transferFailed{
@@ -23,14 +36,16 @@ inline constexpr Label transferFailed{
     TN_TEXT("Send failed. Check the device, files and Taildrop. Check what arrived before retrying.")};
 
 // Logical units. The window may grow beyond the centered content column.
-constexpr int defaultWidth = 560, compactBelow = 440, minWidth = 280, minHeight = 180, maxPageWidth = 760;
-constexpr int compactInset = 12;
-constexpr int inset = 24, gap = 12, headerHeight = 94;
-constexpr int navCompactBelow = 540, groupTitleHeight = 27, groupGap = 16, actionWidth = 134;
+constexpr int defaultWidth = 840, compactBelow = 500, minWidth = 280, minHeight = 180, maxPageWidth = 880;
+constexpr int compactInset = 10;
+constexpr int navWide=176,navNarrow=56,toolbarHeight=48;
+constexpr int inset = 20, gap = 12, sectionTop = 12;
+constexpr int navCompactBelow = 690, groupTitleHeight = 25, groupGap = 12, actionWidth = 126;
+constexpr int sidebarWidth(int width){return width<navCompactBelow?navNarrow:navWide;}
 inline constexpr Label refreshAll{TN_TEXT("刷新全部（F5）"),TN_TEXT("Refresh all (F5)")};
 inline constexpr Label refreshShort{TN_TEXT("刷新"),TN_TEXT("Refresh")};
 inline constexpr Label refreshing{TN_TEXT("正在刷新…"),TN_TEXT("Refreshing…")};
-enum class Control { Account, Device, Folder, Drive, Autostart, AppUpdate, CoreUpdate, Shortcut,
+enum class Control { Account, Folder, Drive, Autostart, AppUpdate, CoreUpdate, Shortcut,
     ExitNode, ExitLAN, BypassRoutes, AcceptDNS, AdvertiseRoutes, AdvertiseExit, AcceptRoutes, ShieldsUp, AdminConsole, DNSConsole, IPv4, IPv6 };
 inline constexpr int networkFirst=int(Control::ExitNode), networkCount=int(Control::IPv6)-networkFirst+1;
 constexpr bool networkControl(Control c){return int(c)>=networkFirst;}
@@ -62,9 +77,7 @@ struct Row {
 };
 constexpr Row settings[] = {
     {Control::Account, {TN_TEXT("账号"), TN_TEXT("Account")}, 62},
-    {Control::Device, {TN_TEXT("默认发送设备"), TN_TEXT("Default sending device")}, 60},
     {Control::Folder, {TN_TEXT("接收文件夹"), TN_TEXT("Receive folder")}, 60},
-    {Control::Drive, {TN_TEXT("共享文件夹"), TN_TEXT("Shared folders")}, 60},
     {Control::Autostart, {TN_TEXT("开机自启动"), TN_TEXT("Start at boot")}, 52},
     {Control::AppUpdate, {TN_TEXT("TailNova 版本"), TN_TEXT("TailNova version")}, 60},
     {Control::CoreUpdate, {TN_TEXT("Tailscale 内核"), TN_TEXT("Tailscale core")}, 60},
@@ -90,20 +103,24 @@ constexpr int rowHeight(const Row& row, bool compact) {
     return compact && row.control != Control::Autostart ? (networkToggle(row.control)?76:96) : row.height;
 }
 
-enum TrayAction { Open = 1, Send, Separator, Quit, Progress };
+enum TrayAction { Open = 1, Send, Separator, Quit, Progress, Files, ReceiveFolder };
 struct MenuItem { TrayAction action; Label label; };
 constexpr MenuItem tray[] = {
     {Open, {TN_TEXT("打开 TailNova"), TN_TEXT("Open TailNova")}},
     {Send, send},
-    {Progress, {TN_TEXT("发送进度"), TN_TEXT("Send progress")}},
+    {Files, sendFilesLabel},
+    {ReceiveFolder, openFolderLabel},
+    {Progress, progressLabel},
     {Separator, {TN_TEXT(""), TN_TEXT("")}},
     {Quit, {TN_TEXT("退出 TailNova"), TN_TEXT("Quit TailNova")}},
 };
-template<class Show, class Capture, class ShowProgress, class Exit>
-void activate(int id, Show show, Capture capture, ShowProgress progress, Exit quit) {
+template<class Show, class Capture, class SendFiles, class OpenFolder, class ShowProgress, class Exit>
+void activate(int id, Show show, Capture capture, SendFiles files, OpenFolder folder, ShowProgress progress, Exit quit) {
     switch (id) {
     case Open: show(); break;
     case Send: capture(); break;
+    case Files: files(); break;
+    case ReceiveFolder: folder(); break;
     case Progress: progress(); break;
     case Quit: quit(); break;
     }
@@ -117,15 +134,15 @@ struct Device {
     NativeString label; // compact, single-line presentation
     NativeString name, address;
     bool mobile = false;
+    bool online = true;
 };
 
-// Only real, online destinations live in devices. The settings picker adds
-// "Ask every time" before them and, if needed, the saved offline row after.
+// Real sendable peers and display-only offline peers stay separate. The
+// temporary picker only uses the online list; remembered keys live in settings.
 struct Devices {
     State state = State::Loading;
     NativeString subtitle = tr(TN_TEXT("正在检查 Tailscale…"), TN_TEXT("Checking Tailscale…"));
-    vector<Device> devices;
-    int selected = 0;
+    vector<Device> devices,offlineDevices;
 
     string identity, ipv4, ipv6;
     vector<ExitPeer> exitNodes;
@@ -138,7 +155,6 @@ struct Devices {
     static NativeString exitPeerLabel(const ExitPeer&);
     static Devices load(bool withPrefs=false);
     static Devices from(Network net);
-    void select(const string& saved);
     Text unavailableReason() const {
         return state == State::Connected ? noDevices.get() : subtitle.c_str();
     }
@@ -153,11 +169,14 @@ struct Devices {
     bool busy() const { return state == State::Loading; }
     bool available() const { return state == State::Connected && !devices.empty(); }
     int count() const { return int(devices.size()); }
-    const string* destination() const {
-        return selected > 0 && selected <= count() ? &devices[selected - 1].key : nullptr;
+    int totalCount() const {return count()+int(offlineDevices.size());}
+    const Device* device(int index) const {
+        if(index<0||index>=totalCount())return nullptr;
+        return index<count()?&devices[index]:&offlineDevices[index-count()];
     }
-    int rows(bool sending) const { return sending ? count() : count() + 1 + (selected > count()); }
-    Text label(int index, bool sending) const;
-    const string* choice(int index, bool sending) const;
+    PeerKeys onlineSelection(const PeerKeys&) const;
+    const string* onlineChoice(int index) const {
+        return available()&&index>=0&&index<count()?&devices[index].key:nullptr;
+    }
 };
 } // namespace tn::ui

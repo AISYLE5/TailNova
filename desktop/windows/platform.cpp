@@ -41,7 +41,8 @@ constexpr auto settings=L"Software\\TailNova\\Clipboard";
 constexpr auto runPath=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr auto runName=L"TailNova Clipboard";
 constexpr auto hotName=L"sendHotKey";
-constexpr auto peerName=L"defaultPeer";
+constexpr auto selectedPeerName=L"selectedPeers";
+constexpr auto sendModeName=L"sendMode";
 wstring receiverCommand() { return L"\""+executablePath()+L"\" --receive"; }
 wstring readString(LPCWSTR path,LPCWSTR name) {
     wstring buf(32768,0);
@@ -59,6 +60,8 @@ void stopReceiver() {
     Handle stop(OpenEventW(EVENT_MODIFY_STATE,FALSE,stopName));
     if (!stop) return;
     require(SetEvent(stop));
+    if(auto receiver=FindWindowExW(HWND_MESSAGE,nullptr,L"TailNova.Receiver",shortcutName))
+        PostMessageW(receiver,setupQuitMessage,0,0);
     stop.close();
     for (int i=0;i<100;++i) {
         Handle active(OpenMutexW(SYNCHRONIZE,FALSE,guardName));
@@ -71,11 +74,57 @@ void stopReceiver() {
     throw Error{tr(L"旧接收器尚未退出，请稍后重试。",L"Previous receiver is still stopping. Try again shortly.")};
 }
 
-string defaultPeer() {
-    auto value=utf8(readString(settings,peerName));
-    return validPeerKey(value)?value:string();
+namespace {
+void writeSelection(HKEY root,const wchar_t* path,const PeerKeys& keys){
+    auto value=wide(serializePeerKeys(keys));
+    require(RegSetKeyValueW(root,path,selectedPeerName,REG_SZ,value.c_str(),(value.size()+1)*sizeof(wchar_t))==ERROR_SUCCESS);
 }
-void setPeer(const string& key) { writeString(settings,peerName,wide(key)); }
+PeerKeys readSelection(HKEY root,const wchar_t* path){
+    wchar_t buf[32768]{};
+    DWORD size=sizeof buf;
+    if(RegGetValueW(root,path,selectedPeerName,RRF_RT_REG_SZ,nullptr,buf,&size)!=ERROR_SUCCESS)return {};
+    try{return parsePeerKeys(utf8(buf));}catch(...){return {};}
+}
+SendMode readSendMode(HKEY root,const wchar_t* path){
+    wchar_t value[24]{};DWORD size=sizeof value;
+    if(RegGetValueW(root,path,sendModeName,RRF_RT_REG_SZ,nullptr,value,&size)==ERROR_SUCCESS&&
+        !wcscmp(value,L"checked"))return SendMode::Checked;
+    return SendMode::ChooseEachTime;
+}
+void writeSendMode(HKEY root,const wchar_t* path,SendMode mode){
+    const auto value=mode==SendMode::Checked?L"checked":L"choose";
+    require(RegSetKeyValueW(root,path,sendModeName,REG_SZ,value,DWORD((wcslen(value)+1)*sizeof(wchar_t)))==ERROR_SUCCESS);
+}
+}
+PeerKeys selectedPeers(){return readSelection(HKEY_CURRENT_USER,settings);}
+void setSelectedPeers(const PeerKeys& keys) {writeSelection(HKEY_CURRENT_USER,settings,keys);}
+SendMode sendMode(){return readSendMode(HKEY_CURRENT_USER,settings);}
+void setSendMode(SendMode mode){writeSendMode(HKEY_CURRENT_USER,settings,mode);}
+#ifdef TN_RESIZE_TEST
+void verifyPeerSelectionStorage(){
+    auto path=L"Software\\TailNovaInstallerTests\\selection-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64());
+    HKEY key{};DWORD disposition=0;
+    require(RegCreateKeyExW(HKEY_CURRENT_USER,path.c_str(),0,nullptr,0,KEY_READ|KEY_WRITE,nullptr,&key,&disposition)==ERROR_SUCCESS&&disposition==REG_CREATED_NEW_KEY);
+    RegCloseKey(key);
+    Finally clean{[&]{RegDeleteTreeW(HKEY_CURRENT_USER,path.c_str());}};
+    auto put=[&](const wchar_t* name,const wchar_t* value){require(RegSetKeyValueW(HKEY_CURRENT_USER,path.c_str(),name,REG_SZ,value,DWORD((wcslen(value)+1)*sizeof(wchar_t)))==ERROR_SUCCESS);};
+    require(readSelection(HKEY_CURRENT_USER,path.c_str()).empty());
+    writeSelection(HKEY_CURRENT_USER,path.c_str(),{"42:one","42:two"});
+    const PeerKeys remembered={"42:one","42:two"};
+    require(readSelection(HKEY_CURRENT_USER,path.c_str())==remembered);
+    require(readSendMode(HKEY_CURRENT_USER,path.c_str())==SendMode::ChooseEachTime);
+    writeSendMode(HKEY_CURRENT_USER,path.c_str(),SendMode::Checked);
+    require(readSendMode(HKEY_CURRENT_USER,path.c_str())==SendMode::Checked);
+    require(readSelection(HKEY_CURRENT_USER,path.c_str())==remembered);
+    writeSendMode(HKEY_CURRENT_USER,path.c_str(),SendMode::ChooseEachTime);
+    require(readSendMode(HKEY_CURRENT_USER,path.c_str())==SendMode::ChooseEachTime);
+    require(readSelection(HKEY_CURRENT_USER,path.c_str())==remembered);
+    put(sendModeName,L"invalid");
+    require(readSendMode(HKEY_CURRENT_USER,path.c_str())==SendMode::ChooseEachTime);
+    writeSelection(HKEY_CURRENT_USER,path.c_str(),{});
+    require(readSelection(HKEY_CURRENT_USER,path.c_str()).empty());
+}
+#endif
 DWORD hotkey() {
     DWORD key=0,size=sizeof key;
     auto result=RegGetValueW(HKEY_CURRENT_USER,settings,hotName,RRF_RT_REG_DWORD,nullptr,&key,&size);

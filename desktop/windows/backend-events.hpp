@@ -70,7 +70,10 @@ public:
                         if(error!=ERROR_SERVICE_DOES_NOT_EXIST&&error!=ERROR_SERVICE_MARKED_FOR_DELETE)ready=false;
                         continue;
                     }
-                    bool status=add(services[i],statusChange),properties=add(services[i],propertyChange);
+                    bool status=add(services[i],statusChange);
+                    // Official Tailscale only needs live status changes; its
+                    // configuration and startup mode never create a conflict.
+                    bool properties=i==0||add(services[i],propertyChange);
                     ready=ready&&status&&properties;
                 }
             }

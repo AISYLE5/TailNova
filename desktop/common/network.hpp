@@ -53,7 +53,8 @@ struct Network {
     vector<ExitPeer> exitNodes;
     std::optional<NetworkPrefs> prefs;
     bool online = false;
-    vector<Peer> peers;
+    vector<Peer> peers; // online and authorized for existing transfer protocols
+    vector<Peer> offlinePeers; // display only; never used for transport authorization
     string backend;
     bool hasAccount=false;
     string coreVersion, accountEmail;
@@ -70,6 +71,16 @@ struct Network {
     }
     const Peer* byAddress(const string& ip) const { return unique(ip, &Peer::ip); }
     const Peer* find(const string& key) const { return unique(key, &Peer::key); }
+    // For failure reporting only. Neither endpoint selection nor trust checks
+    // use this display-only lookup.
+    const Peer* offlineDisplayPeer(const string& key) const {
+        const Peer* match=nullptr;
+        for(const auto& peer:offlinePeers)if(peer.key==key){
+            if(match)return nullptr;
+            match=&peer;
+        }
+        return match;
+    }
 };
 
 struct Adapter {
@@ -90,6 +101,15 @@ inline bool validIp(const string& ip) {
     return parseIp(ip, result);
 }
 bool validPeerKey(string_view key);
+// Persist only validated stable owner/node IDs, never addresses or display names.
+using PeerKeys=vector<string>;
+// The saved device switches are independent of how a send is initiated.
+enum class SendMode { ChooseEachTime, Checked };
+inline constexpr size_t maxSelectedPeers=32;
+bool containsPeerKey(const PeerKeys&,string_view key);
+bool togglePeerKey(PeerKeys&,const string& key,bool checked);
+PeerKeys parsePeerKeys(string_view text);
+string serializePeerKeys(const PeerKeys& keys);
 Network parseStatus(string_view json);
 string decodeLocalBody(string response);
 Network decodeLocalStatus(string response);

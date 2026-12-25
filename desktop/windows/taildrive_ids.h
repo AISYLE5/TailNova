@@ -11,29 +11,29 @@
 #define TD_MESSAGE 211
 #define TD_OWN 212
 #define TD_LABEL 213
-#define TD_NETWORK 214
 
 #define TD_HINT 215
 #define TD_EMPTY 216
 #define TD_NET_HINT 217
-#define TD_EDIT 218
 #define TD_PATH 219
 #define TD_CONSOLE 220
 #define TD_INTRO 221
 #define TD_POLICY 224
 #define TD_PRODUCT 229
 #define TD_TITLE 230
-#define TD_LOCAL_TAB 231
-#define TD_REMOTE_TAB 232
 #define TD_RULE 234
 #define TD_RAIL_CAP 236
 #define TD_KICKER 237
 #define TD_FORM_TITLE 238
 
 #define TD_SETUP_NOTE 239
+#define TD_EDITOR_HINT 240
+#define TD_CONFIRM_EDIT 241
+#define TD_CANCEL_EDIT 242
 #ifdef TN_RESIZE_TEST
 #define TN_DRIVE_FIXTURE_ROWS (WM_APP + 66)
 #define TN_DRIVE_FIXTURE_POLICY (WM_APP + 67)
+#define TN_DRIVE_FIXTURE_EDIT (WM_APP + 72)
 #endif
 #define TN_DRIVE_CHECK (WM_APP + 68)
 #define TN_DRIVE_REMEASURE (WM_APP + 69)

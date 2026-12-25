@@ -3,21 +3,29 @@
 #include "ui.hpp"
 #include <span>
 namespace tn::ui {
-enum class Page { Settings, Network, Shares };
+enum class Page { Home, Network, Shares, Settings };
 constexpr int pageWidthLimit(Page p){return p==Page::Shares?1000:maxPageWidth;}
-inline constexpr Label sections[]={{TN_TEXT("设置"),TN_TEXT("Settings")},{TN_TEXT("网络"),TN_TEXT("Network")},{TN_TEXT("共享"),TN_TEXT("Shares")}};
+inline constexpr Label sections[]={{TN_TEXT("主页"),TN_TEXT("Home")},{TN_TEXT("网络"),TN_TEXT("Network")},{TN_TEXT("共享"),TN_TEXT("Shares")},{TN_TEXT("设置"),TN_TEXT("Settings")}};
+inline constexpr int homeConnectionHeight=132,homeDeviceHeight=54,homeQuickHeight=44,homeFolderHeight=66;
+constexpr int homeActionsHeight(bool compact){return (compact?2:1)*homeQuickHeight+(compact?8:0);}
+constexpr int homeShortcutHeight(bool compact){return compact?96:60;}
+constexpr int homeModeHeight(bool compact){return compact?76:52;}
+constexpr int homeHeight(bool compact,int count){
+    return 12+homeConnectionHeight+16+groupTitleHeight+homeActionsHeight(compact)+16+homeFolderHeight+homeShortcutHeight(compact)+16+groupTitleHeight+homeModeHeight(compact)+8+22+std::max(1,count)*homeDeviceHeight+16;
+}
+
 // Shared information architecture. System pickers remain native.
-enum class ShareArea { Local, Remote };
 namespace share {
 inline constexpr auto policyUrl=TN_TEXT("https://console.tailscale.com/admin/acls/file");
 inline constexpr auto webdavAddress=TN_TEXT("http://100.100.100.100:8080/");
-inline constexpr Label copyWebdav{TN_TEXT("复制 WebDAV 地址"),TN_TEXT("Copy WebDAV address")};
-inline constexpr Label local{TN_TEXT("我共享的"),TN_TEXT("My shares")}, remote{TN_TEXT("共享给我的"),TN_TEXT("Shared with me")},
-    add{TN_TEXT("添加文件夹"),TN_TEXT("Add folder")},
+inline constexpr Label webdavLabel{TN_TEXT("WebDAV 地址"),TN_TEXT("WebDAV address")};
+inline constexpr Label copyWebdav{TN_TEXT("复制地址"),TN_TEXT("Copy address")};
+inline constexpr Label webdavCopied{TN_TEXT("WebDAV 地址已复制。"),TN_TEXT("WebDAV address copied.")};
+inline constexpr Label stopHint{TN_TEXT("停止共享只撤销共享，不会删除本地文件。"),TN_TEXT("Stop sharing removes access, not the local files.")};
+inline constexpr Label add{TN_TEXT("添加文件夹"),TN_TEXT("Add folder")},
     folders{TN_TEXT("共享文件夹"),TN_TEXT("Shared folders")},
     noFolders{TN_TEXT("还没有共享文件夹"),TN_TEXT("No shared folders yet")},
     emptyHint{TN_TEXT("添加一个文件夹，让网络中的设备访问它。"),TN_TEXT("Add a folder to make it available on your network.")},
-    more{TN_TEXT("更多操作"),TN_TEXT("More actions")},
     rename{TN_TEXT("重命名"),TN_TEXT("Rename")}, stop{TN_TEXT("停止共享"),TN_TEXT("Stop sharing")},
     firstRun{TN_TEXT("首次设置"),TN_TEXT("First-time setup")},
     checking{TN_TEXT("正在检查共享权限…"),TN_TEXT("Checking sharing permissions…")},
@@ -26,20 +34,52 @@ inline constexpr Label local{TN_TEXT("我共享的"),TN_TEXT("My shares")}, remo
     copyGrant{TN_TEXT("复制授权"),TN_TEXT("Copy rule")};
 }
 inline constexpr int pageCount=sizeof(sections)/sizeof(sections[0]);
-inline constexpr const char* pageKeys[pageCount]={"settings","network","shares"};
-inline constexpr Label conflictWarning{TN_TEXT("检测到官方 Tailscale 服务冲突，请自行处理。"),TN_TEXT("Official Tailscale service conflict detected. Resolve it manually.")};
+inline constexpr const char* pageKeys[pageCount]={"home","network","shares","settings"};
+// Only an actually active official service blocks our private core. The
+// settings and identity of the official client are never changed.
+inline constexpr Label conflictWarning{
+    TN_TEXT("检测到官方 Tailscale 服务正在运行。为避免冲突，TailNova 网络服务将停止。"),
+    TN_TEXT("The official Tailscale service is active. TailNova will stop its own network service to avoid a conflict.")
+};
+inline constexpr Label copyStopCommand{TN_TEXT("复制停止命令"),TN_TEXT("Copy stop command")};
+inline constexpr Label copyStartCommand{TN_TEXT("复制启动命令"),TN_TEXT("Copy start command")};
+inline constexpr Label commandCopied{TN_TEXT("命令已复制。"),TN_TEXT("Command copied.")};
+#ifdef _WIN32
+inline constexpr auto stopOfficialCommand=TN_TEXT("Stop-Service -Name Tailscale");
+inline constexpr auto startCoreCommand=TN_TEXT("Start-Service -Name TailNovaCore");
+inline constexpr Label conflictAdvice{
+    TN_TEXT("如需使用 TailNova，请在管理员 PowerShell 中依次执行：\nStop-Service -Name Tailscale\nStart-Service -Name TailNovaCore"),
+    TN_TEXT("To use TailNova, run in elevated PowerShell, in order:\nStop-Service -Name Tailscale\nStart-Service -Name TailNovaCore")
+};
+inline constexpr Label coreStartAdvice{
+    TN_TEXT("若 TailNova 服务未启动，请在管理员 PowerShell 中执行：\nStart-Service -Name TailNovaCore"),
+    TN_TEXT("If the TailNova service has not started, run in elevated PowerShell:\nStart-Service -Name TailNovaCore")
+};
+#else
+inline constexpr auto stopOfficialCommand=TN_TEXT("sudo systemctl stop tailscaled.service");
+inline constexpr auto startCoreCommand=TN_TEXT("sudo systemctl start tailnova-core.service");
+inline constexpr Label conflictAdvice{
+    TN_TEXT("如需使用 TailNova，请在终端依次执行：\nsudo systemctl stop tailscaled.service\nsudo systemctl start tailnova-core.service"),
+    TN_TEXT("To use TailNova, run in a terminal, in order:\nsudo systemctl stop tailscaled.service\nsudo systemctl start tailnova-core.service")
+};
+inline constexpr Label coreStartAdvice{
+    TN_TEXT("若 TailNova 服务未启动，请在终端执行：\nsudo systemctl start tailnova-core.service"),
+    TN_TEXT("If the TailNova service has not started, run in a terminal:\nsudo systemctl start tailnova-core.service")
+};
+#endif
+inline NativeString conflictMessage(){
+    return NativeString(conflictWarning.get())+TN_TEXT("\n\n")+conflictAdvice.get();
+}
 // Shared content order and geometry, used by both native settings surfaces.
 // Keep row definitions in one place, not in separate Windows and GTK layouts.
 struct Group {Label title;std::span<const Control> controls;};
 inline constexpr Control accountGroup[]={Control::Account};
-inline constexpr Control transferGroup[]={Control::Device,Control::Folder,Control::Shortcut};
 inline constexpr Control applicationGroup[]={Control::Autostart,Control::AppUpdate,Control::CoreUpdate};
 inline constexpr Control routingGroup[]={Control::ExitNode,Control::ExitLAN,Control::BypassRoutes,Control::AdvertiseExit,Control::AdvertiseRoutes,Control::AcceptRoutes};
 inline constexpr Control securityGroup[]={Control::AcceptDNS,Control::ShieldsUp};
 inline constexpr Control addressGroup[]={Control::IPv4,Control::IPv6,Control::AdminConsole,Control::DNSConsole};
 inline constexpr Group settingsGroups[]={
-    {{TN_TEXT("账号与连接"),TN_TEXT("Account & connection")},accountGroup},
-    {{TN_TEXT("剪贴板与文件"),TN_TEXT("Clipboard & files")},transferGroup},
+    {{TN_TEXT("账号"),TN_TEXT("Account")},accountGroup},
     {{TN_TEXT("应用与更新"),TN_TEXT("Application & updates")},applicationGroup},
 };
 inline constexpr Group networkGroups[]={
@@ -61,12 +101,12 @@ constexpr int groupHeight(const Group& group,bool compact){
     int height=0;for(auto control:group.controls)height+=rowHeight(rowFor(control),compact);return height;
 }
 constexpr int sectionHeight(Page page,bool compact){
-    int height=headerHeight;
+    int height=sectionTop;
     for(auto& group:groups(page))height+=groupTitleHeight+groupHeight(group,compact)+groupGap;
     return height;
 }
 constexpr int rowTop(Page page,Control control,bool compact){
-    int y=headerHeight;
+    int y=sectionTop;
     for(auto& group:groups(page)){
         y+=groupTitleHeight;
         for(auto item:group.controls){if(item==control)return y;y+=rowHeight(rowFor(item),compact);}
@@ -75,7 +115,7 @@ constexpr int rowTop(Page page,Control control,bool compact){
     return y;
 }
 template<class View> void section(View& view,Page page,bool compact=false){
-    view.header(page);int y=headerHeight;
+    int y=sectionTop;
     for(auto& group:groups(page)){
         view.group(group.title,y);y+=groupTitleHeight;
         view.card(y,groupHeight(group,compact));
@@ -86,8 +126,5 @@ template<class View> void section(View& view,Page page,bool compact=false){
         y+=groupGap;
     }
 }
-inline NativeString deviceCountLabel(const Devices& model){
-    if(model.state!=State::Connected)return {};
-    return nativeString(std::to_string(model.count()))+tr(TN_TEXT(" 台可发送设备"),TN_TEXT(" sendable devices"));
-}
+
 }

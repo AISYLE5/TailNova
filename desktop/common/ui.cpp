@@ -33,18 +33,42 @@ Devices Devices::from(Network net) {
         result.subtitle = net.backend=="NeedsLogin" ? tr(TN_TEXT("等待登录"),TN_TEXT("Not signed in")) :
             net.backend=="NeedsMachineAuth" ? tr(TN_TEXT("等待设备审批"),TN_TEXT("Device approval required")) :
             tr(TN_TEXT("网络未连接"),TN_TEXT("Network disconnected"));
-        return result;
+    }else{
+        result.state = State::Connected;
+        result.subtitle = tr(TN_TEXT("已连接"), TN_TEXT("Connected"));
+        if(!net.pc.empty()){result.subtitle+=TN_TEXT(" · ");result.subtitle+=nativeString(net.pc);}
     }
-    result.state = State::Connected;
-    result.subtitle = tr(TN_TEXT("已连接"), TN_TEXT("Connected"));
-    if(!net.pc.empty()){result.subtitle+=TN_TEXT(" · ");result.subtitle+=nativeString(net.pc);}
-    result.devices.reserve(net.peers.size());
-    for (auto& peer : net.peers) {
-        auto address = nativeString(peer.ip);
-        auto label = peer.name + nativeString(" · ") + address;
-        result.devices.push_back({std::move(peer.key), std::move(label), std::move(peer.name), std::move(address), peer.android});
+    auto append=[&](Peer& peer,bool online){
+        auto address=nativeString(peer.ip);
+        auto label=peer.name;
+        if(!address.empty())label+=nativeString(" · ")+address;
+        (online?result.devices:result.offlineDevices).push_back({std::move(peer.key),std::move(label),
+            std::move(peer.name),std::move(address),peer.android,online});
+    };
+    if(net.online){
+        result.devices.reserve(net.peers.size());
+        for(auto& peer:net.peers)append(peer,true);
+    }
+    // On an unavailable local connection never offer a remote as sendable,
+    // even if a cached remote status reported Online.
+    if(net.hasAccount){
+        result.offlineDevices.reserve(net.offlinePeers.size()+(net.online?0:net.peers.size()));
+        for(auto& peer:net.offlinePeers)append(peer,false);
+        if(!net.online)for(auto& peer:net.peers)append(peer,false);
+    }else if(net.online){
+        for(auto& peer:net.offlinePeers)append(peer,false);
     }
     return result;
+}
+
+PeerKeys Devices::onlineSelection(const PeerKeys& selected) const {
+    PeerKeys keys;
+    if(state!=State::Connected)return keys;
+    for(const auto& key:selected){
+        if(std::count_if(devices.begin(),devices.end(),[&](const Device& d){return d.online&&d.key==key;})==1)
+            togglePeerKey(keys,key,true);
+    }
+    return keys;
 }
 
 NativeString Devices::exitPeerLabel(const ExitPeer& node){
@@ -75,27 +99,4 @@ NativeString Devices::bypassLabel() const {
     return label;
 }
 
-void Devices::select(const string& saved) {
-    selected = 0;
-    if (saved.empty()) return;
-    for (const auto& device : devices) {
-        ++selected;
-        if (device.key == saved) return;
-    }
-    selected = count() + 1;
-}
-
-Text Devices::label(int index, bool sending) const {
-    if (!sending && index == 0) return ask.get();
-    int i = sending ? index : index - 1;
-    return i >= 0 && i < count() ? devices[i].label.c_str() : offline.get();
-}
-
-const string* Devices::choice(int index, bool sending) const {
-    static const string empty;
-    if (busy()) return nullptr;
-    if (!sending && index == 0) return &empty;
-    int i = sending ? index : index - 1;
-    return i >= 0 && i < count() ? &devices[i].key : nullptr;
-}
 } // namespace tn::ui

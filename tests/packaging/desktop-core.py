@@ -97,6 +97,12 @@ class WindowsSeedTest(unittest.TestCase):
             for field, path in sources.items():
                 self.assertEqual(lock[field], digest(root / path))
 
+    def test_conflict_guard_is_part_of_each_seed_identity(self):
+        root = Path(__file__).resolve().parents[2]
+        for system in ("windows", "linux"):
+            lock, _ = cache_identity(system)
+            self.assertEqual(lock["conflictGuardSHA256"], digest(root / "desktop" / system / "core-conflict.go"))
+
     @staticmethod
     def image(machine):
         b=bytearray(256);b[:2]=b"MZ";b[60:64]=(128).to_bytes(4,"little")

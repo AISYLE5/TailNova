@@ -10,7 +10,7 @@ function Exists($b,$key){$k=$b.OpenSubKey($key);if($k){$k.Dispose();return $true
 function Value($b,$key,$name){$k=$b.OpenSubKey($key);if($k){try{return $k.GetValue($name)}finally{$k.Dispose()}}}
 try {
     $m.CreateSubKey('Software\TailNova').Dispose()
-    foreach($n in 'sendHotKey','receiveDir','defaultPeer'){Put $u 'Software\TailNova\Clipboard' $n 'fixture'}
+    foreach($n in 'sendHotKey','receiveDir','selectedPeers','sendMode'){Put $u 'Software\TailNova\Clipboard' $n 'fixture'}
     Put $u $run 'TailNova Clipboard' ('"'+$root+'\TailNova.exe" --receive')
     Put $u $run 'unrelated fixture' 'keep'
     Clear-TailNovaRegistration $m $u $root

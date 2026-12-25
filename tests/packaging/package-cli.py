@@ -79,6 +79,18 @@ class PackageCLI(unittest.TestCase):
             self.assertTrue((dist/"_history"/"build-4"/windows[0]).is_file())
             self.assertTrue((dist/"_history"/"build-4"/f"SHA256SUMS-{version}.txt").is_file())
 
+    def test_signature_native_access_only_on_supported_java(self):
+        java = Path("java")
+        flag = "--enable-native-access=ALL-UNNAMED"
+        with patch.object(android.subprocess, "run") as probe:
+            probe.return_value.returncode = 0
+            self.assertEqual(android.signer_java_options(java), [flag])
+            probe.assert_called_once_with([str(java), flag, "-version"], capture_output=True)
+            probe.reset_mock()
+            probe.return_value.returncode = 1
+            self.assertEqual(android.signer_java_options(java), [])
+            probe.assert_called_once_with([str(java), flag, "-version"], capture_output=True)
+
     def test_module_core_checked_before_apk(self):
         for target in ("android", "all"):
             with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp, \

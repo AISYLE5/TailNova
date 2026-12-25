@@ -6,11 +6,14 @@ Wants=network-pre.target
 [Service]
 Type=notify
 KillMode=control-group
-# Clean up only the TailNova networking interface after its own service exits.
-ExecStartPre=/usr/bin/touch /run/tailnova-core/owns-network
+# Skip admission when the official daemon still owns the network. The daemon
+# rechecks after subscribing and creates owns-network only after admission.
+ExecCondition=/bin/sh -c 'rm -f /run/tailnova-core/owns-network /run/tailnova-core/conflict-stop; exec /usr/lib/tailnova/core/tailscaled --tailnova-check-official'
 ExecStart=/usr/lib/tailnova/core/tailscaled --socket=/run/tailnova-core/tailscaled.sock --statedir=/var/lib/tailnova-core --state=/var/lib/tailnova-core/tailscaled.state --tun=tailnova0
-ExecStopPost=/bin/sh -c 'if test -f /run/tailnova-core/owns-network; then exec /usr/lib/tailnova/core/tailscaled --cleanup --tun=tailnova0; fi'
+ExecStopPost=/bin/sh -c 'if test -f /run/tailnova-core/owns-network; then rm -f /run/tailnova-core/owns-network; exec /usr/lib/tailnova/core/tailscaled --cleanup --tun=tailnova0; fi'
 Restart=on-failure
+SuccessExitStatus=78
+RestartPreventExitStatus=78
 RestartSec=5
 RuntimeDirectory=tailnova-core
 RuntimeDirectoryMode=0755

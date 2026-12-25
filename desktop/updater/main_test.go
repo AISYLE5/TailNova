@@ -79,6 +79,68 @@ func TestRollback(t *testing.T) {
 		t.Fatal("rollback left transaction")
 	}
 }
+
+// A known conflict is not a corrupt payload. The platform confirms its own
+// daemon stopped before returning the sentinel, whether this happens at start
+// or while waiting for LocalAPI. No second start of the old version is allowed.
+type conflictFixture struct {
+	fake
+	phase      string
+	stopReason error
+}
+
+func (s *conflictFixture) start() error {
+	s.starts++
+	if s.phase == "start" {
+		s.live = false
+		return fmt.Errorf("%w: manual action required", s.stopReason)
+	}
+	s.live = true
+	return nil
+}
+func (s *conflictFixture) healthy() error {
+	if s.phase == "health" {
+		s.live = false
+		return fmt.Errorf("%w: manual action required", s.stopReason)
+	}
+	return nil
+}
+
+func TestConflictCommitAndRecover(t *testing.T) {
+	for _, reason := range []error{errCoreConflict, errCoreStopped} {
+		for _, phase := range []string{"start", "health"} {
+			for _, recover := range []bool{false, true} {
+				r, n := fixture(t)
+				s := &conflictFixture{fake: fake{live: true}, phase: phase, stopReason: reason}
+				if recover {
+					write(t, filepath.Join(r, ".core-was-running"), []byte("true"))
+					if e := os.Rename(filepath.Join(r, "core"), filepath.Join(r, ".core-previous")); e != nil {
+						t.Fatal(e)
+					}
+					if e := recoverCore(r, s); e != nil {
+						t.Fatal(e)
+					}
+				} else if e := swap(r, n, s); e != nil {
+					t.Fatal(e)
+				}
+				b, _ := os.ReadFile(filepath.Join(r, "core", "identity"))
+				want := "next"
+				if recover {
+					want = "core"
+				}
+				if string(b) != want || s.live || s.starts != 1 || s.stops != 1 {
+					t.Fatal(phase, recover, s, string(b))
+				}
+				for _, name := range []string{".core-was-running", ".core-previous"} {
+					if _, e := os.Stat(filepath.Join(r, name)); !os.IsNotExist(e) {
+						t.Fatal("conflict left transaction", name)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestInterrupted(t *testing.T) {
 	r, _ := fixture(t)
 	s := &fake{}

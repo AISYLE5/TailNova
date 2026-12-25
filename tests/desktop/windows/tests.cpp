@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "../../../desktop/common/files.hpp"
 #include "../../../desktop/common/workspace.hpp"
+#include "../../../desktop/common/theme.hpp"
 #include "../../../desktop/common/clipboard.hpp"
 #include "queue.hpp"
 #include "../common/desktop-status.hpp"
@@ -11,6 +12,7 @@
 namespace tn {
 void preview(HDC, RECT, UINT, bool);
 void verifyWindowResize();
+void verifyPeerSelectionStorage();
 void verifyDesktopQuit();
 void verifyProgressWindow();
 void testTaildriveManager(const wstring&);
@@ -49,6 +51,21 @@ void testKeys()
 
 void testBackendEvents()
 {
+    for(DWORD state:std::array<DWORD,6>{SERVICE_RUNNING,SERVICE_START_PENDING,SERVICE_STOP_PENDING,
+            SERVICE_PAUSED,SERVICE_PAUSE_PENDING,SERVICE_CONTINUE_PENDING})
+        require(officialServiceActive(state));
+    require(!officialServiceActive(SERVICE_STOPPED)&&!officialServiceActive(0)&&!officialServiceActive(MAXDWORD));
+    auto original=chinese;
+    for(bool zh:{false,true}){
+        chinese=zh;
+        auto message=ui::conflictMessage();
+        require(message.find(L"Stop-Service -Name Tailscale")!=wstring::npos&&
+                message.find(L"Start-Service -Name TailNovaCore")!=wstring::npos&&
+                message.find(L"Stop-Service -Name Tailscale")<message.find(L"Start-Service -Name TailNovaCore")&&
+                message.find(ui::conflictWarning.get())!=wstring::npos);
+        require(wstring(ui::coreStartAdvice.get()).find(L"Start-Service -Name TailNovaCore")!=wstring::npos);
+    }
+    chinese=original;
     // A real, read-only SCM subscription. No service is started or changed.
     BackendEvents events;
     require(WaitForSingleObject(events.signal,0)==WAIT_OBJECT_0);
@@ -149,29 +166,16 @@ void renderPreview(UINT dpi, bool dark, bool zh, int pageWidth=ui::defaultWidth,
     preview(dc, {0, 0, width, height}, dpi, dark);
     GdiFlush();
     const auto pixels = static_cast<const DWORD*>(data);
-    // The status dot may be green/red. Everything else in our actual bitmap,
-    // including button text, toggles and anti-aliased edges, must be gray.
-    const int pad=pageWidth<ui::compactBelow?ui::compactInset:ui::inset;
-    const int dotLeft=std::max(0,pageWidth-ui::maxPageWidth)/2+pad+12;
-    bool chromaticStatus=false;
+    const auto& theme=dark?ui::dark:ui::light;
+    unsigned background=0,sidebar=0,panel=0,good=0,accent=0;
     for(int y=0;y<height;++y)for(int x=0;x<width;++x){
-        DWORD c=pixels[y*width+x];
-        if(GetRValue(c)==GetGValue(c) && GetGValue(c)==GetBValue(c))continue;
-        require(x>=MulDiv(dotLeft-1,dpi,96) && x<=MulDiv(dotLeft+9,dpi,96) &&
-                y>=MulDiv(60,dpi,96) && y<=MulDiv(70,dpi,96));
-        chromaticStatus=true;
+        auto color=pixels[y*width+x]&0xffffff;
+        background+=color==theme.bg;sidebar+=color==theme.sidebar;panel+=color==theme.panel;
+        good+=color==theme.good;accent+=color==theme.button;
     }
-    require(chromaticStatus);
-    // Sample both card edges and gutters, including a centered, capped layout.
-    auto color = [&](int x) {
-        return pixels[MulDiv(ui::headerHeight + ui::groupTitleHeight + 36, dpi, 96) * width + MulDiv(x, dpi, 96)] & 0xffffff;
-    };
-    int edge = std::max(0, pageWidth - ui::maxPageWidth) / 2 + pad;
-    require(color(edge - 6) == color(0) && color(pageWidth - edge + 6) == color(0));
-    require(color(edge + 6) != color(0) && color(pageWidth - edge - 6) != color(0));
-    // The settings glyph lies directly on the card. No separate white tile.
-    if(pageWidth>=ui::compactBelow)require(color(edge+16)==color(edge+6));
-
+    require(background>100&&sidebar>100&&panel>100&&good>0);
+    if(pageHeight>300)require(accent>100);
+    require((pixels[MulDiv(10,dpi,96)*width+MulDiv(2,dpi,96)]&0xffffff)==theme.sidebar);
     SelectObject(dc, previous);
     DeleteObject(bitmap);
     DeleteDC(dc);
@@ -211,6 +215,7 @@ int wmain(int argc, wchar_t** argv)
         step = "render";
         testTaildriveManager(outputDir);
         verifyDesktopQuit();
+        verifyPeerSelectionStorage();
         verifyWindowResize();
         verifyProgressWindow();
         const bool originalChinese = chinese;

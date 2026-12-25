@@ -31,15 +31,7 @@ Backend activeBackend(){
 bool officialServiceConflict(){
     auto* bus=g_bus_get_sync(G_BUS_TYPE_SYSTEM,nullptr,nullptr);
     if(!bus)return false;
-    bool conflict=officialConflict(activeState(bus,officialUnitPath),"");
-    if(!conflict){
-        auto* policy=g_dbus_connection_call_sync(bus,"org.freedesktop.systemd1",
-            "/org/freedesktop/systemd1","org.freedesktop.systemd1.Manager","GetUnitFileState",
-            g_variant_new("(s)","tailscaled.service"),G_VARIANT_TYPE("(s)"),
-            G_DBUS_CALL_FLAGS_NONE,1500,nullptr,nullptr);
-        if(policy){const char* state;g_variant_get(policy,"(&s)",&state);
-            conflict=officialConflict("",state);g_variant_unref(policy);}
-    }
+    const bool conflict=officialConflict(activeState(bus,officialUnitPath));
     g_object_unref(bus);return conflict;
 }
 } // namespace tn

@@ -62,19 +62,29 @@ GVariant* emptyPixmaps() {
     return g_variant_new_array(G_VARIANT_TYPE("(iiay)"), nullptr, 0);
 }
 
-GVariant* itemAttrs(const char* label, bool separator = false) {
+GVariant* itemAttrs(const char* label, bool separator = false,const char* icon=nullptr) {
     GVariantBuilder attrs;
     g_variant_builder_init(&attrs, G_VARIANT_TYPE("a{sv}"));
     g_variant_builder_add(&attrs, "{sv}", "label", g_variant_new_string(label));
     g_variant_builder_add(&attrs, "{sv}", "enabled", g_variant_new_boolean(!separator));
     g_variant_builder_add(&attrs, "{sv}", "visible", g_variant_new_boolean(true));
     if (separator) g_variant_builder_add(&attrs, "{sv}", "type", g_variant_new_string("separator"));
+    else if(icon)g_variant_builder_add(&attrs,"{sv}","icon-name",g_variant_new_string(icon));
     return g_variant_builder_end(&attrs);
 }
 
 GVariant* itemProperties(int id) {
+    const char* icon=nullptr;
+    switch(id){
+    case ui::Open:icon="go-home-symbolic";break;
+    case ui::Send:icon="mail-send-symbolic";break;
+    case ui::Files:icon="document-open-symbolic";break;
+    case ui::ReceiveFolder:icon="folder-open-symbolic";break;
+    case ui::Progress:icon="view-list-symbolic";break;
+    case ui::Quit:icon="application-exit-symbolic";break;
+    }
     for (auto& item : ui::tray)
-        if (item.action == id) return itemAttrs(item.label.get(), id == ui::Separator);
+        if (item.action == id) return itemAttrs(item.label.get(), id == ui::Separator,icon);
     return itemAttrs("");
 }
 
@@ -94,7 +104,7 @@ GVariant* menuLayout() {
 }
 
 void activateMenu(int id) {
-    ui::activate(id, showWindow, sendClipboardFromUi, showSendProgress, quitApplication);
+    ui::activate(id, showWindow, sendClipboardFromUi, sendFilesFromUi, openReceiveFolderFromUi, showSendProgress, quitApplication);
 }
 } // namespace
 

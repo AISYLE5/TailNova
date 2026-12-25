@@ -18,7 +18,7 @@ function Clear-TailNovaRegistration([Microsoft.Win32.RegistryKey]$Machine,[Micro
     }
     $prefs=$User.OpenSubKey('Software\TailNova\Clipboard',$true)
     if ($prefs) {
-        try {foreach($name in 'sendHotKey','defaultPeer','receiveDir') {$prefs.DeleteValue($name,$false)}}
+        try {foreach($name in 'sendHotKey','selectedPeers','sendMode','receiveDir') {$prefs.DeleteValue($name,$false)}}
         finally {$prefs.Dispose()}
     }
     Remove-EmptyTailNovaKey $User 'Software\TailNova\Clipboard'
