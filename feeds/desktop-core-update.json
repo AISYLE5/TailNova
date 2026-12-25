@@ -1,5 +1,25 @@
 {
   "schema": 1,
+  "status": "published",
   "repo": "AISYLE5/TailNova",
-  "status": "unpublished"
+  "version": "1.106.7",
+  "revision": 1,
+  "assets": {
+    "windows-amd64": {
+      "size": 17462708,
+      "sha256": "9933a31c2542903261d7cd174e070ee88857dae36ff712dd983a631b38966023"
+    },
+    "windows-arm64": {
+      "size": 15505064,
+      "sha256": "2773ae87788ad22328939f0cc37615315fc2ca989e907b4698c0288864e42c66"
+    },
+    "linux-amd64": {
+      "size": 20676472,
+      "sha256": "0c8101bc3b5fd15b759660a27c7c4cfa6c02391cca3dccda7383bfb42ed4f25a"
+    },
+    "linux-arm64": {
+      "size": 18608998,
+      "sha256": "fba953b68c2a2ef58b9962c625c76bbe5ef1c85a0bc8ef1373d00f53b62e2920"
+    }
+  }
 }
