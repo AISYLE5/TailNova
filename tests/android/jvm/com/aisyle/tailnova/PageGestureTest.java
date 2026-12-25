@@ -41,6 +41,15 @@ public final class PageGestureTest {
 			g.end();
 			check(g.swipe(250 + 100 * sign, 56) == 0, "cancelled swipe");
 		}
+		check(PageGesture.pullOffset(0, 64) == 0 && PageGesture.pullOffset(32, 64) == 32
+				&& PageGesture.pullOffset(64, 64) == 64, "tracking through trigger");
+		float prev = 64;
+		for (int distance = 65; distance < 10000; distance += 13) {
+			float offset = PageGesture.pullOffset(distance, 64);
+			check(offset > prev && offset < 64 * 1.45f && offset <= distance, "bounded smooth resistance");
+			prev = offset;
+		}
+		check(PageGesture.pullProgress(32, 64) == 0.5f && PageGesture.pullProgress(100, 64) == 1f, "armed indicator");
 		System.out.println("PASS PageGesture");
 	}
 }

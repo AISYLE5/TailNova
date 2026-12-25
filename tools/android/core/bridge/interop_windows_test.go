@@ -3,6 +3,7 @@ package bridge
 
 import (
 	"bufio"
+	"context"
 	"net"
 	"os"
 	"os/exec"
@@ -60,7 +61,7 @@ func TestWindowsPeer(t *testing.T) {
 			t.Fatalf("dial: %v", e)
 		}
 		conn.SetDeadline(time.Now().Add(4 * time.Second))
-		result := sendText(conn, tc.id, pc, []byte("手机 → Windows\r\n"), func() bool { return true })
+		result := sendText(context.Background(), conn, tc.id, pc, []byte("手机 → Windows\r\n"), func() bool { return true })
 		ok := result == writtenReceipt
 		conn.Close()
 		if ok != tc.ok {
@@ -86,7 +87,7 @@ func TestWindowsPeer(t *testing.T) {
 			t.Fatal(err)
 		}
 		conn.SetDeadline(time.Now().Add(4 * time.Second))
-		result := sendText(conn, "123:pc", pc, []byte(value), func() bool { return true })
+		result := sendText(context.Background(), conn, "123:pc", pc, []byte(value), func() bool { return true })
 		conn.Close()
 		if result != acceptedReceipt {
 			t.Fatalf("locked receipt: %v", result)

@@ -867,7 +867,6 @@ struct Window:Canvas {
         repaint();
     }
     bool key(int k) {
-        if(!editing&&GetKeyState(VK_CONTROL)<0 && k>=49 && k<49+ui::pageCount){switchPage((ui::Page)(k-49));return true;}
         if (k==VK_ESCAPE) {
             if(confirmLogout){confirmLogout=false;repaint();return true;}
             if (editing) { cancelEdit(); repaint(); return true; }
@@ -884,7 +883,6 @@ struct Window:Canvas {
             repaint();
             return true;
         }
-        if(k==VK_F5){refreshGlobal();return true;}
         if(k==VK_PRIOR||k==VK_NEXT||k==VK_HOME||k==VK_END){
             scrollTo(k==VK_HOME?0:k==VK_END?total:scroll+(k==VK_NEXT?viewport:-viewport));
             return true;
@@ -1149,16 +1147,11 @@ void dialog() {
             if (msg.message==WM_QUIT) break;
         } else if (GetMessageW(&msg,nullptr,0,0)<=0) break;
         desktopInputCue(state.hwnd,msg.message);
-        if(msg.message==WM_KEYDOWN&&msg.wParam==VK_F5&&!state.editing&&(msg.hwnd==hwnd||IsChild(hwnd,msg.hwnd))){state.refreshGlobal();continue;}
-        if(msg.message==WM_KEYDOWN && !state.editing && (msg.hwnd==hwnd||IsChild(hwnd,msg.hwnd)) &&
-            GetKeyState(VK_CONTROL)<0 && msg.wParam>=49 && msg.wParam<49+ui::pageCount){
-            state.switchPage((ui::Page)(msg.wParam-49));continue;}
-        // F6 moves between the native navigation rail and the content. Tab
-        // moves inside the rail, then to refresh and the page's own controls.
+        // Tab moves inside the native navigation rail, then to refresh
+        // and the page's own controls.
         if(msg.message==WM_KEYDOWN&&!state.editing&&(msg.hwnd==hwnd||IsChild(hwnd,msg.hwnd))){
             auto f=GetFocus();int nav=-1;
             for(int i=0;i<ui::pageCount;++i)if(state.tabs[i]==f)nav=i;
-            if(msg.wParam==VK_F6){SetFocus(nav>=0||f==state.refreshButton?hwnd:state.tabs[int(state.page)]);continue;}
             if(msg.wParam==VK_TAB&&(nav>=0||f==state.refreshButton)){
                 bool back=GetKeyState(VK_SHIFT)<0;
                 if(f==state.refreshButton)SetFocus(back?state.tabs[ui::pageCount-1]:hwnd);
@@ -1223,7 +1216,8 @@ void verifyWindowResize() {
     require(s.refreshButton&&IsWindowVisible(s.refreshButton)&&IsWindowEnabled(s.refreshButton));
     auto refresh=[&]{
         int before=s.fixtureRefreshes;SendMessageW(s.refreshButton,BM_CLICK,0,0);
-        require(s.fixtureRefreshes==before+1&&s.key(VK_F5)&&s.fixtureRefreshes==before+2);
+        require(s.fixtureRefreshes==before+1);
+        SendMessageW(wnd,WM_KEYDOWN,VK_F5,0);require(s.fixtureRefreshes==before+1);
     };
     refresh();
     SendMessageW(s.tabs[(int)ui::Page::Network],BM_CLICK,0,0);require(s.page==ui::Page::Network);refresh();

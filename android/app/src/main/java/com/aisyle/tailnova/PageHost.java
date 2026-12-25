@@ -78,7 +78,7 @@ public final class PageHost extends FrameLayout {
 		switch (event.getActionMasked()) {
 			case MotionEvent.ACTION_DOWN:
 				cancelGesture();
-				gesture.begin(event.getX(), event.getY(), !page.canScrollVertically(-1));
+				gesture.begin(event.getX(), event.getY(), !page.canScrollVertically(-1) && !activity.isPullRefreshing());
 				break;
 			case MotionEvent.ACTION_MOVE:
 				if (event.getPointerCount() != 1) {

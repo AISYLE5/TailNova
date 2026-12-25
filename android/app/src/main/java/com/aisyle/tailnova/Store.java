@@ -9,9 +9,7 @@ import android.os.Environment;
 import java.io.File;
 
 /**
- * The small amount of state shared by the app, its providers and the module.
- *
- * The document provider can read the configured folder before any activity starts.
+ * The small amount of state shared by the app and module.
  *
  * <p>The network core gets the same path through
  * {@code /data/adb/tailscale/taildrop.dir}, written when the folder changes.

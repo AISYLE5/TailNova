@@ -35,7 +35,7 @@ prepare_binaries() {
 	fi
 	chmod 0755 "$stage/tailscaled" || return 1
 	case "$("$stage/tailscaled" --tailnova-info)" in
-		"TailNova-ABI-4 "?*) return 0 ;;
+		"TailNova-ABI-1 "?*) return 0 ;;
 		*) return 1 ;;
 	esac
 }

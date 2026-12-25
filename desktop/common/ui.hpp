@@ -42,7 +42,7 @@ constexpr int navWide=176,navNarrow=56,toolbarHeight=48;
 constexpr int inset = 20, gap = 12, sectionTop = 12;
 constexpr int navCompactBelow = 690, groupTitleHeight = 25, groupGap = 12, actionWidth = 126;
 constexpr int sidebarWidth(int width){return width<navCompactBelow?navNarrow:navWide;}
-inline constexpr Label refreshAll{TN_TEXT("刷新全部（F5）"),TN_TEXT("Refresh all (F5)")};
+inline constexpr Label refreshAll{TN_TEXT("刷新全部"),TN_TEXT("Refresh all")};
 inline constexpr Label refreshShort{TN_TEXT("刷新"),TN_TEXT("Refresh")};
 inline constexpr Label refreshing{TN_TEXT("正在刷新…"),TN_TEXT("Refreshing…")};
 enum class Control { Account, Folder, Drive, Autostart, AppUpdate, CoreUpdate, Shortcut,

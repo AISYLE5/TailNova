@@ -201,21 +201,32 @@ func (s *service) write(rt route, text []byte, until time.Time) bool {
 }
 
 func (s *service) send(j *job) receipt {
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(j.ctx, 12*time.Second)
 	defer cancel()
+	beforeBody := func() receipt {
+		if j.ctx.Err() != nil {
+			return cancelledReceipt
+		}
+		return failedReceipt
+	}
+	if j.ctx.Err() != nil {
+		return beforeBody()
+	}
 	rt := s.resolve(j.target, "")
 	if rt.self == "" || binder(ctx, "owner").Run() != nil {
-		return failedReceipt
+		return beforeBody()
 	}
 	d := net.Dialer{Control: bind, LocalAddr: &net.TCPAddr{IP: net.ParseIP(rt.local.ip)}}
 	c, e := d.DialContext(ctx, "tcp4", rt.remote+":"+port)
 	if e != nil {
-		return failedReceipt
+		return beforeBody()
 	}
 	defer c.Close()
+	stop := context.AfterFunc(ctx, func() { c.Close() })
+	defer stop()
 	until, _ := ctx.Deadline()
 	c.SetDeadline(until)
-	return sendText(c, rt.peer, rt.remote, j.text, func() bool { return rt == s.resolve(j.target, "") })
+	return sendText(ctx, c, rt.peer, rt.remote, j.text, func() bool { return rt == s.resolve(j.target, "") })
 }
 
 func binder(ctx context.Context, op string) *exec.Cmd {

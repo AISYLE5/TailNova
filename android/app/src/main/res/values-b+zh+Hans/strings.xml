@@ -44,7 +44,6 @@
 
 	<!-- send -->
 	<string name="send_files">选择文件</string>
-	<string name="send_folder">选择文件夹</string>
 	<string name="send_to">发送到 %1$s</string>
 	<string name="send_to_n">发送到 %1$d 台设备</string>
 	<string name="send">发送</string>
@@ -57,12 +56,27 @@
 	<string name="clear">清空</string>
 	<string name="no_peers_short">没有在线设备</string>
 	<string name="send_progress_title">正在发送</string>
+	<string name="send_cancel">取消发送</string>
+	<string name="send_cancelling">正在取消…</string>
+	<string name="send_cancelled">已停止发送</string>
+	<string name="send_confirming">等待确认…</string>
+	<string name="send_progress_target">%1$s → %2$s</string>
+	<string name="send_progress_counts">文件 %1$d/%2$d · 已确认 %3$d/%4$d</string>
+	<string name="send_progress_bytes">%1$s / %2$s · %3$d%%</string>
+	<string name="send_result_counts">已确认 %1$d/%2$d · 失败 %3$d\n未确认 %4$d · 未发送 %5$d</string>
+	<string name="send_uncertain_hint">未确认的内容可能已经送达。请先检查接收端，再决定是否重新发送。</string>
+	<string name="send_speed">%1$s/s</string>
+	<string name="send_background">后台发送</string>
+	<string name="send_view_progress">查看发送进度</string>
+	<string name="send_notification_channel">发送进度</string>
+	<string name="send_notification_desc">显示正在发送的进度和取消操作</string>
+	<string name="send_background_unavailable">无法启动后台发送，请在 TailNova 打开时重试。</string>
 	<string name="send_done">已发送</string>
 	<string name="send_progress_staging">正在准备…</string>
-	<string name="send_progress_current">%1$d / %2$d  ·  %3$s → %4$s</string>
+
 	<string name="sent_summary">已向 %2$d 台设备发送 %1$d 个文件</string>
 	<string name="send_fail_title">发送失败</string>
-	<string name="send_fail_sub">已送达 %1$d 个文件，共 %2$d 个</string>
+
 	<string name="send_no_files">无法读取文件，请重新选择。</string>
 	<string name="no_picker">找不到文件选择器</string>
 
@@ -77,7 +91,6 @@
 
 	<!-- settings -->
 	<string name="connectivity">连接</string>
-	<string name="backend">后端状态</string>
 	<string name="tailnet">Tailscale 网络</string>
 	<string name="services">服务</string>
 	<string name="t_accept_routes">接受路由</string>
@@ -86,10 +99,9 @@
 	<string name="daemon_stopped_note">请先在“系统”页启动守护进程，再修改这些设置。</string>
 
 	<!-- system -->
-	<string name="daemon">守护进程</string>
-	<string name="restart">重启守护进程</string>
-	<string name="service">运行 tailscaled</string>
-	<string name="service_sub">启动或停止 Tailscale 守护进程</string>
+	<string name="restart">重启服务</string>
+	<string name="service">Tailscale 服务</string>
+	<string name="service_sub">启动或停止 Tailscale 服务</string>
 	<string name="sign_in">登录</string>
 	<string name="already_signed_in">已登录</string>
 	<string name="account">账号</string>
@@ -110,21 +122,10 @@
 	<string name="install_update">更新至 %1$s</string>
 	<string name="update_available">发现新版本 %1$s</string>
 	<string name="update_check_hint">检查 tailscaled 是否有新版本</string>
-	<string name="supervisor">进程监控</string>
 	<string name="link_direct">直连</string>
 	<string name="update_done">已从 %1$s 更新至 %2$s</string>
 	<string name="update_unchanged">当前已是 %1$s，无需更新。</string>
-	<string name="rollback">回滚至上一版本</string>
-	<string name="rollback_confirm">恢复上一版本的 tailscaled 吗？</string>
-	<string name="logs">守护进程日志</string>
-	<string name="no_logs">暂无日志。</string>
-	<string name="log_lines">%1$d 行</string>
-	<string name="log_copied">已复制日志</string>
-	<string name="close">关闭</string>
-	<string name="filter_all">全部</string>
-	<string name="filter_problems">异常</string>
 
-	<string name="about">关于</string>
 	<string name="credits_body">TailNova 由 aisyle5 维护，守护进程基于 paras-moharle 对 Tailscale 上游源码和 kxxt Android 移植的构建。\n\n模块：Magisk-Tailscaled，原作者为 anasfanani。\n守护进程接口：Tailscale, Inc.\n\nTailscale 是 Tailscale Inc. 的商标。本应用与该公司无关联。</string>
 	<string name="github_link">GitHub 项目主页</string>
 
@@ -173,7 +174,6 @@
 	<string name="folder_unavailable">所选应用不可用，请重新选择打开方式</string>
 	<string name="folder_picker">%1$s</string>
 	<string name="receive_open">打开接收文件夹</string>
-	<string name="logs_sub">出现问题时可在此排查</string>
 	<string name="wireless_adb_switch">无线调试</string>
 	<string name="wireless_adb_on_toast">已开启无线调试</string>
 	<string name="wireless_adb_off_toast">已关闭无线调试</string>
@@ -212,13 +212,6 @@
 	<string name="t_webclient_sub">通过本机的 5252 端口提供 Web 界面</string>
 
 	<string name="sd_card">SD 卡</string>
-	<string name="backend_start">启动中</string>
-	<string name="backend_login">需要登录</string>
-	<string name="backend_auth">等待设备授权</string>
-	<string name="backend_run">运行中</string>
-	<string name="backend_stop">已停止</string>
-	<string name="backend_none">暂无状态</string>
-	<string name="backend_use">其他用户正在使用</string>
 	<string name="unknown_error">未知错误</string>
 	<string name="err_limit">请求过于频繁，请稍后重试</string>
 	<string name="err_timeout">命令执行超时，请重试</string>
@@ -234,13 +227,14 @@
 	<string name="clip_paste">粘贴</string>
 	<string name="clip_empty">剪贴板中没有可读取的内容</string>
 	<string name="clip_choose">请选择一台同账号的在线 Android、Windows 或 Linux 设备</string>
-	<string name="clip_queued">文本已入队，可以关闭 TailNova。</string>
+	<string name="clip_queued">文本已排队，正在等待接收端确认。</string>
 	<string name="clip_busy">文本发送队列已满，请稍后再试。</string>
 	<string name="clip_failed">未确认接收，请检查对方剪贴板和 Tailscale TCP 43821 连接</string>
 	<string name="clip_size">请输入 1 至 262144 字节的 UTF-8 文本，不能含空字符</string>
 	<string name="clip_result">已写入对方剪贴板</string>
 	<string name="clip_accepted">对方已接收文本</string>
 	<string name="bypass_title">绕行规则</string>
+	<string name="bypass_summary">为匹配流量指定出口接口</string>
 	<string name="bypass_empty_title">暂无绕行规则</string>
 	<string name="bypass_loading">正在读取本机绕行规则…</string>
 	<string name="bypass_read_failed">无法读取绕行规则</string>
@@ -281,23 +275,15 @@
 	<string name="link_peer">设备中继</string>
 	<string name="link_idle">空闲</string>
 	<string name="link_unknown">路径未知</string>
-	<string name="health_title">网络健康</string>
-	<string name="health_ok">正常</string>
-	<string name="health_api">LocalAPI 无响应</string>
-	<string name="health_tun">TUN 接口异常</string>
-	<string name="health_v4">IPv4 路由缺失</string>
-	<string name="health_v6">IPv6 路由缺失</string>
-	<string name="health_pending">未连接</string>
 	<string name="p1_unpublished">尚未发布守护进程版本</string>
 	<string name="p1_feed_invalid">发布清单无效</string>
 	<string name="p1_feed_unreachable">无法访问发布清单</string>
 	<string name="p1_download_failed">下载失败</string>
 	<string name="p1_checksum_failed">校验失败，已保留原版本</string>
-	<string name="p1_no_backup">暂无可回滚的守护进程备份</string>
 	<string name="p1_update_busy">另一个更新任务正在运行</string>
-	<string name="p1_rollback_failed">回滚失败，请检查日志</string>
-	<string name="p1_rolled_back">健康检查失败，已恢复旧版</string>
-	<string name="p1_failed_update">更新失败，请检查日志</string>
+	<string name="p1_rollback_failed">自动恢复旧版本失败，请检查服务状态</string>
+	<string name="p1_rolled_back">新版核心启动失败，已恢复旧版</string>
+	<string name="p1_failed_update">更新失败，请检查服务状态</string>
     <string name="taildrive_group">Taildrive</string>
     <string name="drive_copy_link">复制 WebDAV 链接</string>
     <string name="drive_material_files">连接 Tailscale 并获得 Taildrive 访问权限后，在 Material Files 中添加 WebDAV 存储，粘贴此链接即可。无需单独的用户名或密码。</string>

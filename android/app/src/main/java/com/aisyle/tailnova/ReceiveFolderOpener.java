@@ -46,39 +46,40 @@ final class ReceiveFolderOpener {
 		return context.getString(R.string.folder_unavailable);
 	}
 
-	private static Intent directoryIntent(Context context, boolean system) {
-		Uri directory = TailscaleDocuments.rootUri();
-		int flags = Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION;
+	/** Let the actual file manager enumerate shared storage with its own permissions.
+	 * Never attach a grant which our scoped-storage APK does not hold. */
+	private static Uri nativeDirectory(Context context) {
+		String id = ReceiveFolders.documentId(Store.receivePath(context),
+				android.os.Environment.getExternalStorageDirectory().getAbsolutePath());
+		return id == null ? null : DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", id);
+	}
+
+	private static Intent directoryIntent(Context context) {
+		Uri directory = nativeDirectory(context);
+		return directory == null ? null : new Intent(Intent.ACTION_VIEW)
+				.setDataAndType(directory, DocumentsContract.Document.MIME_TYPE_DIR)
+				.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+	}
+
+	private static Intent thirdPartyPicker(Context context, ComponentName target) {
+		Uri directory = nativeDirectory(context);
+		Intent picker = pickerIntent().setComponent(target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
 		String saved = Store.receiveUri(context);
 		if (saved != null) {
 			try {
-				Uri uri = Uri.parse(saved);
-				if ("content".equals(uri.getScheme()) && DocumentsContract.isTreeUri(uri)) {
-					// The directory browser expects a document ID, not a bare tree URI.
-					Uri document = DocumentsContract.buildDocumentUriUsingTree(uri,
-							DocumentsContract.getTreeDocumentId(uri));
-					if (canGrant(context, document, Intent.FLAG_GRANT_READ_URI_PERMISSION)) {
-						directory = document;
-						if (system && canGrant(context, document, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)) {
-							flags |= Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
-						}
+				Uri tree = Uri.parse(saved);
+				if ("content".equals(tree.getScheme()) && DocumentsContract.isTreeUri(tree)) {
+					Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+					if (canGrant(context, doc, Intent.FLAG_GRANT_READ_URI_PERMISSION)) {
+						directory = doc;
+						picker.setClipData(ClipData.newRawUri(null, tree));
+						picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
 					}
 				}
-			} catch (IllegalArgumentException | SecurityException ignored) {
-				// Unavailable saved grant: the app's read-only provider still points at
-				// the configured receive directory, including when it isn't the default.
-			}
+			} catch (IllegalArgumentException | SecurityException ignored) {}
 		}
-		Intent view = new Intent(Intent.ACTION_VIEW).addFlags(flags);
-		if (!system) {
-			// A document-only grant cannot list children. Limit the temporary grant to this tree.
-			String id = DocumentsContract.getDocumentId(directory);
-			Uri tree = DocumentsContract.buildTreeDocumentUri(directory.getAuthority(), id);
-			directory = DocumentsContract.buildDocumentUriUsingTree(tree, id);
-			view.setClipData(ClipData.newRawUri(null, tree));
-			view.addFlags(Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
-		}
-		return view.setDataAndType(directory, DocumentsContract.Document.MIME_TYPE_DIR);
+		if (directory != null) picker.putExtra(DocumentsContract.EXTRA_INITIAL_URI, directory);
+		return picker;
 	}
 
 	private static String component(ResolveInfo info) {
@@ -130,13 +131,10 @@ final class ReceiveFolderOpener {
 				Intent browser = mtManagerIntent(context, target.getPackageName());
 				if (browser != null) return browser;
 			}
-			Intent view = directoryIntent(context, false);
-			Intent picker = pickerIntent().putExtra(DocumentsContract.EXTRA_INITIAL_URI, view.getData());
-			picker.setClipData(view.getClipData());
-			picker.addFlags(view.getFlags() & ~Intent.FLAG_ACTIVITY_NEW_TASK);
-			return picker.setComponent(target);
+			return thirdPartyPicker(context, target);
 		}
-		Intent view = directoryIntent(context, true);
+		Intent view = directoryIntent(context);
+		if (view == null) return null;
 		PackageManager pm = context.getPackageManager();
 		try {
 			int options = PackageManager.MATCH_DEFAULT_ONLY | PackageManager.MATCH_SYSTEM_ONLY;

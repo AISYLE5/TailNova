@@ -27,7 +27,7 @@ ASSET = f"tailscale_{VERSION}_arm64.tgz"
 
 def elf(machine=183, linker=LINKER, payload=None):
     if payload is None:
-        payload = b"TailNova-ABI-4\0" + LONG_VERSION.encode("ascii") + b"\0" + CORE_FEED_PATH + CORE_RELEASE_PATH
+        payload = b"TailNova-ABI-1\0" + LONG_VERSION.encode("ascii") + b"\0" + CORE_FEED_PATH + CORE_RELEASE_PATH
     offset = ELF_HEADER.size + 2 * PROGRAM_HEADER.size
     entry = offset + len(linker)
     length = entry + len(payload)
@@ -135,8 +135,9 @@ class CoreFixtures(unittest.TestCase):
 
     def test_bad_elf_abi_or_version(self):
         cases = (elf(machine=62), elf(linker=b"/lib/ld-linux-aarch64.so.1\0"),
-                 elf(payload=b"TailNova-ABI-3\0" + LONG_VERSION.encode("ascii")),
-                 elf(payload=b"TailNova-ABI-4\0"), b"\x7fELF")
+                 elf(payload=b"TailNova-ABI-5\0" + LONG_VERSION.encode("ascii") + CORE_FEED_PATH + CORE_RELEASE_PATH),
+                 elf(payload=b"TailNova-ABI-10\0" + LONG_VERSION.encode("ascii") + CORE_FEED_PATH + CORE_RELEASE_PATH),
+                 elf(payload=b"TailNova-ABI-1\0"), b"\x7fELF")
         for i, binary in enumerate(cases):
             with self.subTest(case=i):
                 self.write_archive(binary=binary)
@@ -144,9 +145,18 @@ class CoreFixtures(unittest.TestCase):
                     self.verify()
 
     def test_missing_current_update_feed(self):
-        self.write_archive(binary=elf(payload=b"TailNova-ABI-4\0" + LONG_VERSION.encode("ascii")))
+        self.write_archive(binary=elf(payload=b"TailNova-ABI-1\0" + LONG_VERSION.encode("ascii")))
         with self.assertRaisesRegex(ValueError, "current Android update feed"):
             self.verify()
+
+    def test_obsolete_custom_health_protocol(self):
+        payload = b"TailNova-ABI-1\0" + LONG_VERSION.encode("ascii") + CORE_FEED_PATH + CORE_RELEASE_PATH
+        for token in (b"TN1 health", b"TN2 health", b"tailscale.com/feature/tailnova.inspectHealth",
+                      b"tailscale.com/feature/tailnova.(*healthCache)."):
+            with self.subTest(token=token):
+                self.write_archive(binary=elf(payload=payload + token))
+                with self.assertRaisesRegex(ValueError, "Obsolete custom Android health"):
+                    self.verify()
 
     def test_mismatching_seed_and_module(self):
         seed = self.root / "seed"

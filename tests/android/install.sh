@@ -66,7 +66,7 @@ unzip() {
             test -s "$5/$binary-arm64" || return 1
             mv "$5/$binary-arm64" "$5/$binary.elf"
             printf '%s\n' '#!/bin/sh' \
-                'case "$1" in --tailnova-info) echo TailNova-ABI-4 1.2.3 ;; *) exit 1 ;; esac' \
+                'case "$1" in --tailnova-info) echo TailNova-ABI-1 1.2.3 ;; *) exit 1 ;; esac' \
                 > "$5/$binary-arm64"
         done
     fi

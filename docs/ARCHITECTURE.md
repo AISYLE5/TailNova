@@ -2,13 +2,13 @@
 
 [使用说明](../README.md) · [开发指南](DEVELOPMENT.md)
 
-安装、启动、更新和回滚均要求定制核心 `TailNova-ABI-4`。Android 本地控制协议为 `TN4`。
+安装、启动、更新和回滚均要求定制核心 `TailNova-ABI-1`。Android 本地控制协议为 `TN1`。
 
 ## 组件与进程
 
 | 组件 | 技术栈 | 职责 |
 | --- | --- | --- |
-| Android APK | Java 11 语言级别、平台 Views / XML、ART、AAPT2、发布版使用 R8 | 只在界面或系统文件访问需要时运行。前台订阅状态，按节点更新列表。保留分享入口和 DocumentsProvider |
+| Android APK | Java 11 子集、平台 Views / XML、ART、AAPT2、R8 | 前台状态、设备列表、发送与系统设置操作；用原生存储文档 URI 打开接收目录；仅在发送期间启动临时前台服务 |
 | Root 生命周期 | NDK C++20、Bionic、RAII、epoll、signalfd、inotify、timerfd | 单线程父进程直接托管 tailscaled，负责启动、停机、崩溃恢复、升级交接。Shell 限于安装、卸载、引导 |
 | Android 系统剪贴板 | 小型 Java DEX、app_process、Android Binder | 按需校验系统状态和写入剪贴板。Go 核心负责网络监听、队列和节点校验 |
 | Windows | C++20、Win32、COM / OLE、Direct2D、DirectWrite、WIC、Winsock | 随包安装 Tailscale 核心及 CLI。GUI 窗口按需创建，后台接收器托管全局快捷键、托盘菜单、剪贴板监听与自动收件；界面与 Linux 保持一致 |
@@ -46,15 +46,15 @@ Android 在线空闲时，模块保留 `tn-guard` 与 `tailscaled`。独立父�
 ### Android 界面和传输
 
 - [主界面](../android/app/src/main/java/com/aisyle/tailnova/MainActivity.java)使用平台控件、系统字体和 iOS 风格分组。页面按需创建，设备列表复用行视图。
-- [状态监视](../android/app/src/main/java/com/aisyle/tailnova/StatusMonitor.java)在前台通过单条 Root 通道接收核心推送的完整快照。核心按 300 毫秒窗口合并事件，忽略不影响界面的重复快照，界面仅更新变化的组件；网络状态相同且仍有效时复用最近 15 秒内的健康检查结果，监督进程仍实际探测。断线后按 2 至 60 秒退避重连。服务已停止、Root 授权被拒或界面退出前台时停止重试。外部启动服务后下拉刷新或重新进入界面。
-- [文件发送](../android/app/src/main/java/com/aisyle/tailnova/Stage.java)对单目标、已知长度的内容直接发送。多目标或未知长度的内容只暂存一次；SAF 选定的文件夹打包为 ZIP，整个目录共用一份 64 KiB 复制缓冲区，剪贴板图片编码为 PNG 文件，均由核心按稳定节点 ID 校验并调用 LocalAPI。暂存失败、页面销毁或发送结束均释放不再使用的缓存项，多目标暂存失败按受影响目标数统计。正文开始传输后，丢失回执不会触发自动重发。
+- [状态监视](../android/app/src/main/java/com/aisyle/tailnova/StatusMonitor.java)在前台通过单条 Root 通道接收核心推送的完整快照。核心按 300 毫秒窗口合并事件，忽略不影响界面的重复快照，界面仅更新变化的组件。首次成功读取模块状态前只开放发送恢复页；模块或 Root 权限异常时重新禁用其他页面，已确认模块的单纯超时仍可通过独立绕行通道访问本机规则。连接状态来自 Tailscale 原生状态，本项目不自行检测隧道或网络健康。断线后按 2 至 60 秒退避重连。服务已停止、Root 授权被拒或界面退出前台时停止重试。外部启动服务后下拉刷新或重新进入界面。
+- [文件发送](../android/app/src/main/java/com/aisyle/tailnova/Stage.java)对单目标、已知长度的内容直接发送。多目标或未知长度的内容只暂存一次；从其他应用接收的可读 SAF 文件夹树打包为 ZIP，整个目录共用一份 64 KiB 复制缓冲区，剪贴板图片编码为 PNG 文件，均由核心按稳定节点 ID 校验并调用 LocalAPI。暂存失败、页面销毁或发送结束均释放不再使用的缓存项，多目标暂存失败按受影响目标数统计。正文开始传输后，丢失回执不会触发自动重发。 [发送桥接](../tools/android/core/bridge/file_android.go)以唯一任务 ID 关联 Taildrop 原生传输通知，LocalAPI HTTP 响应才确认送达。TN1 cancel 使用独立 Root 通道取消正在执行的文件上下文或文本队列项；保留短期有界结果以处理取消先于提交的竞态，不自动重发。 [发送服务](../android/app/src/main/java/com/aisyle/tailnova/SendService.java)仅在手动发送期间以前台 dataSync 服务持有任务和 URI 读取权限，按 Taildrop 字节通知计算速率，通知栏复用取消令牌；界面退出不销毁任务，任务完成即释放唤醒锁并停止服务，不自动恢复或重发。
 
 ### Root 生命周期和网络核心
 
-- [启动脚本](../android/module/service.sh)直接启动[原生监督进程](../android/guard/guard.cpp)。通过 Bionic 属性通知等待系统启动完成，再由单线程通过 epoll 等待子进程退出、控制请求、目录事件和定时器。目录补扫复用启动和健康检查，空队列跳过收件命令。按需分离的监督进程不保留启动管道的读端或重定向前的原始文件描述符。
-- [移植脚本](../tools/android/core/port-android.sh)给上游 Go 核心应用[平台补丁](../tools/android/core/patches/android-core.patch)，并[编入桥接与绕行代码](../tools/android/core/embed.py)。复用现有网络监控、隧道状态、Taildrop 和路由逻辑，避免再维护一个网络节点。Android 绕行配置只在独立管理页读取，不给主网络页增加列表或后台查询。
-- [核心桥接](../tools/android/core/bridge/)通过本地 Unix 套接字提供状态、文件和文本接口。TCP 43821 绑定隧道 IPv4 和 `tailscale0`。登录通过 LocalAPI 订阅授权事件，登录链接只保留在内存中。偏好更新仅提交指定字段。需要访问 Android 系统剪贴板时才启动 Java 桥；锁屏刷新优先订阅系统解锁事件，不支持时才有限频率检查。绕行规则与 DNS 配置仅在有效配置变化时更新，监督进程仍定期检查并修复偏差。每次发送通过一个二进制通道返回入队和完成结果，初始入队或最终回执丢失时均先关闭旧通道，只按任务 ID 查询。收件设置只有默认目录和用户选择的绝对路径两种状态，校验后原样保存，不保留历史别名或迁移线程。
-- [模块安装器](../android/module/customize.sh)在替换程序前停止旧服务、检查旧进程归属并备份模块文件。APK 通过可复用的原生会话传输带长度的参数帧。运行中的核心直接响应控制请求，停机时按需执行同一套处理逻辑。核心更新由[按需运行的 Go 更新进程](../tools/android/core/bridge/update_android.go)单独管理。双栈 DNS、SSH 身份检查与更新回滚仍需专项真机验收。
+- [启动脚本](../android/module/service.sh)直接启动[原生监督进程](../android/guard/guard.cpp)。通过 Bionic 属性通知等待系统启动完成，再由单线程通过 epoll 等待子进程退出、控制请求、目录事件和定时器。启动、核心控制套接字发布、文件事件和原有低频收件补扫触发自动收件，空队列跳过收件命令；崩溃仅依据实际子进程退出进行有退避的恢复。按需分离的监督进程不保留启动管道的读端或重定向前的原始文件描述符。
+- [移植脚本](../tools/android/core/port-android.sh)给上游 Go 核心应用[平台补丁](../tools/android/core/patches/android-core.patch)，并[编入桥接与绕行代码](../tools/android/core/embed.py)。复用现有网络监控、隧道状态、Taildrop 和路由逻辑，避免再维护一个网络节点。Android 绕行规则入口位于网络连接分组，配置只在打开管理页时读取，不给主网络页增加后台查询。
+- [核心桥接](../tools/android/core/bridge/)通过本地 Unix 套接字提供状态、文件和文本接口。TCP 43821 绑定隧道 IPv4 和 `tailscale0`。登录通过 LocalAPI 订阅授权事件，登录链接只保留在内存中。偏好更新仅提交指定字段。需要访问 Android 系统剪贴板时才启动 Java 桥；锁屏刷新优先订阅系统解锁事件，不支持时才有限频率检查。绕行规则与 DNS 配置复用原先的网络事件与配置变更机制，监督进程原有低频定时器独立触发自有绕行规则维护与收件补扫，不探测网络或触发健康重启。每次发送通过一个二进制通道返回入队和完成结果，初始入队或最终回执丢失时均先关闭旧通道，只按任务 ID 查询。收件设置只有默认目录和用户选择的绝对路径两种状态，校验后原样保存，不保留历史别名或迁移线程。
+- [模块安装器](../android/module/customize.sh)在替换程序前停止旧服务、检查旧进程归属并备份模块文件。APK 通过可复用的原生会话传输带长度的参数帧。运行中的核心直接响应控制请求，停机时按需执行同一套处理逻辑。核心更新由[按需运行的 Go 更新进程](../tools/android/core/bridge/update_android.go)单独管理。更新时仅确认替换核心已启动并发布控制套接字，启动失败才尝试恢复旧版；网络健康由 Tailscale 原生机制管理。双栈 DNS、SSH 身份检查与更新回滚仍需专项真机验收。
 
 ### 桌面共享层
 

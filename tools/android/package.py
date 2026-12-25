@@ -131,14 +131,19 @@ def read_module_core():
         raise FileNotFoundError(f"找不到 Android ARM64 定制核心：{source}。"
                                 "运行 tools/android/core/build-binaries.sh，或用 TS_ANDROID_CORE 指向已核验的核心。")
     data = arm64(source)
-    required = (b"TailNova-ABI-4", b"tailscale.com/drive/driveimpl.(*FileSystemForLocal).HandleConn",
+    required = (b"tailscale.com/drive/driveimpl.(*FileSystemForLocal).HandleConn",
                 b"tailscale.com/feature/tailnova.networkDocument", b"/main/feeds/android-core-update.json", b"/releases/download/core/")
     missing = [s for s in required if s not in data]
+    if not re.search(rb"TailNova-ABI-1(?![0-9])", data):
+        missing.insert(0, b"TailNova-ABI-1")
     if missing:
         raise ValueError(f"Android 核心 {source} 缺少 {', '.join(m.decode() for m in missing)}。"
                          "请用当前源码重新构建核心，或用 TS_ANDROID_CORE 指向已核验的新版核心。")
     if b"tailscale.com/feature/tailnova.(*service).taildrive" in data:
         raise ValueError(f"Android 核心 {source} 仍包含旧版内置文件浏览器，请重新构建。")
+    if re.search(rb"TN[0-9]+ health", data) or any(token in data for token in (
+        b"tailscale.com/feature/tailnova.inspectHealth", b"tailscale.com/feature/tailnova.(*healthCache).")):
+        raise ValueError(f"Android 核心 {source} 仍包含已删除的自定义网络健康功能，请重新构建。")
     return data
 
 

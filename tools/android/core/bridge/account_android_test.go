@@ -144,10 +144,7 @@ func TestNetworkPreferences(t *testing.T) {
 	if !current.AdvertisesExitNode() || len(current.AdvertiseRoutes) != 4 {
 		t.Fatal("subnet change lost exit advertisement")
 	}
-	_, exitNodes, families := dashboardPeers(&st)
-	if families != family4 {
-		t.Fatal("incorrect online families")
-	}
+	_, exitNodes := dashboardPeers(&st)
 	doc := networkDocument(current.View(), exitNodes)
 	if got := doc["advertiseRoutes"]; !reflect.DeepEqual(got, []string{subnet.String(), ipv6.String()}) {
 		t.Fatalf("network document routes: %v", got)

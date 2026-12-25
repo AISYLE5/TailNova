@@ -40,6 +40,9 @@ def run(root):
     require("/data/adb" not in source, "guard source still references device paths")
     require("getuid()!=geteuid()" in source and "cred.uid==geteuid()" in source,
             "guard ownership checks were not rewritten")
+    # Exercise the existing maintenance backstop without a 90-second wait.
+    require(source.count("constexpr int maintenanceInterval=90;") == 1, "maintenance cadence changed")
+    source = source.replace("constexpr int maintenanceInterval=90;", "constexpr int maintenanceInterval=2;")
 
     os.chdir(root)
     Path("guard.cpp").write_text(source)
@@ -106,7 +109,7 @@ def run(root):
                 try:
                     target = os.readlink(entry)
                 except FileNotFoundError:
-                    continue  # the accepted, now closed probe socket
+                    continue  # an accepted socket may already have closed
                 require(not target.startswith("pipe:") and target != "/dev/null" and not target.endswith("/run/runs.log"),
                         "detached supervisor retained unused descriptor")
     finally:
@@ -116,6 +119,25 @@ def run(root):
     server.bind("run/core.sock")
     server.listen()
     server.settimeout(6)
+
+    def accept_command(expected):
+        # Rule synchronization can happen alongside unrelated file/admin IPC.
+        # Any obsolete probe or unexpected protocol is a test failure.
+        while True:
+            connection, _ = server.accept()
+            connection.settimeout(5)
+            reader = connection.makefile("rb")
+            line = reader.readline()
+            if line == b"TN1 policy-sync\n" and line != expected:
+                reader.close()
+                connection.close()
+                continue
+            if line != expected:
+                reader.close()
+                connection.close()
+                raise AssertionError(f"expected {expected!r}, got {line!r}")
+            return connection, reader
+
     guard = subprocess.Popen(["./guard", "serve"], stdout=subprocess.DEVNULL, env=env)
     try:
         wait(lambda: request("ping") == "", "ping")
@@ -125,6 +147,8 @@ def run(root):
         # While stopped or explicitly requested, start requests are rejected.
         require(request("child") is None and request("start", "0") is None, "stopped daemon accepted start")
         require(request("serve") == "", "second supervisor acquired the lock")
+        require(request("health") is None, "obsolete network health command accepted")
+        require(request("service", "repair") is None, "obsolete network repair command accepted")
 
         # Turning the wanted flag on starts the daemon.
         Path("files/user").mkdir(parents=True, exist_ok=True)
@@ -138,8 +162,10 @@ def run(root):
         require(request("child") == child, "daemon changed after a rejected stop")
 
         # A completed private delivery gets a pull hint.
-        with server.accept()[0] as connection, connection.makefile("rb") as reader:
-            require(reader.readline() == b"TN4 pull\n", "missing pull hint")
+        connection, reader = accept_command(b"TN1 pull\n")
+        with connection, reader:
+            require(reader.read() == b"", "delivery hint unexpectedly awaited a reply")
+        Path("files/user/incoming").rename("exported")
 
         # The admin session forwards requests to the daemon and relays replies.
         with subprocess.Popen(
@@ -148,20 +174,66 @@ def run(root):
             for body in (b"status\0", b"receive-dir\0/storage/a b\0"):
                 session.stdin.write(struct.pack(">I", len(body)) + body)
                 session.stdin.flush()
-                with server.accept()[0] as connection, connection.makefile("rb") as reader:
-                    require(reader.read() == b"TN4 admin\nrunning\0\0" + body,
+                connection, reader = accept_command(b"TN1 admin\n")
+                with connection, reader:
+                    require(reader.read() == b"running\0\0" + body,
                             "admin request was not framed")
                     connection.sendall(b'{"ok":true}\n')
                 require(session.stdout.readline() == b'{"ok":true}\n', "admin reply was not relayed")
             session.stdin.close()
             require(session.wait(timeout=2) == 0, "session did not exit cleanly")
 
+        # The upload pipe must relay progress before the body is complete,
+        # and cancellation must use an independent core socket.
+        transfer_id = b"0" * 32
+        with subprocess.Popen(["./guard", "file"], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, env=env) as upload:
+            header = transfer_id + b" peer 4 test.txt\n"
+            upload.stdin.write(header)
+            upload.stdin.flush()
+            connection, reader = accept_command(b"TN1 file\n")
+            with connection, reader:
+                require(reader.readline() == header, "file header not relayed")
+                connection.sendall(b"ready\n")
+                require(upload.stdout.readline() == b"ready\n", "file ready not relayed")
+                upload.stdin.write(b"ab")
+                upload.stdin.flush()
+                require(reader.read(2) == b"ab", "file body not relayed")
+                connection.sendall(b"progress 2\n")
+                require(upload.stdout.readline() == b"progress 2\n", "progress not relayed during upload")
+                with subprocess.Popen(["./guard", "cancel"], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, env=env) as cancel:
+                    cancel.stdin.write(b"file " + transfer_id + b"\n")
+                    cancel.stdin.close()
+                    control, control_reader = accept_command(b"TN1 cancel\n")
+                    with control, control_reader:
+                        require(control_reader.read() == b"file " + transfer_id + b"\n", "cancel frame not relayed")
+                        control.sendall(b"cancelling\n")
+                    require(cancel.stdout.readline() == b"cancelling\n" and cancel.wait(timeout=2) == 0,
+                            "independent cancel reply not relayed")
+                connection.sendall(b"cancelled\n")
+            require(upload.stdout.readline() == b"cancelled\n" and upload.wait(timeout=2) == 0,
+                    "file cancellation end not relayed")
+
         # Exported private files and new public arrivals trigger hints.
-        Path("files/user/incoming").rename("exported")
         Path("drop/test.partial").write_text("hello")
         Path("drop/test.partial").rename("drop/test")
-        with server.accept()[0] as connection, connection.makefile("rb") as reader:
-            require(reader.readline() == b"TN4 arrival\n", "missing arrival hint")
+        connection, reader = accept_command(b"TN1 arrival\n")
+        with connection, reader:
+            require(reader.read() == b"", "arrival hint unexpectedly awaited a reply")
+        Path("drop/test").rename("exported-direct")
+
+        # A missed private-file notification is recovered by the directory
+        # backstop; rule maintenance sends a one-way command independently.
+        Path("files/user/missed").write_text("missed IPC")
+        connection, reader = accept_command(b"TN1 policy-sync\n")
+        with connection, reader:
+            require(reader.read() == b"", "rule reconciliation unexpectedly awaited a reply")
+        connection, reader = accept_command(b"TN1 pull\n")
+        with connection, reader:
+            require(reader.read() == b"", "directory sweep unexpectedly awaited a reply")
+        Path("files/user/missed").rename("exported-missed")
+        require(request("child") == child, "functional maintenance restarted the daemon")
 
         # A killed daemon is restarted without touching module.prop.new.
         os.kill(int(child), signal.SIGTERM)
@@ -191,6 +263,32 @@ def run(root):
         wait(lambda: request("child") not in (None, ""), "module re-enable")
         wait_description("tailscaled running")
         require(not Path("mod/module.prop.new").exists(), "stale module.prop.new left behind")
+
+        # Upgrade replacement must wait for the new process to publish its
+        # control socket. The existing, stale pathname is not confirmation;
+        # no network protocol response is needed for successful startup.
+        child = require_request("child")
+        refreshing = subprocess.Popen(["./guard", "service", "refresh"], env=env)
+        try:
+            wait(lambda: request("child") not in (None, "", child), "replacement process")
+            require(refreshing.poll() is None, "refresh accepted a stale control socket")
+            replacement = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                replacement.bind("run/core-fixture.sock")
+                replacement.listen()
+                replacement.settimeout(6)
+                Path("run/core-fixture.sock").replace("run/core.sock")
+            except Exception:
+                replacement.close()
+                raise
+            server.close()
+            server = replacement
+            require(refreshing.wait(timeout=5) == 0, "published replacement did not complete refresh")
+            require(request("child") not in (None, "", child), "replacement process disappeared")
+        finally:
+            if refreshing.poll() is None:
+                refreshing.terminate()
+                refreshing.wait(timeout=5)
 
         print("PASS guard")
     finally:

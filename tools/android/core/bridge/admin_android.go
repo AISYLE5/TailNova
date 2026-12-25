@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -27,31 +26,6 @@ func field(path, key string) string {
 	return ""
 }
 
-func logTail(path string, n int) string {
-	f, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return ""
-	}
-	offset := max(int64(0), st.Size()-256*1024)
-	buf := make([]byte, st.Size()-offset)
-	size, _ := f.ReadAt(buf, offset)
-	buf = buf[:size]
-	for i := len(buf) - 2; i >= 0; i-- {
-		if buf[i] == '\n' {
-			n--
-			if n == 0 {
-				return string(buf[i+1:])
-			}
-		}
-	}
-	return string(buf)
-}
-
 // Same dispatcher for the live socket and commands while the daemon is stopped.
 func (s *service) admin(w io.Writer, args []string) {
 	enc := json.NewEncoder(w)
@@ -64,15 +38,6 @@ func (s *service) admin(w io.Writer, args []string) {
 	args = args[2:]
 	op := args[0]
 	switch op {
-	case "logs":
-		n := 120
-		if len(args) == 2 {
-			if i, e := strconv.Atoi(args[1]); e == nil && i > 0 && i <= 99999 {
-				n = i
-			}
-		}
-		enc.Encode(document{"ok": true, "log": logTail(home+"/run/tailscaled.log", n)})
-		return
 	case "receive-dir":
 		if len(args) != 2 {
 			fail("invalid storage path")
@@ -166,20 +131,20 @@ func (s *service) admin(w io.Writer, args []string) {
 		supervisor = "stopped"
 	}
 	meta := []string{supervisor, os.Getenv("TS_PORT"), adb, field(moduleDir+"/module.prop", "version")}
-	if s != nil && s.dashboard(w, meta, true) {
+	if s != nil && s.dashboard(w, meta) {
 		return
 	}
-	daemon, health, backend := "stopped", "stopped", "Stopped"
+	daemon, backend := "stopped", "Stopped"
 	if state == "running" {
-		daemon, health, backend = "running", "localapi", "NoState"
+		daemon, backend = "running", "NoState"
 	} else if wanted() {
-		health = "starting"
+		daemon, backend = "starting", "Starting"
 	}
 	latest, _ := read(home + "/run/latest.version")
 	if cmpver.Compare(latest, version.Short()) <= 0 {
 		latest = ""
 	}
-	enc.Encode(document{"ok": true, "bridge": false, "daemon": daemon, "health": health, "backend": backend, "module": meta[3], "udpPort": meta[1], "adbPort": adb, "supervisor": supervisor, "version": version.Short(), "latest": latest, "self": document{}, "tailnet": document{}, "peers": []string{}, "prefs": document{}, "exitNode": nil})
+	enc.Encode(document{"ok": true, "bridge": false, "daemon": daemon, "backend": backend, "module": meta[3], "udpPort": meta[1], "adbPort": adb, "supervisor": supervisor, "version": version.Short(), "latest": latest, "self": document{}, "tailnet": document{}, "peers": []string{}, "prefs": document{}, "exitNode": nil})
 }
 
 func (s *service) report(w io.Writer, args []string) {

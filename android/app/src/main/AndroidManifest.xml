@@ -7,6 +7,9 @@
 	<!-- Android 13+ requires this runtime permission before received-file
 		notifications can be posted. MainActivity asks for it on launch. -->
 	<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+	<uses-permission android:name="android.permission.WAKE_LOCK" />
 
 	<!--
   Package visibility (API 30+). Without this, getLaunchIntentForPackage() returns
@@ -86,6 +89,10 @@
 			</intent-filter>
 		</activity>
 
+		<!-- Active user-requested file/text sending; stops as soon as sending ends. -->
+		<service android:name=".SendService" android:exported="false"
+			android:foregroundServiceType="dataSync" android:stopWithTask="false" />
+
 		<!-- The receiver script runs as root outside the app and starts this
 			invisible activity for each completed Taildrop batch. -->
 		<activity
@@ -101,21 +108,6 @@
 			</intent-filter>
 		</activity>
 
-		<!--Exposes Download/TailNova to the system file browser, which is
-		     what lets "Open folder" land in Files at that folder. The
-		     DOCUMENTS_PROVIDER filter is what registers the root with the
-		     platform document UI; without it FilesActivity cannot resolve
-		     our URI and falls back to Downloads. -->
-		<provider
-			android:name=".TailscaleDocuments"
-			android:authorities="com.aisyle.tailnova.docs"
-			android:exported="true"
-			android:grantUriPermissions="true"
-			android:permission="android.permission.MANAGE_DOCUMENTS">
-			<intent-filter>
-				<action android:name="android.content.action.DOCUMENTS_PROVIDER" />
-			</intent-filter>
-		</provider>
 
 	</application>
 </manifest>

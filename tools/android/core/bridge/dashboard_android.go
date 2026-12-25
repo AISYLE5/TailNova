@@ -2,14 +2,11 @@
 package bridge
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/netip"
 	"strings"
-	"syscall"
 	"time"
 
 	"tailscale.com/ipn"
@@ -17,126 +14,6 @@ import (
 	"tailscale.com/util/cmpver"
 	"tailscale.com/version"
 )
-
-// Verify both route and rule for each TUN family with an online destination.
-// An unavailable dump is inconclusive and must not trigger a restart.
-func table52(family, index int) (bool, error) {
-	for _, op := range []int{syscall.RTM_GETRULE, syscall.RTM_GETROUTE} {
-		raw, err := syscall.NetlinkRIB(op, family)
-		if err != nil {
-			return false, err
-		}
-		msgs, err := syscall.ParseNetlinkMessage(raw)
-		if err != nil {
-			return false, err
-		}
-		found := false
-		for _, m := range msgs {
-			if len(m.Data) < 12 || int(m.Data[0]) != family || (m.Header.Type != syscall.RTM_NEWRULE && m.Header.Type != syscall.RTM_NEWROUTE) {
-				continue
-			}
-			fields, err := attrs(m)
-			if err != nil {
-				return false, err
-			}
-			if table(m.Data, fields[fraTable]) != 52 {
-				continue
-			}
-			if op == syscall.RTM_GETRULE || num(fields[syscall.RTA_OIF]) == uint32(index) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
-const (
-	family4 uint8 = 1 << iota
-	family6
-)
-
-func peerFamilies(p *ipnstate.PeerStatus) uint8 {
-	var families uint8
-	if p != nil && p.Online {
-		for _, ip := range p.TailscaleIPs {
-			if ip.Is4() {
-				families |= family4
-			}
-			if ip.Is6() {
-				families |= family6
-			}
-		}
-	}
-	return families
-}
-
-func healthRequirements(st *ipnstate.Status, peers uint8) healthKey {
-	if st.BackendState != "Running" {
-		return healthKey{state: "inactive"}
-	}
-	if st.Self == nil || !st.Self.Online {
-		return healthKey{state: "offline"}
-	}
-	return healthKey{state: "Running", families: peerFamilies(st.Self) & peers}
-}
-
-// Actual health inspection, distinct from generating a dashboard document.
-func inspectHealth(k healthKey) string {
-	if k.state != "Running" {
-		return k.state
-	}
-	dev, err := net.InterfaceByName("tailscale0")
-	if err != nil || dev.Flags&net.FlagUp == 0 {
-		return "tun"
-	}
-	for _, entry := range []struct {
-		bit    uint8
-		family int
-		fault  string
-	}{
-		{family4, syscall.AF_INET, "route4"},
-		{family6, syscall.AF_INET6, "route6"},
-	} {
-		if k.families&entry.bit == 0 {
-			continue
-		}
-		if ok, err := table52(entry.family, dev.Index); err != nil {
-			return "unknown"
-		} else if !ok {
-			return entry.fault
-		}
-	}
-	return "ok"
-}
-
-func (s *service) currentHealth(st *ipnstate.Status, families uint8, force bool) string {
-	k := healthRequirements(st, families)
-	return s.health.measure(k, force, time.Now(), func() string { return inspectHealth(k) })
-}
-
-func (s *service) probe() string {
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-	defer cancel()
-	st, err := s.client.StatusWithoutPeers(ctx)
-	if err != nil {
-		return s.health.measure(healthKey{state: "localapi"}, true, time.Now(), func() string { return "localapi" })
-	}
-	var families uint8
-	if st.BackendState == "Running" && st.Self != nil && st.Self.Online {
-		st = s.lb.Status()
-		for _, p := range st.Peer {
-			families |= peerFamilies(p)
-			if families == family4|family6 {
-				break
-			}
-		}
-	}
-	return s.currentHealth(st, families, true)
-}
 
 type dashboardPeer struct {
 	ID       string       `json:"id"`
@@ -150,18 +27,15 @@ type dashboardPeer struct {
 	LastSeen string       `json:"lastSeen"`
 }
 
-// Generate both peer views from the same stable ordering and calculate the
-// online address families needed by the route health probe in that pass.
-func dashboardPeers(st *ipnstate.Status) ([]dashboardPeer, []document, uint8) {
+// Generate both peer views from the same stable ordering.
+func dashboardPeers(st *ipnstate.Status) ([]dashboardPeer, []document) {
 	peers := make([]dashboardPeer, 0, len(st.Peer))
 	nodes := make([]document, 0)
-	var families uint8
 	for _, key := range st.Peers() {
 		n := st.Peer[key]
 		if n == nil {
 			continue
 		}
-		families |= peerFamilies(n)
 		if n.ID != "" && n.ExitNodeOption {
 			ip := ""
 			if len(n.TailscaleIPs) > 0 {
@@ -189,7 +63,7 @@ func dashboardPeers(st *ipnstate.Status) ([]dashboardPeer, []document, uint8) {
 		}
 		peers = append(peers, p)
 	}
-	return peers, nodes, families
+	return peers, nodes
 }
 
 func networkDocument(prefs ipn.PrefsView, nodes []document) document {
@@ -207,15 +81,14 @@ func networkDocument(prefs ipn.PrefsView, nodes []document) document {
 		"autoExitNode": prefs.AutoExitNode(), "advertiseRoutes": routes, "exitNodes": nodes}
 }
 
-func (s *service) dashboard(w io.Writer, meta []string, force bool) bool {
+func (s *service) dashboard(w io.Writer, meta []string) bool {
 	st := s.lb.Status()
 	prefs := s.lb.Prefs()
 	if !prefs.Valid() {
 		return false
 	}
-	peers, nodes, families := dashboardPeers(st)
-	state := s.currentHealth(st, families, force)
-	doc := map[string]any{"ok": true, "daemon": "running", "health": state, "bridge": true,
+	peers, nodes := dashboardPeers(st)
+	doc := map[string]any{"ok": true, "daemon": "running", "bridge": true,
 		"supervisor": meta[0], "udpPort": meta[1], "adbPort": meta[2], "module": meta[3],
 		"backend": st.BackendState, "version": version.Short(), "exitNode": nil, "self": map[string]any{}, "tailnet": map[string]string{},
 		"prefs": map[string]bool{"accept-routes": prefs.RouteAll(), "shields-up": prefs.ShieldsUp(), "run-ssh": prefs.RunSSH(), "run-webclient": prefs.RunWebClient(),

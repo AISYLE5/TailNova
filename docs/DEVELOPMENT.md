@@ -31,7 +31,7 @@ Linux 桌面打包会检查归档本身：安装树中的公共目录须为 root
 
 APK 默认使用 R8，设置 `TAILNOVA_R8=0` 可用 D8 做体积对照。升级沿用原签名，妥善备份 `android/app/keystore/tailnova.jks`，禁止提交密钥。
 
-Android 包名为 `com.aisyle.tailnova`，模块 ID 为 `tailnova`。核心只提供 `TailNova-ABI-4` 和 `--tailnova-*` 参数。构建时使用 `TAILNOVA_*` 环境变量指定签名和工具选项。
+Android 包名为 `com.aisyle.tailnova`，模块 ID 为 `tailnova`。核心只提供 `TailNova-ABI-1` 和 `--tailnova-*` 参数，Android 本地控制协议为 `TN1`。构建时使用 `TAILNOVA_*` 环境变量指定签名和工具选项。
 
 ## 运行检查
 
@@ -41,7 +41,6 @@ Android 包名为 `com.aisyle.tailnova`，模块 ID 为 `tailnova`。核心只�
 cd /data/adb/tailscale || exit 1
 bin/tn-guard ping && echo "guard OK"
 bin/tailscaled --tailnova-info
-bin/tn-guard health </dev/null
 bin/tn-guard api status
 bin/tn-guard api bypass
 ```
@@ -49,7 +48,7 @@ bin/tn-guard api bypass
 | 观察结果 | 含义与下一步 |
 | --- | --- |
 | `guard OK` | 原生监督进程响应正常。若未响应，检查模块启用状态、Root 权限和安装版本 |
-| `TailNova-ABI-4` | 本地核心支持桥接协议。未返回时先检查核心是否启动，再确认完整包实际包含的核心版本 |
+| `TailNova-ABI-1` | 本地核心支持桥接协议。未返回时先检查核心是否启动，再确认完整包实际包含的核心版本 |
 | `Running` 且 `online=true` | 核心报告本机在线。目标设备是否可达仍需单独验证 |
 | `NoState` 或 `online=false` | 启动初期可能尚未同步。持续出现时检查登录状态、网络、DNS 和控制服务器连接 |
 | `active` 小于 `total` | 当前生效的绕行规则少于配置总数，检查暂停状态、接口和地址条件 |
@@ -66,11 +65,10 @@ Root 配置目录为 `/data/adb/tailscale/`。
 
 | runtime.conf | 默认值 | 范围 |
 | --- | --- | --- |
-| `TS_HEALTH_CYCLES` | 3 | 1–4 个 30 秒周期 |
 | `TS_UPDATE_AUTO` | true | true / false |
 | `TS_UPDATE_INTERVAL_HOURS` | 24 | 1–168 小时 |
 
-健康检查同时补扫收件目录。更新清单须含正整数 `publishedAtEpoch`，并与仓库、版本、标签和 ARM64 资产名称匹配。网络错误时更新进程释放锁，监督进程约一小时后重试。
+原有监督进程的低频定时器每 90 秒独立补扫收件目录并协调自有绕行规则，不执行网络检测，也不会因网络状态重启核心。更新清单须含正整数 `publishedAtEpoch`，并与仓库、版本、标签和 ARM64 资产名称匹配。网络错误时更新进程释放锁，监督进程约一小时后重试。
 
 ## 剪贴板直传
 

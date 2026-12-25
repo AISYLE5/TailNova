@@ -127,6 +127,15 @@ public final class FloatingNavHost extends FrameLayout {
 		}
 		float x = event.getX() - items.getLeft();
 		int width = items.getWidth(), count = items.getChildCount();
+		int index = NavPosition.index(x, width, count, items.getLayoutDirection() == LAYOUT_DIRECTION_RTL);
+		if (!items.getChildAt(index).isEnabled()) {
+			if (preview != -1) {
+				preview = -1;
+				listener.preview(selected);
+				select(selected, true);
+			}
+			return;
+		}
 		float center = NavPosition.center(x, width, count);
 		float stretch = Math.min(1f, Math.abs(center - (lens.getX() - items.getLeft()
 				+ lens.getWidth() / 2f)) / lens.getWidth());
@@ -134,7 +143,6 @@ public final class FloatingNavHost extends FrameLayout {
 		lens.setX(items.getLeft() + center - lens.getWidth() / 2f);
 		lens.setScaleX(1.06f + stretch * 0.12f);
 		lens.setScaleY(1.06f);
-		int index = NavPosition.index(x, width, count, items.getLayoutDirection() == LAYOUT_DIRECTION_RTL);
 		if (preview != index) {
 			preview = index;
 			listener.preview(index);

@@ -137,46 +137,15 @@ func inspect(ctx context.Context, path string) (string, error) {
 	return fields[1], nil
 }
 
-func coreReady(ctx context.Context) bool {
-	c, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
-	if err != nil {
-		return false
-	}
-	defer c.Close()
-	c.SetDeadline(time.Now().Add(3 * time.Second))
-	if _, err = io.WriteString(c, "TN4 health\n"); err != nil {
-		return false
-	}
-	out, err := io.ReadAll(io.LimitReader(c, 32))
-	if err != nil {
-		return false
-	}
-	switch strings.TrimSpace(string(out)) {
-	case "ok", "offline", "inactive":
-		return true
-	}
-	return false
-}
-
 func refresh() bool {
 	if !wanted() {
 		return true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	if exec.CommandContext(ctx, guard, "service", "refresh").Run() != nil {
-		return false
-	}
-	for i := 0; i < 8 && ctx.Err() == nil; i++ {
-		if !wanted() {
-			return true
-		}
-		if coreReady(ctx) {
-			return true
-		}
-		time.Sleep(2 * time.Second)
-	}
-	return false
+	// The guard waits only for the replacement process's control socket
+	// publication. Network connectivity is handled by Tailscale itself.
+	return exec.CommandContext(ctx, guard, "service", "refresh").Run() == nil || !wanted()
 }
 
 // Use a separate process for replacement: the old daemon must be free to exit.

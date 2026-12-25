@@ -18,11 +18,13 @@ final class StatusMonitor {
 	private final Listener listener;
 	private final Runnable retry = () -> request(false);
 	private boolean active, reading, again;
+	private Runnable refreshCompleted;
 	private volatile String previous;
 	private volatile int generation;
 	private Process subscription;
 	private String metadata;
 	private int backoff;
+	private Class<?> reportedFailure;
 
 	StatusMonitor(Handler ui, Listener listener) {
 		this.ui = ui;
@@ -36,9 +38,11 @@ final class StatusMonitor {
 
 	void stop() {
 		active = again = false;
+		refreshCompleted = null;
 		ui.removeCallbacks(retry);
 		disconnect();
 		previous = null;
+		reportedFailure = null;
 	}
 
 	private void disconnect() {
@@ -53,6 +57,13 @@ final class StatusMonitor {
 		request(true);
 	}
 
+	/** Completion for a user pull belongs to the requested snapshot, not a watch event. */
+	void refresh(Runnable completed) {
+		if (!active) { completed.run(); return; }
+		refreshCompleted = completed;
+		refresh();
+	}
+
 	void invalidate() { previous = null; }
 
 	void serviceChanged(JSONObject doc) {
@@ -60,6 +71,7 @@ final class StatusMonitor {
 		ui.removeCallbacks(retry);
 		disconnect();
 		backoff = 2_000;
+		reportedFailure = null;
 		listener.updated(doc);
 		if (reading) again = true;
 		else follow(doc);
@@ -70,7 +82,8 @@ final class StatusMonitor {
 			subscribe(doc);
 		} else {
 			disconnect();
-			if (!"stopped".equals(doc.optString("health"))) reconnect();
+			String daemon = doc.optString("daemon");
+			if ("starting".equals(daemon) || "running".equals(daemon)) reconnect();
 		}
 	}
 
@@ -113,6 +126,7 @@ final class StatusMonitor {
 								return;
 							}
 							backoff = 2_000;
+							reportedFailure = null;
 							listener.updated(snapshot);
 							previous = raw;
 						});
@@ -158,17 +172,28 @@ final class StatusMonitor {
 			refresh();
 			return;
 		}
-		if (doc != null) {
-			if (explicit || !raw.equals(previous)) listener.updated(doc);
-			previous = raw;
-			follow(doc);
-			return;
+		Runnable completed = refreshCompleted;
+		refreshCompleted = null;
+		try {
+			if (doc != null) {
+				reportedFailure = null;
+				if (explicit || !raw.equals(previous)) listener.updated(doc);
+				previous = raw;
+				follow(doc);
+				return;
+			}
+			// A background reconnect can discover that the module or Root access
+			// was removed. Revoke page access on the first new failure, without
+			// rebuilding the recovery screen on every identical retry.
+			if (explicit || reportedFailure != error.getClass()) {
+				reportedFailure = error.getClass();
+				previous = null;
+				listener.failed(error);
+			}
+			disconnect();
+			if (!(error instanceof Root.Denied)) reconnect();
+		} finally {
+			if (completed != null) completed.run();
 		}
-		if (explicit) {
-			previous = null;
-			listener.failed(error);
-		}
-		disconnect();
-		if (!(error instanceof Root.Denied)) reconnect();
 	}
 }

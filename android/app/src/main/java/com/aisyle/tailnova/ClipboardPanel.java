@@ -2,7 +2,6 @@
 package com.aisyle.tailnova;
 
 import android.app.Activity;
-import android.os.Handler;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -11,20 +10,21 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.function.Supplier;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.List;
 import java.util.ArrayList;
 import android.net.Uri;
 
 final class ClipboardPanel {
 	private final Activity activity;
-	private final Handler ui;
+	private final Consumer<SendService.Job> started;
 	private final Supplier<Api.Peer> target;
 	private final BiConsumer<List<Uri>, Boolean> files;
 	private String sharedText;
 
-	ClipboardPanel(Activity activity, Handler ui, Supplier<Api.Peer> target, BiConsumer<List<Uri>, Boolean> files) {
+	ClipboardPanel(Activity activity, Supplier<Api.Peer> target, BiConsumer<List<Uri>, Boolean> files, Consumer<SendService.Job> started) {
 		this.activity = activity;
-		this.ui = ui;
+		this.started = started;
 		this.target = target;
 		this.files = files;
 	}
@@ -33,8 +33,8 @@ final class ClipboardPanel {
 	private void toast(String text) { Snack.show(activity, text); }
 
 	private EditText clipInput;
-	private boolean clipSending;
-	private int submission;
+	private SendService.Job submitted;
+	private String submittedText;
 
 	void attach(LinearLayout panel) {
 		if (clipInput == null) {
@@ -120,7 +120,7 @@ final class ClipboardPanel {
 	}
 
 	private void sendClipboard() {
-		if (clipSending) return;
+		if (SendService.busy()) { started.accept(SendService.current()); return; }
 		Api.Peer pc = target.get();
 		if (pc == null || !pc.online || !ClipRequest.clipboardPeer(pc.os)) {
 			toast(activity.getString(R.string.clip_choose));
@@ -131,29 +131,21 @@ final class ClipboardPanel {
 			toast(activity.getString(R.string.clip_size));
 			return;
 		}
-		clipSending = true;
-		int token = ++submission;
-		new Thread(() -> {
-			try {
-				int result = ClipSubmit.send(pc.id, text, () -> ui.post(() -> {
-					if (token == submission) clipSending = false;
-					if (!activity.isDestroyed() && !activity.isFinishing())
-						toast(activity.getString(R.string.clip_queued));
-				}));
-				ui.post(() -> {
-					if (token == submission) clipSending = false;
-					if (activity.isDestroyed() || activity.isFinishing()) return;
-					if (result != ClipSubmit.FAILED && text.contentEquals(clipInput.getText())) clipInput.setText("");
-					toast(activity.getString(result == ClipSubmit.WRITTEN ? R.string.clip_result :
-							result == ClipSubmit.ACCEPTED ? R.string.clip_accepted : R.string.clip_failed));
-				});
-			} catch (Exception error) {
-				ui.post(() -> {
-					if (token == submission) clipSending = false;
-					if (activity.isDestroyed() || activity.isFinishing()) return;
-					toast(activity.getString(error instanceof ClipSubmit.Busy ? R.string.clip_busy : R.string.clip_failed));
-				});
-			}
-		}, "tailnova-clip-submit").start();
+		SendService.Job job = SendService.text(activity, pc.id, pc.name, text);
+		if (job == null) {
+			toast(activity.getString(R.string.send_background_unavailable));
+			return;
+		}
+		submitted = job;
+		submittedText = text;
+		started.accept(job);
+	}
+
+	void complete(SendService.Job job, SendService.State state) {
+		if (job != submitted) return;
+		if (state.success && clipInput != null && submittedText != null && submittedText.contentEquals(clipInput.getText()))
+			clipInput.setText("");
+		submitted = null;
+		submittedText = null;
 	}
 }

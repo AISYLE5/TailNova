@@ -26,7 +26,7 @@ public final class ClipSubmitTest {
 		Channel first = new Channel(firstReply), status = new Channel(statusReply);
 		List<Root.Channel> calls = new ArrayList<>();
 		int[] queued = {0};
-		int result = ClipSubmit.send("peer", "中文", () -> queued[0]++, op -> {
+		int result = ClipSubmit.send("peer", "中文", () -> queued[0]++, new SendCancellation(), op -> {
 			calls.add(op);
 			if (op == Root.Channel.status) check(first.destroyed, "close original channel before lookup");
 			return op == Root.Channel.enqueue ? first : status;
@@ -47,17 +47,40 @@ public final class ClipSubmitTest {
 		recover("", "unknown\n", ClipSubmit.FAILED, 0);
 		Channel busy = new Channel("busy\n");
 		try {
-			ClipSubmit.send("peer", "text", () -> { throw new AssertionError("queued"); }, op -> {
+			ClipSubmit.send("peer", "text", () -> { throw new AssertionError("queued"); }, new SendCancellation(), op -> {
 				check(op == Root.Channel.enqueue, "busy is definitive");
 				return busy;
 			});
 			throw new AssertionError("busy must remain distinct");
 		} catch (ClipSubmit.Busy expected) { check(busy.destroyed, "busy channel closed"); }
 		Channel invalid = new Channel("invalid\n");
-		check(ClipSubmit.send("peer", "text", () -> { throw new AssertionError("queued"); }, op -> {
+		check(ClipSubmit.send("peer", "text", () -> { throw new AssertionError("queued"); }, new SendCancellation(), op -> {
 			check(op == Root.Channel.enqueue, "invalid input is definitive");
 			return invalid;
 		}) == ClipSubmit.FAILED, "invalid response");
+		SendCancellation before = new SendCancellation();
+		before.request();
+		check(ClipSubmit.send("peer", "text", () -> {}, before, op -> {
+			throw new AssertionError("cancelled before opening");
+		}) == ClipSubmit.CANCELLED, "pre-cancel");
+		for (int expected : new int[]{ClipSubmit.CANCELLED, ClipSubmit.UNCONFIRMED}) {
+			Channel result = new Channel("queued\ndone " + expected + "\n");
+			check(ClipSubmit.send("peer", "text", () -> {}, new SendCancellation(), op -> result)
+					== expected, "distinct cancellation receipt");
+		}
+		// A cancel after the queue ack must use the same ID, never a new body.
+		SendCancellation active = new SendCancellation();
+		Channel accepted = new Channel("queued\n"), stopped = new Channel("done 3\n");
+		int[] cancelCalls = {0};
+		check(ClipSubmit.send("peer", "text", active::request, active, op -> {
+			if (op == Root.Channel.enqueue) return accepted;
+			check(op == Root.Channel.cancel, "cancel must not replay or query a new job");
+			cancelCalls[0]++;
+			return stopped;
+		}) == ClipSubmit.CANCELLED, "queued cancellation receipt");
+		DataInputStream frame = new DataInputStream(new ByteArrayInputStream(accepted.written.toByteArray()));
+		check(cancelCalls[0] == 1 && stopped.written.toString(StandardCharsets.US_ASCII)
+				.equals("clip " + frame.readUTF() + "\n"), "same cancellation ID");
 		System.out.println("PASS ClipSubmit");
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -158,5 +159,38 @@ func TestStreamChanges(t *testing.T) {
 	streamChanges(ctx, events, 0, func() bool { t.Fatal("write after disconnect"); return false })
 	if writes != 2 {
 		t.Fatalf("writes = %d, want 2", writes)
+	}
+}
+
+type interruptedWriter struct {
+	fail bool
+	buf  bytes.Buffer
+}
+
+func (w *interruptedWriter) Write(p []byte) (int, error) {
+	if w.fail {
+		return 0, errors.New("interrupted")
+	}
+	return w.buf.Write(p)
+}
+func TestDistinctWriter(t *testing.T) {
+	var dst interruptedWriter
+	w := distinctWriter{dst: &dst}
+	for _, text := range []string{"a\n", "a\n", "b\n", "a\n"} {
+		if _, err := w.Write([]byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if dst.buf.String() != "a\nb\na\n" {
+		t.Fatal(dst.buf.String())
+	}
+	dst.fail = true
+	if _, err := w.Write([]byte("c\n")); err == nil {
+		t.Fatal("lost write error")
+	}
+	dst.fail = false
+	w.Write([]byte("c\n"))
+	if dst.buf.String() != "a\nb\na\nc\n" {
+		t.Fatal("failed frame cached")
 	}
 }

@@ -53,8 +53,10 @@ def check(path, expected):
 
     guard = files["tailscale/bin/tn-guard-arm64"]
     check_android_elf(guard, "tn-guard")
-    if b"TN4 health" not in guard or b"TN4 admin" not in guard:
+    if b"TN1 policy-sync" not in guard or b"TN1 admin" not in guard:
         raise ValueError("Incompatible guard protocol")
+    if re.search(rb"TN[0-9]+ health", guard) or b"TS_HEALTH_CYCLES" in guard:
+        raise ValueError("Obsolete custom Android health code in guard")
     if b"/data/adb/modules/tailnova" not in guard or b"/data/adb/modules_update/tailnova" not in guard:
         raise ValueError("Guard targets a different module")
 
@@ -74,15 +76,17 @@ def check(path, expected):
             b"com.aisyle.tailnova/.ReceiveNotifier",
             b"com.aisyle.tailnova.RECEIVED",
             b"/data/adb/modules/tailnova/disable",
-            b"TailNova-ABI-4",
             CORE_FEED_PATH, CORE_RELEASE_PATH,
             b"tailscale.com/drive/driveimpl.(*FileSystemForLocal).HandleConn",
             b"tailscale.com/feature/tailnova.networkDocument",
         )
-        if any(token not in core for token in required_strings):
+        if not re.search(rb"TailNova-ABI-1(?![0-9])", core) or any(token not in core for token in required_strings):
             raise ValueError("Core targets a different application or module")
         if b"tailscale.com/feature/tailnova.(*service).taildrive" in core:
             raise ValueError("Obsolete file management bridge in core")
+        if re.search(rb"TN[0-9]+ health", core) or any(token in core for token in (
+            b"tailscale.com/feature/tailnova.inspectHealth", b"tailscale.com/feature/tailnova.(*healthCache).")):
+            raise ValueError("Obsolete custom Android health code in core")
         # Short string comparisons can compile to inline integer comparisons.
         bridge = b"tailscale.com/feature/tailnova."
         handlers = (

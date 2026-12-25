@@ -80,12 +80,28 @@ final class Root {
 		Process open() throws Exception;
 	}
 
-	enum Channel { session, file, watch, enqueue, status }
+	enum Channel { session, file, watch, enqueue, status, cancel }
 
 	static Process channel(Channel op) throws IOException {
 		String command = "exec /data/adb/tailscale/bin/tn-guard " + op.name();
 		return new ProcessBuilder("/system/bin/su", "-c", command)
 				.redirectError(new java.io.File("/dev/null")).start();
+	}
+
+	// Independently cancel an active transfer, even while its data pipe is busy.
+	static String cancelTransfer(Process channel, String kind, String id) throws IOException {
+		ScheduledFuture<?> timeout = after(12_000, channel::destroy);
+		try (BufferedReader reply = new BufferedReader(new InputStreamReader(
+				channel.getInputStream(), StandardCharsets.US_ASCII))) {
+			try (java.io.OutputStream out = channel.getOutputStream()) {
+				out.write((kind + " " + id + "\n").getBytes(StandardCharsets.US_ASCII));
+			}
+			String result = reply.readLine();
+			return result == null ? "unknown" : result;
+		} finally {
+			timeout.cancel(false);
+			channel.destroy();
+		}
 	}
 
 	static String request(long timeoutMs, String... args) throws Exception {

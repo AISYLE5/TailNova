@@ -24,7 +24,7 @@ type result struct {
 }
 
 // Used only by the running core's background reconciliation, never an
-// explicit edit/clear or the guard's periodic full verification. The kernel
+// explicit edit/clear or the guard's independent periodic rule reconciliation. The kernel
 // rule set is still read for every network notification; the expensive
 // firewall subprocess is skipped only if both desired and actual owned rules
 // agree with the last fully verified plan.

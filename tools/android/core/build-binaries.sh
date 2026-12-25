@@ -52,13 +52,18 @@ export CGO_ENABLED=0 GOOS=android GOARCH=arm64
 go test -c -trimpath -tags="$BUILD_TAGS" -o "$WORKDIR/bridge.test" ./feature/tailnova
 go build -trimpath \
 	-tags="$BUILD_TAGS" -ldflags="$LDFLAGS" -o "$WORKDIR/tailscaled" ./cmd/tailscaled
-grep -aFq TailNova-ABI-4 "$WORKDIR/tailscaled" || exit 1
+grep -aEq 'TailNova-ABI-1([^0-9]|$)' "$WORKDIR/tailscaled" || exit 1
 grep -aFq '/main/feeds/android-core-update.json' "$WORKDIR/tailscaled" || exit 1
 grep -aFq '/releases/download/core/' "$WORKDIR/tailscaled" || exit 1
 grep -aFq 'tailscale.com/drive/driveimpl.(*FileSystemForLocal).HandleConn' "$WORKDIR/tailscaled" || exit 1
 grep -aFq 'tailscale.com/feature/tailnova.networkDocument' "$WORKDIR/tailscaled" || exit 1
 if grep -aFq 'tailscale.com/feature/tailnova.(*service).taildrive' "$WORKDIR/tailscaled"; then
 	echo "!! Obsolete TailNova file browser is still embedded" >&2
+	exit 1
+fi
+if grep -aEq 'TN[0-9]+ health' "$WORKDIR/tailscaled" ||
+   grep -aFq -e 'tailscale.com/feature/tailnova.inspectHealth' -e 'tailscale.com/feature/tailnova.(*healthCache).' "$WORKDIR/tailscaled"; then
+	echo "!! Obsolete custom Android health code is still embedded" >&2
 	exit 1
 fi
 file "$WORKDIR/tailscaled" | grep -Eq 'ELF.*aarch64.*linker64' || {

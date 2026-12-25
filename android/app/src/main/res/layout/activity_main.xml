@@ -51,20 +51,6 @@
 			android:layout_width="match_parent"
 			android:layout_height="match_parent">
 
-			<!--Pull-to-refresh indicator. Hidden until a drag starts, and it is
-			     the only thing that tells you the gesture was recognised. Without
-			     it, pulling down just drags the list and feels like nothing. -->
-			<ImageView
-				android:id="@+id/pullSpinner"
-				android:layout_width="26dp"
-				android:layout_height="26dp"
-				android:layout_gravity="top|center_horizontal"
-				android:layout_marginTop="12dp"
-				android:src="@drawable/ic_refresh"
-				android:alpha="0"
-				android:visibility="invisible"
-				android:contentDescription="@string/refresh" />
-
 			<ListView
 				android:id="@+id/scrollSend"
 				android:layout_width="match_parent"
@@ -128,6 +114,19 @@
 					android:paddingBottom="96dp" />
 			</ScrollView>
 
+			<!-- Refresh indicator overlays the pages while the explicit refresh is pending. -->
+			<ImageView
+				android:id="@+id/pullSpinner"
+				android:layout_width="40dp"
+				android:layout_height="40dp"
+				android:layout_gravity="top|center_horizontal"
+				android:layout_marginTop="12dp"
+				android:padding="8dp"
+				android:scaleType="centerInside"
+				android:src="@drawable/ic_refresh"
+				android:alpha="0"
+				android:visibility="invisible"
+				android:contentDescription="@string/refresh" />
 		</com.aisyle.tailnova.PageHost>
 
 		<com.aisyle.tailnova.FloatingNavHost

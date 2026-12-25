@@ -39,6 +39,8 @@ struct Fd {
 constexpr sockaddr_un endpoint{AF_UNIX,"/data/adb/tailscale/run/guard.sock"};
 constexpr char daemonPath[]="/data/adb/tailscale/bin/tailscaled";
 constexpr char service[]="bin/tn-guard";
+// Existing low-rate backstop for delivery and owned rule reconciliation only.
+constexpr int maintenanceInterval=90;
 enum Op { Ping, Start, Child, Delivery, Stop, Shutdown };
 struct Request { int version, op, port; };
 bool root(int fd) {
@@ -136,12 +138,12 @@ int relay(const char* op) {
     constexpr sockaddr_un core{AF_UNIX,"/data/adb/tailscale/run/core.sock"};
     Fd fd(socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0));
     if(connect(fd,reinterpret_cast<const sockaddr*>(&core),sizeof core) || !root(fd)) return 1;
-    if(!copyAll(fd,"TN4 ",4) || !copyAll(fd,op,strlen(op)) || !copyAll(fd,"\n",1)) return 1;
+    if(!copyAll(fd,"TN1 ",4) || !copyAll(fd,op,strlen(op)) || !copyAll(fd,"\n",1)) return 1;
     pollfd fds[]={{fd,POLLIN,0},{0,POLLIN,0}};
     char data[32768];
     const bool watch=!strcmp(op,"watch");
     int timeout=!strcmp(op,"file")?-1:
-        (!strcmp(op,"enqueue") || !strcmp(op,"status"))?115000:
+        (!strcmp(op,"enqueue") || !strcmp(op,"status") || !strcmp(op,"cancel"))?115000:
         10000;
     while(poll(fds,2,timeout)>0) {
         if(fds[0].revents) {
@@ -171,7 +173,7 @@ int query(Request req) {
     return pid;
 }
 int client(int argc,char** argv) {
-    for(const char* op : {"watch","file","enqueue","status","health"})
+    for(const char* op : {"watch","file","enqueue","status","cancel"})
         if(!strcmp(argv[1],op)) return relay(op);
     Request req{1,Ping,0};
     if(!strcmp(argv[1],"start") && argc==3) req={1,Start,atoi(argv[2])};
@@ -217,17 +219,40 @@ int configuredPort(){
     long port=strtol(buf,&end,10);
     return end!=buf && (!*end||!strcmp(end,"\n")) && port>=0 && port<=65535 ? int(port):41641;
 }
+long now();
+// Upgrade replacement waits for a single process lifecycle event, not
+// network connectivity. The watch is opened only for the upgrade restart.
+bool awaitCorePublication(int fd,int pid) {
+    const long deadline=now()+45;
+    for(;;){
+        long left=deadline-now();
+        if(left<=0) return false;
+        pollfd p{fd,POLLIN,0};
+        int result=poll(&p,1,int(left*1000));
+        if(result<0&&errno==EINTR) continue;
+        if(result<=0||!(p.revents&POLLIN)) return false;
+        alignas(inotify_event) char buf[4096];
+        ssize_t n=read(fd,buf,sizeof buf);
+        if(n<0&&(errno==EINTR||errno==EAGAIN)) continue;
+        if(n<=0) return false;
+        for(ssize_t i=0;i<n;){
+            auto* ev=reinterpret_cast<const inotify_event*>(buf+i);
+            i+=sizeof(*ev)+ev->len;
+            if(ev->mask&(IN_Q_OVERFLOW|IN_IGNORED|IN_DELETE_SELF|IN_MOVE_SELF)) return false;
+            if((ev->mask&IN_MOVED_TO)&&ev->len&&!strcmp(ev->name,"core.sock"))
+                return query({1,Child,0})==pid;
+        }
+    }
+}
 bool lifecycle(const char* action){
     bool stop=!strcmp(action,"stop"),start=!strcmp(action,"start"),restart=!strcmp(action,"restart");
-    bool repair=!strcmp(action,"repair"),refresh=!strcmp(action,"refresh"),recover=!strcmp(action,"recover");
-    if(!stop&&!start&&!restart&&!repair&&!refresh&&!recover) return false;
-    Fd update(repair?open("run/update.lock",O_CREAT|O_WRONLY|O_CLOEXEC,0600):-1);
-    if(repair && (update<0||flock(update,LOCK_EX|LOCK_NB))) return false;
+    bool refresh=!strcmp(action,"refresh"),recover=!strcmp(action,"recover");
+    if(!stop&&!start&&!restart&&!refresh&&!recover) return false;
     int pid=ensureGuard();
     if(pid<0) return false;
     Fd lock(open("run/service.lock",O_CREAT|O_WRONLY|O_CLOEXEC,0600));
     if(lock<0||flock(lock,LOCK_EX)) return false;
-    if(recover||refresh||repair){
+    if(recover||refresh){
         if(!wanted()) return true;
     } else {
         Fd state(open("run/daemon.wanted.new",O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0600));
@@ -254,7 +279,12 @@ bool lifecycle(const char* action){
         address.sin_port=htons(port);
         if(bind(udp,reinterpret_cast<sockaddr*>(&address),sizeof address)&&errno==EADDRINUSE) port=0;
     }
-    return query({1,Start,port})>0;
+    // Observe the new socket's atomic publication after the old process
+    // has been reaped. A stale pathname cannot confirm a replacement.
+    Fd publication(refresh?inotify_init1(IN_CLOEXEC|IN_NONBLOCK):-1);
+    if(refresh&&(publication<0||inotify_add_watch(publication,"run",IN_MOVED_TO|IN_DELETE_SELF|IN_MOVE_SELF)<0)) return false;
+    int launched=query({1,Start,port});
+    return launched>0 && (!refresh || awaitCorePublication(publication,launched));
 }
 int api(int count,const char*const* args,bool session=false){
     if(count<1||count>5) return 1;
@@ -283,7 +313,7 @@ int api(int count,const char*const* args,bool session=false){
     constexpr sockaddr_un core{AF_UNIX,"/data/adb/tailscale/run/core.sock"};
     Fd fd(maintenance?-1:socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0));
     if(fd>=0&&!connect(fd,reinterpret_cast<const sockaddr*>(&core),sizeof core)&&root(fd)){
-        constexpr char header[]="TN4 admin\nrunning";
+        constexpr char header[]="TN1 admin\nrunning";
         if(!copyAll(fd,header,sizeof header)||!copyAll(fd,adb,strlen(adb)+1)) return 1;
         for(int i=0;i<count;i++) if(!copyAll(fd,args[i],strlen(args[i])+1)) return 1;
         shutdown(fd,SHUT_WR);
@@ -354,16 +384,13 @@ int setting(const char* key,int def) {
     const char* v=getenv(key);
     return v && atoi(v)>0 ? atoi(v) : def;
 }
-// The probe shares the supervisor event loop.
-int probeCore() {
+// One-way functional hints never wait for a reply or control the daemon.
+bool sendCoreHint(const char* cmd) {
     constexpr sockaddr_un core{AF_UNIX,"/data/adb/tailscale/run/core.sock"};
-    Fd fd(socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC|SOCK_NONBLOCK,0));
-    if(connect(fd,reinterpret_cast<const sockaddr*>(&core),sizeof core) || !root(fd)) return -1;
-    constexpr char query[]="TN4 health\n";
-    if(send(fd,query,sizeof query-1,MSG_NOSIGNAL)!=sizeof query-1) return -1;
-    int result=fd;
-    fd.fd=-1;
-    return result;
+    Fd c(socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC|SOCK_NONBLOCK,0));
+    size_t len=strlen(cmd);
+    return !connect(c,reinterpret_cast<const sockaddr*>(&core),sizeof core) && root(c) &&
+           send(c,cmd,len,MSG_NOSIGNAL)==ssize_t(len);
 }
 pid_t spawn(const char* path,const char* arg,const char* extra=nullptr) {
     pid_t parent=getpid();
@@ -445,8 +472,7 @@ int supervise(int ready) {
             if(!strcmp(line,"TS_UPDATE_AUTO")){
                 if(!strcmp(value,"true")||!strcmp(value,"false"))setenv(line,value,1);
             }else if(*value>='1'&&*value<='9'&&strlen(value)<=3&&strspn(value,"0123456789")==strlen(value)){
-                if((!strcmp(line,"TS_HEALTH_CYCLES")&&atoi(value)<=4)||
-                   (!strcmp(line,"TS_UPDATE_INTERVAL_HOURS")&&atoi(value)<=168))setenv(line,value,1);
+                if(!strcmp(line,"TS_UPDATE_INTERVAL_HOURS")&&atoi(value)<=168)setenv(line,value,1);
             }
         }
         fclose(config);
@@ -501,8 +527,7 @@ int supervise(int ready) {
         if(waiting("files",true)) pending=pull=true;
         else if(waiting(drop)) pending=true;
     };
-    const int interval=setting("TS_HEALTH_CYCLES",3)*30;
-    long check=now()+interval,recover=now(),started=0;
+    long maintain=now()+maintenanceInterval,recover=now(),started=0;
     const long updateInterval=3600L*setting("TS_UPDATE_INTERVAL_HOURS",24);
     auto nextUpdate=[&](){
         Fd stamp(open("run/last_update_check",O_RDONLY|O_CLOEXEC));
@@ -514,22 +539,7 @@ int supervise(int ready) {
         return now()+30;
     };
     long upgrade=nextUpdate();
-    Fd probe(-1);
-    char reply[32]{};
-    size_t used=0;
-    int delay=1,failures=0;
-    auto finishProbe=[&](bool healthy){
-        if(probe>=0) close(probe);
-        probe.fd=-1;
-        used=0;
-        failures=healthy?0:failures+1;
-        check=now()+(failures?30:interval);
-        if(failures>=3 && !control && child && wanted() && access(disable,F_OK)) {
-            control=spawn(service,"repair");
-            failures=0;
-            check=now()+600;
-        }
-    };
+    int delay=1;
     const bool automatic=getenv("TS_UPDATE_AUTO") && !strcmp(getenv("TS_UPDATE_AUTO"),"true");
     for(;;) {
         long t=now();
@@ -551,31 +561,29 @@ int supervise(int ready) {
         if(active) {
             if(!child && !control && t>=recover) {
                 control=spawn(service,"recover");
-                recover=t+interval;
+                recover=t+30;
             }
             if(!child && !control) schedule(recover);
-            if(child && t>=check) {
-                if(probe>=0) finishProbe(false);
-                else {
+            if(child && t>=maintain) {
+                // Backstop for missed file events and external edits to our
+                // own bypass rules. Neither operation probes the network
+                // or counts failures, and neither can restart the core.
+                if(!control){
                     scanDeliveries();
-                    probe.fd=probeCore();
-                    if(probe<0 || !ticket(ep,probe)) finishProbe(false);
-                    else check=t+8;
+                    sendCoreHint("TN1 policy-sync\n");
                 }
+                maintain=t+maintenanceInterval;
             }
-            if(child) schedule(check);
+            if(child) schedule(maintain);
             if(pending && !control && child) {
-                constexpr sockaddr_un core{AF_UNIX,"/data/adb/tailscale/run/core.sock"};
-                Fd c(socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC|SOCK_NONBLOCK,0));
-                const char* cmd=arrival?"TN4 arrival\n":pull?"TN4 pull\n":"TN4 drain\n";
-                if(!connect(c,reinterpret_cast<const sockaddr*>(&core),sizeof core)&&root(c)&&
-                   send(c,cmd,strlen(cmd),MSG_NOSIGNAL)==ssize_t(strlen(cmd))) {
+                const char* cmd=arrival?"TN1 arrival\n":pull?"TN1 pull\n":"TN1 drain\n";
+                if(sendCoreHint(cmd)) {
                     if(arrival) {
                         arrival=false;
                         pending=pull;
                     } else pending=pull=false;
                 }
-                else pending=false; // core.sock publication or the next health scan retries delivery.
+                else pending=false; // core.sock publication or the next delivery sweep retries.
             }
             if(automatic && !update) {
                 if(t>=upgrade) {
@@ -586,7 +594,6 @@ int supervise(int ready) {
             }
         } else {
             pending=pull=arrival=false;
-            if(probe>=0) finishProbe(true);
         }
         itimerspec alarm{};
         alarm.it_value.tv_sec=due;
@@ -597,17 +604,7 @@ int supervise(int ready) {
             return 1;
         }
         int fd=event.data.fd;
-        if(fd==probe) {
-            ssize_t n=read(fd,reply+used,sizeof reply-1-used);
-            if(n<0 && (errno==EINTR || errno==EAGAIN)) continue;
-            if(n>0) used+=n;
-            reply[used]=0;
-            if(n>0 && used<sizeof reply-1 && !strchr(reply,'\n')) continue;
-            // An unavailable netlink dump alone does not warrant a restart.
-            finishProbe(!strcmp(reply,"ok\n") || !strcmp(reply,"inactive\n") ||
-                        !strcmp(reply,"offline\n") || !strcmp(reply,"unknown\n"));
-        } else if(fd==timer) {
-
+        if(fd==timer) {
             uint64_t count;
             read(timer,&count,sizeof count);
         } else if(fd==server) {
@@ -629,7 +626,7 @@ int supervise(int ready) {
                 rename("run/tailscaled.log","run/tailscaled.log.bak");
                 child=spawn(daemonPath,port);
                 started=now();
-                check=started+interval;
+                maintain=started+maintenanceInterval;
                 if(child) {
                     scanDeliveries();
                     moduleStatus(mod,true);
@@ -663,7 +660,6 @@ int supervise(int ready) {
                             force=0;
                             delay=1;
                         }
-                        finishProbe(true);
                         child=0;
                         moduleStatus(mod,false);
                         if(now()-started>60) delay=1;

@@ -590,7 +590,7 @@ int folderActionAt(HWND w,POINT p,int row){
     auto contains=[&](visual::Rect q){return x>=q.left&&x<q.right&&y>=q.top&&y<q.bottom;};
     return contains(DriveSurface::renameBox(width,height))?TD_RENAME:contains(DriveSurface::stopBox(width,height))?TD_REMOVE:0;
 }
-LRESULT CALLBACK folderKeys(HWND w,UINT m,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
+LRESULT CALLBACK folderInput(HWND w,UINT m,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
     HWND parent=GetParent(w);auto s=(State*)GetWindowLongPtrW(parent,DWLP_USER);
     auto chosen=[&]{return int(SendMessageW(w,LB_GETCURSEL,0,0));};
     auto clear=[&]{if(s){s->pressAction=0;s->pressRow=-1;s->pressIdentity.clear();s->pressScope.clear();}};
@@ -613,11 +613,7 @@ LRESULT CALLBACK folderKeys(HWND w,UINT m,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_
     }
     if(s&&(m==WM_CANCELMODE||m==WM_CAPTURECHANGED||m==WM_KILLFOCUS||m==WM_MOUSELEAVE||
         (m==WM_ENABLE&&!wp)||m==LB_RESETCONTENT))clear();
-    if(m==WM_KEYDOWN && (wp==VK_F2||wp==VK_DELETE)&&chosen()>=0&&IsWindowEnabled(w)){
-        if(!(lp&(1LL<<30)))SendMessageW(parent,WM_COMMAND,wp==VK_F2?TD_RENAME:TD_REMOVE,0);
-        return 0;
-    }
-    if(m==WM_NCDESTROY)RemoveWindowSubclass(w,folderKeys,id);
+    if(m==WM_NCDESTROY)RemoveWindowSubclass(w,folderInput,id);
     return DefSubclassProc(w,m,wp,lp);
 }
 void drawFolder(HWND h,State& s,const DRAWITEMSTRUCT& d){
@@ -729,10 +725,10 @@ INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             for(auto [id, label]: {std::pair<int,ui::Label>{TD_SHARE,ui::share::add},{TD_COPY_WEBDAV,ui::share::copyWebdav},
                 {TD_RENAME,ui::share::rename},{TD_REMOVE,ui::share::stop},{TD_INTRO,ui::share::firstRun}})set(h,id,label.get());
             set(h,TD_CONSOLE,ui::share::policyUrl);set(h,TD_NET_HINT,ui::share::webdavLabel.get());set(h,TD_WEBDAV_URL,ui::share::webdavAddress);set(h,TD_EMPTY,ui::share::noFolders.get());
-            set(h,TD_HINT,(wstring(ui::share::stopHint.get())+L"  ·  F2 / Del").c_str());
+            set(h,TD_HINT,ui::share::stopHint.get());
             createPolicyEditor(h);set(h,TD_POLICY,policyText().c_str());
             if(!s->capsKnown)set(h,TD_MESSAGE,ui::share::checking.get());
-            SetWindowSubclass(GetDlgItem(h,TD_LIST),folderKeys,1,0);
+            SetWindowSubclass(GetDlgItem(h,TD_LIST),folderInput,1,0);
             SetWindowSubclass(GetDlgItem(h,TD_POLICY),policyKeys,1,0);
             SetWindowSubclass(GetDlgItem(h,TD_WEBDAV_URL),policyKeys,1,0);
             SetWindowSubclass(GetDlgItem(h,TD_PATH),policyKeys,1,0);
@@ -1223,7 +1219,8 @@ void testTaildriveManager(const wstring &fixture) {
     SendMessageW(rows,WM_LBUTTONUP,0,MAKELPARAM(sx,sy));require(!s.job);
     SendMessageW(rows,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(item.left+10,item.top+10));
     SendMessageW(rows,WM_LBUTTONUP,0,MAKELPARAM(sx,sy));require(!s.job);
-    SendMessageW(rows,WM_KEYDOWN,VK_DELETE,1LL<<30);require(!s.job);
+    SendMessageW(rows,WM_KEYDOWN,VK_F2,0);require(!s.draft&&!s.job);
+    SendMessageW(rows,WM_KEYDOWN,VK_DELETE,0);require(!s.draft&&!s.job);
     SendMessageW(rows,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(sx,sy));
     SendMessageW(rows,WM_LBUTTONUP,0,MAKELPARAM(sx,sy));
     require(s.job&&s.fixtureAction==TD_REMOVE&&s.fixtureOld==s.shares[0].name&&s.fixtureRow==s.shares[0].line);

@@ -141,8 +141,11 @@ def check(directory, module=None, seed=None):
         raise ValueError("Core archive SHA256 mismatch")
     binary = read_core_archive(compressed)
     check_android_elf(binary, "tailscaled")
-    if b"TailNova-ABI-4" not in binary or long_version.encode("ascii") not in binary:
+    if not re.search(rb"TailNova-ABI-1(?![0-9])", binary) or long_version.encode("ascii") not in binary:
         raise ValueError("Core ABI or embedded longVersion mismatch")
+    if re.search(rb"TN[0-9]+ health", binary) or any(token in binary for token in (
+        b"tailscale.com/feature/tailnova.inspectHealth", b"tailscale.com/feature/tailnova.(*healthCache).")):
+        raise ValueError("Obsolete custom Android health code in core")
     if CORE_FEED_PATH not in binary:
         raise ValueError("Core does not use the current Android update feed")
     if CORE_RELEASE_PATH not in binary:

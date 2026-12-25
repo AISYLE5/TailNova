@@ -7,21 +7,16 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
-	"unicode/utf8"
 
 	"tailscale.com/client/local"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnlocal"
 	"tailscale.com/net/netmon"
-	"tailscale.com/tailcfg"
 	"tailscale.com/version"
 )
 
@@ -34,12 +29,12 @@ type service struct {
 		sync.Mutex
 		active, again, pull bool
 	}
-	lb           *ipnlocal.LocalBackend
-	client       local.Client
-	jobs         queue
-	health       healthCache
-	policyRepair chan struct{}
-	refresh      struct {
+	lb         *ipnlocal.LocalBackend
+	client     local.Client
+	jobs       queue
+	files      fileTransfers
+	policySync chan struct{}
+	refresh    struct {
 		sync.Mutex
 		cancel context.CancelFunc
 	}
@@ -64,11 +59,10 @@ func Start(lb *ipnlocal.LocalBackend) {
 		return
 	}
 	changed := make(chan struct{}, 1)
-	s := &service{lb: lb, policyRepair: make(chan struct{}, 1), client: local.Client{Socket: home + "/tailscaled.sock", UseSocketOnly: true}}
+	s := &service{lb: lb, policySync: make(chan struct{}, 1), client: local.Client{Socket: home + "/tailscaled.sock", UseSocketOnly: true}}
 	go s.serve(listener)
 	changed <- struct{}{}
 	lb.NetMon().RegisterChangeCallback(func(*netmon.ChangeDelta) {
-		s.health.invalidate()
 		select {
 		case changed <- struct{}{}:
 		default:
@@ -85,7 +79,7 @@ func Start(lb *ipnlocal.LocalBackend) {
 			select {
 			case <-changed:
 				networkChanged = true
-			case <-s.policyRepair:
+			case <-s.policySync:
 				syncPolicy(&policy, true)
 				continue
 			case <-retry:
@@ -182,24 +176,22 @@ func (s *service) handle(c net.Conn) {
 	}
 	op := string(line)
 	switch op {
-	case "TN4 admin\n":
+	case "TN1 admin\n":
 		raw, err := io.ReadAll(io.LimitReader(r, 16385))
 		if err != nil || len(raw) == 0 || len(raw) > 16384 || raw[len(raw)-1] != 0 {
 			return
 		}
 		c.SetDeadline(time.Now().Add(25 * time.Second))
 		s.admin(c, strings.Split(string(raw[:len(raw)-1]), "\x00"))
-	case "TN4 drain\n", "TN4 pull\n", "TN4 arrival\n":
-		s.deliver(op == "TN4 pull\n")
-	case "TN4 health\n":
-		fmt.Fprintln(c, s.probe())
-		// Recover external firewall/rule edits on the existing guard cadence,
-		// without making the guard wait for iptables.
+	case "TN1 drain\n", "TN1 pull\n", "TN1 arrival\n":
+		s.deliver(op == "TN1 pull\n")
+	case "TN1 policy-sync\n":
+		// Reconcile managed rules independently of status or network testing.
 		select {
-		case s.policyRepair <- struct{}{}:
+		case s.policySync <- struct{}{}:
 		default:
 		}
-	case "TN4 watch\n":
+	case "TN1 watch\n":
 		line, err := r.ReadSlice('\n')
 		if err != nil {
 			return
@@ -213,28 +205,13 @@ func (s *service) handle(c net.Conn) {
 		defer cancel()
 		go func() { r.ReadByte(); cancel() }()
 		events := make(chan struct{}, 1)
-		// Kernel changes and the independent guard sample can change health
-		// even if no IPN state/peer notification is emitted.
-		go func() {
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-s.health.changed():
-					select {
-					case events <- struct{}{}:
-					default:
-					}
-				}
-			}
-		}()
 		go func() {
 			defer cancel()
 			s.lb.WatchNotifications(ctx, ipn.NotifyInitialState|ipn.NotifyPeerPatches|ipn.NotifyPeerWireGuardState|ipn.NotifyNoPrivateKeys, nil, func(n *ipn.Notify) bool {
 				if n.ErrMessage != nil {
 					return false
 				}
-				if n.State != nil || n.SelfChange != nil || n.Prefs != nil || n.Health != nil ||
+				if n.State != nil || n.SelfChange != nil || n.Prefs != nil ||
 					len(n.PeersChanged)+len(n.PeersRemoved)+len(n.PeerChangedPatch)+len(n.PeerState) > 0 {
 					select {
 					case events <- struct{}{}:
@@ -247,9 +224,9 @@ func (s *service) handle(c net.Conn) {
 		output := distinctWriter{dst: c}
 		streamChanges(ctx, events, 300*time.Millisecond, func() bool {
 			c.SetWriteDeadline(time.Now().Add(5 * time.Second))
-			return s.dashboard(&output, meta, false)
+			return s.dashboard(&output, meta)
 		})
-	case "TN4 status\n":
+	case "TN1 status\n":
 		var id [32]byte
 		if _, err := io.ReadFull(r, id[:]); err != nil {
 			return
@@ -259,7 +236,7 @@ func (s *service) handle(c net.Conn) {
 		}
 		c.SetDeadline(time.Now().Add(110 * time.Second))
 		fmt.Fprintln(c, s.jobs.status(string(id[:])))
-	case "TN4 enqueue\n":
+	case "TN1 enqueue\n":
 		data := readFrame(r)
 		ack := s.jobs.enqueue(data, s.send)
 		fmt.Fprintln(c, ack)
@@ -267,54 +244,33 @@ func (s *service) handle(c net.Conn) {
 			c.SetDeadline(time.Now().Add(110 * time.Second))
 			fmt.Fprintln(c, s.jobs.status(string(data[2:34])))
 		}
-	case "TN4 file\n":
-		header, err := r.ReadSlice('\n')
+	case "TN1 file\n":
+		s.file(c, r)
+	case "TN1 cancel\n":
+		line, err := r.ReadSlice('\n')
 		if err != nil {
 			return
 		}
-		fields := strings.SplitN(string(header[:len(header)-1]), " ", 3)
-		if len(fields) != 3 || !nodeID(fields[0]) {
+		fields := strings.Fields(string(line))
+		if len(fields) != 2 || !transferID(fields[1]) {
 			return
 		}
-		id, name := fields[0], fields[2]
-		size, err := strconv.ParseInt(fields[1], 10, 64)
-
-		if err != nil || size < 0 || size > 1<<50 || len(name) > 255 || !utf8.ValidString(name) || name == "" || name == "." || name == ".." || filepath.Base(name) != name || strings.ContainsAny(name, "\x00\r\n\\") {
+		if _, err := r.ReadByte(); err != io.EOF {
 			return
 		}
-		st := s.lb.Status()
-		if st.BackendState != "Running" {
-			return
-		}
-		for _, p := range st.Peer {
-			if string(p.ID) != id || !p.Online {
-				continue
-			}
-			budget := int64(300)
-			if size > 40000000 {
-				budget = min(14400, 300+size/100000)
-			}
-			until := time.Now().Add(time.Duration(budget) * time.Second)
-			c.SetDeadline(until)
-			ctx, cancel := context.WithDeadline(context.Background(), until)
-			defer cancel()
-			if _, err = io.WriteString(c, "ready\n"); err != nil {
-				return
-			}
-			var body io.Reader = http.NoBody
-			if size > 0 {
-				body = io.LimitReader(r, size)
-			}
-			if s.client.PushFile(ctx, tailcfg.StableNodeID(id), size, name, body) == nil {
-				io.WriteString(c, "ok\n")
-			}
-			return
+		switch fields[0] {
+		case "file":
+			s.files.stop(fields[1])
+			fmt.Fprintln(c, "cancelling")
+		case "clip":
+			c.SetDeadline(time.Now().Add(115 * time.Second))
+			fmt.Fprintln(c, s.jobs.cancel(fields[1]))
 		}
 	}
 }
 
 // Called by the monolithic binary before flag parsing, including when stopped.
-const abi = "TailNova-ABI-4"
+const abi = "TailNova-ABI-1"
 
 func Command() {
 	if len(os.Args) < 2 {

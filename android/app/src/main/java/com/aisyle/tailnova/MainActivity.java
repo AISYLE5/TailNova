@@ -18,7 +18,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.json.JSONArray;
@@ -38,7 +37,7 @@ import java.util.Set;
  * Deliberately small: every control here was verified to actually change
  * something on the device. Taildrop is the headline feature; the rest is
  * status, device list, the preference toggles that genuinely take effect,
- * service control, software updates and the daemon log.
+ * service control and software updates.
  *
  * There is no web interface: this app is the whole thing.
  */
@@ -57,7 +56,6 @@ public class MainActivity extends Activity {
 	private static final String[] TAB_KEYS = { "send", "network", "settings", "system" };
 	private static final String GITHUB_URL = "https://github.com/AISYLE5/TailNova";
 	private static final int REQ_PICK = 1001;
-	private static final int REQ_SEND_FOLDER = 1003;
 	/** SAF tree picker for the Taildrop receive folder. */
 	private static final int REQ_TREE = 1002;
 
@@ -65,12 +63,10 @@ public class MainActivity extends Activity {
 
 	private final StatusMonitor monitor = new StatusMonitor(ui, new StatusMonitor.Listener() {
 		@Override public void updated(JSONObject st) {
-			hidePullSpinner();
 			render(st);
 
 		}
 		@Override public void failed(Exception error) {
-			hidePullSpinner();
 			renderOffline(error);
 		}
 	});
@@ -98,16 +94,15 @@ public class MainActivity extends Activity {
 	private final View[] navs = new View[TAB_COUNT];
 	private int currentTab = TAB_SEND;
 
-	private TextView sendBtn, sendFolderBtn;
+	private TextView sendBtn;
 	/** row that offers the software update once a newer build is known. */
 	private View updateRow;
 	private TextView updateTitle;
 	private TextView updateSub;
 
 	private JSONObject status;
-	private boolean statusRecovery;
-	/** The last status read failed because root access was denied. */
-	private boolean rootDenied;
+	private PageAvailability pageAvailability = PageAvailability.LOADING;
+	private int pendingRestoredTab = TAB_SEND;
 	/** Which tab bodies are stale. Only the visible one is rebuilt. */
 	private final boolean[] dirty = new boolean[TAB_COUNT];
 	private final boolean[] built = new boolean[TAB_COUNT];
@@ -138,7 +133,7 @@ public class MainActivity extends Activity {
 	private final List<String> lastPick = new ArrayList<>();
 	private String defaultTargets = "";
 
-	private ImageView pullSpinner;
+	private PullRefresh pullRefresh;
 
 	@Override
 	protected void attachBaseContext(android.content.Context base) {
@@ -166,10 +161,7 @@ public class MainActivity extends Activity {
 		pNetwork.addView(Ui.pageTitle(this, R.string.nav_network));
 		networkPrefs = col();
 		pNetwork.addView(networkPrefs);
-		note(networkPrefs, getString(R.string.loading));
-		// Local rules remain accessible even when the daemon status is unavailable.
-		action(group(pNetwork, null), R.drawable.ic_route, getString(R.string.bypass_title),
-				null, v -> BypassActivity.openList(this));
+		buildNetwork(null);
 		pSettings = findViewById(R.id.pSettings);
 		pSystem = findViewById(R.id.pSystem);
 		styleChrome();
@@ -188,6 +180,7 @@ public class MainActivity extends Activity {
 			final int n = i;
 			navs[i].setOnClickListener(v -> tab(n));
 		}
+		updateNavigation();
 
 		navBar.setListener(new FloatingNavHost.Listener() {
 			@Override public void preview(int index) { styleTabs(tabAvailable(index) ? index : currentTab); }
@@ -195,7 +188,7 @@ public class MainActivity extends Activity {
 		});
 		applyWindowInsets();
 
-		pullSpinner = findViewById(R.id.pullSpinner);
+		pullRefresh = new PullRefresh(findViewById(R.id.pullSpinner), ui);
 
 		android.content.Intent launch = getIntent();
 		// A recreated activity (process death, not rotation: the manifest
@@ -205,7 +198,8 @@ public class MainActivity extends Activity {
 		if (savedInstanceState == null) {
 			captureShare(launch);
 		}
-		tab(restoreTab(savedInstanceState), false);
+		pendingRestoredTab = restoreTab(savedInstanceState);
+		tab(TAB_SEND, false);
 		if (savedInstanceState == null) cleanCache();
 		askNotificationPermission();
 	}
@@ -266,6 +260,7 @@ public class MainActivity extends Activity {
 		setIntent(intent);
 		captureShare(intent);
 		tab(TAB_SEND);
+		if (resumed && SendService.OPEN.equals(intent.getAction()) && SendService.current() != null) showSend(SendService.current());
 	}
 
 	@Override
@@ -277,7 +272,7 @@ public class MainActivity extends Activity {
 		}
 		out.putStringArrayList("pending", staged);
 		out.putStringArrayList("pickNodeIds", new ArrayList<>(lastPick));
-		out.putString(STATE_TAB, TAB_KEYS[currentTab]);
+		out.putString(STATE_TAB, TAB_KEYS[pendingRestoredTab != TAB_SEND ? pendingRestoredTab : currentTab]);
 	}
 
 	@Override
@@ -305,6 +300,7 @@ public class MainActivity extends Activity {
 	protected void onResume() {
 		super.onResume();
 		resumed = true;
+		if (SendService.current() != null) showSend(SendService.current());
 		schedulePagePreparation();
 		monitor.start();
 	}
@@ -313,6 +309,8 @@ public class MainActivity extends Activity {
 	protected void onPause() {
 		super.onPause();
 		resumed = false;
+		if (pullRefresh != null) pullRefresh.reset();
+		detachSend();
 		ui.removeCallbacks(preparePage);
 		monitor.stop();
 	}
@@ -320,6 +318,8 @@ public class MainActivity extends Activity {
 	@Override
 	protected void onDestroy() {
 		super.onDestroy();
+		if (pullRefresh != null) pullRefresh.reset();
+		detachSend();
 		releasePending();
 		ui.removeCallbacksAndMessages(null);
 	}
@@ -409,6 +409,7 @@ public class MainActivity extends Activity {
 	}
 
 	private void tab(int n) {
+		pendingRestoredTab = TAB_SEND;
 		tab(n, true);
 	}
 
@@ -494,6 +495,11 @@ public class MainActivity extends Activity {
 		View pull = findViewById(R.id.pullSpinner);
 		if (pull instanceof ImageView) {
 			((ImageView) pull).setColorFilter(Theme.accent);
+			android.graphics.drawable.GradientDrawable chip = new android.graphics.drawable.GradientDrawable();
+			chip.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+			chip.setColor(Theme.surfaceContainerHigh);
+			pull.setBackground(chip);
+			pull.setElevation(dp(3));
 		}
 
 		View navBar = findViewById(R.id.navBar);
@@ -643,25 +649,14 @@ public class MainActivity extends Activity {
 		}
 	}
 
+	boolean isPullRefreshing() { return pullRefresh != null && pullRefresh.refreshing(); }
+
 	void drawPull(View page, float distance, int trigger) {
-		float pull = distance > trigger ? trigger + (distance - trigger) * 0.18f : distance;
-		page.setTranslationY(pull);
-		float progress = Math.min(1f, distance / dp(40));
-		ImageView spin = pullSpinner;
-		spin.clearAnimation();
-		spin.animate().cancel();
-		spin.setVisibility(View.VISIBLE);
-		spin.setAlpha(Math.min(1f, progress * 1.6f));
-		spin.setTranslationY((progress - 1f) * dp(38));
-		spin.setRotation(progress * 300f);
-		float scale = 0.72f + progress * 0.28f;
-		spin.setScaleX(scale);
-		spin.setScaleY(scale);
+		if (pullRefresh != null) pullRefresh.drag(page, distance, trigger);
 	}
 
 	void finishPull(View page, boolean fire) {
-		settle(pullSpinner, page, fire);
-		if (fire) manualRefresh();
+		if (pullRefresh != null && pullRefresh.release(page, fire)) monitor.refresh(pullRefresh::complete);
 	}
 
 	/** Move one tab in the direction of a finished horizontal swipe. */
@@ -673,54 +668,6 @@ public class MainActivity extends Activity {
 			return;
 		}
 		tab(next);
-	}
-
-	private void settle(ImageView spin, android.view.View content, boolean fired) {
-		content.animate().translationY(0f)
-				.setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f))
-				.setDuration(220).start();
-		if (spin == null) {
-			return;
-		}
-		spin.animate().cancel();
-		if (fired) {
-			spin.animate().translationY(0f).setDuration(180).start();
-			spin.postDelayed(() -> {
-				if (spin.getVisibility() == View.VISIBLE) {
-					spin.startAnimation(spinLoop());
-				}
-			}, 180);
-		} else {
-			spin.animate().translationY(0f).alpha(0f).setDuration(160)
-					.withEndAction(() -> {
-						spin.clearAnimation();
-						spin.setVisibility(View.INVISIBLE);
-						spin.setRotation(0f);
-					}).start();
-		}
-	}
-
-	private android.view.animation.Animation spinLoop() {
-		android.view.animation.RotateAnimation a = new android.view.animation.RotateAnimation(
-				0f, 360f,
-				android.view.animation.Animation.RELATIVE_TO_SELF, 0.5f,
-				android.view.animation.Animation.RELATIVE_TO_SELF, 0.5f);
-		a.setDuration(760);
-		a.setRepeatCount(android.view.animation.Animation.INFINITE);
-		a.setInterpolator(new android.view.animation.LinearInterpolator());
-		return a;
-	}
-
-	private void hidePullSpinner() {
-		if (pullSpinner == null) {
-			return;
-		}
-		pullSpinner.clearAnimation();
-		pullSpinner.animate().alpha(0f).setDuration(160)
-				.withEndAction(() -> {
-					pullSpinner.setVisibility(View.INVISIBLE);
-					pullSpinner.setRotation(0f);
-				}).start();
 	}
 
 	private void applyWindowInsets() {
@@ -787,19 +734,12 @@ public class MainActivity extends Activity {
 		}
 	}
 
-	/**
-	 * Send is the recovery screen. Network keeps local bypass rules available
-	 * while root works even if the daemon status is slow or broken.
-	 * Without root it is disabled like Settings and System.
-	 */
+	// Use the same policy for taps, swipes, scrubbing and restored pages.
 	private boolean tabAvailable(int index) {
-		return !statusRecovery || index == TAB_SEND
-				|| (index == TAB_NETWORK && !rootDenied);
+		return pageAvailability.allows(index);
 	}
 
-	private void setStatusRecovery(boolean recovery, boolean noRoot) {
-		statusRecovery = recovery;
-		rootDenied = recovery && noRoot;
+	private void updateNavigation() {
 		for (int i = 0; i < navs.length; i++) {
 			boolean available = tabAvailable(i);
 			navs[i].setEnabled(available);
@@ -807,9 +747,6 @@ public class MainActivity extends Activity {
 		}
 	}
 
-	private void manualRefresh() {
-		refresh();
-	}
 
 	private void render(JSONObject st) {
 		monitor.invalidate();
@@ -818,7 +755,8 @@ public class MainActivity extends Activity {
 		String latest = st.optString("latest");
 		latestVersion = latest.equals(st.optString("version")) ? "" : latest;
 		pSend.setGravity(Gravity.NO_GRAVITY);
-		setStatusRecovery(false, false);
+		pageAvailability = PageAvailability.READY;
+		updateNavigation();
 		applyHeader(st);
 
 		boolean accountChanged = old != null && !old.optString("account").equals(st.optString("account"));
@@ -829,12 +767,17 @@ public class MainActivity extends Activity {
 		}
 		boolean changed = old == null || accountChanged || !sameJson(old.opt("peers"), st.opt("peers"));
 		if (changed) indexPeers(st);
-		dirty[TAB_SEND] |= changed || daemonUp(old) != daemonUp(st) || signedIn(old) != signedIn(st);
+		dirty[TAB_SEND] |= changed || different(old, st, "daemon") || signedIn(old) != signedIn(st);
 		dirty[TAB_NETWORK] |= different(old, st, "prefs", "backend", "daemon", "network", "exitNode");
 		dirty[TAB_SETTINGS] |= different(old, st, "prefs", "backend", "daemon", "adbPort", "self", "account");
-		dirty[TAB_SYSTEM] |= different(old, st, "backend", "daemon", "health", "supervisor", "module",
-				"version", "latest", "udpPort", "self", "tailnet", "exitNode", "adbPort", "prefs");
-		buildVisible();
+		dirty[TAB_SYSTEM] |= different(old, st, "daemon", "module", "version", "latest", "self", "tailnet", "exitNode");
+		if (pendingRestoredTab != TAB_SEND) {
+			int restored = pendingRestoredTab;
+			pendingRestoredTab = TAB_SEND;
+			tab(restored, false);
+		} else {
+			buildVisible();
+		}
 	}
 
 	/** Re-index the peer list from a fresh status document. */
@@ -896,7 +839,10 @@ public class MainActivity extends Activity {
 		JSONObject self = st.optJSONObject("self");
 		int label;
 		int color;
-		if (!daemonUp(st)) {
+		if (daemonStarting(st)) {
+			label = R.string.connecting;
+			color = Theme.warn;
+		} else if (!daemonUp(st)) {
 			label = R.string.stopped;
 			color = Theme.err;
 		} else if ("NeedsLogin".equals(backend) || "NeedsMachineAuth".equals(backend)) {
@@ -934,18 +880,19 @@ public class MainActivity extends Activity {
 				: noRoot ? R.string.need_root_short : R.string.module_broken_short,
 				slow || noRoot ? Theme.warn : Theme.err);
 
-		// Send hosts recovery. Network still allows local bypass rules when root works.
+		// A Root grant does not establish that the module is installed.
+		pageAvailability = pageAvailability.afterFailure(slow);
+		pendingRestoredTab = TAB_SEND;
 		status = null;
 		ui.removeCallbacks(preparePage);
 		Arrays.fill(built, false);
-		setStatusRecovery(true, noRoot);
-		if (!tabAvailable(currentTab)) tab(TAB_SEND);
+		updateNavigation();
+		if (!tabAvailable(currentTab)) tab(TAB_SEND, false);
 		pSend.removeAllViews();
 		sendFooter.removeAllViews();
 		footerCount = -1;
 		peerAdapter.submit(java.util.Collections.emptyList());
-		networkPrefs.removeAllViews();
-		note(networkPrefs, getString(R.string.network_unavailable));
+		buildNetwork(null);
 		pSettings.removeAllViews();
 		pSystem.removeAllViews();
 		sendBtn = null;
@@ -1041,8 +988,8 @@ public class MainActivity extends Activity {
 		return st != null && "running".equals(st.optString("daemon", ""));
 	}
 
-	private static boolean supervisorUp(JSONObject st) {
-		return st != null && "running".equals(st.optString("supervisor", ""));
+	private static boolean daemonStarting(JSONObject st) {
+		return st != null && "starting".equals(st.optString("daemon", ""));
 	}
 
 	private static boolean signedIn(JSONObject st) {
@@ -1063,7 +1010,7 @@ public class MainActivity extends Activity {
 		}
 
 		if (!daemonUp(status)) {
-			stoppedCard();
+			if (!daemonStarting(status)) stoppedCard();
 		} else if (!signedIn(status)) {
 			signInCard();
 		}
@@ -1101,13 +1048,6 @@ public class MainActivity extends Activity {
 				ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
 		if (!pendingUris.isEmpty()) slp.topMargin = dp(8);
 		content.addView(sendBtn, slp);
-		sendFolderBtn = Ui.tonal(this, getString(R.string.send_folder));
-		sendFolderBtn.setOnClickListener(v -> launchFolderPicker(currentTargets()));
-		Ui.pressable(sendFolderBtn);
-		LinearLayout.LayoutParams folderLp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-		folderLp.topMargin = dp(8);
-		content.addView(sendFolderBtn, folderLp);
 		if (signedIn(status)) {
 			clipboard.attach(content);
 		}
@@ -1143,82 +1083,24 @@ public class MainActivity extends Activity {
 		overviewRow(network, R.string.ipv6, tsAddress(st, true), true);
 		JSONObject exit = st.optJSONObject("exitNode");
 		if (exit != null) {
-			String ip = exit.optString("ip", "");
-			String description = ip.isEmpty() || exit.optBoolean("online") ? ip
-					: ip + "\n" + getString(R.string.peer_offline);
-			overviewRow(network, R.string.system_exit_node, description, false);
+			overviewRow(network, R.string.system_exit_node, exit.optString("ip", ""), false);
 		}
-
-		boolean daemon = daemonUp(st);
-		addNetworkHealth(network, daemon ? st.optString("health") : "stopped");
-		boolean supervisor = supervisorUp(st);
-		String backend = backendLabel(st.optString("backend", ""));
-		hero.addView(overviewBand(
-				overviewStatus(R.string.backend, backend,
-						signedIn(st) ? Theme.success : Theme.text),
-				overviewStatus(R.string.daemon, getString(daemon ? R.string.backend_run
-						: R.string.backend_stop), daemon ? Theme.success : Theme.warn),
-				overviewStatus(R.string.supervisor, getString(supervisor ? R.string.backend_run
-						: R.string.backend_stop), supervisor ? Theme.success : Theme.warn)));
-	}
-
-	private void addNetworkHealth(LinearLayout network, String health) {
-		int label;
-		int color = Theme.error;
-		switch (health) {
-			case "ok": label = R.string.health_ok; color = Theme.success; break;
-			case "stopped": label = R.string.backend_stop; color = Theme.hint; break;
-			case "localapi": label = R.string.health_api; break;
-			case "tun": label = R.string.health_tun; break;
-			case "route4": label = R.string.health_v4; break;
-			case "route6": label = R.string.health_v6; break;
-			default: label = R.string.health_pending; color = Theme.warn;
-		}
-		LinearLayout row = overviewValue(R.string.health_title, getString(label), color, 11f, 13f);
-		row.setPadding(dp(2), dp(5), 0, dp(5));
-		network.addView(row);
-	}
-
-	private LinearLayout overviewBand(View... values) {
-		LinearLayout band = new LinearLayout(this);
-		band.setOrientation(LinearLayout.HORIZONTAL);
-		band.setPadding(0, dp(6), 0, 0);
-		LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		lp.topMargin = dp(10);
-		band.setLayoutParams(lp);
-		for (View value : values) {
-			band.addView(value, new LinearLayout.LayoutParams(0,
-					ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-		}
-		return band;
-	}
-
-	private LinearLayout overviewStatus(int label, String value, int color) {
-		return overviewValue(label, value, color, 13f, 16f);
-	}
-
-	private LinearLayout overviewValue(int label, String value, int color, float labelSp, float valueSp) {
-		LinearLayout cell = col();
-		cell.setPadding(dp(4), dp(2), dp(4), dp(2));
-		cell.addView(Ui.label(this, getString(label), labelSp, Theme.text2));
-		TextView text = Ui.label(this, value.isEmpty() ? "—" : value, valueSp, color);
-		text.setTypeface(null, android.graphics.Typeface.BOLD);
-		text.setPadding(0, dp(3), 0, 0);
-		cell.addView(text);
-		return cell;
 	}
 
 	private void overviewRow(LinearLayout parent, int label, String value, boolean address) {
 		LinearLayout row = new LinearLayout(this);
 		row.setGravity(Gravity.CENTER_VERTICAL);
-		LinearLayout contents = overviewValue(label, value, Theme.text, 11f, 13f);
+		LinearLayout contents = col();
 		contents.setPadding(dp(2), dp(5), 0, dp(5));
+		contents.addView(Ui.label(this, getString(label), 11f, Theme.text2));
+		TextView text = Ui.label(this, value.isEmpty() ? "—" : value, 13f, Theme.text);
+		text.setTypeface(null, android.graphics.Typeface.BOLD);
+		text.setPadding(0, dp(3), 0, 0);
 		if (address && !value.isEmpty()) {
-			TextView ip = (TextView) contents.getChildAt(1);
-			ip.setTypeface(android.graphics.Typeface.MONOSPACE);
-			ip.setTextDirection(View.TEXT_DIRECTION_LTR);
+			text.setTypeface(android.graphics.Typeface.MONOSPACE);
+			text.setTextDirection(View.TEXT_DIRECTION_LTR);
 		}
+		contents.addView(text);
 		row.addView(contents, new LinearLayout.LayoutParams(0,
 				ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 		if (address && !value.isEmpty()) {
@@ -1513,19 +1395,63 @@ public class MainActivity extends Activity {
 		if (setClipboard(text)) toast(getString(R.string.copied, text));
 	}
 
-	private final ClipboardPanel clipboard = new ClipboardPanel(this, ui, () ->
-			chosen.size() == 1 ? peers.get(chosen.iterator().next()) : null, this::addClipboardFiles);
+	private final ClipboardPanel clipboard = new ClipboardPanel(this, () ->
+			chosen.size() == 1 ? peers.get(chosen.iterator().next()) : null, this::addClipboardFiles, this::showSend);
+
+	private SendService.Job observedSend;
+	private TransferDialog sendDialog;
+	private final java.util.function.Consumer<SendService.State> sendObserver = this::onSendState;
+
+	private void showSend(SendService.Job job) {
+		if (job == null || isDestroyed() || isFinishing()) return;
+		if (observedSend != job) {
+			detachSend();
+			observedSend = job;
+		}
+		if (sendDialog == null) sendDialog = new TransferDialog(this, job, this::hideSendDialog);
+		job.observe(sendObserver);
+		updateSendButton();
+	}
+
+	private void hideSendDialog() {
+		if (sendDialog != null) sendDialog.dismiss();
+		sendDialog = null;
+	}
+
+	private void detachSend() {
+		if (observedSend != null) observedSend.detach(sendObserver);
+		observedSend = null;
+		hideSendDialog();
+	}
+
+	private void onSendState(SendService.State state) {
+		SendService.Job job = observedSend;
+		if (job == null) return;
+		if (state.finished) {
+			clipboard.complete(job, state);
+			job.consume();
+			observedSend = null;
+			SendService.clearResultNotification(this);
+			if (sendDialog == null && state.success) toast(state.label);
+			else if (sendDialog == null) sendDialog = new TransferDialog(this, job, this::hideSendDialog);
+			if (sendDialog != null) sendDialog.render(state);
+			updateSendButton();
+			refresh();
+		} else if (sendDialog != null) sendDialog.render(state);
+	}
 
 	private void onSendPressed() {
+		if (SendService.busy()) { showSend(SendService.current()); return; }
 		List<String> to = currentTargets();
 		if (to.isEmpty()) {
 			toast(getString(R.string.pick_a_device));
 			return;
 		}
 		if (!pendingUris.isEmpty()) {
-			dispatch(new ArrayList<>(pendingUris), to);
-			pendingUris.clear();
-			buildSend();
+			if (dispatch(new ArrayList<>(pendingUris), to)) {
+				pendingUris.clear();
+				buildSend();
+			}
 			return;
 		}
 		launchPicker(to);
@@ -1581,15 +1507,21 @@ public class MainActivity extends Activity {
 			return;
 		}
 		chosen.retainAll(onlinePeers);
+		if (SendService.busy()) {
+			sendBtn.setEnabled(true);
+			sendBtn.setTextColor(Theme.primary);
+			sendBtn.setBackground(Ui.primaryButton(this, true));
+			sendBtn.setText(R.string.send_view_progress);
+			android.graphics.drawable.Drawable icon = getResources().getDrawable(R.drawable.ic_send, getTheme()).mutate();
+			icon.setBounds(0, 0, dp(19), dp(19));
+			icon.setTint(Theme.primary);
+			sendBtn.setCompoundDrawables(icon, null, null, null);
+			return;
+		}
 		int n = chosen.size();
 		boolean on = signedIn(status) && n > 0;
 		boolean hasFiles = !pendingUris.isEmpty();
 		sendBtn.setEnabled(on);
-		if (sendFolderBtn != null) {
-			sendFolderBtn.setVisibility(hasFiles ? View.GONE : View.VISIBLE);
-			sendFolderBtn.setEnabled(on);
-			sendFolderBtn.setAlpha(on ? 1f : 0.52f);
-		}
 		int foreground = on ? Theme.primary : Theme.onSurfaceVariant;
 		sendBtn.setTextColor(foreground);
 		sendBtn.setBackground(hasFiles ? Ui.primaryButton(this, on) : Ui.groupedRow(this, true, true));
@@ -1631,28 +1563,11 @@ public class MainActivity extends Activity {
 		}
 	}
 
-	private void launchFolderPicker(List<String> ids) {
-		if (ids.isEmpty()) { toast(getString(R.string.pick_a_device)); return; }
-		lastPick.clear();
-		lastPick.addAll(ids);
-		Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-		intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-		try { startActivityForResult(intent, REQ_SEND_FOLDER); }
-		catch (Exception error) { toast(getString(R.string.no_picker)); }
-	}
-
 	@Override
 	protected void onActivityResult(int req, int result, Intent data) {
 		super.onActivityResult(req, result, data);
 		if (req == REQ_TREE) {
 			if (result == RESULT_OK && data != null) adoptReceiveResult(data);
-			return;
-		}
-		if (req == REQ_SEND_FOLDER) {
-			if (result == RESULT_OK && data != null && data.getData() != null && !lastPick.isEmpty()) {
-				dispatch(java.util.Collections.singletonList(data.getData()), new ArrayList<>(lastPick));
-			}
-			lastPick.clear();
 			return;
 		}
 		if (req != REQ_PICK || result != RESULT_OK || data == null) {
@@ -1674,123 +1589,44 @@ public class MainActivity extends Activity {
 			}
 			return;
 		}
-		dispatch(uris, new ArrayList<>(lastPick));
+		if (!dispatch(uris, new ArrayList<>(lastPick))) {
+			pendingUris.addAll(uris);
+			buildSend();
+		}
 		lastPick.clear();
 	}
 
-	private void dispatch(List<Uri> uris, List<String> to) {
-		final List<String> targets = new ArrayList<>();
-		for (String p : to) {
-			if (p != null && !p.isEmpty() && !targets.contains(p)) {
-				targets.add(p);
-			}
-		}
-		if (targets.isEmpty()) {
+	private boolean dispatch(List<Uri> uris, List<String> to) {
+		if (SendService.busy()) { showSend(SendService.current()); return false; }
+		List<String> targets = new ArrayList<>();
+		for (String id : to) if (id != null && !id.isEmpty() && !targets.contains(id)) targets.add(id);
+		if (targets.isEmpty() || uris.isEmpty()) {
 			toast(getString(R.string.pick_a_device));
-			return;
+			return false;
 		}
+		SendService.Job job = SendService.files(this, uris, targets, peerList);
+		if (job == null) {
+			toast(getString(R.string.send_background_unavailable));
+			return false;
+		}
+		showSend(job);
+		return true;
+	}
 
-		final List<Api.Peer> selected = new ArrayList<>(peerList);
-		final String direct = targets.size() == 1
-				? targets.get(0) : null;
-		final TransferDialog progress = new TransferDialog(this,
-				getString(R.string.send_progress_staging));
-
-		new Thread(() -> {
-			List<java.io.File> files = new ArrayList<>();
-			try {
-				java.io.File dir = new java.io.File(getCacheDir(), "send");
-				long failed = 0, streamed = 0;
-				for (Uri u : uris) {
-					try {
-						java.io.File prepared = Stage.prepare(this, u, dir, direct);
-						if (prepared == null) streamed++;
-						else files.add(prepared);
-					} catch (Exception e) {
-						failed += targets.size(); // every intended recipient lost this item
-						Log.w(TAG, "Could not stage shared content: " + e.getClass().getSimpleName());
-					}
-				}
-
-				if (files.isEmpty() && streamed == 0) {
-					ui.post(() -> {
-						if (!isDestroyed() && !isFinishing()) progress.failure(
-								getString(R.string.send_fail_title),
-								getString(R.string.send_no_files), null, null);
-					});
-					return;
-				}
-
-				final long total = (long) targets.size() * uris.size();
-				long done = streamed + failed;
-				long ok = streamed;
-				StringBuilder problems = new StringBuilder();
-
-				for (String id : targets) {
-					if (files.isEmpty()) break;
-					Api.Peer peer;
-					try {
-						peer = Api.resolve(selected, id);
-					} catch (Exception unavailable) {
-						failed += files.size();
-						done += files.size();
-						problems.append(errorText(unavailable)).append('\n');
-						continue;
-					}
-					final String label = peer.name;
-					for (java.io.File f : files) {
-						final long n = ++done;
-						ui.post(() -> {
-							if (!isDestroyed() && !isFinishing()) progress.subtitle(getString(
-									R.string.send_progress_current, n, total, f.getName(), label));
-						});
-						try {
-							Stage.send(id, f);
-							ok++;
-						} catch (Root.Denied e) {
-							failed++;
-							problems.append(label).append(": ")
-									.append(getString(R.string.need_root_short)).append('\n');
-						} catch (Exception e) {
-							failed++;
-							if (problems.length() < 320) {
-								problems.append(label).append(": ")
-										.append(errorText(e)).append('\n');
-							}
-						}
-					}
-				}
-
-				final long fOk = ok, fFailed = failed;
-				final String p = problems.toString().trim();
-
-				ui.post(() -> {
-					if (isDestroyed() || isFinishing()) return;
-					if (fFailed == 0) {
-						progress.success(getString(R.string.sent_summary,
-								fOk, targets.size()));
-					} else {
-						progress.failure(getString(R.string.send_fail_title),
-								getString(R.string.send_fail_sub, fOk, total),
-								p, null);
-					}
-					refresh();
-				});
-			} catch (Throwable t) {
-				Log.w(TAG, "send run failed", t);
-				ui.post(() -> {
-					if (!isDestroyed() && !isFinishing()) progress.failure(
-							getString(R.string.send_fail_title), errorText(t), null, null);
-				});
-			} finally {
-				// Release retained copies even if transfer orchestration throws.
-				for (java.io.File f : files) Stage.discard(f);
-			}
-		}, "tailnova-file-send").start();
+	private void addBypassRules(LinearLayout use) {
+		action(use, R.drawable.ic_route, getString(R.string.bypass_title),
+				getString(R.string.bypass_summary), v -> BypassActivity.openList(this));
 	}
 
 	private void buildNetwork(JSONObject st) {
 		networkPrefs.removeAllViews();
+		if (st == null) {
+			// A timed-out, previously verified module can still use its local bypass lane.
+			if (tabAvailable(TAB_NETWORK)) addBypassRules(group(networkPrefs, getString(R.string.network_use)));
+			note(networkPrefs, getString(pageAvailability == PageAvailability.LOADING
+					? R.string.loading : R.string.network_unavailable));
+			return;
+		}
 		JSONObject flags = st.optJSONObject("prefs");
 		JSONObject network = st.optJSONObject("network");
 		boolean online = daemonUp(st) && network != null;
@@ -1801,6 +1637,7 @@ public class MainActivity extends Activity {
 		exit.setAlpha(available ? 1f : 0.52f);
 		addToggle(use, R.drawable.ic_wifi, "exit-node-allow-lan-access", getString(R.string.network_exit_lan),
 				getString(R.string.network_exit_lan_sub), flags, online);
+		addBypassRules(use);
 		addToggle(use, R.drawable.ic_globe, "accept-dns", getString(R.string.network_accept_dns),
 				getString(R.string.network_accept_dns_sub), flags, online);
 		addToggle(use, R.drawable.ic_route, "accept-routes", getString(R.string.t_accept_routes),
@@ -2043,19 +1880,6 @@ public class MainActivity extends Activity {
 		}, "tailnova-preference").start();
 	}
 
-	private String backendLabel(String state) {
-		switch (state) {
-			case "Starting": return getString(R.string.backend_start);
-			case "NeedsLogin": return getString(R.string.backend_login);
-			case "NeedsMachineAuth": return getString(R.string.backend_auth);
-			case "Running": return getString(R.string.backend_run);
-			case "Stopped": return getString(R.string.backend_stop);
-			case "NoState": return getString(R.string.backend_none);
-			case "InUseOtherUser": return getString(R.string.backend_use);
-			default: return state;
-		}
-	}
-
 	// Keep raw daemon and server diagnostics in the underlying exceptions, outside the translated UI.
 	private String errorText(Throwable e) {
 		String m = e.getMessage();
@@ -2079,7 +1903,6 @@ public class MainActivity extends Activity {
 		else if (m.equals("feed-unreachable")) id = R.string.p1_feed_unreachable;
 		else if (m.equals("download-failed")) id = R.string.p1_download_failed;
 		else if (m.equals("checksum-failed")) id = R.string.p1_checksum_failed;
-		else if (m.equals("no-backup")) id = R.string.p1_no_backup;
 		else if (m.equals("update-busy")) id = R.string.p1_update_busy;
 		else if (m.equals("rollback-failed")) id = R.string.p1_rollback_failed;
 		else if (m.equals("rolled-back")) id = R.string.p1_rolled_back;
@@ -2100,9 +1923,9 @@ public class MainActivity extends Activity {
 		// The daemon lives with the rest of the system controls. It used to
 		// be repeated on the Send screen as well, which put two Start/Stop
 		// switches in front of the one thing Send is for.
-		LinearLayout d = group(pSystem, getString(R.string.daemon));
+		LinearLayout d = group(pSystem, getString(R.string.services));
 		addSwitch(d, R.drawable.ic_power, getString(R.string.service),
-				getString(R.string.service_sub), daemonUp(st),
+				getString(R.string.service_sub), daemonUp(st) || daemonStarting(st),
 				on -> service(on ? "start" : "stop"));
 		action(d, R.drawable.ic_refresh, getString(R.string.restart), null,
 				v -> service("restart"));
@@ -2133,12 +1956,8 @@ public class MainActivity extends Activity {
 		updateTitle = updateRow.findViewById(R.id.rowTitle);
 		updateSub = updateRow.findViewById(R.id.rowSub);
 		paintUpdateRow();
-		action(u, R.drawable.ic_history, getString(R.string.rollback), null, v -> rollback());
 
-		LinearLayout a = group(pSystem, getString(R.string.about));
-		action(a, R.drawable.ic_list, getString(R.string.logs),
-				getString(R.string.logs_sub), v -> showLogs());
-		action(a, R.drawable.ic_globe, getString(R.string.github_link), null,
+		action(u, R.drawable.ic_globe, getString(R.string.github_link), null,
 				v -> open(GITHUB_URL));
 		note(pSystem, getString(R.string.credits_body));
 	}
@@ -2241,95 +2060,6 @@ public class MainActivity extends Activity {
 		}).start();
 	}
 
-	private void rollback() {
-		Sheet.confirm(this, getString(R.string.rollback),
-				getString(R.string.rollback_confirm),
-				getString(R.string.rollback), () -> {
-					new Thread(() -> {
-						try {
-							Api.rollback();
-							ui.post(() -> { toast(getString(R.string.done)); refresh(); });
-						} catch (Exception e) {
-							ui.post(() -> toast(getString(R.string.failed,
-									errorText(e))));
-						}
-					}).start();
-				});
-	}
-
-	private void showLogs() {
-		new Thread(() -> {
-			try {
-				final String log = Api.logs(400);
-				ui.post(() -> logDialog(log));
-			} catch (Exception e) {
-				ui.post(() -> toast(getString(R.string.failed, errorText(e))));
-			}
-		}).start();
-	}
-
-	private void logDialog(String log) {
-		final String[] lines = log.split("\n");
-		final boolean[] problemsOnly = {false};
-
-		final Sheet sheet = Sheet.card(this).title(getString(R.string.logs));
-
-		final TextView filter = chip(getString(R.string.filter_problems));
-		TextView reload = chip(getString(R.string.refresh));
-		LinearLayout chips = new LinearLayout(this);
-		chips.setOrientation(LinearLayout.HORIZONTAL);
-		chips.setGravity(Gravity.CENTER_VERTICAL);
-		chips.addView(filter);
-		View gap = new View(this);
-		chips.addView(gap, new LinearLayout.LayoutParams(0, 1, 1f));
-		chips.addView(reload);
-		sheet.add(chips);
-
-		final ScrollView scroll = new ScrollView(this);
-		scroll.setHorizontalScrollBarEnabled(false);
-		scroll.setVerticalScrollBarEnabled(false);
-		final TextView body = new TextView(this);
-		body.setTextSize(11);
-		body.setTextColor(Theme.text2);
-		body.setTypeface(android.graphics.Typeface.MONOSPACE);
-		body.setLineSpacing(dp(3), 1f);
-		body.setPadding(dp(14), dp(12), dp(14), dp(12));
-		body.setBackground(Ui.fieldBg(this));
-		scroll.addView(body, new ViewGroup.LayoutParams(
-				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-		sheet.add(scroll, 380);
-
-		Runnable paint = () -> {
-			body.setText(paintLog(lines, problemsOnly[0]));
-			int shown = problemsOnly[0] ? countProblems(lines) : lines.length;
-			sheet.subtitle(getString(R.string.log_lines, shown));
-			filter.setText(problemsOnly[0] ? R.string.filter_all : R.string.filter_problems);
-			scroll.post(() -> scroll.fullScroll(View.FOCUS_UP));
-		};
-
-		filter.setOnClickListener(v -> {
-			problemsOnly[0] = !problemsOnly[0];
-			paint.run();
-		});
-		reload.setOnClickListener(v -> {
-			sheet.dismiss();
-			showLogs();
-		});
-		sheet.primary(getString(R.string.copy), () -> {
-			android.content.ClipboardManager cm =
-					(android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-			if (cm != null) {
-				cm.setPrimaryClip(android.content.ClipData.newPlainText("tailscale",
-						String.join("\n", lines)));
-				toast(getString(R.string.log_copied));
-			}
-		});
-		sheet.secondary(getString(R.string.close));
-
-		paint.run();
-		sheet.show();
-	}
-
 	private TextView chip(CharSequence label) {
 		TextView b = Ui.label(this, label, 13f, Theme.onSecondaryContainer);
 		b.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -2341,70 +2071,6 @@ public class MainActivity extends Activity {
 		b.setFocusable(true);
 		Ui.pressable(b);
 		return b;
-	}
-
-	private CharSequence paintLog(String[] lines, boolean problemsOnly) {
-		android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
-		boolean any = false;
-		for (String line : lines) {
-			if (line.trim().isEmpty()) {
-				continue;
-			}
-			boolean problem = isProblem(line);
-			if (problemsOnly && !problem) {
-				continue;
-			}
-			any = true;
-			int split = 19;
-			if (line.length() > split && isTimestamp(line.substring(0, split))) {
-				sb.append(line, 0, split);
-				sb.setSpan(new android.text.style.ForegroundColorSpan(
-						Theme.hint), sb.length() - split, sb.length(),
-						android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-				sb.append(line, split, line.length());
-			} else {
-				sb.append(line);
-			}
-			int start = sb.length() - line.length();
-			sb.setSpan(new android.text.style.ForegroundColorSpan(
-					(problem ? Theme.err : Theme.text2)), start, sb.length(),
-					android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-			sb.append('\n');
-		}
-		if (!any) {
-			sb.append(getString(R.string.no_logs));
-		}
-		return sb;
-	}
-
-	private int countProblems(String[] lines) {
-		int n = 0;
-		for (String l : lines) {
-			if (!l.trim().isEmpty() && isProblem(l)) {
-				n++;
-			}
-		}
-		return n;
-	}
-
-	private static boolean isProblem(String line) {
-		String l = line.toLowerCase(java.util.Locale.ROOT);
-		return l.contains("error") || l.contains("fatal") || l.contains("panic")
-				|| l.contains("warn") || l.contains("failed") || l.contains("denied");
-	}
-
-	private static boolean isTimestamp(String s) {
-		if (s.length() < 19) {
-			return false;
-		}
-		// Accept both the daemon's RFC3339 ("2026-11-07T13:13:47") and the
-		// module scripts' classic ("2026/11/07 13:13:47"). Only the date
-		// separator differs; HH:MM:SS sits at the same offsets.
-		boolean dateOk = s.charAt(4) == '/' && s.charAt(7) == '/'
-				|| s.charAt(4) == '-' && s.charAt(7) == '-';
-		boolean sepOk = s.charAt(10) == ' ' || s.charAt(10) == 'T';
-		return Character.isDigit(s.charAt(0)) && dateOk && sepOk
-				&& s.charAt(13) == ':' && s.charAt(16) == ':';
 	}
 
 	private void doLogin() {

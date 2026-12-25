@@ -187,7 +187,7 @@ final class Api {
 	}
 
 	/**
-	 * Download, install and health-check a new daemon, rolling back on failure.
+	 * Download, install and start a new daemon, rolling back on startup failure.
 	 *
 	 * <p>Genuinely slow: a binary download, a daemon restart and a settle
 	 * window. It gets its own budget so the short read timeout does not kill it
@@ -195,16 +195,6 @@ final class Api {
 	 */
 	static JSONObject update() throws Exception {
 		return call(600_000, "update");
-	}
-
-	/** Restore the previous daemon. Also restarts and health-checks. */
-	static JSONObject rollback() throws Exception {
-		return call(150_000, "rollback");
-	}
-
-	static String logs(int lines) throws Exception {
-		JSONObject o = call("logs", String.valueOf(lines));
-		return o.optString("log", "");
 	}
 
 	static JSONObject login() throws Exception {

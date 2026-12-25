@@ -69,6 +69,8 @@ const (
 	failedReceipt receipt = iota
 	writtenReceipt
 	acceptedReceipt
+	cancelledReceipt
+	unconfirmedReceipt
 )
 
 type job struct {
@@ -77,6 +79,8 @@ type job struct {
 	done       chan struct{}
 	result     receipt
 	finished   time.Time
+	ctx        context.Context
+	cancel     context.CancelFunc
 }
 type queue struct {
 	sync.Mutex
@@ -141,10 +145,8 @@ func (q *queue) enqueue(data []byte, send func(*job) receipt) string {
 	if len(data) < 42 || binary.BigEndian.Uint16(data) != 32 {
 		return "invalid"
 	}
-	for _, c := range data[2:34] {
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
-			return "invalid"
-		}
+	if !transferID(string(data[2:34])) {
+		return "invalid"
 	}
 	n := int(binary.BigEndian.Uint16(data[34:]))
 	if n < 1 || n > 96 || len(data) < 40+n || int(binary.BigEndian.Uint32(data[36+n:])) != len(data)-40-n || !valid(data[40+n:]) {
@@ -164,6 +166,35 @@ func (q *queue) enqueue(data []byte, send func(*job) receipt) string {
 	if len(q.pending) >= 8 {
 		return "busy"
 	}
+	q.trim()
+	id := string(data[2:34])
+	ctx, cancel := context.WithCancel(context.Background())
+	j := &job{id: id, target: string(data[36 : 36+n]), text: data[40+n:], done: make(chan struct{}), ctx: ctx, cancel: cancel}
+	q.history[id] = j
+	q.pending = append(q.pending, j)
+	if len(q.pending) == 1 {
+		go q.deliver(j, send)
+	}
+	return "queued"
+}
+func (q *queue) deliver(j *job, send func(*job) receipt) {
+	for {
+		result := send(j)
+		q.Lock()
+		q.finish(j, result)
+		q.pending[0] = nil
+		q.pending = q.pending[1:]
+		if len(q.pending) == 0 {
+			q.Unlock()
+			return
+		}
+		j = q.pending[0]
+		q.Unlock()
+	}
+}
+
+// Called with the queue locked. Keep only bounded, recent outcomes/tombstones.
+func (q *queue) trim() {
 	var oldest *job
 	for k, prev := range q.history {
 		if prev.finished.IsZero() {
@@ -180,32 +211,50 @@ func (q *queue) enqueue(data []byte, send func(*job) receipt) string {
 	if len(q.history) >= 64 && oldest != nil {
 		delete(q.history, oldest.id)
 	}
-	id := string(data[2:34])
-	j := &job{id: id, target: string(data[36 : 36+n]), text: data[40+n:], done: make(chan struct{})}
-	q.history[id] = j
-	q.pending = append(q.pending, j)
-	if len(q.pending) == 1 {
-		go q.deliver(j, send)
-	}
-	return "queued"
 }
-func (q *queue) deliver(j *job, send func(*job) receipt) {
-	for {
-		result := send(j)
-		q.Lock()
-		j.text = nil
-		j.result = result
-		j.finished = time.Now()
-		close(j.done)
-		q.pending[0] = nil
-		q.pending = q.pending[1:]
-		if len(q.pending) == 0 {
-			q.Unlock()
-			return
-		}
-		j = q.pending[0]
-		q.Unlock()
+
+func (q *queue) finish(j *job, result receipt) {
+	if j.cancel != nil {
+		j.cancel()
 	}
+	j.text = nil
+	j.result = result
+	j.finished = time.Now()
+	close(j.done)
+}
+
+func (q *queue) cancel(id string) string {
+	if !transferID(id) {
+		return "invalid"
+	}
+	q.Lock()
+	if q.history == nil {
+		q.history = make(map[string]*job)
+	}
+	j := q.history[id]
+	if j == nil {
+		// The cancel may arrive before the corresponding enqueue frame.
+		q.trim()
+		j = &job{id: id, done: make(chan struct{})}
+		q.history[id] = j
+		q.finish(j, cancelledReceipt)
+	} else if j.finished.IsZero() {
+		if j.cancel != nil {
+			j.cancel()
+		}
+		// pending[0] belongs to the active sender; remove only waiting jobs.
+		for i := 1; i < len(q.pending); i++ {
+			if q.pending[i] == j {
+				copy(q.pending[i:], q.pending[i+1:])
+				q.pending[len(q.pending)-1] = nil
+				q.pending = q.pending[:len(q.pending)-1]
+				q.finish(j, cancelledReceipt)
+				break
+			}
+		}
+	}
+	q.Unlock()
+	return q.status(id)
 }
 
 func receiveText(c io.Writer, r *bufio.Reader, h, id, ip string, commit func([]byte) bool) {
@@ -226,12 +275,25 @@ func receiveText(c io.Writer, r *bufio.Reader, h, id, ip string, commit func([]b
 	}
 }
 
-func sendText(c io.ReadWriter, id, ip string, text []byte, authorized func() bool) receipt {
-	r := bufio.NewReader(c)
-	if _, e := io.WriteString(c, clipPrefix(id, ip)+strconv.Itoa(len(text))+"\r\n\r\n"); e != nil || header(r) != ready || !authorized() {
+func sendText(ctx context.Context, c io.ReadWriter, id, ip string, text []byte, authorized func() bool) receipt {
+	beforeBody := func() receipt {
+		if ctx.Err() == context.Canceled {
+			return cancelledReceipt
+		}
 		return failedReceipt
 	}
+	if ctx.Err() != nil {
+		return beforeBody()
+	}
+	r := bufio.NewReader(c)
+	if _, e := io.WriteString(c, clipPrefix(id, ip)+strconv.Itoa(len(text))+"\r\n\r\n"); e != nil ||
+		header(r) != ready || !authorized() || ctx.Err() != nil {
+		return beforeBody()
+	}
 	if _, e := c.Write(text); e != nil {
+		if ctx.Err() == context.Canceled {
+			return unconfirmedReceipt
+		}
 		return failedReceipt
 	}
 	switch header(r) {
@@ -240,6 +302,9 @@ func sendText(c io.ReadWriter, id, ip string, text []byte, authorized func() boo
 	case accepted:
 		return acceptedReceipt
 	default:
+		if ctx.Err() == context.Canceled {
+			return unconfirmedReceipt
+		}
 		return failedReceipt
 	}
 }
@@ -266,4 +331,26 @@ func streamChanges(ctx context.Context, events <-chan struct{}, window time.Dura
 			return
 		}
 	}
+}
+
+// json.Encoder writes each complete dashboard document in one Write call.
+// Keep just the last successful frame per subscriber, so traffic-only or
+// duplicate daemon notifications don't cross the root pipe.
+type distinctWriter struct {
+	dst  io.Writer
+	last []byte
+}
+
+func (w *distinctWriter) Write(p []byte) (int, error) {
+	if bytes.Equal(w.last, p) {
+		return len(p), nil
+	}
+	n, err := w.dst.Write(p)
+	if err == nil && n != len(p) {
+		err = io.ErrShortWrite
+	}
+	if err == nil {
+		w.last = append(w.last[:0], p...)
+	}
+	return n, err
 }

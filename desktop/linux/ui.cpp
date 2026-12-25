@@ -1131,31 +1131,6 @@ void buildWindow(Core& core,const char* driveHelper) {
     adw_application_window_add_breakpoint(ADW_APPLICATION_WINDOW(window),navCompact);
     setCompact(core,false,page);setNavigationCompact(core,false);
 
-    auto* keys=gtk_event_controller_key_new();
-    g_signal_connect(keys,"key-pressed",G_CALLBACK(+[](GtkEventControllerKey*,guint key,guint,GdkModifierType mods,gpointer data)->gboolean{
-        auto& c=*static_cast<Core*>(data);
-        if((mods & gtk_accelerator_get_default_mod_mask())==GDK_CONTROL_MASK && key>=GDK_KEY_1 && key<GDK_KEY_1+ui::pageCount){
-            auto stack=GTK_STACK(g_object_get_data(G_OBJECT(c.window),"tn-workspace-stack"));
-            gtk_stack_set_visible_child_name(stack,ui::pageKeys[key-GDK_KEY_1]);return TRUE;
-        }
-        if(key==GDK_KEY_F6){
-            auto* focus=gtk_window_get_focus(c.window);
-            auto* stack=GTK_STACK(g_object_get_data(G_OBJECT(c.window),"tn-workspace-stack"));
-            if(focus&&(gtk_widget_is_ancestor(focus,c.sidebar)||focus==c.refreshButton)){
-                auto* content=gtk_stack_get_visible_child(stack);
-                if(!gtk_widget_child_focus(content,GTK_DIR_TAB_FORWARD))gtk_widget_grab_focus(c.refreshButton);
-            }else{
-                const char* name=gtk_stack_get_visible_child_name(stack);int active=0;
-                for(int i=0;i<ui::pageCount;++i)if(name&&!strcmp(name,ui::pageKeys[i]))active=i;
-                gtk_widget_grab_focus(c.navButtons[active]);
-            }
-            return TRUE;
-        }
-        if(key!=GDK_KEY_F5)return FALSE;
-        static_cast<Core*>(data)->refreshAll();return TRUE;
-    }),&core);
-    gtk_event_controller_set_propagation_phase(keys,GTK_PHASE_CAPTURE);
-    gtk_widget_add_controller(window,keys);
     core.applyNetworkUi();
     core.applySettingsUi();
 }

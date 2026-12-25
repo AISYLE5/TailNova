@@ -44,7 +44,6 @@
 
 	<!-- send -->
 	<string name="send_files">Choose files</string>
-	<string name="send_folder">Choose folder</string>
 	<string name="send_to">Send to %1$s</string>
 	<string name="send_to_n">Send to %1$d devices</string>
 	<string name="send">Send</string>
@@ -57,12 +56,27 @@
 	<string name="clear">Clear</string>
 	<string name="no_peers_short">No devices online</string>
 	<string name="send_progress_title">Sending</string>
+	<string name="send_cancel">Cancel send</string>
+	<string name="send_cancelling">Cancelling…</string>
+	<string name="send_cancelled">Sending stopped</string>
+	<string name="send_confirming">Waiting for confirmation…</string>
+	<string name="send_progress_target">%1$s → %2$s</string>
+	<string name="send_progress_counts">File %1$d/%2$d · Confirmed %3$d/%4$d</string>
+	<string name="send_progress_bytes">%1$s / %2$s · %3$d%%</string>
+	<string name="send_result_counts">Confirmed %1$d/%2$d · Failed %3$d\nUnconfirmed %4$d · Not sent %5$d</string>
+	<string name="send_uncertain_hint">Delivery of an unconfirmed item may already have completed. Check the recipient before resending.</string>
+	<string name="send_speed">%1$s/s</string>
+	<string name="send_background">Continue in background</string>
+	<string name="send_view_progress">View sending progress</string>
+	<string name="send_notification_channel">Sending</string>
+	<string name="send_notification_desc">Progress and controls for active transfers</string>
+	<string name="send_background_unavailable">Could not start background sending. Try again while TailNova is open.</string>
 	<string name="send_done">Sent</string>
 	<string name="send_progress_staging">Preparing…</string>
-	<string name="send_progress_current">%1$d of %2$d  ·  %3$s → %4$s</string>
+
 	<string name="sent_summary">%1$d file(s) to %2$d device(s)</string>
 	<string name="send_fail_title">Could not send</string>
-	<string name="send_fail_sub">%1$d of %2$d files delivered</string>
+
 	<string name="send_no_files">No file could be read. Try picking it again.</string>
 	<string name="no_picker">No file picker available</string>
 
@@ -77,7 +91,6 @@
 
 	<!-- settings -->
 	<string name="connectivity">Connectivity</string>
-	<string name="backend">Backend</string>
 	<string name="tailnet">Tailnet</string>
 	<string name="services">Services</string>
 	<string name="t_accept_routes">Accept routes</string>
@@ -86,10 +99,9 @@
 	<string name="daemon_stopped_note">Start the daemon from the System tab to change these.</string>
 
 	<!-- system -->
-	<string name="daemon">Daemon</string>
-	<string name="restart">Restart daemon</string>
-	<string name="service">Run tailscaled</string>
-	<string name="service_sub">Start or stop the Tailscale daemon</string>
+	<string name="restart">Restart service</string>
+	<string name="service">Tailscale service</string>
+	<string name="service_sub">Start or stop the Tailscale service</string>
 	<string name="sign_in">Sign in</string>
 	<string name="already_signed_in">Already signed in</string>
 	<string name="account">Account</string>
@@ -110,21 +122,10 @@
 	<string name="install_update">Update to %1$s</string>
 	<string name="update_available">%1$s is available</string>
 	<string name="update_check_hint">Look for a newer tailscaled</string>
-	<string name="supervisor">Supervisor</string>
 	<string name="link_direct">direct</string>
 	<string name="update_done">Updated %1$s to %2$s</string>
 	<string name="update_unchanged">Already on %1$s. Nothing to do.</string>
-	<string name="rollback">Roll back to previous version</string>
-	<string name="rollback_confirm">Restore the previous tailscaled binary?</string>
-	<string name="logs">Daemon log</string>
-	<string name="no_logs">Nothing logged yet.</string>
-	<string name="log_lines">%1$d lines</string>
-	<string name="log_copied">Log copied</string>
-	<string name="close">Close</string>
-	<string name="filter_all">All</string>
-	<string name="filter_problems">Problems</string>
 
-	<string name="about">About</string>
 	<string name="credits_body">TailNova is maintained by aisyle5. The Tailscale daemon builds on upstream Tailscale with the Android port (kxxt) by paras-moharle.\n\nModule: Magisk-Tailscaled, originally by anasfanani.\nDaemon interface: Tailscale, Inc.\n\nTailscale is a trademark of Tailscale Inc. This app is not affiliated with them.</string>
 	<string name="github_link">Project on GitHub</string>
 
@@ -173,7 +174,6 @@
 	<string name="folder_unavailable">App unavailable. Choose another app in Open with.</string>
 	<string name="folder_picker">%1$s</string>
 	<string name="receive_open">Open receive folder</string>
-	<string name="logs_sub">Only needed when something goes wrong</string>
 	<string name="wireless_adb_switch">Wireless debugging</string>
 	<string name="wireless_adb_on_toast">Wireless debugging is on</string>
 	<string name="wireless_adb_off_toast">Wireless debugging is off</string>
@@ -212,13 +212,6 @@
 	<string name="t_webclient_sub">Serve a small web interface from this device on port 5252</string>
 
 	<string name="sd_card">SD card</string>
-	<string name="backend_start">Starting</string>
-	<string name="backend_login">NeedsLogin</string>
-	<string name="backend_auth">NeedsMachineAuth</string>
-	<string name="backend_run">Running</string>
-	<string name="backend_stop">Stopped</string>
-	<string name="backend_none">NoState</string>
-	<string name="backend_use">InUseOtherUser</string>
 	<string name="unknown_error">Unknown error</string>
 	<string name="err_limit">Rate limited, try again later</string>
 	<string name="err_timeout">Command timed out</string>
@@ -234,13 +227,14 @@
 	<string name="clip_paste">Paste</string>
 	<string name="clip_empty">No readable content on the clipboard</string>
 	<string name="clip_choose">Select one online Android, Windows or Linux device on the same account</string>
-	<string name="clip_queued">Text queued. You can close TailNova.</string>
+	<string name="clip_queued">Text queued. Waiting for recipient confirmation.</string>
 	<string name="clip_busy">The text send queue is full. Try again shortly.</string>
 	<string name="clip_failed">Delivery unconfirmed. Check the recipient and Tailscale TCP port 43821.</string>
 	<string name="clip_size">Enter 1 to 262144 UTF-8 bytes without NUL</string>
 	<string name="clip_result">Text copied to the recipient’s clipboard</string>
 	<string name="clip_accepted">Text accepted by the recipient</string>
 	<string name="bypass_title">Bypass rules</string>
+	<string name="bypass_summary">Choose an interface for matching traffic</string>
 	<string name="bypass_empty_title">No bypass rules yet</string>
 	<string name="bypass_loading">Reading local rules…</string>
 	<string name="bypass_read_failed">Could not load bypass rules</string>
@@ -283,22 +277,14 @@
 	<string name="link_peer">Peer relay</string>
 	<string name="link_idle">Idle</string>
 	<string name="link_unknown">Unknown path</string>
-	<string name="health_title">Network health</string>
-	<string name="health_ok">Normal</string>
-	<string name="health_api">LocalAPI unavailable</string>
-	<string name="health_tun">TUN down</string>
-	<string name="health_v4">IPv4 route missing</string>
-	<string name="health_v6">IPv6 route missing</string>
-	<string name="health_pending">Not connected</string>
 	<string name="p1_unpublished">No daemon release published yet</string>
 	<string name="p1_feed_invalid">Invalid release feed</string>
 	<string name="p1_feed_unreachable">Release feed unreachable</string>
 	<string name="p1_download_failed">Download failed</string>
 	<string name="p1_checksum_failed">Checksum verification failed</string>
-	<string name="p1_no_backup">No previous daemon backup</string>
 	<string name="p1_update_busy">Another update is running</string>
 	<string name="p1_rollback_failed">Rollback failed</string>
-	<string name="p1_rolled_back">Health check failed. Previous version restored.</string>
+	<string name="p1_rolled_back">The new core could not start. Previous version restored.</string>
 	<string name="p1_failed_update">Update failed</string>
     <string name="taildrive_group">Taildrive</string>
     <string name="drive_copy_link">Copy WebDAV link</string>

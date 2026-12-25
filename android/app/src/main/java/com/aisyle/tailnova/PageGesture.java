@@ -36,6 +36,18 @@ final class PageGesture {
 		return Math.max(0f, (y - this.y - slop) * 0.5f);
 	}
 
+	/** Continuous resistance after the trigger, with a bounded extra stretch. */
+	static float pullOffset(float distance, float trigger) {
+		float d = Math.max(0f, distance);
+		if (trigger <= 0f || d <= trigger) return d;
+		float extra = d - trigger, limit = trigger * 0.45f;
+		return trigger + limit * (extra / (extra + limit));
+	}
+
+	static float pullProgress(float distance, float trigger) {
+		return trigger <= 0f ? 0f : Math.max(0f, Math.min(1f, distance / trigger));
+	}
+
 	int swipe(float x, float threshold) {
 		if (mode != Mode.SWIPE || Math.abs(x - this.x) <= threshold) return 0;
 		return x < this.x ? 1 : -1;
