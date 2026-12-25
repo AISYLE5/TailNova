@@ -26,7 +26,7 @@ prepare_binaries() {
 	local feed version asset base
 	[ -s "$stage/tn-guard" ] || return 1
 	if [ ! -s "$stage/tailscaled" ]; then
-		feed="$(ts_fetch "https://raw.githubusercontent.com/$TS_BIN_REPO/main/feeds/tailscaled-update.json")" || return 1
+		feed="$(ts_fetch "https://raw.githubusercontent.com/$TS_BIN_REPO/main/feeds/android-core-update.json")" || return 1
 		version="$(printf '%s' "$feed" | feed_version "$TS_BIN_REPO")" || return 1
 		base="https://github.com/$TS_BIN_REPO/releases/download/v$version-android"
 		asset="tailscale_${version}_arm64.tgz"

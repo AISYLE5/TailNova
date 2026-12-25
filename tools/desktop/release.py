@@ -1,6 +1,7 @@
 """Prepare core-only assets locally. Does not commit, contact GitHub, or publish."""
 import argparse
 import json
+import re
 from pathlib import Path
 import shutil
 import sys
@@ -19,6 +20,70 @@ def revision(n):
     return n
 def key(system, arch): return f"{system}-{arch}"
 def asset(system, arch): return "tailnova-core-"+key(system,arch)+".zip"
+def published_identity(public):
+    if not isinstance(public, dict) or type(public.get("schema")) is not int or public["schema"] != 1 or public.get("repo") != REPO:
+        raise ValueError("Invalid public desktop core feed identity")
+    if public.get("status") == "unpublished":
+        return None
+    if public.get("status") != "published" or type(public.get("revision")) is not int:
+        raise ValueError("Invalid public desktop core release")
+    assets = public.get("assets")
+    if not isinstance(assets, dict) or set(assets) != {key(*target) for target in TARGETS}:
+        raise ValueError("Incomplete public desktop core assets")
+    for item in assets.values():
+        if (not isinstance(item, dict) or type(item.get("size")) is not int
+                or not 0 < item["size"] <= RELEASE_LIMIT
+                or not isinstance(item.get("sha256"), str) or not re.fullmatch(r"[a-f0-9]{64}", item["sha256"])):
+            raise ValueError("Invalid public desktop core asset")
+    return (version_tuple(public["version"]), revision(public["revision"]))
+
+def needs_candidate(version, rev, public):
+    requested = (version_tuple(version), revision(rev))
+    current = published_identity(public)
+    return current is None or requested > current
+
+def needs_upstream_candidate(upstream, locked, public):
+    # Never downgrade the reviewed build lock. A previously unpublished
+    # release of the currently locked version still needs publication.
+    current = version_tuple(locked)
+    available = needs_candidate(upstream, 1, public)
+    return available and version_tuple(upstream) >= current
+
+def pointer(candidate_path, public_path, advance=False):
+    candidate = json.loads(candidate_path.read_text("utf8"))
+    if published_identity(candidate) is None:
+        raise ValueError("Candidate is not a verified release")
+    public = json.loads(public_path.read_text("utf8"))
+    needed = needs_candidate(candidate["version"], candidate["revision"], public)
+    if needed and advance:
+        public_path.write_bytes(candidate_path.read_bytes())
+    return "newer" if needed else "covered"
+
+def check_release(candidate_path, remote, stage):
+    candidate = json.loads(candidate_path.read_text("utf8"))
+    if published_identity(candidate) is None:
+        raise ValueError("Invalid release candidate")
+    tag = f"desktop-core-v{candidate['version']}-r{candidate['revision']}"
+    if remote.get("tag_name") != tag or type(remote.get("draft")) is not bool or remote.get("prerelease") is not False:
+        raise ValueError("Existing release identity differs from candidate")
+    if stage == "published" and remote["draft"]:
+        raise ValueError("Release is still a draft")
+    expected = {asset(*target): candidate["assets"][key(*target)] for target in TARGETS}
+    expected[candidate_path.name] = {"size": candidate_path.stat().st_size, "sha256": digest(candidate_path)}
+    seen = set()
+    for item in remote["assets"]:
+        name = item["name"]
+        if name not in expected or name in seen:
+            raise ValueError(f"Unexpected or duplicate release asset: {name}")
+        want = expected[name]
+        if item.get("state") != "uploaded" or item.get("size") != want["size"] or item.get("digest") != "sha256:" + want["sha256"]:
+            raise ValueError(f"Existing release asset differs: {name}; use a new revision instead of replacing assets")
+        seen.add(name)
+    missing = sorted(set(expected) - seen)
+    if missing and (stage != "missing" or not remote["draft"]):
+        raise ValueError(f"Incomplete release: {', '.join(missing)}")
+    return missing
+
 def build(system,arch,rev,out):
     revision(rev)
     seed=prepare(system,arch); meta=json.loads((seed/"seed.json").read_text("utf8")); meta["revision"]=rev
@@ -59,6 +124,11 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(); s=p.add_subparsers(dest="cmd",required=True)
     b=s.add_parser("build"); b.add_argument("system");b.add_argument("arch");b.add_argument("revision",type=int);b.add_argument("out",type=Path)
     f=s.add_parser("feed");f.add_argument("version");f.add_argument("revision",type=int);f.add_argument("out",type=Path)
+    c=s.add_parser("pointer"); c.add_argument("stage",choices=("plan","advance")); c.add_argument("candidate",type=Path); c.add_argument("public",type=Path)
+    r=s.add_parser("check-release"); r.add_argument("stage",choices=("missing","complete","published")); r.add_argument("candidate",type=Path); r.add_argument("remote",type=Path)
     a=p.parse_args()
     if a.cmd=="build":build(a.system,a.arch,a.revision,a.out)
-    else:feed(a.version,a.revision,a.out)
+    elif a.cmd=="feed":feed(a.version,a.revision,a.out)
+    elif a.cmd=="pointer":print(pointer(a.candidate,a.public,a.stage=="advance"))
+    else:
+        for name in check_release(a.candidate,json.loads(a.remote.read_text("utf8")),a.stage):print(name)

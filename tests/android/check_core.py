@@ -16,6 +16,7 @@ MAX_BINARY = 128 * 1024 * 1024
 MAX_ARCHIVE = MAX_BINARY + 1024 * 1024
 MAX_METADATA = 16 * 1024
 CORE_ENTRY = "tailscale/bin/tailscaled-arm64"
+CORE_FEED_PATH = b"/main/feeds/android-core-update.json"
 LINKER = b"/system/bin/linker64\0"
 VERSION = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2,3}"
 ELF_HEADER = struct.Struct("<16sHHIQQQIHHHHHH")
@@ -141,6 +142,8 @@ def check(directory, module=None, seed=None):
     check_android_elf(binary, "tailscaled")
     if b"TailNova-ABI-4" not in binary or long_version.encode("ascii") not in binary:
         raise ValueError("Core ABI or embedded longVersion mismatch")
+    if CORE_FEED_PATH not in binary:
+        raise ValueError("Core does not use the current Android update feed")
     if module is not None and module_core(module) != binary:
         raise ValueError("Full module core differs from release core")
     if seed is not None and read_bounded(seed, MAX_BINARY) != binary:

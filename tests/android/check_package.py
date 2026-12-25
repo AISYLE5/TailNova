@@ -4,7 +4,7 @@ import re
 import sys
 from zipfile import ZipFile
 
-from check_core import check_android_elf
+from check_core import CORE_FEED_PATH, check_android_elf
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = set((ROOT / "tools/android/module-files.txt").read_text("utf-8").splitlines())
@@ -45,6 +45,11 @@ def check(path, expected):
     module_id = [line for line in files["module.prop"].splitlines() if line.startswith(b"id=")]
     if module_id != [b"id=tailnova"]:
         raise ValueError("Unexpected module ID")
+    update_json = [line for line in files["module.prop"].splitlines() if line.startswith(b"updateJson=")]
+    if update_json != [b"updateJson=https://raw.githubusercontent.com/AISYLE5/TailNova/main/feeds/android-module-update.json"]:
+        raise ValueError("Unexpected Android module update feed")
+    if CORE_FEED_PATH not in files["customize.sh"]:
+        raise ValueError("Module does not use the current Android core update feed")
 
     guard = files["tailscale/bin/tn-guard-arm64"]
     check_android_elf(guard, "tn-guard")
@@ -70,6 +75,7 @@ def check(path, expected):
             b"com.aisyle.tailnova.RECEIVED",
             b"/data/adb/modules/tailnova/disable",
             b"TailNova-ABI-4",
+            CORE_FEED_PATH,
             b"tailscale.com/drive/driveimpl.(*FileSystemForLocal).HandleConn",
             b"tailscale.com/feature/tailnova.networkDocument",
         )

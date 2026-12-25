@@ -132,7 +132,7 @@ def read_module_core():
                                 "运行 tools/android/core/build-binaries.sh，或用 TS_ANDROID_CORE 指向已核验的核心。")
     data = arm64(source)
     required = (b"TailNova-ABI-4", b"tailscale.com/drive/driveimpl.(*FileSystemForLocal).HandleConn",
-                b"tailscale.com/feature/tailnova.networkDocument")
+                b"tailscale.com/feature/tailnova.networkDocument", b"/main/feeds/android-core-update.json")
     missing = [s for s in required if s not in data]
     if missing:
         raise ValueError(f"Android 核心 {source} 缺少 {', '.join(m.decode() for m in missing)}。"

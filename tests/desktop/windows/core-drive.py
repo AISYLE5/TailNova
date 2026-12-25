@@ -8,7 +8,7 @@ import subprocess as sp
 from support import ROOT, diagnostic_directory
 
 go = os.environ.get("GO") or shutil.which("go") or str(ROOT / "build/toolchain/go/bin/go.exe")
-lock = json.loads((ROOT / "feeds/desktop-core.json").read_text("utf8"))
+lock = json.loads((ROOT / "desktop/core-lock.json").read_text("utf8"))
 arch = "arm64" if "ARM64" in (
     os.environ.get("PROCESSOR_ARCHITECTURE"), os.environ.get("PROCESSOR_ARCHITEW6432")
 ) else "amd64"

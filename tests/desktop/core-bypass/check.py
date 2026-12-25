@@ -49,7 +49,7 @@ def offline_env():
 
 
 def cached_source(go):
-    pin = json.loads((ROOT / "feeds/desktop-core.json").read_text("utf8"))
+    pin = json.loads((ROOT / "desktop/core-lock.json").read_text("utf8"))
     meta = json.loads(subprocess.check_output([str(go), "mod", "download", "-json", "tailscale.com@v" + pin["version"]], cwd=ROOT, env=offline_env()))
     if meta.get("Version") != "v" + pin["version"] or meta.get("Sum") != pin["moduleSum"]:
         raise ValueError("Pinned Tailscale module version/checksum mismatch")

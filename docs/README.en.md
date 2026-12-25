@@ -11,7 +11,7 @@ Android requires a rooted ARM64 device running Android 8.0 or later. Install the
 | Download | Purpose |
 | --- | --- |
 | `TailNova-<version>-full.zip` | Full Android module, with no additional downloads required during installation |
-| `TailNova-<version>.zip` | Lightweight Android module, includes the APK and requires an [online download](../feeds/tailscaled-update.json) during installation |
+| `TailNova-<version>.zip` | Lightweight Android module, includes the APK and requires an [online download](../feeds/android-core-update.json) during installation |
 | `TailNova-<version>.apk` | Standalone Android app installer, requires the matching module |
 | `TailNova-<version>-amd64.exe` | Windows x86-64 installer for 64-bit devices with Intel or AMD processors (common) |
 | `TailNova-<version>-arm64.exe` | Windows ARM64 installer for 64-bit ARM devices |

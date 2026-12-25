@@ -1,8 +1,11 @@
 name: desktop-core-update
-# Read-only CI. These are build artifacts, not public Releases or channel changes.
+# Build and verify privately; publish only after every target passes.
 on:
   release:
     types: [published]
+  schedule:
+    # 00:00 Beijing time (UTC+8).
+    - cron: '0 16 * * *'
   workflow_dispatch:
     inputs:
       version:
@@ -12,10 +15,98 @@ on:
         description: 'Packaging revision within this upstream version'
         default: '1'
         required: true
+      publish:
+        description: 'Publish the verified core release and advance the update feed'
+        type: boolean
+        default: true
 permissions: {contents: read}
 jobs:
-  build:
+  prepare:
     if: github.event_name != 'release' || (!github.event.release.prerelease && !startsWith(github.event.release.tag_name, 'desktop-core-') && !endsWith(github.event.release.tag_name, '-android'))
+    runs-on: ubuntu-24.04
+    outputs:
+      needed: ${{ steps.gate.outputs.needed }}
+      version: ${{ steps.lock.outputs.version }}
+      revision: ${{ steps.lock.outputs.revision }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Decide whether an automatic candidate is needed
+        id: gate
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          needed=true
+          requested="${INPUT_VERSION:-}"
+          if [ "$EVENT" = schedule ]; then
+            url=$(curl --retry 2 --max-time 30 -fsSL -o /dev/null -w '%{url_effective}' \
+              https://github.com/tailscale/tailscale/releases/latest)
+            tag="${url##*/}"
+            [[ "$tag" =~ ^v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$ ]] || { echo "Invalid stable upstream tag" >&2; exit 1; }
+            requested="${tag#v}"
+            needed=$(python3 - "$requested" <<'PY'
+          import json, sys
+          from tools.desktop.release import needs_upstream_candidate
+          with open("desktop/core-lock.json") as lock, open("feeds/desktop-core-update.json") as public:
+              print(str(needs_upstream_candidate(sys.argv[1], json.load(lock)["version"], json.load(public))).lower())
+          PY
+            )
+          elif [ "$EVENT" = release ]; then
+            needed=$(python3 - <<'PY'
+          import json
+          from tools.desktop.release import needs_candidate
+          with open("desktop/core-lock.json") as lock, open("feeds/desktop-core-update.json") as public:
+              print(str(needs_candidate(json.load(lock)["version"], 1, json.load(public))).lower())
+          PY
+            )
+          fi
+          [[ -z "$requested" || "$requested" =~ ^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$ ]] || { echo "Invalid stable version" >&2; exit 1; }
+          {
+            echo "needed=$needed"
+            echo "requested=$requested"
+          } >> "$GITHUB_OUTPUT"
+          echo "Requested upstream: ${requested:-reviewed lock} (build: $needed)"
+      - uses: actions/setup-go@v5
+        if: steps.gate.outputs.needed == 'true'
+        with:
+          go-version-file: tools/android/core/go.mod
+          cache: false
+      - name: Resolve one reviewed lock and packaging revision
+        if: steps.gate.outputs.needed == 'true'
+        id: lock
+        env:
+          VERSION: ${{ steps.gate.outputs.requested }}
+          REVISION: ${{ inputs.revision || '1' }}
+        run: |
+          set -euo pipefail
+          [[ "$REVISION" =~ ^[1-9][0-9]{0,5}$ ]] || { echo "Invalid packaging revision" >&2; exit 1; }
+          locked=$(python3 -c 'import json; from tools.build_support import version_tuple; v=json.load(open("desktop/core-lock.json"))["version"]; version_tuple(v); print(v)')
+          if [ -n "$VERSION" ] && [ "$VERSION" != "$locked" ]; then
+            python3 tools/desktop/update_core.py "$VERSION" --write
+          fi
+          version=$(python3 -c 'import json; from tools.build_support import version_tuple; v=json.load(open("desktop/core-lock.json"))["version"]; version_tuple(v); print(v)')
+          {
+            echo "version=$version"
+            echo "revision=$REVISION"
+          } >> "$GITHUB_OUTPUT"
+      - name: Shared packaging and updater tests
+        if: steps.gate.outputs.needed == 'true'
+        run: |
+          set -euo pipefail
+          go -C desktop/updater test -mod=readonly -count=1 ./...
+          python3 tests/run.py packaging
+      - uses: actions/upload-artifact@v4
+        if: steps.gate.outputs.needed == 'true'
+        with:
+          name: desktop-core-lock
+          path: desktop/core-lock.json
+          if-no-files-found: error
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -32,17 +123,15 @@ jobs:
         with:
           go-version-file: tools/android/core/go.mod
           cache: false
-      - name: Test and build verified private core
+      - uses: actions/download-artifact@v4
+        with: {name: desktop-core-lock, path: desktop}
+      - name: Build verified private core
         env:
-          VERSION: ${{ inputs.version }}
-          REVISION: ${{ inputs.revision || '1' }}
+          REVISION: ${{ needs.prepare.outputs.revision }}
           SYSTEM: ${{ matrix.system }}
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          (cd desktop/updater && go test ./...)
-          python3 tests/packaging/test.py offline
-          if [ -n "$VERSION" ]; then python3 tools/desktop/update_core.py "$VERSION" --write; fi
           python3 tools/desktop/release.py build "$SYSTEM" "$ARCH" "$REVISION" dist-core
           if [ "$SYSTEM-$ARCH" = linux-amd64 ]; then
             seed=$(python3 tools/desktop/core.py linux amd64)
@@ -54,6 +143,8 @@ jobs:
           name: seed-${{ matrix.system }}-${{ matrix.arch }}
           path: dist-core/*.zip
           if-no-files-found: error
+          compression-level: 0
+
   windows-arm64-smoke:
     needs: build
     runs-on: windows-11-arm
@@ -72,12 +163,13 @@ jobs:
           if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne 'Arm64') { throw 'An ARM64 Windows runner is required' }
           if ((go env GOHOSTARCH).Trim() -ne 'arm64') { throw 'Use a native ARM64 Go toolchain' }
           $env:TAILNOVA_TEST_ARCHIVE=(Resolve-Path 'dist-core/tailnova-core-windows-arm64.zip').Path
-          go -C desktop/updater test -count=1 -v ./...
+          go -C desktop/updater test -mod=readonly -count=1 -v ./...
           Expand-Archive -LiteralPath $env:TAILNOVA_TEST_ARCHIVE -DestinationPath dist-core/unpacked
           & ./dist-core/unpacked/tailscaled.exe --version
           & ./dist-core/unpacked/tailscale.exe up --help
+
   assemble:
-    needs: [build, windows-arm64-smoke]
+    needs: [prepare, build, windows-arm64-smoke]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -86,17 +178,112 @@ jobs:
         with: {go-version-file: tools/android/core/go.mod, cache: false}
       - uses: actions/download-artifact@v4
         with: {pattern: 'seed-*', path: dist-core, merge-multiple: true}
-      - env:
-          VERSION: ${{ inputs.version }}
-          REVISION: ${{ inputs.revision || '1' }}
+      - name: Verify all target archives and the Linux update transaction
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          REVISION: ${{ needs.prepare.outputs.revision }}
         run: |
           set -euo pipefail
-          if [ -z "$VERSION" ]; then VERSION=$(jq -r .version feeds/desktop-core.json); fi
           python3 tools/desktop/release.py feed "$VERSION" "$REVISION" dist-core
           export TAILNOVA_TEST_ARCHIVE="$PWD/dist-core/tailnova-core-linux-amd64.zip"
-          (cd desktop/updater && go test -v ./...)
+          go -C desktop/updater test -mod=readonly -count=1 -v ./...
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-core-release-candidate
           path: dist-core/*
           if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: [prepare, assemble]
+    if: needs.prepare.outputs.needed == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.publish == false)
+    runs-on: ubuntu-24.04
+    permissions: {contents: write}
+    concurrency:
+      group: tailnova-core-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: feed-main
+      - uses: actions/download-artifact@v4
+        with: {name: desktop-core-release-candidate, path: dist-core}
+      - name: Check candidate against current feed
+        id: candidate
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          REVISION: ${{ needs.prepare.outputs.revision }}
+        run: |
+          set -euo pipefail
+          # Recompute the feed from the exact archives handed to publication.
+          python3 tools/desktop/release.py feed "$VERSION" "$REVISION" dist-core
+          state=$(python3 tools/desktop/release.py pointer plan dist-core/desktop-core-update.json feed-main/feeds/desktop-core-update.json)
+          publish=false
+          if [ "$state" = newer ]; then publish=true; fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "Candidate: $state (publish: $publish)"
+
+      - name: Publish and verify immutable release assets
+        if: steps.candidate.outputs.publish == 'true'
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          REVISION: ${{ needs.prepare.outputs.revision }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="desktop-core-v$VERSION-r$REVISION"
+          release_id() { gh release view "$tag" --json databaseId --jq .databaseId; }
+          if ! id=$(release_id); then
+            gh release create "$tag" --draft --latest=false --target "$GITHUB_SHA" \
+              --title "TailNova desktop core $VERSION (r$REVISION)" \
+              --notes "Verified private desktop core for Windows and Linux, AMD64 and ARM64. This release does not update the TailNova application."
+            id=$(release_id)
+          fi
+          [[ "$id" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid release ID" >&2; exit 1; }
+          remote=$(mktemp)
+          trap 'rm -f -- "$remote"' EXIT
+          load_release() { gh api "repos/$GITHUB_REPOSITORY/releases/$id" > "$remote"; }
+          load_release
+          missing=$(python3 tools/desktop/release.py check-release missing dist-core/desktop-core-update.json "$remote")
+          if [ -n "$missing" ]; then
+            mapfile -t names <<< "$missing"
+            files=()
+            for name in "${names[@]}"; do files+=("dist-core/$name"); done
+            # Never clobber an existing release asset. A changed core needs a new revision.
+            gh release upload "$tag" "${files[@]}"
+          fi
+          load_release
+          python3 tools/desktop/release.py check-release complete dist-core/desktop-core-update.json "$remote"
+          if [ "$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["draft"]).lower())' "$remote")" = true ]; then
+            gh release edit "$tag" --draft=false --latest=false
+          fi
+          load_release
+          python3 tools/desktop/release.py check-release published dist-core/desktop-core-update.json "$remote"
+
+      - name: Advance the public core feed
+        if: steps.candidate.outputs.publish == 'true'
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          REVISION: ${{ needs.prepare.outputs.revision }}
+        run: |
+          set -euo pipefail
+          git -C feed-main config user.name github-actions[bot]
+          git -C feed-main config user.email github-actions[bot]@users.noreply.github.com
+          for attempt in 1 2 3; do
+            git -C feed-main fetch --no-tags origin main
+            git -C feed-main reset --hard FETCH_HEAD
+            state=$(python3 tools/desktop/release.py pointer advance dist-core/desktop-core-update.json feed-main/feeds/desktop-core-update.json)
+            if [ "$state" != newer ]; then
+              echo "Current feed already covers $VERSION r$REVISION; leaving it unchanged."
+              exit 0
+            fi
+            git -C feed-main add feeds/desktop-core-update.json
+            git -C feed-main commit -m "desktop core $VERSION r$REVISION is the current build"
+            if git -C feed-main push origin HEAD:main; then exit 0; fi
+            echo "Publication push failed (attempt $attempt); retrying from main." >&2
+          done
+          exit 1

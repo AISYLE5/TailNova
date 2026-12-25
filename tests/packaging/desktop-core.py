@@ -93,7 +93,7 @@ class WindowsSeedTest(unittest.TestCase):
 
     def test_bypass_is_part_of_both_seed_identities(self):
         root = Path(__file__).resolve().parents[2]
-        sources = {"bypassOverlaySHA256": "feeds/desktop-bypass-overlay.json",
+        sources = {"bypassOverlaySHA256": "desktop/common/core-bypass-overlay.json",
                    "bypassSHA256": "desktop/common/core-bypass.go",
                    "bypassRouterSHA256": "desktop/common/core-bypass-router.go"}
         for system in ("windows", "linux"):
@@ -207,6 +207,71 @@ class ReleaseArchiveTest(unittest.TestCase):
                     archive.writestr(name, b"tampered" if name=="tailscale" else (seed/name).read_bytes())
             with self.assertRaisesRegex(ValueError, "invalid seed"):
                 release.feed(version, rev, out)
+
+    def test_skip_only_already_published_desktop_candidate(self):
+        public = {"schema":1,"repo":release.REPO,"status":"unpublished"}
+        self.assertTrue(release.needs_candidate("1.10.0", 1, public))
+        public.update(status="published", version="1.10.0", revision=2,
+            assets={release.key(*target):{"size":123, "sha256":"a"*64} for target in release.TARGETS})
+        self.assertFalse(release.needs_candidate("1.9.99", 9, public))
+        self.assertFalse(release.needs_candidate("1.10.0", 1, public))
+        self.assertFalse(release.needs_candidate("1.10.0", 2, public))
+        self.assertTrue(release.needs_candidate("1.10.0", 3, public))
+        self.assertTrue(release.needs_candidate("1.11.0", 1, public))
+        for malformed in (dict(public, repo="wrong/repo"), dict(public, revision=True),
+                          dict(public, assets={}), dict(public, status="unknown")):
+            with self.assertRaises(ValueError):
+                release.needs_candidate("1.10.0", 1, malformed)
+
+    def test_scheduled_candidate_only_for_new_public_release(self):
+        public = {"schema":1,"repo":release.REPO,"status":"unpublished"}
+        self.assertFalse(release.needs_upstream_candidate("1.9.99", "1.10.0", public))
+        self.assertTrue(release.needs_upstream_candidate("1.10.0", "1.10.0", public))
+        self.assertTrue(release.needs_upstream_candidate("1.11.0", "1.10.0", public))
+        public.update(status="published", version="1.11.0", revision=1,
+            assets={release.key(*target):{"size":123, "sha256":"a"*64} for target in release.TARGETS})
+        self.assertFalse(release.needs_upstream_candidate("1.11.0", "1.10.0", public))
+        self.assertTrue(release.needs_upstream_candidate("1.12.0", "1.10.0", public))
+        with self.assertRaises(ValueError):
+            release.needs_upstream_candidate("1.10.0", "1.10.0", dict(public, repo="wrong/repo"))
+
+    def test_publication_pointer_and_remote_asset_checks(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            candidate_path = root / "desktop-core-update.json"
+            public_path = root / "public.json"
+            candidate = {"schema":1,"repo":release.REPO,"status":"published","version":"1.11.0","revision":1,
+                "assets":{release.key(*target):{"size":123,"sha256":"a"*64} for target in release.TARGETS}}
+            candidate_path.write_text(json.dumps(candidate), encoding="utf8")
+            public_path.write_text(json.dumps({"schema":1,"repo":release.REPO,"status":"unpublished"}), encoding="utf8")
+            before = public_path.read_bytes()
+            self.assertEqual(release.pointer(candidate_path, public_path), "newer")
+            self.assertEqual(public_path.read_bytes(), before)
+            remote = {"tag_name":"desktop-core-v1.11.0-r1","draft":True,"prerelease":False,"assets":[]}
+            expected = {release.asset(*target): candidate["assets"][release.key(*target)] for target in release.TARGETS}
+            expected[candidate_path.name] = {"size":candidate_path.stat().st_size,"sha256":digest(candidate_path)}
+            self.assertEqual(set(release.check_release(candidate_path, remote, "missing")), set(expected))
+            with self.assertRaises(ValueError):
+                release.check_release(candidate_path, remote, "complete")
+            remote["assets"] = [{"name":n,"size":v["size"],"digest":"sha256:"+v["sha256"],"state":"uploaded"} for n,v in expected.items()]
+            self.assertEqual(release.check_release(candidate_path, remote, "complete"), [])
+            with self.assertRaises(ValueError):
+                release.check_release(candidate_path, remote, "published")
+            remote["draft"] = False
+            self.assertEqual(release.check_release(candidate_path, remote, "published"), [])
+            broken = dict(remote, assets=remote["assets"][:-1])
+            with self.assertRaises(ValueError):
+                release.check_release(candidate_path, broken, "missing")
+            broken = dict(remote, assets=[dict(remote["assets"][0],digest="sha256:"+"0"*64)]+remote["assets"][1:])
+            with self.assertRaisesRegex(ValueError,"new revision"):
+                release.check_release(candidate_path, broken, "published")
+            self.assertEqual(release.pointer(candidate_path, public_path, advance=True), "newer")
+            self.assertEqual(public_path.read_bytes(), candidate_path.read_bytes())
+            previous = public_path.read_bytes()
+            candidate["version"] = "1.10.0"
+            candidate_path.write_text(json.dumps(candidate), encoding="utf8")
+            self.assertEqual(release.pointer(candidate_path, public_path, advance=True), "covered")
+            self.assertEqual(public_path.read_bytes(), previous)
 
     def test_stable_versions_match_updater(self):
         self.assertEqual(version_tuple("1.106.7"), (1,106,7))

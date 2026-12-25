@@ -16,7 +16,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.build_support import BUILD, ROOT, digest, go_tool, version_tuple
 
-LOCK = ROOT / "feeds/desktop-core.json"
+LOCK = ROOT / "desktop/core-lock.json"
 CACHE = BUILD / "seed-bin/desktop"
 
 
@@ -75,8 +75,8 @@ def core_inputs(system):
     desktop = ROOT / "desktop"
     profiles = [
         (system + "OverlaySHA256", desktop / system / "core-overlay.json"),
-        ("cliOverlaySHA256", ROOT / "feeds/desktop-cli-overlay.json"),
-        ("bypassOverlaySHA256", ROOT / "feeds/desktop-bypass-overlay.json"),
+        ("cliOverlaySHA256", ROOT / "desktop/common/core-cli-overlay.json"),
+        ("bypassOverlaySHA256", ROOT / "desktop/common/core-bypass-overlay.json"),
     ]
     sources = [
         ("accountFlowSHA256", desktop / "common/accountflow.go", "cmd/tailscale/cli/tailnova_account.go"),

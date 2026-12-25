@@ -213,7 +213,7 @@ func maintenance(op string, expected []string) (document, error) {
 	var raw strings.Builder
 	feedCtx, stop := context.WithTimeout(ctx, 20*time.Second)
 	defer stop()
-	if fetch(feedCtx, "https://raw.githubusercontent.com/"+repository+"/main/feeds/tailscaled-update.json", &raw, 65536) != nil {
+	if fetch(feedCtx, "https://raw.githubusercontent.com/"+repository+"/main/feeds/android-core-update.json", &raw, 65536) != nil {
 		return nil, errors.New("feed-unreachable")
 	}
 	now := time.Now().Unix()

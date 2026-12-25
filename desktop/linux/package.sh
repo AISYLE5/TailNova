@@ -19,7 +19,7 @@ for tool in dpkg-deb dpkg-architecture dpkg-shlibdeps; do
     command -v "$tool" >/dev/null || { echo "$tool is required (install dpkg-dev)" >&2; exit 1; }
 done
 seed=$(python3 "$root/tools/desktop/core.py" linux "$arch")
-core_version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$root/feeds/desktop-core.json")
+core_version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$root/desktop/core-lock.json")
 # Build package metadata and executable modes on a native temporary filesystem.
 # A checkout/output directory on vboxsf or NTFS cannot represent those modes.
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/tailnova-deb.XXXXXXXX")

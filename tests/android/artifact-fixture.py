@@ -6,13 +6,17 @@ import io
 import json
 from pathlib import Path
 import struct
+import sys
 import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from check_core import CORE_ENTRY, ELF_HEADER, LINKER, PROGRAM_HEADER, check
+from check_core import CORE_ENTRY, CORE_FEED_PATH, ELF_HEADER, LINKER, PROGRAM_HEADER, check
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.android.core import feed
 
 
 VERSION = "1.2.3"
@@ -23,7 +27,7 @@ ASSET = f"tailscale_{VERSION}_arm64.tgz"
 
 def elf(machine=183, linker=LINKER, payload=None):
     if payload is None:
-        payload = b"TailNova-ABI-4\0" + LONG_VERSION.encode("ascii") + b"\0"
+        payload = b"TailNova-ABI-4\0" + LONG_VERSION.encode("ascii") + b"\0" + CORE_FEED_PATH
     offset = ELF_HEADER.size + 2 * PROGRAM_HEADER.size
     entry = offset + len(linker)
     length = entry + len(payload)
@@ -139,6 +143,11 @@ class CoreFixtures(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.verify()
 
+    def test_missing_current_update_feed(self):
+        self.write_archive(binary=elf(payload=b"TailNova-ABI-4\0" + LONG_VERSION.encode("ascii")))
+        with self.assertRaisesRegex(ValueError, "current Android update feed"):
+            self.verify()
+
     def test_mismatching_seed_and_module(self):
         seed = self.root / "seed"
         seed.write_bytes(self.binary + b"changed")
@@ -154,6 +163,74 @@ class CoreFixtures(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exactly one bounded"):
             self.verify(module=module)
 
+
+class FeedFixtures(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="tailnova-feed-fixture-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.current = self.root / "feed.json"
+        self.candidate = self.root / "latest.json"
+        self.repo = "AISYLE5/TailNova"
+        self.current.write_text(json.dumps({"repo": self.repo, "status": "unpublished"}), encoding="utf8")
+        self.make_candidate("1.10.0")
+
+    def make_candidate(self, version, commit=COMMIT):
+        self.candidate.write_text(json.dumps({"version": version, "tag": f"v{version}-android",
+            "gitCommit": commit, "longVersion": f"{version}-t{commit[:9]}",
+            "assets": {"arm64": f"tailscale_{version}_arm64.tgz"}}), encoding="utf8")
+
+    def test_first_publication_and_unchanged_timestamp(self):
+        self.assertEqual(feed.compare("1.10.0", feed.published(self.current, self.repo)), "newer")
+        self.assertEqual(feed.plan(self.candidate, self.current, self.repo)[0], "newer")
+        with patch("tools.android.core.feed.time.time", return_value=1234):
+            self.assertEqual(feed.advance(self.candidate, self.current, self.repo), "newer")
+        previous = self.current.read_bytes()
+        self.assertEqual(json.loads(previous)["publishedAtEpoch"], 1234)
+        with patch("tools.android.core.feed.time.time", return_value=5678):
+            self.assertEqual(feed.advance(self.candidate, self.current, self.repo.lower()), "same")
+        self.assertEqual(self.current.read_bytes(), previous)
+
+    def test_stale_candidate_cannot_downgrade_feed(self):
+        feed.advance(self.candidate, self.current, self.repo)
+        previous = self.current.read_bytes()
+        self.make_candidate("1.9.99")
+        self.assertEqual(feed.plan(self.candidate, self.current, self.repo)[0], "older")
+        self.assertEqual(feed.advance(self.candidate, self.current, self.repo), "older")
+        self.assertEqual(self.current.read_bytes(), previous)
+        self.make_candidate("1.11.0")
+        self.assertEqual(feed.advance(self.candidate, self.current, self.repo), "newer")
+        self.assertEqual(feed.published(self.current, self.repo)["version"], "1.11.0")
+
+    def test_same_version_different_commit_is_rejected(self):
+        feed.advance(self.candidate, self.current, self.repo)
+        previous = self.current.read_bytes()
+        self.make_candidate("1.10.0", "b" * 40)
+        with self.assertRaisesRegex(ValueError, "different upstream metadata"):
+            feed.advance(self.candidate, self.current, self.repo)
+        self.assertEqual(self.current.read_bytes(), previous)
+
+    def test_invalid_feed_fails_closed(self):
+        invalid = (b"{", b'{"repo":"some/other","status":"unpublished"}',
+            b'{"repo":"AISYLE5/TailNova","status":"unknown"}',
+            b'{"repo":"AISYLE5/TailNova","repo":"AISYLE5/TailNova","status":"unpublished"}',
+            b'{"repo":"AISYLE5/TailNova","version":"1.2.3"}', b" " * 16385)
+        for data in invalid:
+            with self.subTest(data=data[:80]):
+                self.current.write_bytes(data)
+                with self.assertRaises((ValueError, TypeError, KeyError)):
+                    feed.advance(self.candidate, self.current, self.repo)
+                self.assertEqual(self.current.read_bytes(), data)
+        self.current.unlink()
+        with self.assertRaises(FileNotFoundError):
+            feed.advance(self.candidate, self.current, self.repo)
+
+    def test_invalid_candidate_does_not_change_feed(self):
+        previous = self.current.read_bytes()
+        self.make_candidate("1.2.03")
+        with self.assertRaises(ValueError):
+            feed.advance(self.candidate, self.current, self.repo)
+        self.assertEqual(self.current.read_bytes(), previous)
 
 if __name__ == "__main__":
     unittest.main()

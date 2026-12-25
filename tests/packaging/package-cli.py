@@ -111,6 +111,10 @@ class PackageCLI(unittest.TestCase):
             stale = header + b"TailNova-ABI-4"
             valid = (stale + b"tailscale.com/drive/driveimpl.(*FileSystemForLocal).HandleConn"
                      + b"tailscale.com/feature/tailnova.networkDocument")
+            seed.write_bytes(valid)
+            with self.assertRaisesRegex(ValueError, "android-core-update.json"):
+                android.read_module_core()
+            valid += b"/main/feeds/android-core-update.json"
             seed.write_bytes(stale)
             with self.assertRaisesRegex(ValueError, "FileSystemForLocal"):
                 android.read_module_core()

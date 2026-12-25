@@ -11,7 +11,7 @@ Android 端需要已 Root 的 ARM64 设备，系统版本为 Android 8.0 或更�
 | 下载文件 | 用途 |
 | --- | --- |
 | `TailNova-<version>-full.zip` | Android 完整模块，安装时无需额外下载 |
-| `TailNova-<version>.zip` | Android 精简模块，包含 APK，安装时需[联网下载](feeds/tailscaled-update.json) |
+| `TailNova-<version>.zip` | Android 精简模块，包含 APK，安装时需[联网下载](feeds/android-core-update.json) |
 | `TailNova-<version>.apk` | Android 独立界面安装包，需与配套模块使用 |
 | `TailNova-<version>-amd64.exe` | Windows x86-64 安装包，适用于使用 Intel 或 AMD 处理器的 64 位设备（常见） |
 | `TailNova-<version>-arm64.exe` | Windows ARM64 安装包，适用于 64 位 ARM 设备 |

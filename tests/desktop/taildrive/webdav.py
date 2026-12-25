@@ -18,8 +18,8 @@ def main():
     checkout = args.checkout.resolve(strict=True)
     if not (checkout / "go.mod").read_text("utf8").startswith("module tailscale.com\n"):
         raise ValueError("Not a Tailscale checkout")
-    expected = {json.loads((ROOT / "feeds" / feed).read_text("utf8"))["version"]
-                for feed in ("desktop-core.json", "tailscaled-update.json")}
+    expected = {json.loads((ROOT / path).read_text("utf8"))["version"]
+                for path in ("desktop/core-lock.json", "feeds/android-core-update.json")}
     version = (checkout / "VERSION.txt").read_text("utf8").strip()
     if version not in expected:
         raise ValueError(f"Not a currently pinned Tailscale version: {version}")

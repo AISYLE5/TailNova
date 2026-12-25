@@ -53,6 +53,7 @@ go test -c -trimpath -tags="$BUILD_TAGS" -o "$WORKDIR/bridge.test" ./feature/tai
 go build -trimpath \
 	-tags="$BUILD_TAGS" -ldflags="$LDFLAGS" -o "$WORKDIR/tailscaled" ./cmd/tailscaled
 grep -aFq TailNova-ABI-4 "$WORKDIR/tailscaled" || exit 1
+grep -aFq '/main/feeds/android-core-update.json' "$WORKDIR/tailscaled" || exit 1
 grep -aFq 'tailscale.com/drive/driveimpl.(*FileSystemForLocal).HandleConn' "$WORKDIR/tailscaled" || exit 1
 grep -aFq 'tailscale.com/feature/tailnova.networkDocument' "$WORKDIR/tailscaled" || exit 1
 if grep -aFq 'tailscale.com/feature/tailnova.(*service).taildrive' "$WORKDIR/tailscaled"; then
