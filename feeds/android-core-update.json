@@ -1,4 +1,15 @@
 {
+  "version": "1.106.7",
+  "revision": 2,
+  "size": 10532929,
+  "sha256": "a868893f3ce1960f487a47dec26c892337e3d94d6808f7141a1844455296b27c",
+  "tag": "core",
+  "longVersion": "1.106.7-td2641f8fb",
+  "gitCommit": "d2641f8fb86254fe12d145ff57e6846603ef0257",
+  "assets": {
+    "arm64": "tailscale_1.106.7_abi1_r2_arm64.tgz"
+  },
+  "signature": "j3i8KVgejXVqa1x1USmVGiXtpPEQ52U3cliDHZi5mjU5x5B3y4yjdU/DKWYMKIzqLj1Yt8SwhCpFP7S8uBMPAw==",
   "repo": "AISYLE5/TailNova",
-  "status": "unpublished"
+  "publishedAtEpoch": 1798729702
 }
