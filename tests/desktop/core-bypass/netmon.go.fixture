@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: BSD-3-Clause
+package netmon
+
+import (
+	"net/netip"
+	"testing"
+	"time"
+)
+
+func TestTailNovaBypassRouteCallbackWithoutLinkChange(t *testing.T) {
+	m := &Monitor{ifState: &State{}, lastWall: wallTime()}
+	first := make(chan []netip.Prefix, 1)
+	second := make(chan []netip.Prefix, 1)
+	unreg := m.RegisterTailNovaRouteCallback(func(p []netip.Prefix) { first <- p })
+	removeSecond := m.RegisterTailNovaRouteCallback(func(p []netip.Prefix) { second <- p })
+	defer removeSecond()
+	prefix := netip.MustParsePrefix("203.0.113.0/24")
+	m.tailnovaRoutePending = map[netip.Prefix]bool{prefix: true}
+	// The topology callback must fire before ordinary Equal-State suppression.
+	m.handlePotentialChange(m.ifState, false)
+	for _, c := range []chan []netip.Prefix{first, second} {
+		select {
+		case p := <-c:
+			if len(p) != 1 || p[0] != prefix {
+				t.Fatal(p)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("route change lost on equal interface state")
+		}
+	}
+	unreg()
+	m.tailnovaRoutePending = map[netip.Prefix]bool{prefix: true}
+	m.handlePotentialChange(m.ifState, false)
+	select {
+	case <-second:
+	case <-time.After(time.Second):
+		t.Fatal("remaining callback lost")
+	}
+	select {
+	case <-first:
+		t.Fatal("unregistered callback invoked")
+	default:
+	}
+}

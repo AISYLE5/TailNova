@@ -1,0 +1,88 @@
+{
+  "net/netmon/netmon.go": [
+    [
+      "cbs          set.HandleSet[ChangeFunc]",
+      "cbs          set.HandleSet[ChangeFunc]\n tailnovaRouteCallbacks set.HandleSet[func([]netip.Prefix)]\n tailnovaRoutePending map[netip.Prefix]bool",
+      1
+    ],
+    [
+      "// Start starts the monitor.",
+      "// RegisterTailNovaRouteCallback reports native route/rule changes even when\n// interface addresses did not change. It shares the existing event debounce.\nfunc (m *Monitor) RegisterTailNovaRouteCallback(callback func([]netip.Prefix)) func() {\n if m.static{return func(){}}\n m.mu.Lock();h:=m.tailnovaRouteCallbacks.Add(callback);m.mu.Unlock()\n return func(){m.mu.Lock();delete(m.tailnovaRouteCallbacks,h);m.mu.Unlock()}\n}\ntype tailnovaRouteMessage struct{message;prefix netip.Prefix}\nfunc (r tailnovaRouteMessage) tailnovaRouteChanged()(netip.Prefix,bool){return r.prefix,true}\n// Start starts the monitor.",
+      1
+    ],
+    [
+      "\t\tif msg.ignore() {\n\t\t\tcontinue\n\t\t}\n\t\tm.Poll()",
+      "\t\trouteChanged:=false\n\t\tif r,ok:=msg.(interface{tailnovaRouteChanged()(netip.Prefix,bool)});ok{\n   if prefix,changed:=r.tailnovaRouteChanged();changed{\n    m.mu.Lock();routeChanged=len(m.tailnovaRouteCallbacks)>0\n    if routeChanged{\n     if m.tailnovaRoutePending==nil{m.tailnovaRoutePending=map[netip.Prefix]bool{}}\n     if len(m.tailnovaRoutePending)>=64{clear(m.tailnovaRoutePending);prefix=netip.Prefix{}}\n     if !m.tailnovaRoutePending[netip.Prefix{}]{m.tailnovaRoutePending[prefix]=true}\n    }\n    m.mu.Unlock()\n   }\n  }\n\t\tif msg.ignore()&&!routeChanged {continue}\n\t\tm.Poll()",
+      1
+    ],
+    [
+      "\toldState := m.ifState\n\ttimeJumped := shouldMonitorTimeJump",
+      "\tif len(m.tailnovaRoutePending)>0{\n  prefixes:=make([]netip.Prefix,0,len(m.tailnovaRoutePending))\n  for p:=range m.tailnovaRoutePending{prefixes=append(prefixes,p)}\n  m.tailnovaRoutePending=nil\n  for _,cb:=range m.tailnovaRouteCallbacks{go cb(prefixes)}\n }\n\toldState := m.ifState\n\ttimeJumped := shouldMonitorTimeJump",
+      1
+    ]
+  ],
+  "net/netmon/netmon_linux.go": [
+    [
+      "unix.RTMGRP_IPV4_RULE, // no IPV6_RULE in x/sys/unix",
+      "unix.RTMGRP_IPV4_RULE | (1 << (unix.RTNLGRP_IPV6_RULE-1)),",
+      1
+    ],
+    [
+      "\t\tif msg.Header.Type == unix.RTM_DELROUTE {\n\t\t\t// Just logging it for now.\n\t\t\t// (Debugging https://github.com/tailscale/tailscale/issues/643)\n\t\t\treturn unspecifiedMessage{}, nil\n\t\t}",
+      "\t\ttable:=rmsg.Attributes.Table\n\t\tif table==0 { table=uint32(rmsg.Table) }\n\t\ttailnovaChanged:=table!=52&&table!=53&&table!=255&&\n\t\t\t(!(rmsg.Protocol==242&&table>=42100&&table<42132&&rmsg.Attributes.Priority==0x544e)||msg.Header.Type==unix.RTM_DELROUTE)\n\t\tif msg.Header.Type == unix.RTM_DELROUTE {\n\t\t\tif tailnovaChanged{return tailnovaRouteMessage{unspecifiedMessage{},dst},nil}\n\t\t\treturn unspecifiedMessage{},nil\n\t\t}",
+      1
+    ],
+    [
+      "\t\treturn nrm, nil\n\tcase unix.RTM_NEWRULE:\n\t\t// Probably ourselves adding it.\n\t\treturn ignoreMessage{}, nil",
+      "\t\tif tailnovaChanged{return tailnovaRouteMessage{nrm,dst},nil}\n\t\treturn nrm,nil\n\tcase unix.RTM_NEWRULE:\n\t\tif tailnovaRuleUpdate(msg.Data,true){return tailnovaRouteMessage{ignoreMessage{},netip.Prefix{}},nil}\n\t\treturn ignoreMessage{},nil",
+      1
+    ],
+    [
+      "\t\tc.rulesDeleted.Publish(rd)\n\t\tif debugNetlinkMessages()",
+      "\t\tc.rulesDeleted.Publish(rd)\n\t\tif tailnovaRuleUpdate(msg.Data,false){return tailnovaRouteMessage{ignoreMessage{},netip.Prefix{}},nil}\n\t\tif debugNetlinkMessages()",
+      1
+    ],
+    [
+      "func netaddrIP(std net.IP) netip.Addr {",
+      "// Rule messages are not route messages: decode the actual FRA attributes,\n// including extended protocol tags, rather than assuming route attr layout.\nfunc tailnovaRuleUpdate(data []byte, add bool)bool{\n if len(data)<12{return false}\n decoder,err:=netlink.NewAttributeDecoder(data[12:]);if err!=nil{return false}\n var priority uint32\n var protocol uint8\n for decoder.Next(){switch decoder.Type(){case unix.FRA_PRIORITY:priority=decoder.Uint32();case unix.FRA_PROTOCOL:protocol=decoder.Uint8()}}\n if decoder.Err()!=nil{return false}\n switch{\n case priority==22000||priority==31000:return true\n case priority>=5236&&priority<5300||priority>=18100&&priority<18164:return !add||protocol!=242\n case priority>=18200&&priority<=18204:return !add||protocol!=243\n }\n return false\n}\nfunc netaddrIP(std net.IP) netip.Addr {",
+      1
+    ]
+  ],
+  "net/netmon/netmon_windows.go": [
+    [
+      "func (eventMessage) ignore() bool { return false }",
+      "func (eventMessage) ignore() bool { return false }\nfunc (e eventMessage) tailnovaRouteChanged()(netip.Prefix,bool){return e.tailnovaPrefix,e.eventType==\"route\"||e.eventType==\"route-interface\"}",
+      1
+    ],
+    [
+      "func (m *winMon) interfaceChanged(_ winipcfg.MibNotificationType, _ *winipcfg.MibIPInterfaceRow) {\n\tm.invalidateDefaultInterfaces()\n}",
+      "func (m *winMon) interfaceChanged(_ winipcfg.MibNotificationType,row *winipcfg.MibIPInterfaceRow) {\n\tm.invalidateDefaultInterfaces()\n\tif m.isActive()&&(row==nil||int(row.InterfaceIndex)!=tsIfProps.tsIfIndex()){go m.somethingChanged(\"route-interface\")}\n}",
+      1
+    ],
+    [
+      "func (m *winMon) routeChanged(_ winipcfg.MibNotificationType, row *winipcfg.MibIPforwardRow2) {",
+      "func (m *winMon) routeChanged(kind winipcfg.MibNotificationType, row *winipcfg.MibIPforwardRow2) {\n if row==nil {m.invalidateDefaultInterfaces();if m.isActive(){go m.somethingChanged(\"route-interface\")};return}",
+      1
+    ],
+    [
+      "\twhat := \"route\"\n\tip := row.DestinationPrefix.Prefix().Addr().Unmap()\n\tif ip.IsValid() && tsaddr.IsTailscaleIP(ip) {\n\t\twhat = \"tsroute\"\n\t}",
+      "\twhat:=\"route\"\n\tif int(row.InterfaceIndex)==tsIfProps.tsIfIndex() || row.Metric==0x544e&&row.Protocol==winipcfg.RouteProtocolNetMgmt&&kind!=winipcfg.MibDeleteInstance {\n\t\twhat=\"tsroute\"\n\t}",
+      1
+    ],
+    [
+      "\"errors\"\n\t\"strings\"",
+      "\"errors\"\n \"net/netip\"\n\t\"strings\"",
+      1
+    ],
+    [
+      "type eventMessage struct {\n\teventType string\n}",
+      "type eventMessage struct {\n eventType string\n tailnovaPrefix netip.Prefix\n}",
+      1
+    ],
+    [
+      "// start a goroutine to finish our work, to return to Windows out of this callback\n\tgo m.somethingChanged(what)\n}\n\n// somethingChanged gets called from OS callbacks whenever address or route changes.",
+      "// start a goroutine to finish our work, to return to Windows out of this callback\n go m.tailnovaWindowsEvent(eventMessage{eventType:what,tailnovaPrefix:row.DestinationPrefix.Prefix()})\n}\nfunc (m *winMon) tailnovaWindowsEvent(msg eventMessage){\n select{case <-m.ctx.Done():case m.messagec<-msg:}\n}\n// somethingChanged gets called from OS callbacks whenever address or route changes.",
+      1
+    ]
+  ]
+}

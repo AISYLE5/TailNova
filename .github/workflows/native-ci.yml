@@ -1,0 +1,96 @@
+name: native-regression
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
+permissions: {contents: read}
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, arch: amd64}
+          - {runner: ubuntu-24.04-arm, arch: arm64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with: {go-version-file: tools/android/core/go.mod, cache: false}
+      - name: Install native GTK test prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libgtk-4-dev libadwaita-1-dev libx11-dev zlib1g-dev xvfb xauth dbus-x11 dpkg-dev
+      - name: Preload verified pinned core and dependencies
+        run: python3 tools/desktop/warm_core.py
+      - name: Test source packages and actual native binaries
+        run: |
+          python3 tests/run.py packaging
+          python3 tests/run.py desktop
+
+  windows:
+    name: Windows ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: windows-2025, arch: amd64}
+          - {runner: windows-11-arm, arch: arm64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with: {go-version-file: tools/android/core/go.mod, cache: false}
+      - name: Install pinned native ARM64 LLVM-MinGW
+        if: matrix.arch == 'arm64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = 'llvm-mingw-20261215-ucrt-aarch64'
+          $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
+          Invoke-WebRequest -Uri "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$name.zip" -OutFile $zip -TimeoutSec 180
+          if ((Get-FileHash -Algorithm SHA256 $zip).Hash -ne '229e7ee3a76c1a8a1814691508bbd1671976262f7b63b9c260aeac3bad047bc6') { throw 'LLVM-MinGW digest mismatch' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $env:RUNNER_TEMP
+          "TAILNOVA_LLVM_MINGW=$env:RUNNER_TEMP\$name" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: Preload verified pinned core and dependencies
+        run: python tools/desktop/warm_core.py
+      - name: Test core, native desktop and isolated installers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if ((go env GOHOSTARCH).Trim() -ne '${{ matrix.arch }}') { throw 'Native Go toolchain required' }
+          if ('${{ matrix.arch }}' -eq 'amd64') { $env:CC='gcc'; $env:CXX='g++' }
+          python tests/run.py packaging
+          python tests/run.py desktop
+
+  android:
+    name: Android host JVM, SDK, module and Go bridge
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with: {go-version-file: tools/android/core/go.mod, cache: false}
+      - name: Ensure the pinned SDK platform is available
+        run: |
+          sdk=${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}
+          if [ ! -s "$sdk/platforms/android-34/android.jar" ]; then
+            manager=$(find "$sdk/cmdline-tools" -type f -path '*/bin/sdkmanager' -print | sort -V | tail -1)
+            test -n "$manager"
+            "$manager" --sdk_root="$sdk" 'platforms;android-34'
+          fi
+          test -s "$sdk/platforms/android-34/android.jar"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+      - name: Android logic and guarded module installation tests
+        run: |
+          python3 tests/run.py android
+          python3 tests/run.py packaging

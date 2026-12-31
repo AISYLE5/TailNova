@@ -1,0 +1,173 @@
+{
+  "cmd/tailscale/cli/get.go": [
+    [
+      "\n\t\"github.com/peterbourgon/ff/v3/ffcli\"\n\t\"tailscale.com/ipn\"\n\t\"tailscale.com/ipn/ipnstate\"\n\t\"tailscale.com/net/tsaddr\"\n\t\"tailscale.com/types/views\"\n",
+      "\n\t\"github.com/peterbourgon/ff/v3/ffcli\"\n\t\"tailscale.com/ipn\"\n\t\"tailscale.com/tnpolicy\"\n\t\"tailscale.com/ipn/ipnstate\"\n\t\"tailscale.com/net/tsaddr\"\n\t\"tailscale.com/types/views\"\n",
+      1
+    ],
+    [
+      "\t\treturn \"\"\n\tcase \"exit-node-allow-lan-access\":\n\t\treturn prefs.ExitNodeAllowLANAccess\n\tcase \"shields-up\":\n\t\treturn prefs.ShieldsUp\n\tcase \"ssh\":\n",
+      "\t\treturn \"\"\n\tcase \"exit-node-allow-lan-access\":\n\t\treturn prefs.ExitNodeAllowLANAccess\n\tcase \"tailnova-bypass-rules\":\n\t\treturn bridge.ConfigJSON(prefs.TailNovaBypassRules)\n\tcase \"shields-up\":\n\t\treturn prefs.ShieldsUp\n\tcase \"ssh\":\n",
+      1
+    ]
+  ],
+  "cmd/tailscale/cli/set.go": [
+    [
+      "\t\"tailscale.com/cmd/tailscale/cli/ffcomplete\"\n\t\"tailscale.com/feature/buildfeatures\"\n\t\"tailscale.com/ipn\"\n\t\"tailscale.com/net/netutil\"\n\t\"tailscale.com/net/tsaddr\"\n\t\"tailscale.com/safesocket\"\n",
+      "\t\"tailscale.com/cmd/tailscale/cli/ffcomplete\"\n\t\"tailscale.com/feature/buildfeatures\"\n\t\"tailscale.com/ipn\"\n\t\"tailscale.com/tnpolicy\"\n\t\"tailscale.com/net/netutil\"\n\t\"tailscale.com/net/tsaddr\"\n\t\"tailscale.com/safesocket\"\n",
+      1
+    ],
+    [
+      "\tacceptDNS                  bool\n\texitNodeIP                 string\n\texitNodeAllowLANAccess     bool\n\tshieldsUp                  bool\n\trunSSH                     bool\n\trunWebClient               bool\n",
+      "\tacceptDNS                  bool\n\texitNodeIP                 string\n\texitNodeAllowLANAccess     bool\n\ttailnovaBypassRules       string\n\tshieldsUp                  bool\n\trunSSH                     bool\n\trunWebClient               bool\n",
+      1
+    ],
+    [
+      "\tsetf.BoolVar(&setArgs.acceptRoutes, \"accept-routes\", acceptRouteDefault(goos), \"accept routes advertised by other Tailscale nodes\")\n\tsetf.BoolVar(&setArgs.acceptDNS, \"accept-dns\", true, \"accept DNS configuration from the admin panel\")\n\tsetf.StringVar(&setArgs.exitNodeIP, \"exit-node\", \"\", \"Tailscale exit node (IP, base name, or auto:any) for internet traffic, or empty string to not use an exit node\")\n\tsetf.BoolVar(&setArgs.exitNodeAllowLANAccess, \"exit-node-allow-lan-access\", false, \"allow direct access to the local network when routing traffic via an exit node\")\n\tsetf.BoolVar(&setArgs.shieldsUp, \"shields-up\", false, \"don't allow incoming connections\")\n\tsetf.BoolVar(&setArgs.runSSH, \"ssh\", false, \"run an SSH server, permitting access per tailnet admin's declared policy\")\n",
+      "\tsetf.BoolVar(&setArgs.acceptRoutes, \"accept-routes\", acceptRouteDefault(goos), \"accept routes advertised by other Tailscale nodes\")\n\tsetf.BoolVar(&setArgs.acceptDNS, \"accept-dns\", true, \"accept DNS configuration from the admin panel\")\n\tsetf.StringVar(&setArgs.exitNodeIP, \"exit-node\", \"\", \"Tailscale exit node (IP, base name, or auto:any) for internet traffic, or empty string to not use an exit node\")\n\tif goos == \"windows\" || goos == \"linux\" {\n\tsetf.StringVar(&setArgs.tailnovaBypassRules, \"tailnova-bypass-rules\", \"\", \"TailNova IPv4 bypass rules (comma-separated; empty clears)\")\n\t}\n\tsetf.BoolVar(&setArgs.exitNodeAllowLANAccess, \"exit-node-allow-lan-access\", false, \"allow direct access to the local network when routing traffic via an exit node\")\n\tsetf.BoolVar(&setArgs.shieldsUp, \"shields-up\", false, \"don't allow incoming connections\")\n\tsetf.BoolVar(&setArgs.runSSH, \"ssh\", false, \"run an SSH server, permitting access per tailnet admin's declared policy\")\n",
+      1
+    ],
+    [
+      "\t\t\tadvertiseRoutesSet = true\n\t\t}\n\t})\n\tif maskedPrefs.IsEmpty() {\n\t\treturn flag.ErrHelp\n\t}\n",
+      "\t\t\tadvertiseRoutesSet = true\n\t\t}\n\t})\n\tif maskedPrefs.TailNovaBypassRulesSet {\n\t\trules, expected, account, session, err := bridge.ParseUpdate(setArgs.tailnovaBypassRules, runtime.GOOS)\n\t\tif err != nil { return err }; maskedPrefs.TailNovaBypassRules = rules; maskedPrefs.TailNovaBypassExpected=expected; maskedPrefs.TailNovaBypassExpectedAccount=account; maskedPrefs.TailNovaBypassExpectedSession=session\n\t}\n\tif maskedPrefs.IsEmpty() {\n\t\treturn flag.ErrHelp\n\t}\n",
+      1
+    ]
+  ],
+  "cmd/tailscale/cli/up.go": [
+    [
+      "\t\"tailscale.com/health/healthmsg\"\n\t\"tailscale.com/internal/client/tailscale\"\n\t\"tailscale.com/ipn\"\n\t\"tailscale.com/ipn/ipnstate\"\n\t\"tailscale.com/net/netutil\"\n\t\"tailscale.com/net/tsaddr\"\n",
+      "\t\"tailscale.com/health/healthmsg\"\n\t\"tailscale.com/internal/client/tailscale\"\n\t\"tailscale.com/ipn\"\n\t\"tailscale.com/tnpolicy\"\n\t\"tailscale.com/ipn/ipnstate\"\n\t\"tailscale.com/net/netutil\"\n\t\"tailscale.com/net/tsaddr\"\n",
+      1
+    ],
+    [
+      "func updatePrefs(prefs, curPrefs *ipn.Prefs, env upCheckEnv) (simpleUp bool, justEditMP *ipn.MaskedPrefs, err error) {\n\tif !env.upArgs.reset {\n\t\tapplyImplicitPrefs(prefs, curPrefs, env)\n\n\t\tsimpleUp, err = checkForAccidentalSettingReverts(prefs, curPrefs, env)\n\t\tif err != nil {\n",
+      "func updatePrefs(prefs, curPrefs *ipn.Prefs, env upCheckEnv) (simpleUp bool, justEditMP *ipn.MaskedPrefs, err error) {\n\tif !env.upArgs.reset {\n\t\tapplyImplicitPrefs(prefs, curPrefs, env)\n\t\tif !env.upArgs.forceReauth && (prefs.ControlURL == curPrefs.ControlURL || (ipn.IsLoginServerSynonym(curPrefs.ControlURL) && ipn.IsLoginServerSynonym(prefs.ControlURL))) {\n\t\t\tprefs.TailNovaBypassRules = append([]bridge.RuleSpec(nil), curPrefs.TailNovaBypassRules...)\n\t\t}\n\n\t\tsimpleUp, err = checkForAccidentalSettingReverts(prefs, curPrefs, env)\n\t\tif err != nil {\n",
+      1
+    ],
+    [
+      "\taddPrefFlagMapping(\"snat-subnet-routes\", \"NoSNAT\")\n\taddPrefFlagMapping(\"stateful-filtering\", \"NoStatefulFiltering\")\n\taddPrefFlagMapping(\"exit-node-allow-lan-access\", \"ExitNodeAllowLANAccess\")\n\taddPrefFlagMapping(\"unattended\", \"ForceDaemon\")\n\taddPrefFlagMapping(\"operator\", \"OperatorUser\")\n\taddPrefFlagMapping(\"ssh\", \"RunSSH\")\n",
+      "\taddPrefFlagMapping(\"snat-subnet-routes\", \"NoSNAT\")\n\taddPrefFlagMapping(\"stateful-filtering\", \"NoStatefulFiltering\")\n\taddPrefFlagMapping(\"exit-node-allow-lan-access\", \"ExitNodeAllowLANAccess\")\n\taddPrefFlagMapping(\"tailnova-bypass-rules\", \"TailNovaBypassRules\")\n\taddPrefFlagMapping(\"unattended\", \"ForceDaemon\")\n\taddPrefFlagMapping(\"operator\", \"OperatorUser\")\n\taddPrefFlagMapping(\"ssh\", \"RunSSH\")\n",
+      1
+    ]
+  ],
+  "ipn/ipn_clone.go": [
+    [
+      "\t\"time\"\n\n\t\"tailscale.com/drive\"\n\t\"tailscale.com/tailcfg\"\n\t\"tailscale.com/tailcfg/peercap\"\n\t\"tailscale.com/types/opt\"\n",
+      "\t\"time\"\n\n\t\"tailscale.com/drive\"\n\t\"tailscale.com/tnpolicy\"\n\t\"tailscale.com/tailcfg\"\n\t\"tailscale.com/tailcfg/peercap\"\n\t\"tailscale.com/types/opt\"\n",
+      1
+    ],
+    [
+      "\t*dst = *src\n\tdst.AdvertiseTags = append(src.AdvertiseTags[:0:0], src.AdvertiseTags...)\n\tdst.AdvertiseRoutes = append(src.AdvertiseRoutes[:0:0], src.AdvertiseRoutes...)\n\tdst.AdvertiseServices = append(src.AdvertiseServices[:0:0], src.AdvertiseServices...)\n\tif src.DriveShares != nil {\n\t\tdst.DriveShares = make([]*drive.Share, len(src.DriveShares))\n",
+      "\t*dst = *src\n\tdst.AdvertiseTags = append(src.AdvertiseTags[:0:0], src.AdvertiseTags...)\n\tdst.AdvertiseRoutes = append(src.AdvertiseRoutes[:0:0], src.AdvertiseRoutes...)\n\tdst.TailNovaBypassRules = append(src.TailNovaBypassRules[:0:0], src.TailNovaBypassRules...)\n\tdst.AdvertiseServices = append(src.AdvertiseServices[:0:0], src.AdvertiseServices...)\n\tif src.DriveShares != nil {\n\t\tdst.DriveShares = make([]*drive.Share, len(src.DriveShares))\n",
+      1
+    ],
+    [
+      "\tForceDaemon                bool\n\tEgg                        bool\n\tAdvertiseRoutes            []netip.Prefix\n\tAdvertiseServices          []string\n\tSync                       opt.Bool\n\tNoSNAT                     bool\n",
+      "\tForceDaemon                bool\n\tEgg                        bool\n\tAdvertiseRoutes            []netip.Prefix\n\tTailNovaBypassRules       []bridge.RuleSpec\n\tAdvertiseServices          []string\n\tSync                       opt.Bool\n\tNoSNAT                     bool\n",
+      1
+    ]
+  ],
+  "ipn/ipn_view.go": [
+    [
+      "\tjsonv2 \"github.com/go-json-experiment/json\"\n\t\"github.com/go-json-experiment/json/jsontext\"\n\t\"tailscale.com/drive\"\n\t\"tailscale.com/tailcfg\"\n\t\"tailscale.com/tailcfg/peercap\"\n\t\"tailscale.com/types/opt\"\n",
+      "\tjsonv2 \"github.com/go-json-experiment/json\"\n\t\"github.com/go-json-experiment/json/jsontext\"\n\t\"tailscale.com/drive\"\n\t\"tailscale.com/tnpolicy\"\n\t\"tailscale.com/tailcfg\"\n\t\"tailscale.com/tailcfg/peercap\"\n\t\"tailscale.com/types/opt\"\n",
+      1
+    ],
+    [
+      "// AdvertiseRoutes specifies CIDR prefixes to advertise into the\n// Tailscale network as reachable through the current\n// node.\nfunc (v PrefsView) AdvertiseRoutes() views.Slice[netip.Prefix] {\n\treturn views.SliceOf(v.ж.AdvertiseRoutes)\n}\n",
+      "// AdvertiseRoutes specifies CIDR prefixes to advertise into the\n// Tailscale network as reachable through the current\n// node.\nfunc (v PrefsView) TailNovaBypassRules() views.Slice[bridge.RuleSpec] {\n\treturn views.SliceOf(v.ж.TailNovaBypassRules)\n}\n\nfunc (v PrefsView) AdvertiseRoutes() views.Slice[netip.Prefix] {\n\treturn views.SliceOf(v.ж.AdvertiseRoutes)\n}\n",
+      1
+    ],
+    [
+      "\tForceDaemon                bool\n\tEgg                        bool\n\tAdvertiseRoutes            []netip.Prefix\n\tAdvertiseServices          []string\n\tSync                       opt.Bool\n\tNoSNAT                     bool\n",
+      "\tForceDaemon                bool\n\tEgg                        bool\n\tAdvertiseRoutes            []netip.Prefix\n\tTailNovaBypassRules       []bridge.RuleSpec\n\tAdvertiseServices          []string\n\tSync                       opt.Bool\n\tNoSNAT                     bool\n",
+      1
+    ]
+  ],
+  "ipn/ipnstate/ipnstate.go": [
+    [
+      "\n// Status represents the entire state of the IPN network.\ntype Status struct {\n\t// Version is the daemon's long version (see version.Long).\n\tVersion string\n\n",
+      "\n// Status represents the entire state of the IPN network.\ntype Status struct {\n TailNovaBypassStates []string `json:\",omitempty\"`\n TailNovaBypassSnapshot string `json:\",omitempty\"`\n\t// Version is the daemon's long version (see version.Long).\n\tVersion string\n\n",
+      1
+    ]
+  ],
+  "ipn/prefs.go": [
+    [
+      "\n\t\"tailscale.com/atomicfile\"\n\t\"tailscale.com/drive\"\n\t\"tailscale.com/feature/buildfeatures\"\n\t\"tailscale.com/ipn/ipnstate\"\n\t\"tailscale.com/net/netaddr\"\n",
+      "\n\t\"tailscale.com/atomicfile\"\n\t\"tailscale.com/drive\"\n\t\"tailscale.com/tnpolicy\"\n\t\"tailscale.com/feature/buildfeatures\"\n\t\"tailscale.com/ipn/ipnstate\"\n\t\"tailscale.com/net/netaddr\"\n",
+      1
+    ],
+    [
+      "\t// Tailscale network as reachable through the current\n\t// node.\n\tAdvertiseRoutes []netip.Prefix\n\n\t// AdvertiseServices specifies the list of services that this\n\t// node can serve as a destination for. Note that an advertised\n",
+      "\t// Tailscale network as reachable through the current\n\t// node.\n\tAdvertiseRoutes []netip.Prefix\n\t// TailNovaBypassRules are private desktop exit-node exclusions.\n\tTailNovaBypassRules []bridge.RuleSpec\n\n\t// AdvertiseServices specifies the list of services that this\n\t// node can serve as a destination for. Note that an advertised\n",
+      1
+    ],
+    [
+      "\tNotepadURLsSet                bool                `json:\",omitempty\"`\n\tForceDaemonSet                bool                `json:\",omitempty\"`\n\tEggSet                        bool                `json:\",omitempty\"`\n\tAdvertiseRoutesSet            bool                `json:\",omitempty\"`\n\tAdvertiseServicesSet          bool                `json:\",omitempty\"`\n\tSyncSet                       bool                `json:\",omitzero\"`\n",
+      "\tNotepadURLsSet                bool                `json:\",omitempty\"`\n\tForceDaemonSet                bool                `json:\",omitempty\"`\n\tEggSet                        bool                `json:\",omitempty\"`\n\tTailNovaBypassRulesSet       bool `json:\",omitempty\"`\n\tAdvertiseRoutesSet            bool                `json:\",omitempty\"`\n\tAdvertiseServicesSet          bool                `json:\",omitempty\"`\n\tSyncSet                       bool                `json:\",omitzero\"`\n",
+      1
+    ],
+    [
+      "\tDriveSharesSet                bool                `json:\",omitempty\"`\n\tRelayServerPortSet            bool                `json:\",omitempty\"`\n\tRelayServerStaticEndpointsSet bool                `json:\",omitzero\"`\n}\n\n// SetsInternal reports whether mp has any of the Internal*Set field bools set\n",
+      "\tDriveSharesSet                bool                `json:\",omitempty\"`\n\tRelayServerPortSet            bool                `json:\",omitempty\"`\n\tRelayServerStaticEndpointsSet bool                `json:\",omitzero\"`\n\tTailNovaBypassExpected *string `json:\",omitempty\"`\n TailNovaBypassExpectedAccount *string `json:\",omitempty\"`\n TailNovaBypassExpectedSession *string `json:\",omitempty\"`\n}\n\n// SetsInternal reports whether mp has any of the Internal*Set field bools set\n",
+      1
+    ],
+    [
+      "\t\tp.Hostname == p2.Hostname &&\n\t\tp.ForceDaemon == p2.ForceDaemon &&\n\t\tslices.Equal(p.AdvertiseRoutes, p2.AdvertiseRoutes) &&\n\t\tslices.Equal(p.AdvertiseTags, p2.AdvertiseTags) &&\n\t\tslices.Equal(p.AdvertiseServices, p2.AdvertiseServices) &&\n\t\tp.Persist.Equals(p2.Persist) &&\n",
+      "\t\tp.Hostname == p2.Hostname &&\n\t\tp.ForceDaemon == p2.ForceDaemon &&\n\t\tslices.Equal(p.AdvertiseRoutes, p2.AdvertiseRoutes) &&\n\t\tslices.Equal(p.TailNovaBypassRules, p2.TailNovaBypassRules) &&\n\t\tslices.Equal(p.AdvertiseTags, p2.AdvertiseTags) &&\n\t\tslices.Equal(p.AdvertiseServices, p2.AdvertiseServices) &&\n\t\tp.Persist.Equals(p2.Persist) &&\n",
+      1
+    ]
+  ],
+  "ipn/prefs_test.go": [
+    [
+      "\t\t\"ForceDaemon\",\n\t\t\"Egg\",\n\t\t\"AdvertiseRoutes\",\n\t\t\"AdvertiseServices\",\n\t\t\"Sync\",\n\t\t\"NoSNAT\",\n",
+      "\t\t\"ForceDaemon\",\n\t\t\"Egg\",\n\t\t\"AdvertiseRoutes\",\n\t\t\"TailNovaBypassRules\",\n\t\t\"AdvertiseServices\",\n\t\t\"Sync\",\n\t\t\"NoSNAT\",\n",
+      1
+    ]
+  ],
+  "wgengine/router/osrouter/ifconfig_windows.go": [
+    [
+      "\tfoundDefault4 := false\n\tfoundDefault6 := false\n\tfor _, route := range cfg.Routes {\n\t\tif (route.Addr().Is4() && ipif4 == nil) || (route.Addr().Is6() && ipif6 == nil) {\n\t\t\t// Can't program routes for disabled protocol.\n\t\t\tcontinue\n",
+      "\tfoundDefault4 := false\n\tfoundDefault6 := false\n\tfor _, route := range cfg.Routes {\n\t\tif route.Bits() == 0 {\n\t\t\tif route.Addr().Is4() { foundDefault4 = ipif4 != nil } else { foundDefault6 = ipif6 != nil }\n\t\t}\n\t}\n\tfor _, route := range cfg.TailNovaSystemRoutes(true) {\n\t\tif (route.Addr().Is4() && ipif4 == nil) || (route.Addr().Is6() && ipif6 == nil) {\n\t\t\t// Can't program routes for disabled protocol.\n\t\t\tcontinue\n",
+      1
+    ]
+  ],
+  "wgengine/router/router.go": [
+    [
+      "\n\t\"github.com/tailscale/wireguard-go/tun\"\n\t\"tailscale.com/feature\"\n\t\"tailscale.com/feature/buildfeatures\"\n\t\"tailscale.com/health\"\n\t\"tailscale.com/net/netmon\"\n",
+      "\n\t\"github.com/tailscale/wireguard-go/tun\"\n\t\"tailscale.com/feature\"\n\t\"tailscale.com/tnpolicy\"\n\t\"tailscale.com/feature/buildfeatures\"\n\t\"tailscale.com/health\"\n\t\"tailscale.com/net/netmon\"\n",
+      1
+    ],
+    [
+      "\t// routing rules apply.\n\tLocalRoutes []netip.Prefix\n\n\t// NewMTU is currently only used by the MacOS network extension\n\t// app to set the MTU of the tun in the router configuration\n\t// callback. If zero, the MTU is unchanged.\n",
+      "\t// routing rules apply.\n\tLocalRoutes []netip.Prefix\n\n\tTailNovaBypassRoutes []netip.Prefix\n\tTailNovaForcedLANRoutes []netip.Prefix\n\tTailNovaSelectors []bridge.RuleSpec\n\tTailNovaStates []string\n\tTailNovaSnapshot string\n\tTailNovaEpoch uint64\n\n\t// NewMTU is currently only used by the MacOS network extension\n\t// app to set the MTU of the tun in the router configuration\n\t// callback. If zero, the MTU is unchanged.\n",
+      1
+    ],
+    [
+      "\tc2.LocalAddrs = slices.Clone(c.LocalAddrs)\n\tc2.Routes = slices.Clone(c.Routes)\n\tc2.LocalRoutes = slices.Clone(c.LocalRoutes)\n\tc2.SubnetRoutes = slices.Clone(c.SubnetRoutes)\n\tc2.ServiceAddrs = slices.Clone(c.ServiceAddrs)\n\treturn &c2\n",
+      "\tc2.LocalAddrs = slices.Clone(c.LocalAddrs)\n\tc2.Routes = slices.Clone(c.Routes)\n\tc2.LocalRoutes = slices.Clone(c.LocalRoutes)\n\tc2.TailNovaBypassRoutes = slices.Clone(c.TailNovaBypassRoutes)\n\tc2.TailNovaForcedLANRoutes = slices.Clone(c.TailNovaForcedLANRoutes)\n\tc2.TailNovaSelectors = slices.Clone(c.TailNovaSelectors)\n\tc2.TailNovaStates = slices.Clone(c.TailNovaStates)\n\tc2.SubnetRoutes = slices.Clone(c.SubnetRoutes)\n\tc2.ServiceAddrs = slices.Clone(c.ServiceAddrs)\n\treturn &c2\n",
+      1
+    ]
+  ],
+  "wgengine/router/router_test.go": [
+    [
+      "\nfunc TestConfigEqual(t *testing.T) {\n\ttestedFields := []string{\n\t\t\"LocalAddrs\", \"Routes\", \"LocalRoutes\", \"NewMTU\",\n\t\t\"SubnetRoutes\", \"ServiceAddrs\", \"SNATSubnetRoutes\", \"StatefulFiltering\",\n\t\t\"NetfilterMode\", \"NetfilterKind\", \"RemoveCGNATDropRule\",\n\t}\n",
+      "\nfunc TestConfigEqual(t *testing.T) {\n\ttestedFields := []string{\n\t\t\"LocalAddrs\", \"Routes\", \"LocalRoutes\", \"TailNovaBypassRoutes\", \"TailNovaForcedLANRoutes\", \"TailNovaSelectors\", \"TailNovaStates\", \"TailNovaSnapshot\", \"TailNovaEpoch\", \"NewMTU\",\n\t\t\"SubnetRoutes\", \"ServiceAddrs\", \"SNATSubnetRoutes\", \"StatefulFiltering\",\n\t\t\"NetfilterMode\", \"NetfilterKind\", \"RemoveCGNATDropRule\",\n\t}\n",
+      1
+    ]
+  ],
+  "wgengine/userspace.go": [
+    [
+      "\t\trouterErr = e.router.Set(routerCfg)\n\t\te.health.SetRouterHealth(routerErr)\n\t\tif routerErr != nil {\n\t\t\te.logf(\"wgengine: Reconfig: router config failed (%v); continuing to DNS config so name resolution still works\", routerErr)\n\t\t}\n\t}\n",
+      "\t\trouterErr = e.router.Set(routerCfg)\n\t\te.health.SetRouterHealth(routerErr)\n\t\tif routerErr != nil {\n\t\t\te.lastRouter=nil\n\t\t\te.logf(\"wgengine: Reconfig: router config failed (%v); continuing to DNS config so name resolution still works\", routerErr)\n\t\t}\n\t}\n",
+      1
+    ]
+  ],
+  "ipn/backend.go": [
+    [
+      "type Notify struct {",
+      "type Notify struct {\n TailNovaBypassChanged bool `json:\",omitempty\"`",
+      1
+    ]
+  ]
+}

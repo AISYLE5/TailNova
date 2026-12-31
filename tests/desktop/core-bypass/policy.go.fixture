@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: BSD-3-Clause
+package bridge
+
+import (
+	"net/netip"
+	"slices"
+	"testing"
+)
+
+func TestTailNovaBypassStablePlan(t *testing.T) {
+	rows := []RuleSpec{
+		{Enabled: true, Destination: "192.0.2.1", Interface: "eth0", Protocol: "all", Ports: "*", When: "core"},
+		{Enabled: true, Destination: "198.51.100.1", Interface: "eth1", Protocol: "both", Ports: "80,443", When: "core"},
+		{Enabled: true, Destination: "203.0.113.0/24", Interface: "eth2", Protocol: "udp", Ports: "53", When: "core"},
+	}
+	normalized, entries, err := Normalize(rows, "linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinPlan(normalized, entries)
+	_, filtered, err := Normalize(normalized[1:], "linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := slices.DeleteFunc(entries, func(e entry) bool { return e.Row == 0 })
+	if len(filtered) != len(expected) {
+		t.Fatal("selector lost", filtered)
+	}
+	for i, e := range filtered {
+		want := expected[i]
+		if e.selector != want.selector || e.Rank != want.Rank || e.Slot != want.Slot {
+			t.Fatal("unavailable rule shifted route", e, want)
+		}
+	}
+}
+func TestTailNovaBypassSystemEgress(t *testing.T) {
+	p := netip.MustParsePrefix
+	a := netip.MustParseAddr
+	ifaces := []interfaceState{
+		{name: "wifi", index: 1, addresses: []netip.Addr{a("192.168.1.10")}},
+		{name: "ethernet", index: 2, addresses: []netip.Addr{a("10.1.2.3")}},
+	}
+	spec := RuleSpec{Interface: "system", LocalNetwork: "192.168.1.0/24"}
+	dst := p("203.0.113.0/24")
+	routes := []nativeRoute{{p("0.0.0.0/0"), 1, 50}, {p("0.0.0.0/0"), 2, 10}}
+	if got := systemEgress(spec, dst, routes, ifaces); got != "network" {
+		t.Fatal("scope borrowed another adapter", got)
+	}
+	routes[0].metric = 5
+	if got := systemEgress(spec, dst, routes, ifaces); got != "" {
+		t.Fatal("correct egress refused", got)
+	}
+	routes = append(routes, nativeRoute{p("203.0.113.128/25"), 2, 100})
+	if got := systemEgress(spec, dst, routes, ifaces); got != "ambiguous" {
+		t.Fatal("narrower alternate route accepted", got)
+	}
+	routes = routes[:2]
+	routes[0].metric = routes[1].metric
+	if got := systemEgress(spec, dst, routes, ifaces); got != "ambiguous" {
+		t.Fatal("equivalent default route accepted", got)
+	}
+}
+func TestTailNovaBypassAccountCAS(t *testing.T) {
+	if _, _, _, _, err := ParseUpdate(`{"expected":[],"rules":[]}`, "windows"); err == nil {
+		t.Fatal("missing account accepted")
+	}
+	if _, _, _, _, err := ParseUpdate(`{"expected":[],"rules":[],"expectedSession":"0123456789abcdef0123456789abcdef","expectedAccount":"0:node"}`, "windows"); err == nil {
+		t.Fatal("invalid account accepted")
+	}
+	_, _, account, session, err := ParseUpdate(`{"expected":[],"rules":[],"expectedSession":"0123456789abcdef0123456789abcdef","expectedAccount":"42:node"}`, "windows")
+	if err != nil || account == nil || *account != "42:node" || session == nil || !validPolicySession(*session) {
+		t.Fatal(account, err)
+	}
+}

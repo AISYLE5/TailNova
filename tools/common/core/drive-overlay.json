@@ -1,0 +1,93 @@
+{
+  "ipn/ipnlocal/drive.go": [
+    [
+      "DriveSetShare(share *drive.Share) error",
+      "DriveSetShare(share *drive.Share, guard ...TailNovaDriveGuard) error",
+      1
+    ],
+    [
+      "\tb.mu.Lock()\n\tshares, err := b.driveSetShareLocked(share)",
+      "\tb.mu.Lock()\n\tif err := b.tailnovaDriveEditLocked(guard, \"\", share.Name, true); err != nil { b.mu.Unlock(); return err }\n\tshares, err := b.driveSetShareLocked(share)",
+      1
+    ],
+    [
+      "DriveRenameShare(oldName, newName string) error",
+      "DriveRenameShare(oldName, newName string, guard ...TailNovaDriveGuard) error",
+      1
+    ],
+    [
+      "\tb.mu.Lock()\n\tshares, err := b.driveRenameShareLocked(oldName, newName)",
+      "\tb.mu.Lock()\n\tif err := b.tailnovaDriveEditLocked(guard, oldName, newName, false); err != nil { b.mu.Unlock(); return err }\n\tshares, err := b.driveRenameShareLocked(oldName, newName)",
+      1
+    ],
+    [
+      "DriveRemoveShare(name string) error",
+      "DriveRemoveShare(name string, guard ...TailNovaDriveGuard) error",
+      1
+    ],
+    [
+      "\tb.mu.Lock()\n\tshares, err := b.driveRemoveShareLocked(name)",
+      "\tb.mu.Lock()\n\tif err := b.tailnovaDriveEditLocked(guard, name, \"\", false); err != nil { b.mu.Unlock(); return err }\n\tshares, err := b.driveRemoveShareLocked(name)",
+      1
+    ]
+  ],
+  "ipn/localapi/localapi_drive.go": [
+    [
+      "Register(\"drive/shares\", (*Handler).serveShares)",
+      "Register(\"drive/shares\", (*Handler).serveShares)\n Register(\"tailnova-drive-shares\", (*Handler).serveTailNovaShares)",
+      1
+    ],
+    [
+      "\"path\"",
+      "\"path/filepath\"",
+      1
+    ],
+    [
+      "func (h *Handler) serveDriveServerAddr(w http.ResponseWriter, r *http.Request) {",
+      "func (h *Handler) serveDriveServerAddr(w http.ResponseWriter, r *http.Request) {\n if !h.PermitWrite || drive.AllowShareAs() {http.Error(w,\"drive fileserver registration denied\",http.StatusForbidden);return}",
+      1
+    ],
+    [
+      "func (h *Handler) serveShares(w http.ResponseWriter, r *http.Request) {",
+      "func (h *Handler) serveShares(w http.ResponseWriter, r *http.Request) {\n guard, ok := h.tailnovaDriveGuard(w,r); if !ok {return}\n r.Body = http.MaxBytesReader(w,r.Body,256<<10)",
+      1
+    ],
+    [
+      "share.Path = path.Clean(share.Path)",
+      "share.Path = filepath.Clean(share.Path)\n if !filepath.IsAbs(share.Path){http.Error(w,\"folder must be absolute\",http.StatusBadRequest);return}\n share.As = \"\"; share.BookmarkData = nil",
+      1
+    ],
+    [
+      "err = h.b.DriveSetShare(&share)",
+      "err = h.b.DriveSetShare(&share, guard)\n if tailnovaDriveError(w,err){return}",
+      1
+    ],
+    [
+      "err = h.b.DriveRemoveShare(string(b))",
+      "err = h.b.DriveRemoveShare(string(b), guard)\n if tailnovaDriveError(w,err){return}",
+      1
+    ],
+    [
+      "err = h.b.DriveRenameShare(names[0], names[1])",
+      "err = h.b.DriveRenameShare(names[0], names[1], guard)\n if tailnovaDriveError(w,err){return}",
+      1
+    ],
+    [
+      "shares := h.b.DriveGetShares()\n\t\terr := json.NewEncoder(w).Encode(shares)",
+      "shares, err := h.b.TailNovaDriveShares(guard)\n if tailnovaDriveError(w,err){return}; if err != nil {http.Error(w,\"cannot read shares\",http.StatusInternalServerError);return}\n err = json.NewEncoder(w).Encode(shares)",
+      1
+    ]
+  ],
+  "ipn/localapi/localapi.go": [
+    [
+      "err := enc.Encode(roNotify)",
+      "err := enc.Encode(h.tailnovaDriveNotify(roNotify))",
+      1
+    ],
+    [
+      "e.Encode(prefs)",
+      "e.Encode(h.tailnovaDrivePrefs(prefs))",
+      2
+    ]
+  ]
+}

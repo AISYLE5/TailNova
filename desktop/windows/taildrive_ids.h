@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#define TD_DIALOG 200
+#define TD_LIST 201
+#define TD_NAME 202
+#define TD_SHARE 203
+#define TD_REMOVE 204
+#define TD_RENAME 205
+#define TD_REFRESH 206
+#define TD_WEBDAV_URL 207
+#define TD_COPY_WEBDAV 208
+#define TD_MESSAGE 211
+#define TD_OWN 212
+#define TD_LABEL 213
+
+#define TD_EMPTY 216
+#define TD_NET_HINT 217
+#define TD_PATH 219
+#define TD_CONSOLE 220
+#define TD_INTRO 221
+#define TD_POLICY 224
+#define TD_PRODUCT 229
+#define TD_TITLE 230
+#define TD_RULE 234
+#define TD_RAIL_CAP 236
+#define TD_KICKER 237
+
+#define TD_SETUP_NOTE 239
+#define TD_EDITOR_HINT 240
+#define TD_CONFIRM_EDIT 241
+#define TD_CANCEL_EDIT 242
+#ifdef TN_RESIZE_TEST
+#define TN_DRIVE_FIXTURE_ROWS (WM_APP + 66)
+#define TN_DRIVE_FIXTURE_EDIT (WM_APP + 72)
+#endif
+#define TN_DRIVE_CHECK (WM_APP + 68)
+#define TN_DRIVE_REMEASURE (WM_APP + 69)
+
+#define TN_DRIVE_DONE (WM_APP + 70)
+#define TN_DRIVE_VISIBILITY (WM_APP + 71)

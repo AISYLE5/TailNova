@@ -1,0 +1,262 @@
+{
+  "cmd/tailscaled/tailscaled_windows.go": [
+    [
+      "\t\"bufio\"\n\t\"context\"\n\t\"encoding/json\"\n\t\"errors\"\n\t\"fmt\"\n\t\"io\"\n\t\"log\"\n\t\"net/netip\"\n\t\"os\"\n\t\"os/exec\"\n\t\"os/signal\"\n",
+      "\t\"bufio\"\n\t\"context\"\n\t\"encoding/json\"\n \"tailscale.com/tnpolicy\"\n\t\"errors\"\n\t\"fmt\"\n\t\"io\"\n\t\"log\"\n\t\"os\"\n\t\"os/exec\"\n\t\"os/signal\"\n",
+      1
+    ],
+    [
+      "\t// is passed in via stdin encoded in json.\n\tdcd := json.NewDecoder(os.Stdin)\n\tfor {\n\t\tvar routes []netip.Prefix\n\t\tif err := dcd.Decode(&routes); err != nil {\n\t\t\tlog.Fatalf(\"parent process died or requested exit, exiting (%v)\", err)\n\t\t}\n\t\tif err := fw.UpdatePermittedRoutes(routes); err != nil {\n\t\t\tlog.Fatalf(\"failed to update routes (%v)\", err)\n\t\t}\n\t}\n}\n\n",
+      "\t// is passed in via stdin encoded in json.\n\tdcd := json.NewDecoder(os.Stdin)\n\tfor {\n\t\tvar plan bridge.WinFirewallPlan\n\t\tif err := dcd.Decode(&plan); err != nil {\n\t\t\tlog.Fatalf(\"parent process died or requested exit, exiting (%v)\", err)\n\t\t}\n\t\tif err:=fw.UpdateTailNovaFixedRoutes(plan.Fixed);err!=nil{log.Fatalf(\"failed to update fixed egress (%v)\",err)}\n\t\tif err:=fw.UpdatePermittedRoutes(plan.Routes);err!=nil{log.Fatalf(\"failed to update routes (%v)\",err)}\n fmt.Printf(\"TN_BYPASS_APPLIED %d\\n\",plan.Sequence)\n\t}\n}\n\n",
+      1
+    ],
+    [
+      "if len(os.Args) != 3 || os.Args[1] != \"/firewall\" {",
+      "if len(os.Args) != 4 || os.Args[1] != \"/firewall\" || (os.Args[3]!=\"exit\"&&os.Args[3]!=\"fixed\") {",
+      1
+    ],
+    [
+      "fw, err := wf.New(uint64(luid))",
+      "fw, err := wf.NewMode(uint64(luid),os.Args[3]==\"exit\")",
+      1
+    ]
+  ],
+  "ipn/ipnlocal/local.go": [
+    [
+      "\t\"tailscale.com/health/healthmsg\"\n\t\"tailscale.com/hostinfo\"\n\t\"tailscale.com/ipn\"\n\t\"tailscale.com/ipn/conffile\"\n\t\"tailscale.com/ipn/ipnauth\"\n\t\"tailscale.com/ipn/ipnext\"\n",
+      "\t\"tailscale.com/health/healthmsg\"\n\t\"tailscale.com/hostinfo\"\n\t\"tailscale.com/ipn\"\n\t\"tailscale.com/tnpolicy\"\n\t\"tailscale.com/ipn/conffile\"\n\t\"tailscale.com/ipn/ipnauth\"\n\t\"tailscale.com/ipn/ipnext\"\n",
+      1
+    ],
+    [
+      "// into LocalBackend to advance the state machine, and advancing the\n// state machine generates events back out to zero or more components.\ntype LocalBackend struct {\n\t// Elements that are thread-safe or constant after construction.\n\tctx         context.Context         // canceled by [LocalBackend.Shutdown]\n\tctxCancel   context.CancelCauseFunc // cancels ctx\n",
+      "// into LocalBackend to advance the state machine, and advancing the\n// state machine generates events back out to zero or more components.\ntype LocalBackend struct {\n\ttailnovaStates []string\n\ttailnovaSnapshot string\n\ttailnovaEpoch uint64\n tailnovaAppliedSession string\n tailnovaAppliedProfile string\n tailnovaAppliedAccount string\n\t// Elements that are thread-safe or constant after construction.\n\tctx         context.Context         // canceled by [LocalBackend.Shutdown]\n\tctxCancel   context.CancelCauseFunc // cancels ctx\n",
+      1
+    ],
+    [
+      "\t}\n\n\tvar needReconfig bool\n\t// If the network changed and we're using an exit node and allowing LAN access, we may need to reconfigure.\n\tif delta.RebindLikelyRequired && prefs.ExitNodeID() != \"\" && prefs.ExitNodeAllowLANAccess() {\n\t\tb.logf(\"linkChange: in state %v; updating LAN routes\", b.state)\n\t\tneedReconfig = true\n\t}\n",
+      "\t}\n\n\tvar needReconfig bool\n\tif bridge.HasEnabled(prefs.TailNovaBypassRules().AsSlice()) {b.tailnovaEpoch++;needReconfig=true}\n\t// If the network changed and we're using an exit node and allowing LAN access, we may need to reconfigure.\n\tif delta.RebindLikelyRequired && (prefs.ExitNodeID() != \"\" || prefs.ExitNodeIP().IsValid()) && (prefs.ExitNodeAllowLANAccess() || bridge.HasEnabled(prefs.TailNovaBypassRules().AsSlice())) {\n\t\tb.logf(\"linkChange: in state %v; updating LAN routes\", b.state)\n\t\tneedReconfig = true\n\t}\n",
+      1
+    ],
+    [
+      "\t\ts.Version = version.Long()\n\t\ts.TUN = !b.sys.IsNetstack()\n\t\ts.BackendState = b.state.String()\n\t\ts.AuthURL = b.authURL\n\t\tif prefs := b.pm.CurrentPrefs(); prefs.Valid() && prefs.AutoUpdate().Check {\n\t\t\ts.ClientVersion = b.lastClientVersion\n",
+      "\t\ts.Version = version.Long()\n\t\ts.TUN = !b.sys.IsNetstack()\n\t\ts.BackendState = b.state.String()\n\t\tif b.tailnovaBypassCurrentLocked(){s.TailNovaBypassStates=b.tailnovaBypassStatesLocked();s.TailNovaBypassSnapshot=b.tailnovaSnapshot}\n\t\ts.AuthURL = b.authURL\n\t\tif prefs := b.pm.CurrentPrefs(); prefs.Valid() && prefs.AutoUpdate().Check {\n\t\t\ts.ClientVersion = b.lastClientVersion\n",
+      1
+    ],
+    [
+      "\n\tif prefs, anyChange := b.reconcilePrefs(); anyChange {\n\t\tb.logf(\"syspolicy: changed profile prefs: %v\", prefs.Pretty())\n\t}\n}\n\n",
+      "\n\tif prefs, anyChange := b.reconcilePrefs(); anyChange {\n\t\tb.logf(\"syspolicy: changed profile prefs: %v\", prefs.Pretty())\n} else if bridge.HasEnabled(prefs.TailNovaBypassRules().AsSlice()) && policy.HasChangedAnyOf(pkey.ExitNodeID, pkey.ExitNodeIP) {\n\t\t// A policy can mandate the same already-selected exit node without changing prefs.\n\t\tb.goTracker.Go(b.authReconfig)\n\t}\n}\n\n",
+      1
+    ],
+    [
+      "\t\treturn errors.New(\"can't reconfigure tailscaled when using a config file; config file is locked\")\n\t}\n\tvar errs []error\n\tif p.Hostname == \"badhostname.tailscale.\" {\n\t\t// Keep this one just for testing.\n\t\terrs = append(errs, errors.New(\"bad hostname [test]\"))\n",
+      "\t\treturn errors.New(\"can't reconfigure tailscaled when using a config file; config file is locked\")\n\t}\n\tvar errs []error\n\tif err := tailnovaValidateBypass(p.TailNovaBypassRules); err != nil { errs = append(errs, err) }\n\tif p.Hostname == \"badhostname.tailscale.\" {\n\t\t// Keep this one just for testing.\n\t\terrs = append(errs, errors.New(\"bad hostname [test]\"))\n",
+      1
+    ],
+    [
+      "\t}\n\n\tp1 := b.pm.CurrentPrefs().AsStruct()\n\tp1.ApplyEdits(mp)\n\n\tif err := b.checkPrefsLocked(p1); err != nil {\n\t\tb.logf(\"EditPrefs check error: %v\", err)\n\t\treturn ipn.PrefsView{}, err\n",
+      "\t}\n\n\tp1 := b.pm.CurrentPrefs().AsStruct()\n\tif mp.TailNovaBypassRulesSet&&mp.TailNovaBypassExpectedSession!=nil&&*mp.TailNovaBypassExpectedSession!=b.tailnovaSessionLocked(){return ipn.PrefsView{},fmt.Errorf(\"bypass session changed\")}\n if mp.TailNovaBypassRulesSet && mp.TailNovaBypassExpectedAccount!=nil {\n  nm:=b.currentNode().NetMap()\n  if nm==nil||!nm.SelfNode.Valid()||fmt.Sprintf(\"%d:%s\",nm.SelfNode.User(),nm.SelfNode.StableID())!=*mp.TailNovaBypassExpectedAccount {return ipn.PrefsView{},fmt.Errorf(\"bypass profile changed\")}\n }\n if mp.TailNovaBypassRulesSet && mp.TailNovaBypassExpected!=nil && *mp.TailNovaBypassExpected!=bridge.ConfigJSON(p1.TailNovaBypassRules) {return ipn.PrefsView{},fmt.Errorf(\"bypass configuration changed\")}\n\tp1.ApplyEdits(mp)\n\tif mp.TailNovaBypassRulesSet {rules,_,err:=bridge.Normalize(p1.TailNovaBypassRules,runtime.GOOS);if err!=nil{return ipn.PrefsView{},err};p1.TailNovaBypassRules=rules}\n\tif err := b.checkPrefsLocked(p1); err != nil {\n\t\tb.logf(\"EditPrefs check error: %v\", err)\n\t\treturn ipn.PrefsView{}, err\n",
+      1
+    ],
+    [
+      "\tb.setDataPlanePeerRoutes()\n\n\terr := b.e.Reconfig(cfg, rcfg, dcfg)\n\tif err == wgengine.ErrNoChanges {\n\t\treturn\n\t}\n",
+      "\tb.setDataPlanePeerRoutes()\n\n\terr := b.e.Reconfig(cfg, rcfg, dcfg)\n\t{\n states:=slices.Clone(rcfg.TailNovaStates)\n if err!=nil&&err!=wgengine.ErrNoChanges{for i,s:=range states{if s==\"active\"{states[i]=\"error\"}}}\n session:=b.tailnovaSessionLocked();profile:=string(b.pm.CurrentProfile().ID());account:=tailnovaNetMapAccount(b.currentNode().NetMap())\n if session!=b.tailnovaAppliedSession||rcfg.TailNovaSnapshot!=b.tailnovaSnapshot||!slices.Equal(states,b.tailnovaStates){\n b.tailnovaAppliedSession=session;b.tailnovaAppliedProfile=profile;b.tailnovaAppliedAccount=account;b.tailnovaSnapshot=rcfg.TailNovaSnapshot;b.tailnovaStates=states;b.sendLocked(ipn.Notify{TailNovaBypassChanged:true})\n }\n }\n\tif err == wgengine.ErrNoChanges {\n\t\treturn\n\t}\n",
+      1
+    ],
+    [
+      "\t\t\t} else {\n\t\t\t\t// Explicitly add routes to the local network so that we do not\n\t\t\t\t// leak any traffic.\n\t\t\t\trs.Routes = append(rs.Routes, externalIPs...)\n\t\t\t}\n\t\t\tb.logf(\"allowing exit node access to local IPs: %v\", rs.LocalRoutes)\n\t\tdefault:\n",
+      "\t\t\t} else {\n\t\t\t\t// Explicitly add routes to the local network so that we do not\n\t\t\t\t// leak any traffic.\n\t\t\t\trs.TailNovaForcedLANRoutes = slices.Clone(externalIPs)\n\t\t\t}\n\t\t\tb.logf(\"allowing exit node access to local IPs: %v\", rs.LocalRoutes)\n\t\tdefault:\n",
+      1
+    ],
+    [
+      "\t\trs.Routes = extensionRoutesFx().AppendTo(rs.Routes)\n\t}\n\n\treturn rs\n}\n\n",
+      "\t\trs.Routes = extensionRoutesFx().AppendTo(rs.Routes)\n\t}\n\n\tif runtime.GOOS==\"windows\"||runtime.GOOS==\"linux\" {\n\t\trules:=prefs.TailNovaBypassRules().AsSlice();rs.TailNovaBypassRoutes,rs.TailNovaSelectors,rs.TailNovaStates=b.tailnovaEffectiveBypassLocked(rules,nm,rs.Routes,prefs);rs.TailNovaSnapshot=bridge.ConfigJSON(rules);rs.TailNovaEpoch=b.tailnovaEpoch\n\t}\n\trs.TailNovaForcedLANRoutes = slices.DeleteFunc(rs.TailNovaForcedLANRoutes, func(p netip.Prefix) bool { return slices.Contains(rs.Routes, p) })\n\trs.Routes = append(rs.Routes, rs.TailNovaForcedLANRoutes...)\n\treturn rs\n}\n\n",
+      1
+    ],
+    [
+      "eventbus.SubscribeFunc(ec, func(cd netmon.ChangeDelta) { b.linkChange(&cd) })",
+      "eventbus.SubscribeFunc(ec, func(cd netmon.ChangeDelta) { b.linkChange(&cd) })\n tailnovaUnregister:=netMon.RegisterTailNovaRouteCallback(b.tailnovaRouteChanged);context.AfterFunc(b.ctx,tailnovaUnregister)",
+      1
+    ],
+    [
+      "err := b.e.Reconfig(&wgcfg.Config{}, &router.Config{}, &dns.Config{})",
+      "b.tailnovaAppliedSession=\"\";b.tailnovaAppliedProfile=\"\";b.tailnovaAppliedAccount=\"\";b.tailnovaStates=nil;b.tailnovaSnapshot=\"\"\n err := b.e.Reconfig(&wgcfg.Config{}, &router.Config{}, &dns.Config{})",
+      1
+    ]
+  ],
+  "wf/firewall.go": [
+    [
+      "\t\"github.com/tailscale/wf\"\n\t\"golang.org/x/sys/windows\"\n\t\"tailscale.com/net/netaddr\"\n)\n\n// Known addresses.\n",
+      "\t\"github.com/tailscale/wf\"\n\t\"golang.org/x/sys/windows\"\n\t\"tailscale.com/net/netaddr\"\n \"tailscale.com/tnpolicy\"\n)\n\n// Known addresses.\n",
+      1
+    ],
+    [
+      "\tsession    *wf.Session\n\n\tpermittedRoutes map[netip.Prefix][]*wf.Rule\n}\n\n// New returns a new Firewall for the provided interface ID.\n",
+      "\tsession    *wf.Session\n\n\tpermittedRoutes map[netip.Prefix][]*wf.Rule\n tailnovaFixed map[bridge.WinFirewallSpec][]*wf.Rule\n}\n\n// New returns a new Firewall for the provided interface ID.\n",
+      1
+    ],
+    [
+      "func New(luid uint64) (*Firewall, error) {",
+      "func New(luid uint64) (*Firewall, error) {return NewMode(luid,true)}\nfunc NewMode(luid uint64,killswitch bool) (*Firewall,error) {",
+      1
+    ],
+    [
+      "if err := f.enable(); err != nil {\n\t\treturn nil, err\n\t}",
+      "if killswitch {\n\t\tif err:=f.enable();err!=nil {session.Close();return nil,err}\n\t} else {\n\t\tif err:=f.permitTailscaleService(weightTailscaleTraffic);err!=nil {session.Close();return nil,err}\n\t\tif err:=f.permitTunInterface(weightTailscaleTraffic);err!=nil {session.Close();return nil,err}\n\t}",
+      1
+    ]
+  ],
+  "wgengine/router/osrouter/router_linux.go": [
+    [
+      "\t\"time\"\n\n\t\"github.com/tailscale/netlink\"\n\t\"github.com/tailscale/wireguard-go/tun\"\n\t\"go4.org/netipx\"\n\t\"golang.org/x/sys/unix\"\n",
+      "\t\"time\"\n\n\t\"github.com/tailscale/netlink\"\n\t\"tailscale.com/tnpolicy\"\n\t\"github.com/tailscale/wireguard-go/tun\"\n\t\"go4.org/netipx\"\n\t\"golang.org/x/sys/unix\"\n",
+      1
+    ],
+    [
+      "\tipRuleFixLimiter   *rate.Limiter\n\n\t// Various feature checks for the network stack.\n\tipRuleAvailable bool     // whether kernel was built with IP_MULTIPLE_TABLES\n\tfwmaskWorksLazy opt.Bool // whether we can use 'ip rule...fwmark <mark>/<mask>'; set lazily\n\n",
+      "\tipRuleFixLimiter   *rate.Limiter\n\n\t// Various feature checks for the network stack.\n\ttailnovaChecked,tailnovaConfigured bool\n\tipRuleAvailable bool     // whether kernel was built with IP_MULTIPLE_TABLES\n\tfwmaskWorksLazy opt.Bool // whether we can use 'ip rule...fwmark <mark>/<mask>'; set lazily\n\n",
+      1
+    ],
+    [
+      "\tr.mu.Lock()\n\tdefer r.mu.Unlock()\n\tr.closed.Store(true)\n\tif r.unregNetMon != nil {\n\t\tr.unregNetMon()\n\t}\n",
+      "\tr.mu.Lock()\n\tdefer r.mu.Unlock()\n\tr.closed.Store(true)\n\tif err:=bridge.Apply(nil);err!=nil{r.logf(\"clear TailNova selectors: %v\",err)}\n\tif r.unregNetMon != nil {\n\t\tr.unregNetMon()\n\t}\n",
+      1
+    ],
+    [
+      "\t\terrs = append(errs, err)\n\t}\n\n\tnewLocalRoutes, err := cidrDiff(\"localRoute\", r.localRoutes, cfg.LocalRoutes, r.addThrowRoute, r.delThrowRoute, r.logf)\n\tif err != nil {\n\t\terrs = append(errs, err)\n\t}\n\tr.localRoutes = newLocalRoutes\n\n\tnewRoutes, err := cidrDiff(\"route\", r.routes, cfg.Routes, r.addRoute, r.delRoute, r.logf)\n\tif err != nil {\n\t\terrs = append(errs, err)\n\t}\n",
+      "\t\terrs = append(errs, err)\n\t}\n\n\tif len(cfg.TailNovaBypassRoutes) != 0 && !r.ipRuleAvailable {\n\t\terrs = append(errs, errors.New(\"TailNova bypass unavailable: kernel policy routing is disabled\"))\n\t\tcfg = cfg.Clone()\n\t\tcfg.TailNovaBypassRoutes = nil\n\t}\n\tlocalRoutes, systemRoutes := cfg.TailNovaLocalRoutes(), cfg.TailNovaSystemRoutes(false)\n\tif err := router.TailNovaPrepareRouteSwaps(r.localRoutes, r.routes, localRoutes, systemRoutes, r.delThrowRoute, r.delRoute); err != nil {\n\t\treturn errors.Join(append(errs, err, bridge.Apply(nil))...)\n\t}\n\tnewLocalRoutes, err := cidrDiff(\"localRoute\", r.localRoutes, cfg.TailNovaLocalRoutes(), r.addThrowRoute, r.delThrowRoute, r.logf)\n\tif err != nil {\n\t\terrs = append(errs, err)\n\t}\n\tr.localRoutes = newLocalRoutes\n\n\tnewRoutes, err := cidrDiff(\"route\", r.routes, systemRoutes, r.addRoute, r.delRoute, r.logf)\n\tif err != nil {\n\t\terrs = append(errs, err)\n\t}\n",
+      1
+    ],
+    [
+      "\t\t}\n\t}\n\n\treturn errors.Join(errs...)\n}\n\n",
+      "\t\t}\n\t}\n\n\tif len(cfg.TailNovaSelectors)>0 && (!r.ipRuleAvailable||r.ipPolicyPrefBase!=5300){errs=append(errs,errors.New(\"unsupported policy routing configuration\"))}\n\tif !r.tailnovaChecked||r.tailnovaConfigured||len(cfg.TailNovaSelectors)>0 {selectors:=cfg.TailNovaSelectors;if len(errs)>0{selectors=nil};exceptions,err:=bridge.CGNATExceptions(selectors,\"linux\");if err==nil&&len(exceptions)>0&&r.netfilterMode==netfilterOff {err=errors.New(\"CGNAT bypass requires private netfilter\")};if err==nil&&r.netfilterMode!=netfilterOff {err=linuxfw.SetTailNovaCGNATExceptions(r.nfr,exceptions)};if err==nil{err=bridge.Apply(selectors)};r.tailnovaChecked=err==nil;r.tailnovaConfigured=len(selectors)>0;if err!=nil{errs=append(errs,err,bridge.Apply(nil));if r.netfilterMode!=netfilterOff{errs=append(errs,linuxfw.SetTailNovaCGNATExceptions(r.nfr,nil))}}}\n\treturn errors.Join(errs...)\n}\n\n",
+      1
+    ]
+  ],
+  "wgengine/router/osrouter/router_windows.go": [
+    [
+      "\t\"golang.org/x/sys/windows\"\n\t\"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg\"\n\t\"tailscale.com/health\"\n\t\"tailscale.com/net/netmon\"\n\t\"tailscale.com/types/logger\"\n\t\"tailscale.com/util/backoff\"\n",
+      "\t\"golang.org/x/sys/windows\"\n\t\"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg\"\n\t\"tailscale.com/health\"\n \"tailscale.com/tnpolicy\"\n \"sync/atomic\"\n \"errors\"\n\t\"tailscale.com/net/netmon\"\n\t\"tailscale.com/types/logger\"\n\t\"tailscale.com/util/backoff\"\n",
+      1
+    ],
+    [
+      "\tnativeTun           *tun.NativeTun\n\trouteChangeCallback *winipcfg.RouteChangeCallback\n\tfirewall            *firewallTweaker\n}\n\nfunc newUserspaceRouter(logf logger.Logf, tundev tun.Device, netMon *netmon.Monitor, health *health.Tracker, bus *eventbus.Bus) (router.Router, error) {\n",
+      "\tnativeTun           *tun.NativeTun\n\trouteChangeCallback *winipcfg.RouteChangeCallback\n\tfirewall            *firewallTweaker\n tailnovaHadBypass bool\n tailnovaMu sync.Mutex\n tailnovaLast *router.Config\n tailnovaClosed bool\n}\n\nfunc newUserspaceRouter(logf logger.Logf, tundev tun.Device, netMon *netmon.Monitor, health *health.Tracker, bus *eventbus.Bus) (router.Router, error) {\n",
+      1
+    ],
+    [
+      "\tfor _, la := range cfg.LocalAddrs {\n\t\tlocalAddrs = append(localAddrs, la.String())\n\t}\n\tr.firewall.set(localAddrs, cfg.Routes, cfg.LocalRoutes)\n\n\terr := configureInterface(cfg, r.nativeTun, r.health)\n\tif err != nil {\n\t\tr.logf(\"ConfigureInterface: %v\", err)\n\t\treturn err\n\t}\n\n\treturn nil\n}\n\n",
+      "\tfor _, la := range cfg.LocalAddrs {\n\t\tlocalAddrs = append(localAddrs, la.String())\n\t}\n\trollback:=func(cause error)error{fallback:=tailnovaFallback(cfg);routeErr:=configureInterface(fallback,r.nativeTun,r.health);cleanupErr:=bridge.ApplyWindows(nil,r.nativeTun.LUID());r.firewall.set(localAddrs,cfg.Routes,cfg.LocalRoutes);return errors.Join(cause,routeErr,cleanupErr)}\n\tfixed,fixedErr:=bridge.WindowsFixedSpecs(cfg.TailNovaSelectors);if fixedErr!=nil{return rollback(fixedErr)}\n generation:=r.firewall.tailnovaSet(localAddrs,cfg.Routes,cfg.TailNovaLocalRoutes(),fixed)\n if len(cfg.TailNovaSelectors)>0 || r.tailnovaHadBypass {if err:=r.firewall.tailnovaWait(generation);err!=nil{return rollback(err)}}\n if err:=bridge.ApplyWindows(cfg.TailNovaSelectors,r.nativeTun.LUID());err!=nil{return rollback(err)}\n err := configureInterface(cfg, r.nativeTun, r.health)\n\tif err != nil {r.logf(\"ConfigureInterface: %v\",err);return rollback(err)}\n\tr.tailnovaHadBypass=len(cfg.TailNovaSelectors)>0;r.tailnovaLast=cfg.Clone()\n\treturn nil\n}\n\n",
+      1
+    ],
+    [
+      "}\n\nfunc (r *winRouter) Close() error {\n\tr.firewall.clear()\n\n\tif r.routeChangeCallback != nil {\n\t\tr.routeChangeCallback.Unregister()\n\t}\n\n\treturn nil\n}\n\n// firewallTweaker changes the Windows firewall. Normally this wouldn't be so complicated,\n",
+      "}\n\n// A failed fixed-egress policy must not silently use an unconstrained\n// interface. Reinstall the normal TUN routes and temporarily direct its\n// exact destinations into the TUN (which drops them without an exit route).\nfunc tailnovaFallback(cfg *router.Config)*router.Config{\n fallback:=cfg.Clone();fallback.TailNovaBypassRoutes=nil;fallback.TailNovaSelectors=nil\n for _,spec:=range cfg.TailNovaSelectors{\n  if spec.Interface==\"system\"{continue}\n  p,err:=netip.ParsePrefix(spec.Destination)\n  if err==nil&&!slices.Contains(fallback.Routes,p){fallback.Routes=append(fallback.Routes,p)}\n }\n return fallback\n}\nfunc (r *winRouter) tailnovaFirewallLost() {\n r.tailnovaMu.Lock()\n defer r.tailnovaMu.Unlock()\n if r.tailnovaClosed || r.tailnovaLast==nil || (!r.tailnovaHadBypass&&!hasDefaultRoute(r.tailnovaLast.Routes)) {return}\n r.firewall.mu.Lock()\n known:=r.firewall.known\n r.firewall.mu.Unlock()\n if known {return}\n fallback:=tailnovaFallback(r.tailnovaLast)\n err:=errors.Join(errors.New(\"Windows bypass firewall process exited\"),configureInterface(fallback,r.nativeTun,r.health),bridge.ApplyWindows(nil,r.nativeTun.LUID()))\n r.health.SetRouterHealth(err)\n if r.netMon!=nil {r.netMon.InjectEvent()}\n}\nfunc (r *winRouter) Close() error {\n r.tailnovaMu.Lock();defer r.tailnovaMu.Unlock();r.tailnovaClosed=true\n routeErr:=bridge.ApplyWindows(nil,r.nativeTun.LUID())\n r.firewall.mu.Lock();needWait:=r.firewall.wantKillswitch||len(r.firewall.fixed)>0;r.firewall.mu.Unlock()\n generation:=r.firewall.tailnovaSet(nil,nil,nil,nil)\n if needWait{routeErr=errors.Join(routeErr,r.firewall.tailnovaWait(generation))}\n\n\tif r.routeChangeCallback != nil {\n\t\tr.routeChangeCallback.Unregister()\n\t}\n\n\treturn routeErr\n}\n\n// firewallTweaker changes the Windows firewall. Normally this wouldn't be so complicated,\n",
+      1
+    ],
+    [
+      "\n\tlocalRoutes     []netip.Prefix\n\tlastLocalRoutes []netip.Prefix\n\n\twantKillswitch bool\n\tlastKillswitch bool\n",
+      "\n\tlocalRoutes     []netip.Prefix\n\tlastLocalRoutes []netip.Prefix\n fixed,lastFixed []bridge.WinFirewallSpec\n wantGeneration, confirmedGeneration, failedGeneration uint64\n tailnovaChanged chan struct{}\n\n\twantKillswitch bool\n\tlastKillswitch bool\n",
+      1
+    ],
+    [
+      "\t// stop makes fwProc exit when closed.\n\tfwProcWriter  io.WriteCloser\n\tfwProcEncoder *json.Encoder\n\n\t// The path to the 'netsh.exe' binary, populated during the first call\n\t// to runFirewall.\n",
+      "\t// stop makes fwProc exit when closed.\n\tfwProcWriter  io.WriteCloser\n\tfwProcEncoder *json.Encoder\n fwProcAck chan string\n fwProcMode bool\n fwProcEpoch atomic.Uint64\n fwProcAlive atomic.Bool\n fwSequence uint64\n onLoss func()\n\n\t// The path to the 'netsh.exe' binary, populated during the first call\n\t// to runFirewall.\n",
+      1
+    ],
+    [
+      "// Empty slices remove firewall rules.\n//\n// set takes ownership of cidrs, but not routes.\nfunc (ft *firewallTweaker) set(cidrs []string, routes, localRoutes []netip.Prefix) {\n\tft.mu.Lock()\n\tdefer ft.mu.Unlock()\n\n",
+      "// Empty slices remove firewall rules.\n//\n// set takes ownership of cidrs, but not routes.\nfunc (ft *firewallTweaker) set(cidrs []string,routes,localRoutes []netip.Prefix){ft.tailnovaSet(cidrs,routes,localRoutes,nil)}\nfunc (ft *firewallTweaker) tailnovaSet(cidrs []string,routes,localRoutes []netip.Prefix,fixed []bridge.WinFirewallSpec) uint64 {\n\tft.mu.Lock()\n\tdefer ft.mu.Unlock()\n\n",
+      1
+    ],
+    [
+      "\t}\n\tft.wantLocal = cidrs\n\tft.localRoutes = localRoutes\n\tft.wantKillswitch = hasDefaultRoute(routes)\n\tif ft.running {\n\t\t// The doAsyncSet goroutine will check ft.wantLocal/wantKillswitch\n",
+      "\t}\n\tif ft.tailnovaChanged==nil {ft.tailnovaChanged=make(chan struct{})}\n if !slices.Equal(ft.wantLocal,cidrs)||!slices.Equal(ft.localRoutes,localRoutes)||!slices.Equal(ft.fixed,fixed)||ft.wantKillswitch!=hasDefaultRoute(routes)||ft.wantGeneration==0||ft.failedGeneration==ft.wantGeneration {\n  ft.wantGeneration++;ft.failedGeneration=0\n  ft.tailnovaSignalLocked()\n }\n generation:=ft.wantGeneration\n ft.wantLocal = cidrs\n\tft.localRoutes = localRoutes\n ft.fixed=slices.Clone(fixed)\n\tft.wantKillswitch = hasDefaultRoute(routes)\n if ft.known&&ft.confirmedGeneration==generation&&(!(ft.wantKillswitch||len(ft.fixed)>0)||ft.fwProcAlive.Load()){return generation}\n\tif ft.running {\n\t\t// The doAsyncSet goroutine will check ft.wantLocal/wantKillswitch\n",
+      1
+    ],
+    [
+      "// first try looking up the path to netsh.exe in the System32 directory\n// explicitly, and then fall back to the prior behaviour of passing \"netsh\" to\n// os/exec.Command.\nfunc (ft *firewallTweaker) getNetshPath() string {\n\tft.netshPathOnce.Do(func() {\n\t\t// The default value is the old approach: just run \"netsh\" and\n",
+      "// first try looking up the path to netsh.exe in the System32 directory\n// explicitly, and then fall back to the prior behaviour of passing \"netsh\" to\n// os/exec.Command.\n// Broadcast generation changes under the existing mutex; no periodic wakeups.\nfunc (ft *firewallTweaker) tailnovaSignalLocked() {\n if ft.tailnovaChanged!=nil{close(ft.tailnovaChanged)}\n ft.tailnovaChanged=make(chan struct{})\n}\nfunc (ft *firewallTweaker) tailnovaWait(generation uint64) error {\n timer:=time.NewTimer(25*time.Second);defer timer.Stop()\n for {\n  ft.mu.Lock()\n  if ft.wantGeneration!=generation {ft.mu.Unlock();return fmt.Errorf(\"Windows firewall bypass generation superseded\")}\n if ft.failedGeneration==generation {ft.mu.Unlock();return fmt.Errorf(\"Windows firewall bypass generation failed\")}\n  if ft.known&&ft.confirmedGeneration==generation&&(!(ft.wantKillswitch||len(ft.fixed)>0)||ft.fwProcAlive.Load()) {ft.mu.Unlock();return nil}\n  changed:=ft.tailnovaChanged\n  ft.mu.Unlock()\n  select{case <-changed:case <-timer.C:return fmt.Errorf(\"Windows firewall has not confirmed bypass policy\")}\n }\n}\n\nfunc tailnovaAwaitAck(ack <-chan string, expected string, alive func()bool, duration time.Duration)error{\n timer:=time.NewTimer(duration);defer timer.Stop()\n for{select{case got,ok:=<-ack:\n if !ok{return fmt.Errorf(\"WFP bypass child exited\")}\n if got==expected&&alive(){return nil}\n case <-timer.C:return fmt.Errorf(\"WFP bypass update not acknowledged\")}}\n}\nfunc (ft *firewallTweaker) tailnovaStopChild() {\n ft.fwProcEpoch.Add(1);ft.fwProcAlive.Store(false)\n if ft.fwProc!=nil {ft.fwProcWriter.Close();_ = ft.fwProc.Process.Kill();_ = ft.fwProc.Wait()}\n ft.fwProc=nil;ft.fwProcWriter=nil;ft.fwProcEncoder=nil\n}\nfunc (ft *firewallTweaker) tailnovaChildExited(epoch uint64) {\n ft.mu.Lock()\n if ft.fwProcEpoch.Load()!=epoch {ft.mu.Unlock();return}\n ft.fwProcAlive.Store(false);ft.known=false;ft.failedGeneration=ft.wantGeneration;ft.tailnovaSignalLocked()\n onLoss:=ft.onLoss\n ft.mu.Unlock()\n if onLoss!=nil {go onLoss()}\n}\nfunc (ft *firewallTweaker) getNetshPath() string {\n\tft.netshPathOnce.Do(func() {\n\t\t// The default value is the old approach: just run \"netsh\" and\n",
+      1
+    ],
+    [
+      "\tft.mu.Lock()\n\tfor { // invariant: ft.mu must be locked when beginning this block\n\t\tval := ft.wantLocal\n\t\tif ft.known && slices.Equal(ft.lastLocal, val) && ft.wantKillswitch == ft.lastKillswitch && slices.Equal(ft.localRoutes, ft.lastLocalRoutes) {\n\t\t\tft.running = false\n\t\t\tft.logf(\"ending netsh goroutine\")\n\t\t\tft.mu.Unlock()\n",
+      "\tft.mu.Lock()\n\tfor { // invariant: ft.mu must be locked when beginning this block\n\t\tval := ft.wantLocal\n\t\tif ft.known && (!(ft.wantKillswitch||len(ft.fixed)>0)||ft.fwProcAlive.Load()) && slices.Equal(ft.lastLocal, val) && ft.wantKillswitch == ft.lastKillswitch && slices.Equal(ft.localRoutes, ft.lastLocalRoutes)&&slices.Equal(ft.fixed,ft.lastFixed) {\n\t\t\tft.confirmedGeneration=ft.wantGeneration\n ft.tailnovaSignalLocked()\n ft.running = false\n\t\t\tft.logf(\"ending netsh goroutine\")\n\t\t\tft.mu.Unlock()\n",
+      1
+    ],
+    [
+      "\t\tneedClear := !ft.known || len(ft.lastLocal) > 0 || len(val) == 0\n\t\tneedProcRule := !ft.didProcRule\n\t\tlocalRoutes := ft.localRoutes\n\t\tft.mu.Unlock()\n\n\t\terr := ft.doSet(val, wantKillswitch, needClear, needProcRule, localRoutes)\n\t\tif err != nil {\n\t\t\tft.logf(\"set failed: %v\", err)\n\t\t}\n",
+      "\t\tupdateLocal:=!ft.known||!slices.Equal(ft.lastLocal,val)\n needClear := updateLocal&&(!ft.known || len(ft.lastLocal) > 0 || len(val) == 0)\n\t\tneedProcRule := !ft.didProcRule\n\t\tlocalRoutes := ft.localRoutes\n fixed:=slices.Clone(ft.fixed)\n\t\tft.mu.Unlock()\n\n\t\terr := ft.doSet(val,wantKillswitch,needClear,needProcRule,updateLocal,localRoutes,fixed)\n\t\tif err != nil {\n\t\t\tft.logf(\"set failed: %v\", err)\n\t\t}\n",
+      1
+    ],
+    [
+      "\t\tft.mu.Lock()\n\t\tft.lastLocal = val\n\t\tft.lastLocalRoutes = localRoutes\n\t\tft.lastKillswitch = wantKillswitch\n\t\tft.known = (err == nil)\n\t}\n",
+      "\t\tft.mu.Lock()\n\t\tft.lastLocal = val\n\t\tft.lastLocalRoutes = localRoutes\n ft.lastFixed=fixed\n\t\tft.lastKillswitch = wantKillswitch\n\t\tft.known = (err == nil) && (!(wantKillswitch||len(fixed)>0)||ft.fwProcAlive.Load())\n if ft.known {ft.confirmedGeneration=generation;if ft.failedGeneration==generation{ft.failedGeneration=0}}else{ft.failedGeneration=generation}\n ft.tailnovaSignalLocked()\n ft.mu.Unlock();bo.BackOff(ctx,err);ft.mu.Lock()\n\t}\n",
+      1
+    ],
+    [
+      "// process to dial out as it pleases.\n//\n// Must only be invoked from doAsyncSet.\nfunc (ft *firewallTweaker) doSet(local []string, killswitch bool, clear bool, procRule bool, allowedRoutes []netip.Prefix) error {\n\tif clear {\n\t\tft.logf(\"clearing TailNova-In firewall rules...\")\n\t\t// We ignore the error here, because netsh returns an error for\n",
+      "// process to dial out as it pleases.\n//\n// Must only be invoked from doAsyncSet.\nfunc (ft *firewallTweaker) doSet(local []string, killswitch bool, clear bool, procRule bool, updateLocal bool, allowedRoutes []netip.Prefix,fixed []bridge.WinFirewallSpec) error {\n\tif clear {\n\t\tft.logf(\"clearing TailNova-In firewall rules...\")\n\t\t// We ignore the error here, because netsh returns an error for\n",
+      1
+    ],
+    [
+      "\t\t\treturn err\n\t\t}\n\n\t\tgo func(out io.ReadCloser) {\n\t\t\tb := bufio.NewReaderSize(out, 1<<10)\n\t\t\tfor {\n",
+      "\t\t\treturn err\n\t\t}\n\n\t\tft.fwProcAck=make(chan string,16)\n ack:=ft.fwProcAck\n epoch:=ft.fwProcEpoch.Add(1)\n ft.fwProcAlive.Store(true)\n ft.fwProcMode=killswitch\n\t\tgo func(out io.ReadCloser) {\n defer close(ack);defer ft.tailnovaChildExited(epoch)\n\t\t\tb := bufio.NewReaderSize(out, 1<<10)\n\t\t\tfor {\n",
+      1
+    ],
+    [
+      "\t\t\t\t\treturn\n\t\t\t\t}\n\t\t\t\tline = strings.TrimSpace(line)\n\t\t\t\tif line != \"\" {\n\t\t\t\t\tft.logf(\"fw-child: %s\", line)\n\t\t\t\t}\n",
+      "\t\t\t\t\treturn\n\t\t\t\t}\n\t\t\t\tline = strings.TrimSpace(line)\n\t\t\t\tif strings.HasPrefix(line,\"TN_BYPASS_APPLIED \"){select{case ack<-strings.TrimPrefix(line,\"TN_BYPASS_APPLIED \"):default:};continue}\n\t\t\t\tif line != \"\" {\n\t\t\t\t\tft.logf(\"fw-child: %s\", line)\n\t\t\t\t}\n",
+      1
+    ],
+    [
+      "\t// Note(maisem): when local lan access toggled, we need to inform the\n\t// firewall to let the local routes through. The set of routes is passed\n\t// in via stdin encoded in json.\n\treturn ft.fwProcEncoder.Encode(allowedRoutes)\n}\n",
+      "\t// Note(maisem): when local lan access toggled, we need to inform the\n\t// firewall to let the local routes through. The set of routes is passed\n\t// in via stdin encoded in json.\n\tft.fwSequence++\n plan:=bridge.WinFirewallPlan{Sequence:ft.fwSequence,Routes:allowedRoutes,Fixed:fixed}\n if err:=ft.fwProcEncoder.Encode(plan);err!=nil{ft.tailnovaStopChild();return err}\n if err:=tailnovaAwaitAck(ft.fwProcAck,fmt.Sprintf(\"%d\",plan.Sequence),ft.fwProcAlive.Load,20*time.Second);err!=nil{ft.tailnovaStopChild();return err}\n return nil\n\n}\n",
+      1
+    ],
+    [
+      "\t\t// before returning.\n\t\treturn\n\t}\n\tft.logf(\"starting netsh goroutine\")\n\tft.running = true\n\tgo ft.doAsyncSet()\n}",
+      "\t\t// before returning.\n\t\treturn generation\n\t}\n\tft.logf(\"starting netsh goroutine\")\n\tft.running = true\n\tgo ft.doAsyncSet()\n return generation\n}",
+      1
+    ],
+    [
+      "\t\twantKillswitch := ft.wantKillswitch\n",
+      "\t\tgeneration:=ft.wantGeneration\n\t\twantKillswitch := ft.wantKillswitch\n",
+      1
+    ],
+    [
+      "func (r *winRouter) Set(cfg *router.Config) error {",
+      "func (r *winRouter) Set(cfg *router.Config) error {\n r.tailnovaMu.Lock();defer r.tailnovaMu.Unlock()\n r.firewall.mu.Lock();r.firewall.onLoss=r.tailnovaFirewallLost;r.firewall.mu.Unlock()",
+      1
+    ],
+    [
+      "if !killswitch {\n\t\tif ft.fwProc != nil {\n\t\t\tft.fwProcWriter.Close()\n\t\t\tft.fwProcWriter = nil\n\t\t\tft.fwProc.Wait()\n\t\t\tft.fwProc = nil\n\t\t\tft.fwProcEncoder = nil\n\t\t}\n\t\treturn nil\n\t}\n\tif ft.fwProc == nil {",
+      "needChild:=killswitch||len(fixed)>0\n if ft.fwProc!=nil && (!needChild||ft.fwProcMode!=killswitch||!ft.fwProcAlive.Load()) {ft.tailnovaStopChild()}\n if !needChild {return nil}\n if ft.fwProc==nil {",
+      1
+    ],
+    [
+      "proc := exec.Command(exe, \"/firewall\", ft.tunGUID.String())",
+      "mode:=\"fixed\";if killswitch{mode=\"exit\"};proc := exec.Command(exe, \"/firewall\", ft.tunGUID.String(),mode)",
+      1
+    ],
+    [
+      "if err := proc.Start(); err != nil {\n\t\t\treturn err\n\t\t}",
+      "if err := proc.Start(); err != nil {ft.fwProcEpoch.Add(1);ft.fwProcAlive.Store(false);in.Close();out.Close();return err}",
+      1
+    ],
+    [
+      "\t\tbo.BackOff(ctx, err)\n\n\t\tft.mu.Lock()",
+      "\t\tft.mu.Lock()",
+      1
+    ],
+    [
+      "\tfor _, cidr := range local {\n\t\tft.logf(\"adding TailNova-In rule to allow %v ...\", cidr)",
+      "\tif updateLocal {for _, cidr := range local {\n\t\tft.logf(\"adding TailNova-In rule to allow %v ...\", cidr)",
+      1
+    ],
+    [
+      "\t\tft.logf(\"added TailNova-In rule to allow %v in %v\", cidr, d)\n\t}",
+      "\t\tft.logf(\"added TailNova-In rule to allow %v in %v\", cidr, d)\n\t}}",
+      1
+    ]
+  ]
+}

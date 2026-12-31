@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+if [ "$1" = configure ]; then
+    if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+        action=configure-upgrade
+        if [ -z "${2:-}" ]; then action=configure-fresh; fi
+        /usr/lib/tailnova/tailnova-update --package-service "$action"
+    else
+        # Offline images enable only the bundled unit without starting a host
+        # service. A successful boot-link setup is not service status for setup.
+        if result=$(systemctl --root="${DPKG_ROOT:-/}" enable tailnova-core.service 2>&1); then
+            :
+        else
+            status=$?
+            printf '%s\n' "$result" >&2
+            exit "$status"
+        fi
+    fi
+fi

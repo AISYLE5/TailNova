@@ -1,0 +1,75 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/godbus/dbus/v5"
+)
+
+func TestTailNovaConflictAdmission(t *testing.T) {
+	for _, state := range []string{"inactive", "failed", "active", "activating", "deactivating", "reloading", "refreshing", "maintenance", "unknown"} {
+		t.Run(state, func(t *testing.T) {
+			err := tailnovaCheckOfficial(context.Background(), func(context.Context) (string, error) { return state, nil })
+			want := state != "inactive" && state != "failed"
+			if errors.Is(err, errTailnovaConflict) != want {
+				t.Fatalf("state %s: %v", state, err)
+			}
+		})
+	}
+	err := tailnovaCheckOfficial(context.Background(), func(context.Context) (string, error) { return "", errors.New("bus lost") })
+	if !errors.Is(err, errTailnovaConflict) {
+		t.Fatal(err)
+	}
+}
+
+func TestTailNovaConflictLateActivation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events := make(chan *dbus.Signal, 4)
+	result := make(chan error, 1)
+	queryCalls := 0
+	go tailnovaWatchOfficial(ctx, make(chan struct{}), events,
+		func(context.Context) (string, error) { queryCalls++; return "inactive", nil },
+		func(err error) { result <- err })
+	events <- &dbus.Signal{Name: tailnovaManager + ".UnitNew", Body: []any{"unrelated.service"}}
+	// A transient activation is still a conflict even if the subsequent
+	// current-state query would already be inactive again.
+	events <- &dbus.Signal{Name: tailnovaProperties + ".PropertiesChanged", Path: tailnovaOfficialPath,
+		Body: []any{tailnovaSystemd + ".Unit", map[string]dbus.Variant{"ActiveState": dbus.MakeVariant("activating")}, []string{}}}
+	select {
+	case err := <-result:
+		if !errors.Is(err, errTailnovaConflict) || queryCalls != 0 {
+			t.Fatalf("late activation: %v, queries %d", err, queryCalls)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no self-stop")
+	}
+}
+
+func TestTailNovaConflictEventQueryAndDisconnect(t *testing.T) {
+	for _, disconnect := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(context.Background())
+		events := make(chan *dbus.Signal, 1)
+		closed := make(chan struct{})
+		result := make(chan error, 1)
+		go tailnovaWatchOfficial(ctx, closed, events,
+			func(context.Context) (string, error) { return "active", nil }, func(err error) { result <- err })
+		if disconnect {
+			close(closed)
+		} else {
+			events <- &dbus.Signal{Name: tailnovaManager + ".UnitNew", Body: []any{tailnovaOfficialUnit}}
+		}
+		select {
+		case err := <-result:
+			if !errors.Is(err, errTailnovaConflict) {
+				t.Fatal(err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("no self-stop")
+		}
+		cancel()
+	}
+}

@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: BSD-3-Clause
+package osrouter
+
+import (
+	"net/netip"
+	"slices"
+	"tailscale.com/tnpolicy"
+	"tailscale.com/wgengine/router"
+	"testing"
+	"time"
+)
+
+func TestTailNovaBypassGenerationAcknowledgment(t *testing.T) {
+	ft := &firewallTweaker{known: true, wantGeneration: 1, confirmedGeneration: 1, tailnovaChanged: make(chan struct{})}
+	ft.mu.Lock()
+	ft.wantGeneration = 2
+	ft.known = false
+	ft.tailnovaSignalLocked()
+	ft.mu.Unlock()
+	result := make(chan error, 1)
+	go func() { result <- ft.tailnovaWait(2) }()
+	ft.mu.Lock()
+	ft.known = true
+	ft.confirmedGeneration = 2
+	ft.tailnovaSignalLocked()
+	ft.mu.Unlock()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("generation acknowledgment not signaled")
+	}
+	if err := ft.tailnovaWait(1); err == nil {
+		t.Fatal("superseded generation accepted")
+	}
+}
+
+func TestTailNovaBypassChildDeathAndUniqueAck(t *testing.T) {
+	ft := &firewallTweaker{known: true, wantGeneration: 3, confirmedGeneration: 3, tailnovaChanged: make(chan struct{})}
+	ft.fwProcEpoch.Store(8)
+	ft.fwProcAlive.Store(true)
+	ft.tailnovaChildExited(7)
+	if !ft.known || !ft.fwProcAlive.Load() {
+		t.Fatal("stale child invalidated current generation")
+	}
+	loss := make(chan struct{}, 1)
+	ft.onLoss = func() { loss <- struct{}{} }
+	ft.tailnovaChildExited(8)
+	if ft.known || ft.fwProcAlive.Load() || ft.failedGeneration != 3 {
+		t.Fatal("child death did not invalidate policy")
+	}
+	if err := ft.tailnovaWait(3); err == nil {
+		t.Fatal("dead child acknowledged")
+	}
+	select {
+	case <-loss:
+	case <-time.After(time.Second):
+		t.Fatal("fallback callback missing")
+	}
+	ack := make(chan string, 2)
+	ack <- "7"
+	ack <- "8"
+	if err := tailnovaAwaitAck(ack, "8", func() bool { return true }, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	ack <- "8"
+	close(ack)
+	if err := tailnovaAwaitAck(ack, "9", func() bool { return true }, time.Second); err == nil {
+		t.Fatal("old ACK reused after child EOF")
+	}
+}
+
+func TestTailNovaBypassFixedFailureProtectsDestination(t *testing.T) {
+	fixed := netip.MustParsePrefix("192.0.2.0/24")
+	system := netip.MustParsePrefix("198.51.100.0/24")
+	cfg := &router.Config{TailNovaSelectors: []bridge.RuleSpec{{Destination: fixed.String(), Interface: "wifi"}, {Destination: system.String(), Interface: "system"}}, TailNovaBypassRoutes: []netip.Prefix{fixed, system}}
+	fallback := tailnovaFallback(cfg)
+	if len(fallback.TailNovaSelectors) != 0 || len(fallback.TailNovaBypassRoutes) != 0 || !slices.Contains(fallback.Routes, fixed) || slices.Contains(fallback.Routes, system) {
+		t.Fatal(fallback)
+	}
+	if len(cfg.Routes) != 0 {
+		t.Fatal("mutation of original config")
+	}
+}

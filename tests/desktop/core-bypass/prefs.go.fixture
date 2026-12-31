@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: BSD-3-Clause
+package ipnlocal
+
+import (
+	"encoding/json"
+	"net/netip"
+	"runtime"
+	"slices"
+	"tailscale.com/ipn"
+	"tailscale.com/tnpolicy"
+	"testing"
+)
+
+func desktopRule(dst string, enabled bool) bridge.RuleSpec {
+	return bridge.RuleSpec{Name: "NAS", Enabled: enabled, Destination: dst, Interface: "system", Protocol: "all", Ports: "*", When: "core"}
+}
+func TestTailNovaBypassPrefs(t *testing.T) {
+	var p ipn.Prefs
+	a := desktopRule("192.168.1.1/32", true)
+	b := desktopRule("fd00::/64", false)
+	p.ApplyEdits(&ipn.MaskedPrefs{Prefs: ipn.Prefs{TailNovaBypassRules: []bridge.RuleSpec{a, b}}, TailNovaBypassRulesSet: true})
+	if !slices.Equal(p.TailNovaBypassRules, []bridge.RuleSpec{a, b}) {
+		t.Fatal(p.TailNovaBypassRules)
+	}
+	data, e := json.Marshal(p.View())
+	if e != nil {
+		t.Fatal(e)
+	}
+	var reload ipn.Prefs
+	if e = json.Unmarshal(data, &reload); e != nil || !reload.Equals(&p) {
+		t.Fatal(reload, e)
+	}
+	clone := reload.Clone()
+	clone.TailNovaBypassRules[0].Enabled = false
+	if clone.Equals(&reload) || !reload.TailNovaBypassRules[0].Enabled {
+		t.Fatal("clone alias")
+	}
+	p.ApplyEdits(&ipn.MaskedPrefs{TailNovaBypassRulesSet: true})
+	if len(p.TailNovaBypassRules) != 0 || len(reload.TailNovaBypassRules) != 2 {
+		t.Fatal("clear alias")
+	}
+}
+func TestTailNovaBypassIndependentStates(t *testing.T) {
+	off := desktopRule("192.168.2.1", false)
+	missing := desktopRule("192.168.2.2", true)
+	missing.Interface = "tn-test-missing"
+	waiting := desktopRule("192.168.2.3", true)
+	waiting.When = "exit"
+	protected := desktopRule("192.168.2.4", true)
+	rows := []bridge.RuleSpec{off, missing, waiting, protected}
+	blocked := func(p netip.Prefix) bool { return p.Overlaps(netip.MustParsePrefix("192.168.2.4/32")) }
+	eligible, routes, states := bridge.Eligible(rows, runtime.GOOS, true, false, false, blocked)
+	if len(eligible) != 0 || len(routes) != 0 || !slices.Equal(states, []string{"off", "interface", "exit", "protected"}) {
+		t.Fatal(eligible, routes, states)
+	}
+	_, _, states = bridge.Eligible(rows, runtime.GOOS, true, false, true, blocked)
+	if !slices.Equal(states, []string{"off", "managed", "managed", "managed"}) {
+		t.Fatal(states)
+	}
+}

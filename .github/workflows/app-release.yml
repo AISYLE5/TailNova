@@ -1,0 +1,201 @@
+name: app-release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the verified installers and advance both application feeds'
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    if: github.ref == 'refs/heads/main' && github.repository == 'AISYLE5/TailNova'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - run: python3 tools/release.py preflight ${{ inputs.publish && '--publishing' || '' }}
+
+  regression:
+    needs: preflight
+    if: github.ref == 'refs/heads/main' && github.repository == 'AISYLE5/TailNova'
+    uses: ./.github/workflows/native-ci.yml
+
+  desktop:
+    needs: preflight
+    if: github.ref == 'refs/heads/main' && github.repository == 'AISYLE5/TailNova'
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: windows, runner: windows-2025}
+          - {target: linux-amd64, runner: ubuntu-24.04, arch: amd64}
+          - {target: linux-arm64, runner: ubuntu-24.04-arm, arch: arm64}
+    env:
+      TAILNOVA_RELEASE_BUILD: '1'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with: {go-version-file: tools/android/core/go.mod, cache: false}
+      - name: Build both Windows installers
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $name = 'llvm-mingw-20261215-ucrt-x86_64'
+          $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
+          Invoke-WebRequest -Uri "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$name.zip" -OutFile $zip -TimeoutSec 180
+          if ((Get-FileHash -Algorithm SHA256 $zip).Hash -ne '3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797') { throw 'LLVM-MinGW digest mismatch' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $env:RUNNER_TEMP
+          $env:TAILNOVA_LLVM_MINGW = Join-Path $env:RUNNER_TEMP $name
+          if (!(Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) { choco install nsis -y --no-progress }
+          $env:PATH = "C:\Program Files (x86)\NSIS;$env:PATH"
+          $env:CC = 'gcc'
+          $env:CXX = 'g++'
+          $env:TAILNOVA_RELEASE_PUBLIC_KEY = (Get-Content tools/release-identity.json -Raw | ConvertFrom-Json).publicKey
+          python tools/package.py windows
+          $version = python -c "from tools.package import version_info; print(version_info()[0])"
+          foreach ($arch in 'amd64','arm64') {
+            python tests/desktop/windows/package-arch.py $arch "dist/TailNova-$version-$arch.exe"
+          }
+          New-Item -ItemType Directory -Path app-input
+          Copy-Item dist/TailNova-*.exe app-input/
+      - name: Build native Debian installer and matching core archives
+        if: runner.os == 'Linux'
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libgtk-4-dev libadwaita-1-dev libx11-dev zlib1g-dev dpkg-dev
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from tools.core_sign import release_identity
+          from tools.desktop import release
+          from tools.package import build_linux, version_info
+          os.environ["TAILNOVA_RELEASE_PUBLIC_KEY"] = release_identity()["publicKey"]
+          arch = os.environ["ARCH"]
+          out = Path("app-input").resolve()
+          out.mkdir()
+          build_linux(out, version_info()[0], arch)
+          # Use Linux for both Go targets as in core-update.
+          for system in ("linux", "windows"):
+              release.build(system, arch, release.CORE_REVISION, out)
+          PY
+          python3 tests/packaging/desktop-core-smoke.py app-input/TailNova-*-"$ARCH".deb
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: app-input-${{ matrix.target }}
+          path: app-input/
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
+
+  sign:
+    needs: [regression, desktop]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: app-release
+    permissions: {contents: read, actions: read}
+    env:
+      TAILNOVA_RELEASE_BUILD: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with: {go-version-file: tools/android/core/go.mod, cache: false}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: {pattern: 'app-input-*', path: app-input, merge-multiple: true}
+      - name: Install Android toolchain and build pinned ARM64 core
+        run: |
+          set -euo pipefail
+          sdk=${ANDROID_SDK_ROOT:-$ANDROID_HOME}
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" 'platforms;android-34' 'build-tools;34.0.0' 'ndk;27.3.13750724'
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$sdk/ndk/27.3.13750724" >> "$GITHUB_ENV"
+          TAILNOVA_RELEASE_PUBLIC_KEY=$(python3 -c 'from tools.core_sign import release_identity; print(release_identity()["publicKey"])')
+          export TAILNOVA_RELEASE_PUBLIC_KEY
+          echo "TAILNOVA_RELEASE_PUBLIC_KEY=$TAILNOVA_RELEASE_PUBLIC_KEY" >> "$GITHUB_ENV"
+          echo "TAILNOVA_APK_CERT_SHA256=$(python3 -c 'from tools.core_sign import release_identity; print(release_identity()["apkCertificateSHA256"])')" >> "$GITHUB_ENV"
+          version=$(python3 -c 'import json; print(json.load(open("desktop/core-lock.json"))["version"])')
+          bash tools/android/core/build-binaries.sh "v$version"
+          mv dist android-core
+          mkdir dist
+          cp app-input/TailNova-*.exe app-input/TailNova-*.deb dist/
+      - name: Sign APK and build both modules and aggregate checksums
+        env:
+          KEYSTORE_BASE64: ${{ secrets.TAILNOVA_KEYSTORE_BASE64 }}
+          TAILNOVA_KS_PASS: ${{ secrets.TAILNOVA_KS_PASS }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_BASE64:?Missing APK keystore}" "${TAILNOVA_KS_PASS:?Missing APK password}"
+          umask 077
+          export TAILNOVA_KEYSTORE="$RUNNER_TEMP/tailnova.p12"
+          trap 'rm -f -- "$TAILNOVA_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$TAILNOVA_KEYSTORE"
+          unset KEYSTORE_BASE64
+          python3 tools/package.py android
+      - name: Verify embedded identities and sign release manifests
+        env:
+          SIGNING_KEY: ${{ secrets.TAILNOVA_RELEASE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          : "${SIGNING_KEY:?Missing Ed25519 signing key}"
+          umask 077
+          export TAILNOVA_RELEASE_PRIVATE_KEY_FILE="$RUNNER_TEMP/tailnova.pem"
+          trap 'rm -f -- "$TAILNOVA_RELEASE_PRIVATE_KEY_FILE"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$TAILNOVA_RELEASE_PRIVATE_KEY_FILE"
+          unset SIGNING_KEY
+          python3 tools/release.py prepare android-core app-input
+      - name: Verify without private keys and simulate full and slim installation
+        run: |
+          set -euo pipefail
+          python3 tests/run.py release
+          version=$(python3 -c 'from tools.package import version_info; print(version_info()[0])')
+          bash tests/android/install.sh "dist/TailNova-$version-full.zip"
+          bash tests/android/install.sh "dist/TailNova-$version.zip" dist/core dist/feeds/android-core-update.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: signed-app-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  publish:
+    if: inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'AISYLE5/TailNova'
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: app-publish
+    concurrency:
+      group: tailnova-core-publication
+      cancel-in-progress: false
+    permissions: {contents: write, actions: read}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: true}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: {name: 'signed-app-${{ github.sha }}', path: dist}
+      - name: Install APK verification tools
+        run: |
+          set -euo pipefail
+          sdk=${ANDROID_SDK_ROOT:-$ANDROID_HOME}
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" 'build-tools;34.0.0'
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+      - name: Recheck signed bytes, published cores and target commit, then publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_APP: ${{ inputs.publish }}
+        run: python3 tools/app_publish.py

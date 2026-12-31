@@ -1,0 +1,73 @@
+{
+  "ipn/ipnlocal/local.go": [
+    [
+      "type LocalBackend struct {",
+      "type LocalBackend struct {\n tailnovaSessionToken string // b.mu\n tailnovaSessionScope tailnovaSessionScope // b.mu\n tailnovaSessionCtx context.Context // b.mu\n tailnovaSessionCancel context.CancelFunc // b.mu",
+      1
+    ],
+    [
+      "\tsys.NoiseRoundTripper.Set(noiseRoundTripper{b})",
+      "\tpm.StateChangeHook = b.tailnovaProfileChanged\n\tsys.NoiseRoundTripper.Set(noiseRoundTripper{b})",
+      1
+    ],
+    [
+      "\tb.state = state\n",
+      "\tb.tailnovaInvalidateSessionLocked()\n\tb.state = state\n",
+      1
+    ],
+    [
+      "func (b *LocalBackend) resetForProfileChangeLocked() error {",
+      "func (b *LocalBackend) resetForProfileChangeLocked() error {\n b.tailnovaInvalidateSessionLocked()",
+      1
+    ],
+    [
+      "\toldNetMap := b.currentNode().NetMap()\n\toldSelf := oldNetMap.SelfNodeOrZero()",
+      "\toldNetMap := b.currentNode().NetMap()\n if tailnovaNetMapAccount(oldNetMap) != tailnovaNetMapAccount(nm) { b.tailnovaInvalidateSessionLocked() }\n\toldSelf := oldNetMap.SelfNodeOrZero()",
+      1
+    ],
+    [
+      "func (b *LocalBackend) Logout(ctx context.Context, actor ipnauth.Actor) error {\n\tb.mu.Lock()",
+      "func (b *LocalBackend) Logout(ctx context.Context, actor ipnauth.Actor, expected ...string) error {\n b.mu.Lock()\n if len(expected)>0&&(len(expected)!=2||!b.tailnovaMatchLocked(expected[0],expected[1])){b.mu.Unlock();return ErrTailNovaSession}",
+      1
+    ],
+    [
+      "\tif err := b.pm.DeleteProfile(profile.ID()); err != nil {\n\t\tb.logf(\"error deleting profile: %v\", err)\n\t\treturn err\n\t}\n\treturn b.resetForProfileChangeLocked()",
+      " current:=b.pm.CurrentProfile().ID()\n if len(expected)>0&&(current!=profile.ID()||b.cc!=cc||!b.pm.CurrentPrefs().LoggedOut()){return ErrTailNovaSession}\n if err:=b.pm.DeleteProfile(profile.ID());err!=nil{b.logf(\"error deleting profile: %v\",err);return err}\n if current!=profile.ID(){return nil}\n return b.resetForProfileChangeLocked()",
+      1
+    ],
+    [
+      "notify := ipn.Notify{SelfChange: selfChange}",
+      "notify := ipn.Notify{SelfChange: selfChange, TailNovaStatusChanged: true}",
+      1
+    ],
+    [
+      "\t\tfor _, m := range muts {\n\t\t\tswitch m := m.(type) {\n\t\t\tcase netmap.NodeMutationUpsert:\n\t\t\t\tnotify.PeersChanged = append(notify.PeersChanged, m.Node.AsStruct())",
+      "\t\tnotify.TailNovaStatusChanged = true\n\t\tif b.hasPeerChangeWatcherLocked() {\n\t\tfor _, m := range muts {\n\t\t\tswitch m := m.(type) {\n\t\t\tcase netmap.NodeMutationUpsert:\n\t\t\t\tnotify.PeersChanged = append(notify.PeersChanged, m.Node.AsStruct())",
+      1
+    ],
+    [
+      "\t\t\tb.logf(\"[unexpected] got mutations worthy of telling IPN bus but failed to convert to peer changes\")\n\t\t}\n\t} else if testenv.InTest() && notify == nil {",
+      "\t\t\tb.logf(\"[unexpected] got mutations worthy of telling IPN bus but failed to convert to peer changes\")\n\t\t}\n\t\t}\n\t} else if testenv.InTest() && notify == nil {",
+      1
+    ],
+    [
+      "\t\tif sess.suspended || !recipient.match(sess.owner) {",
+      "\t\tif sess.suspended || !recipient.match(sess.owner) || len(n.OutgoingFiles)>0 && sess.mask&ipn.NotifyInitialOutgoingFiles==0 {",
+      1
+    ]
+  ],
+  "ipn/ipnstate/ipnstate.go": [
+    [
+      "type PeerStatus struct {",
+      "type PeerStatus struct {\n TailNovaTextProtocol int `json:\",omitempty\"`",
+      1
+    ]
+  ],
+  "ipn/backend.go": [
+    [
+      "type Notify struct {",
+      "type Notify struct {\n TailNovaInboxChanged bool `json:\",omitempty\"`\n TailNovaStatusChanged bool `json:\",omitempty\"`\n TailNovaSessionChanged bool `json:\",omitempty\"`",
+      1
+    ]
+  ]
+}

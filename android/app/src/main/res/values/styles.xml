@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<!-- Match the launch window to the grouped page background. -->
+	<style name="Theme.Share" parent="Theme.Share.Light" />
+
+	<style name="Theme.Share.Dark" parent="@android:style/Theme.Material.NoActionBar">
+		<item name="android:windowBackground">@color/bg</item>
+		<item name="android:colorAccent">@color/accent</item>
+		<item name="android:colorControlActivated">@color/accent</item>
+		<item name="android:statusBarColor">@android:color/transparent</item>
+		<item name="android:navigationBarColor">@color/bg</item>
+		<item name="android:windowLightStatusBar">false</item>
+		<item name="android:windowLightNavigationBar">false</item>
+		<item name="android:fontFamily">sans-serif</item>
+	</style>
+
+	<style name="Theme.Share.Light" parent="@android:style/Theme.Material.Light.NoActionBar">
+		<item name="android:windowBackground">#FFF4F4F4</item>
+		<item name="android:colorAccent">@android:color/black</item>
+		<item name="android:colorControlActivated">@android:color/black</item>
+		<item name="android:statusBarColor">@android:color/transparent</item>
+		<item name="android:navigationBarColor">#FFF4F4F4</item>
+		<item name="android:windowLightStatusBar">true</item>
+		<item name="android:windowLightNavigationBar">true</item>
+		<item name="android:fontFamily">sans-serif</item>
+	</style>
+
+	<style name="SheetMotion">
+		<item name="android:windowEnterAnimation">@anim/sheet_enter</item>
+		<item name="android:windowExitAnimation">@anim/sheet_exit</item>
+	</style>
+
+	<style name="Text">
+		<item name="android:textColor">@color/text</item>
+		<item name="android:includeFontPadding">false</item>
+	</style>
+
+	<style name="Nav">
+		<item name="android:layout_width">0dp</item>
+		<item name="android:layout_weight">1</item>
+		<item name="android:layout_height">wrap_content</item>
+		<item name="android:orientation">vertical</item>
+		<item name="android:gravity">center</item>
+		<item name="android:clickable">true</item>
+		<item name="android:focusable">true</item>
+		<item name="android:paddingTop">5dp</item>
+		<item name="android:paddingBottom">5dp</item>
+	</style>
+
+	<style name="NavPill">
+		<item name="android:layout_width">match_parent</item>
+		<item name="android:layout_height">27dp</item>
+	</style>
+
+	<style name="NavIcon">
+		<item name="android:layout_width">24dp</item>
+		<item name="android:layout_height">24dp</item>
+	</style>
+
+	<style name="NavLabel">
+		<item name="android:layout_width">wrap_content</item>
+		<item name="android:layout_height">wrap_content</item>
+		<item name="android:layout_marginTop">1dp</item>
+		<item name="android:textSize">11.5sp</item>
+		<item name="android:letterSpacing">0.01</item>
+		<item name="android:textColor">@color/hint</item>
+		<item name="android:singleLine">true</item>
+	</style>
+
+</resources>

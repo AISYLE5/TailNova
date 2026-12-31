@@ -1,0 +1,327 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="app_name">TailNova</string>
+	<string name="loading">Starting…</string>
+	<string name="refresh">Refresh</string>
+	<string name="copy">Copy</string>
+	<string name="checking">Checking…</string>
+	<string name="working">Working…</string>
+	<string name="done">Done</string>
+	<string name="failed">Failed: %1$s</string>
+	<string name="copied">Copied %1$s</string>
+
+	<string name="nav_send">Send</string>
+	<string name="nav_network">Network</string>
+	<string name="network_subnet_routes">Subnet routes</string>
+	<string name="network_dns_security">DNS &amp; security</string>
+	<string name="network_choose_exit">Choose exit node</string>
+	<string name="network_no_exit">No exit node</string>
+	<string name="network_exit_lan">Allow local network access</string>
+	<string name="network_exit_lan_sub">Reach your LAN directly while using an exit node</string>
+	<string name="network_accept_dns">Accept Tailscale DNS</string>
+	<string name="network_accept_dns_sub">Use DNS settings from your tailnet</string>
+	<string name="network_advertise_routes">Advertise subnet routes</string>
+	<string name="network_no_routes">No subnet routes advertised</string>
+	<string name="network_advertise_exit">Run this device as an exit node</string>
+	<string name="network_advertise_exit_sub">Offer this device for internet access by other nodes</string>
+	<string name="network_approval">Subnet routes and exit nodes must be approved in the Tailscale admin console before use.</string>
+	<string name="network_unavailable">Network settings are unavailable. Start or reconnect the daemon first.</string>
+	<string name="network_exit_auto">Automatic (%1$s)</string>
+	<string name="network_exit_unavailable">Unavailable exit node (%1$s)</string>
+	<string name="network_routes_help">Enter IPv4 or IPv6 CIDR prefixes, separated by commas. Leave blank to stop advertising subnets. Use the separate exit node switch for default routes.</string>
+	<string name="network_pref_saved">%1$s saved</string>
+	<string name="network_routes_invalid">Enter valid subnet CIDR prefixes separated by commas; use the separate exit node switch for default routes.</string>
+	<string name="network_exit_invalid">This exit node is no longer available. Refresh and choose again.</string>
+	<string name="network_exit_conflict">Stop using an exit node before advertising this device, or stop advertising this device before using another exit node.</string>
+	<string name="nav_settings">Settings</string>
+	<string name="nav_system">System</string>
+
+	<string name="connected">Connected</string>
+	<string name="stopped">Stopped</string>
+	<string name="connecting">Connecting…</string>
+	<string name="sign_in_card_body">Sign in to see your devices and send files to them.</string>
+	<string name="sign_in_needs_daemon">Start tailscaled first, from the Daemon section below.</string>
+
+	<!-- send -->
+	<string name="send_files">Choose files</string>
+	<string name="send_to">Send to %1$s</string>
+	<string name="send_to_n">Send to %1$d devices</string>
+	<string name="send">Send</string>
+	<string name="send_content">Send content</string>
+	<string name="choose_devices">Send to</string>
+	<string name="pick_a_device">Pick a device first</string>
+	<string name="nothing_picked">No file was selected</string>
+	<string name="pending_ready">%1$d file(s) ready to send</string>
+	<string name="pending_hint">Pick a device, then send.</string>
+	<string name="clear">Clear</string>
+	<string name="no_peers_short">No devices online</string>
+	<string name="send_progress_title">Sending</string>
+	<string name="send_cancel">Cancel send</string>
+	<string name="send_cancelling">Cancelling…</string>
+	<string name="send_cancelled">Sending stopped</string>
+	<string name="send_confirming">Waiting for confirmation…</string>
+	<string name="send_progress_target">%1$s → %2$s</string>
+	<string name="send_progress_counts">File %1$d/%2$d · Confirmed %3$d/%4$d</string>
+	<string name="send_progress_bytes">%1$s / %2$s · %3$d%%</string>
+	<string name="send_result_counts">Confirmed %1$d/%2$d · Failed %3$d\nUnconfirmed %4$d · Not sent %5$d</string>
+	<string name="send_uncertain_hint">Delivery of an unconfirmed item may already have completed. Check the recipient before resending.</string>
+	<string name="send_speed">%1$s/s</string>
+	<string name="send_enable_notifications">Enable notifications for progress and cancellation</string>
+	<string name="send_notification_channel">Sending</string>
+	<string name="send_notification_desc">Transfer progress, controls and results</string>
+	<string name="send_background_unavailable">Could not start background sending. Try again while TailNova is open.</string>
+	<string name="send_done">Sent</string>
+	<string name="send_progress_staging">Preparing…</string>
+
+	<string name="send_fail_title">Could not send</string>
+
+	<string name="send_no_files">No file could be read. Try picking it again.</string>
+	<string name="no_picker">No file picker available</string>
+
+	<!-- home -->
+	<string name="device_info">Device information</string>
+	<string name="device_name">Device name</string>
+	<string name="this_device">This device</string>
+	<string name="ipv4">IPv4 address</string>
+	<string name="ipv6">IPv6 address</string>
+	<string name="console">Open admin console</string>
+	<string name="no_browser">No browser available</string>
+
+	<!-- devices -->
+
+	<!-- settings -->
+	<string name="connectivity">Connectivity</string>
+	<string name="tailnet">Tailnet</string>
+	<string name="services">Services</string>
+	<string name="t_accept_routes">Accept subnet routes</string>
+	<string name="t_shields_up">Shields up</string>
+	<string name="t_ssh">Tailscale SSH</string>
+	<string name="daemon_stopped_note">Start the daemon from the System tab to change these.</string>
+
+	<!-- system -->
+	<string name="restart">Restart service</string>
+	<string name="service">Tailscale service</string>
+	<string name="service_sub">Start or stop the Tailscale service</string>
+	<string name="sign_in">Sign in</string>
+	<string name="already_signed_in">Already signed in</string>
+	<string name="account">Account</string>
+	<string name="not_signed_in">Not signed in</string>
+	<string name="daemon_stopped_card">The daemon is stopped</string>
+	<string name="daemon_stopped_card_body">Nothing can reach the tailnet while it is off, and there is nothing to sign in to until it is running.</string>
+	<string name="start_daemon">Start the daemon</string>
+	<string name="sign_out">Sign out</string>
+	<string name="sign_out_confirm">Sign out of this tailnet? You will need a browser to sign back in.</string>
+	<string name="signed_out">Signed out</string>
+	<string name="sign_in_opened">Finish signing in in the browser, then come back here.</string>
+	<string name="no_login_url">Could not get a login link</string>
+
+	<string name="software">Software</string>
+	<string name="tailscaled_version">tailscaled</string>
+	<string name="module_version">Module</string>
+	<string name="check_updates">Check for updates</string>
+	<string name="install_update">Update to %1$s</string>
+	<string name="update_available">%1$s is available</string>
+	<string name="update_check_hint">Look for a newer tailscaled</string>
+	<string name="update_done">Updated %1$s to %2$s</string>
+	<string name="update_unchanged">Already on %1$s. Nothing to do.</string>
+
+	<string name="github_link">Project on GitHub</string>
+
+	<!-- root -->
+	<string name="need_root_short">Root needed</string>
+	<string name="grant_root">Grant root permission</string>
+	<string name="grant_root_title">Grant root\npermission</string>
+	<string name="grant_root_body">TailNova talks to the tailscaled daemon, which lives in a root-only directory. Your root manager has to be told to trust this app.</string>
+	<string name="grant_root_back">Then come back here \u2014 TailNova checks again on its own.</string>
+	<string name="open_root_manager">Open root manager</string>
+	<string name="taildrop_channel">Taildrop</string>
+	<string name="taildrop_channel_desc">Files received from your Tailnet</string>
+	<string name="taildrop_title">New file received</string>
+	<string name="peer_online">Online</string>
+	<string name="peer_offline">Offline</string>
+	<string name="peer_offline_label">offline</string>
+	<string name="state_no_internet">No internet</string>
+	<string name="send_no_online">No device online</string>
+	<string name="send_need_signin">Sign in to send</string>
+	<string name="time_now">just now</string>
+	<string name="time_min">m ago</string>
+	<string name="time_hour">h ago</string>
+	<string name="time_day">d ago</string>
+	<string name="module_broken_short">Module not working</string>
+	<string name="module_broken_title">Module not\nanswering</string>
+	<string name="module_broken_body">Root is granted, so the app can run, but the Tailscale module did not answer. It may still be starting, or its files are missing. Reflash the module zip if this keeps happening.</string>
+	<string name="daemon_slow_short">Daemon slow to answer</string>
+	<string name="daemon_slow_title">The daemon is\nslow to answer</string>
+	<string name="daemon_slow_body">The command was sent to the daemon, but it did not finish in time. A daemon that is still starting or busy with a transfer can take longer than the app is willing to wait. Tap Retry.</string>
+	<string name="retry">Retry</string>
+	<string name="taildrop_folder_sub">Incoming files from your tailnet</string>
+	<string name="taildrop_group">Taildrop</string>
+	<string name="receive_folder">Receive folder</string>
+	<string name="receive_folder_sub">%1$s</string>
+	<string name="receive_folder_title">Where should files land?</string>
+	<string name="receive_folder_body">TailNova creates the selected receive folder if needed and keeps it after a restart.</string>
+	<string name="receive_folder_choose">Choose a folder</string>
+	<string name="receive_folder_reset">Use Download/TailNova</string>
+	<string name="receive_folder_changed">Incoming files will arrive in %1$s</string>
+	<string name="receive_folder_reset_done">Receiving in Download/TailNova again</string>
+	<string name="receive_folder_bad">That folder is not on this phone\u2019s storage</string>
+	<string name="receive_folder_failed">Could not save the receive folder: %1$s</string>
+	<string name="folder_open_with">Open with</string>
+	<string name="folder_system">System file manager</string>
+	<string name="folder_unavailable">App unavailable. Choose another app in Open with.</string>
+	<string name="folder_picker">%1$s</string>
+	<string name="receive_open">Open receive folder</string>
+	<string name="wireless_adb_switch">Wireless debugging</string>
+	<string name="wireless_adb_on_toast">Wireless debugging is on</string>
+	<string name="wireless_adb_off_toast">Wireless debugging is off</string>
+
+	<!-- ── appearance ──────────────────────────────────────────── -->
+	<string name="appearance">Appearance</string>
+	<string name="theme_mode">Theme</string>
+	<string name="theme_system">Follow system</string>
+	<string name="theme_light">Light</string>
+	<string name="theme_dark">Dark</string>
+	<string name="amoled">True black</string>
+	<string name="amoled_sub">Pure black surfaces on OLED screens</string>
+	<string name="amoled_needs_dark">Available in the dark theme</string>
+
+	<!-- ── send ────────────────────────────────────────────────── -->
+	<string name="no_peers_body">Bring another device onto this tailnet, or check that it is awake. Only devices that are online can receive a file.</string>
+
+	<string name="t_accept_routes_sub">Reach subnets advertised by other devices</string>
+	<string name="t_shields_up_sub">Block all incoming connections</string>
+	<string name="t_ssh_sub">Allow Tailscale SSH to this device</string>
+
+	<!-- ── expressive chrome ─────────────────────────────────────── -->
+	<string name="system_exit_node">Exit node</string>
+	<string name="system_copy_address">Copy %1$s</string>
+	<string name="needs_daemon">start the daemon first</string>
+	<string name="unsupported_core">Unsupported by this core</string>
+
+	<string name="turned_on">%1$s is on</string>
+	<string name="turned_off">%1$s is off</string>
+
+	<!-- ── DNS ─────────────────────────────────────────────────── -->
+	<string name="dns_open_console">Open DNS console</string>
+
+	<!-- ── subnet router &amp; services ───────────────────────────── -->
+	<string name="t_webclient">Web client</string>
+	<string name="t_webclient_sub">Serve a small web interface from this device on port 5252</string>
+
+	<string name="sd_card">SD card</string>
+	<string name="unknown_error">Unknown error</string>
+	<string name="err_limit">Rate limited, try again later</string>
+	<string name="err_timeout">Command timed out</string>
+	<string name="err_logout">Sign out failed</string>
+	<string name="err_update">Updater returned no result</string>
+	<string name="err_file">File unavailable</string>
+	<string name="err_peer">Invalid peer</string>
+	<string name="err_root">Root access denied</string>
+	<string name="err_name">Invalid device name</string>
+
+	<string name="clip_hint">Type or paste text here</string>
+	<string name="clip_send">Send text</string>
+	<string name="clip_paste">Paste</string>
+	<string name="clip_empty">No readable content on the clipboard</string>
+	<string name="clip_progress_counts">Device %1$d/%2$d · Confirmed %3$d/%4$d</string>
+	<string name="clip_peer_unavailable">Device offline or does not support text reception</string>
+	<string name="clip_peer_rejected">Send request rejected</string>
+	<string name="clip_peer_unconfirmed">Delivery unconfirmed</string>
+	<string name="clip_peer_not_sent">Not sent</string>
+	<string name="clip_choose">Select at least one online Android, Windows or Linux device on the same account</string>
+
+	<string name="clip_busy">The text send queue is full. Try again shortly.</string>
+	<string name="clip_failed">Delivery unconfirmed. Check the recipient and Tailscale TCP port 43821.</string>
+	<string name="clip_size">Enter 1 to 262144 UTF-8 bytes without NUL</string>
+
+	<string name="bypass_activation">Activation</string>
+	<string name="bypass_active">Active</string>
+	<string name="bypass_add">Add rule</string>
+	<string name="bypass_all">All traffic</string>
+	<string name="bypass_ambiguous">Multiple routes, choose an interface</string>
+	<string name="bypass_auto">Automatic</string>
+	<string name="bypass_back">Back</string>
+	<string name="bypass_bad_destination">Enter an IPv4/IPv6 address or CIDR subnet with zero host bits.</string>
+	<string name="bypass_bad_device">Enter an interface name (for example wlan0), or system.</string>
+	<string name="bypass_bad_name">Use up to 32 characters</string>
+	<string name="bypass_bad_ports">Enter up to 32 port values or ranges (for example 80,443,8000-8100), or * for all ports.</string>
+	<string name="bypass_bad_scope">Enter a local IPv4/IPv6 network with zero host bits, or leave this blank.</string>
+	<string name="bypass_changed">Rules changed. Go back and reopen the rule.</string>
+	<string name="bypass_confirm">Delete this bypass rule?</string>
+	<string name="bypass_conflict">Conflicts with rule %1$s</string>
+	<string name="bypass_current">Use current subnet</string>
+	<string name="bypass_delete">Delete</string>
+	<string name="bypass_delete_rule">Delete rule</string>
+	<string name="bypass_dest">Destination IPv4/IPv6 address or subnet</string>
+	<string name="bypass_device">Outbound interface</string>
+	<string name="bypass_discard">Discard changes?</string>
+	<string name="bypass_edit_title">Edit bypass rule</string>
+	<string name="bypass_editor_protocol">Protocol</string>
+	<string name="bypass_empty">Add a rule to send matching traffic through a selected interface.</string>
+	<string name="bypass_empty_title">No bypass rules yet</string>
+	<string name="bypass_enabled">Enable this rule</string>
+	<string name="bypass_failed">Rule not saved</string>
+	<string name="bypass_fix">Use %1$s</string>
+	<string name="bypass_interface">Waiting for interface</string>
+	<string name="bypass_invalid">Check destination, interface, subnet, protocol and port format</string>
+	<string name="bypass_leave">Discard</string>
+	<string name="bypass_limit">Rule or selector limit reached</string>
+	<string name="bypass_loading">Reading local rules…</string>
+	<string name="bypass_managed">Managed by policy</string>
+	<string name="bypass_name">Rule name (optional)</string>
+	<string name="bypass_network">Waiting for network</string>
+	<string name="bypass_off">Off</string>
+	<string name="bypass_ports">Destination ports (*, single or range)</string>
+	<string name="bypass_protected">Protected route conflict</string>
+	<string name="bypass_read_failed">Could not load bypass rules</string>
+	<string name="bypass_route">Waiting for route</string>
+	<string name="bypass_rule_invalid">Needs attention</string>
+	<string name="bypass_save">Save and apply</string>
+	<string name="bypass_saved">Rule saved</string>
+	<string name="bypass_scope">Local network condition (optional)</string>
+	<string name="bypass_select_interface">Choose an available interface</string>
+	<string name="bypass_status">%1$d active · %2$d pending · %3$d off</string>
+	<string name="bypass_stopped">Waiting for service</string>
+	<string name="bypass_summary">Manage direct routes and interfaces</string>
+	<string name="bypass_system">System routing</string>
+	<string name="bypass_title">Bypass rules</string>
+	<string name="bypass_unknown">Unconfirmed</string>
+	<string name="bypass_wait_exit">Waiting for exit node</string>
+	<string name="bypass_when_core">While core runs</string>
+	<string name="bypass_when_exit">While using an exit node</string>
+	<string name="app_language">Language</string>
+	<string name="app_language_system">Follow system</string>
+	<string name="app_language_chinese" translatable="false">简体中文</string>
+	<string name="app_language_english" translatable="false">English</string>
+	<string name="p1_unpublished">No daemon release published yet</string>
+	<string name="p1_feed_invalid">Invalid release feed</string>
+	<string name="p1_feed_unreachable">Release feed unreachable</string>
+	<string name="p1_download_failed">Download failed</string>
+	<string name="p1_checksum_failed">Checksum verification failed</string>
+	<string name="p1_update_busy">Another update is running</string>
+	<string name="p1_rollback_failed">Rollback failed</string>
+	<string name="p1_rolled_back">The new core could not start. Previous version restored.</string>
+	<string name="p1_failed_update">Update failed</string>
+    <string name="taildrive_group">Taildrive</string>
+    <string name="drive_copy_link">Copy WebDAV link</string>
+    <string name="drive_material_files">Use WebDAV clients such as Material Files to access shared folders.</string>
+	<string name="update_waiting">Version %1$s can be installed after %2$s</string>
+	<string name="update_installing">Installing…</string>
+	<string name="update_confirm">Update the core from %1$s to %2$s? The service will restart and connections may be interrupted.</string>
+	<string name="taildrop_review">Check the receive folder and saved files before retrying</string>
+	<string name="send_queued_files">Files: %1$d · %2$s</string>
+	<string name="send_queued">Queued</string>
+	<string name="send_queue_full">Transfer queue is full or the send could not start.</string>
+	<string name="send_skipped_targets">Skipping %1$d unavailable selected devices.</string>
+	<string name="send_no_eligible_file">No selected device can receive files now</string>
+	<string name="send_no_eligible_text">No selected device can receive text now</string>
+	<string name="send_account_changed">Account changed. Choose the recipients again.</string>
+	<string name="peer_selection_limit">Choose up to 32 devices.</string>
+	<string name="peer_missing_count">%1$d saved devices not listed</string>
+	<string name="peer_remove_missing">Remove missing selections</string>
+	<string name="peer_remove_missing_body">Remove only the saved choices for devices not in the current device list?</string>
+	<string name="bypass_profile_needed">Sign in or select a profile before editing rules.</string>
+	<string name="bypass_read_only">Last selected profile · read only while the core is stopped.</string>
+	<string name="bypass_profile_changed">The profile changed. Reopen the rule list.</string>
+	<string name="send_file_limit">Choose up to 2048 files per job (URI grant metadata limit: 512 KiB). Split larger batches.</string>
+</resources>

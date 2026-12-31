@@ -1,0 +1,33 @@
+"""Test the bundled per-user file server using isolated fixtures."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess as sp
+import sys
+
+from support import ROOT, diagnostic_directory
+sys.path.insert(0,str(ROOT))
+from tools.desktop.core import download_module
+
+go = os.environ.get("GO") or shutil.which("go") or str(ROOT / "build/toolchain/go/bin/go.exe")
+lock = json.loads((ROOT / "desktop/core-lock.json").read_text("utf8"))
+arch = "arm64" if "ARM64" in (
+    os.environ.get("PROCESSOR_ARCHITECTURE"), os.environ.get("PROCESSOR_ARCHITEW6432")
+) else "amd64"
+env = dict(os.environ, GOOS="windows", GOARCH=arch, CGO_ENABLED="1" if arch == "amd64" else "0",
+           GOFLAGS="", GOWORK="off", GOTOOLCHAIN="local", GOPROXY="off")
+module = download_module(go, env, lock, ROOT)
+with diagnostic_directory("core-drive-") as t:
+    files = [
+        shutil.copyfile(src, t / src.name)
+        for src in (
+            ROOT / "desktop/windows/core-drive.go",
+            Path(__file__).with_name("core-drive-windows_test.go"),
+        )
+    ]
+    race = ["-race"] if arch == "amd64" else []
+    sp.run(
+        [go, "test", *race, "-mod=readonly", "-count=1", "-timeout=30s", "-v", *files],
+        cwd=module, env=env, check=True,
+    )

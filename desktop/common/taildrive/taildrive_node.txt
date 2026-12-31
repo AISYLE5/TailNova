@@ -1,0 +1,4 @@
+{
+  "target": ["*"],
+  "attr": ["drive:share", "drive:access"]
+}

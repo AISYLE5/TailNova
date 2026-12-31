@@ -1,0 +1,967 @@
+diff --git a/clientupdate/clientupdate.go b/clientupdate/clientupdate.go
+index 20d2e7b..1ebaf84 100644
+--- a/clientupdate/clientupdate.go
++++ b/clientupdate/clientupdate.go
+@@ -205,6 +205,8 @@ func (up *Updater) getUpdateFunction() (fn updateFunction, canAutoUpdate bool) {
+ 	switch runtime.GOOS {
+ 	case "windows":
+ 		return up.updateWindows, true
++	case "android":
++		return up.updateAndroid, true
+ 	case "linux":
+ 		switch distro.Get() {
+ 		case distro.NixOS:
+diff --git a/clientupdate/clientupdate_android.go b/clientupdate/clientupdate_android.go
+new file mode 100644
+index 0000000..104def8
+--- /dev/null
++++ b/clientupdate/clientupdate_android.go
+@@ -0,0 +1,85 @@
++//go:build android
++
++package clientupdate
++
++import (
++	"fmt"
++	"encoding/json"
++	"os/exec"
++	"strings"
++
++	"tailscale.com/util/cmpver"
++)
++
++func (up *Updater) updateAndroid() error {
++	// Managed installations use the same verified feed, lock and rollback
++	// as the module UI. Never let a second installer replace its executable.
++	call := func(args ...string) (string, error) {
++		raw, err := exec.Command("/data/adb/tailscale/bin/tn-guard", append([]string{"api"}, args...)...).Output()
++		if err != nil {
++			return "", err
++		}
++		var result struct {
++			OK bool
++			Latest, Error string
++		}
++		if err := json.Unmarshal(raw, &result); err != nil {
++			return "", err
++		}
++		if !result.OK {
++			return "", fmt.Errorf("module update: %s", result.Error)
++		}
++		return result.Latest, nil
++	}
++	candidate, err := call("update-check")
++	if err != nil || candidate == "" {
++		return fmt.Errorf("cannot read module update candidate: %v", err)
++	}
++	if up.Version != "" && up.Version != candidate {
++		return fmt.Errorf("managed installation only accepts the verified feed version %s", candidate)
++	}
++	if !confirmAndroidUpdate(up, candidate) {
++		return nil
++	}
++	_, err = call("update", candidate)
++	return err
++}
++
++// confirmAndroidUpdate confirms the update with the user, allowing downgrades when a specific version is requested
++func confirmAndroidUpdate(up *Updater, ver string) bool {
++	// Allow downgrades when a specific version is requested
++	if up.Version != "" {
++		if up.Confirm != nil {
++			return up.Confirm(ver)
++		}
++		return true
++	}
++
++	// Determine the current track based on the current version
++	currentTrack := StableTrack
++	if strings.Contains(up.currentVersion, "-pre") || strings.Contains(up.currentVersion, "-dev") {
++		currentTrack = UnstableTrack
++	}
++
++	// Determine the requested track (default to current track if not specified)
++	requestedTrack := up.Track
++	if requestedTrack == "" {
++		requestedTrack = currentTrack
++	}
++
++	// Only check version when we're not switching tracks
++	if requestedTrack == currentTrack {
++		switch c := cmpver.Compare(up.currentVersion, ver); {
++		case c == 0:
++			up.Logf("already running %v version %v; no update needed", currentTrack, ver)
++			return false
++		case c > 0:
++			up.Logf("installed %v version %v is newer than the latest available version %v; no update needed", currentTrack, up.currentVersion, ver)
++			return false
++		}
++	}
++	if up.Confirm != nil {
++		return up.Confirm(ver)
++	}
++	return true
++}
+diff --git a/clientupdate/clientupdate_notandroid.go b/clientupdate/clientupdate_notandroid.go
+new file mode 100644
+index 0000000..ec0fd3a
+--- /dev/null
++++ b/clientupdate/clientupdate_notandroid.go
+@@ -0,0 +1,10 @@
++// Copyright (c) Tailscale Inc & AUTHORS
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !android
++
++package clientupdate
++
++func (up *Updater) updateAndroid() error {
++	panic("unreachable")
++}
+diff --git a/cmd/tailscaled/tailscaled.go b/cmd/tailscaled/tailscaled.go
+index 1b0ee60..32228b2 100644
+--- a/cmd/tailscaled/tailscaled.go
++++ b/cmd/tailscaled/tailscaled.go
+@@ -69,9 +69,11 @@
+ 	"tailscale.com/wgengine/router"
+ )
+ 
+ // defaultTunName returns the default tun device name for the platform.
+ func defaultTunName() string {
+ 	switch runtime.GOOS {
++	case "android":
++		return "tailscale0,userspace-networking"
+ 	case "openbsd":
+ 		return "tun"
+ 	case "windows":
+@@ -231,7 +233,7 @@ func main() {
+ 		flag.StringVar(&args.birdSocketPath, "bird-socket", "", "path of the bird unix socket")
+ 	}
+ 	flag.BoolVar(&printVersion, "version", false, "print version information and exit")
+-	flag.BoolVar(&args.disableLogs, "no-logs-no-support", false, "disable log uploads; this also disables any technical support")
++	flag.BoolVar(&args.disableLogs, "no-logs-no-support", true, "disable log uploads; this also disables any technical support")
+ 	flag.StringVar(&args.confFile, "config", "", "path to config file, or 'vm:user-data' to use the VM's user-data (EC2); prefix with 'optional:' to boot unconfigured when the source is absent instead of failing")
+ 	if buildfeatures.HasTPM {
+ 		flag.Var(&args.hardwareAttestation, "hardware-attestation", `use hardware-backed keys to bind node identity to this device when supported
+diff --git a/hostinfo/hostinfo_android.go b/hostinfo/hostinfo_android.go
+new file mode 100644
+index 0000000..b3ed917
+--- /dev/null
++++ b/hostinfo/hostinfo_android.go
+@@ -0,0 +1,79 @@
++//go:build android
++
++package hostinfo
++
++import (
++	"os/exec"
++	"strings"
++
++	"tailscale.com/tailcfg"
++)
++
++func init() {
++	RegisterHostinfoNewHook(func(hi *tailcfg.Hostinfo) {
++		// Replace generic "node" or "localhost" with meaningful Android hostname
++		if hi.Hostname == "node" || hi.Hostname == "localhost" {
++			hi.Hostname = sanitizeHostname(
++				getSystemProperty("ro.product.manufacturer") + "-" +
++					getSystemProperty("ro.product.model"),
++			)
++			if hi.Hostname == "" {
++				hi.Hostname = "android"
++			}
++		}
++
++		// Set OSVersion if not already set
++		if hi.OSVersion == "" {
++			hi.OSVersion = getSystemProperty("ro.build.version.release")
++		}
++
++		// Ensure Device Model is populated
++		if hi.DeviceModel == "" {
++			hi.DeviceModel = getSystemProperty("ro.product.model")
++		}
++	})
++}
++
++// getSystemProperty reads Android system properties via getprop command
++func getSystemProperty(prop string) string {
++	out, err := exec.Command("getprop", prop).Output()
++	if err != nil {
++		return ""
++	}
++	return strings.TrimSpace(string(out))
++}
++
++// sanitizeHostname removes invalid characters from a hostname.
++// Valid hostnames contain only alphanumerics and hyphens.
++func sanitizeHostname(s string) string {
++	s = strings.ToLower(s)
++	var result strings.Builder
++
++	for _, ch := range s {
++		switch {
++		case (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'):
++			result.WriteRune(ch)
++		case ch == '-' || ch == '_' || ch == ' ':
++			// Convert spaces and underscores to hyphens
++			if result.Len() > 0 && result.String()[result.Len()-1] != '-' {
++				result.WriteRune('-')
++			}
++		}
++	}
++
++	hostname := result.String()
++	// Remove leading/trailing hyphens
++	hostname = strings.Trim(hostname, "-")
++	// Collapse multiple hyphens
++	for strings.Contains(hostname, "--") {
++		hostname = strings.ReplaceAll(hostname, "--", "-")
++	}
++
++	// Limit to 63 characters (max label length in hostname)
++	if len(hostname) > 63 {
++		hostname = hostname[:63]
++		hostname = strings.TrimRight(hostname, "-")
++	}
++
++	return hostname
++}
+diff --git a/ipn/ipnlocal/local.go b/ipn/ipnlocal/local.go
+index d869979..f44c6c3 100644
+--- a/ipn/ipnlocal/local.go
++++ b/ipn/ipnlocal/local.go
+@@ -7943,7 +7943,14 @@ func exitNodeCanProxyDNS(nm *netmap.NetworkMap, peers map[tailcfg.NodeID]tailcfg
+ 	}
+ 	for _, p := range peers {
+ 		if p.StableID() == exitNodeID && peerCanProxyDNS(p) {
+-			return peerAPIBase(nm, p) + "/dns-query", true
++			base := peerAPIBase(nm, p)
++			// When peerCanProxyDNS report as true but no peerAPIBase return empty
++			// Example: exit-node peerapi empty because force relogin with different auth url ( need to restart daemon )
++			if base == "" {
++				return "", false
++			}
++			dohURL = base + "/dns-query"
++			return dohURL, true
+ 		}
+ 	}
+ 	return "", false
+diff --git a/logpolicy/logpolicy.go b/logpolicy/logpolicy.go
+index ac40ce5..8a13371 100644
+--- a/logpolicy/logpolicy.go
++++ b/logpolicy/logpolicy.go
+@@ -259,6 +259,10 @@ func LogsDir(logf logger.Logf) string {
+ 		}
+ 	}
+ 
++	if runtime.GOOS == "android" {
++		return "/data/adb/tailscale/log"
++	}
++
+ 	cacheDir, err := os.UserCacheDir()
+ 	if err == nil {
+ 		d := filepath.Join(cacheDir, "Tailscale")
+diff --git a/net/dns/manager_android.go b/net/dns/manager_android.go
+new file mode 100644
+index 0000000..20bfe86
+--- /dev/null
++++ b/net/dns/manager_android.go
+@@ -0,0 +1,121 @@
++// Copyright (c) Tailscale Inc & AUTHORS
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build android
++
++package dns
++
++import (
++	"time"
++
++	"github.com/coreos/go-iptables/iptables"
++	"tailscale.com/control/controlknobs"
++	"tailscale.com/health"
++	"tailscale.com/net/tsaddr"
++	"tailscale.com/types/logger"
++	"tailscale.com/util/eventbus"
++	"tailscale.com/util/syspolicy/policyclient"
++)
++
++// The manager already receives upstream DNS configuration events. Don't
++// spawn iptables for a repeatedly confirmed state; recheck on a transition,
++// failed reconciliation, or a later event after one minute (external edits).
++type dnsRuleState struct {
++	known   bool
++	enabled bool
++	checked time.Time
++}
++
++func (s *dnsRuleState) apply(enabled bool, now time.Time, reconcile func(bool) error) error {
++	if s.known && s.enabled == enabled && now.Sub(s.checked) >= 0 && now.Sub(s.checked) < time.Minute {
++		return nil
++	}
++	s.known = false
++	if err := reconcile(enabled); err != nil {
++		return err
++	}
++	s.known, s.enabled, s.checked = true, enabled, now
++	return nil
++}
++
++type androidManager struct {
++	logf   logger.Logf
++	v4, v6 dnsRuleState
++}
++
++func NewOSConfigurator(logf logger.Logf, _ *health.Tracker, _ *eventbus.Bus, _ policyclient.Client, _ *controlknobs.Knobs, _ string) (OSConfigurator, error) {
++	return &androidManager{logf: logf}, nil
++}
++
++func (m *androidManager) SetDNS(cfg OSConfig) error {
++	enabled := len(cfg.Nameservers) > 0
++	now := time.Now()
++	err4 := m.v4.apply(enabled, now, func(add bool) error { return setDNSRules(false, add) })
++	if err4 != nil {
++		m.logf("dns: ipv4 rule reconciliation failed: %v", err4)
++		if enabled {
++			return err4
++		}
++	}
++	if err := m.v6.apply(enabled, now, func(add bool) error { return setDNSRules(true, add) }); err != nil {
++		m.logf("dns: ipv6 rule reconciliation failed (non-fatal): %v", err)
++	}
++	return nil
++}
++
++func (m *androidManager) SupportsSplitDNS() bool {
++	return false
++}
++
++func (m *androidManager) GetBaseConfig() (OSConfig, error) {
++	return OSConfig{}, nil
++}
++
++func (m *androidManager) Close() error {
++	// Always clear this manager's exact owned rules on shutdown, including
++	// partially installed rules and changes that happened after its last check.
++	for _, ipv6 := range []bool{false, true} {
++		if err := setDNSRules(ipv6, false); err != nil {
++			m.logf("dns: shutdown rule cleanup failed: %v", err)
++		}
++	}
++	m.v4, m.v6 = dnsRuleState{}, dnsRuleState{}
++	return nil
++}
++
++func setDNSRules(ipv6 bool, add bool) error {
++	proto := iptables.ProtocolIPv4
++	dnsIP := tsaddr.TailscaleServiceIPString
++	if ipv6 {
++		proto = iptables.ProtocolIPv6
++		dnsIP = tsaddr.TailscaleServiceIPv6String
++	}
++
++	ipt, err := iptables.NewWithProtocol(proto)
++	if err != nil {
++		return err
++	}
++
++	// DNAT preserves port 53 and conntrack restores the original reply
++	// address. Terminate both protocols in the upstream service-IP stack.
++	for _, transport := range []string{"udp", "tcp"} {
++		for _, chain := range []string{"OUTPUT", "PREROUTING"} {
++			dev := "-o"
++			if chain == "PREROUTING" {
++				dev = "-i"
++			}
++			args := []string{"!", dev, "tun+", "!", "-d", dnsIP, "-p", transport, "--dport", "53", "-j", "DNAT", "--to-destination", dnsIP}
++			if add {
++				if err := ipt.AppendUnique("nat", chain, args...); err != nil {
++					setDNSRules(ipv6, false)
++					return err
++				}
++			} else {
++				if err := ipt.DeleteIfExists("nat", chain, args...); err != nil {
++					return err
++				}
++			}
++		}
++	}
++	return nil
++}
+diff --git a/net/dns/manager_android_test.go b/net/dns/manager_android_test.go
+new file mode 100644
+index 0000000..d39d75d
+--- /dev/null
++++ b/net/dns/manager_android_test.go
+@@ -0,0 +1,50 @@
++// Copyright (c) Tailscale Inc & AUTHORS
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build android
++
++package dns
++
++import (
++	"errors"
++	"testing"
++	"time"
++)
++
++func TestAndroidDNSRuleState(t *testing.T) {
++	var s dnsRuleState
++	now := time.Now()
++	calls := 0
++	fail := false
++	reconcile := func(enabled bool) error {
++		calls++
++		if fail {
++			return errors.New("iptables unavailable")
++		}
++		return nil
++	}
++	for i := 0; i < 100; i++ {
++		if err := s.apply(false, now, reconcile); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if calls != 1 {
++		t.Fatal("duplicate cleanup", calls)
++	}
++	s.apply(true, now, reconcile)
++	if calls != 2 {
++		t.Fatal("enable not reconciled")
++	}
++	fail = true
++	if s.apply(false, now, reconcile) == nil {
++		t.Fatal("cleanup failure hidden")
++	}
++	fail = false
++	if s.apply(false, now, reconcile) != nil || calls != 4 {
++		t.Fatal("failed cleanup not retried")
++	}
++	s.apply(false, now.Add(time.Minute), reconcile)
++	if calls != 5 {
++		t.Fatal("later event did not recheck rules")
++	}
++}
+diff --git a/net/dns/resolvconfpath_android.go b/net/dns/resolvconfpath_android.go
+new file mode 100644
+index 0000000..5c5ffa0
+--- /dev/null
++++ b/net/dns/resolvconfpath_android.go
+@@ -0,0 +1,8 @@
++//go:build android
++
++package dns
++
++var (
++	resolvConf = "/data/adb/tailscale/etc/resolv.conf"
++	backupConf = "/data/adb/tailscale/etc/resolv.pre-tailscale-backup.conf"
++)
+diff --git a/net/netns/netns_linux.go b/net/netns/netns_linux.go
+index c9ea740..b7f45e7 100644
+--- a/net/netns/netns_linux.go
++++ b/net/netns/netns_linux.go
+@@ -1,7 +1,7 @@
+ // Copyright (c) Tailscale Inc & contributors
+ // SPDX-License-Identifier: BSD-3-Clause
+ 
+-//go:build linux && !android
++//go:build linux
+ 
+ package netns
+ 
+@@ -113,6 +113,12 @@ func controlC(network, address string, c syscall.RawConn) error {
+ }
+ 
+ func setBypassMark(fd uintptr) error {
++	// Skip when no default route, this will prevent connect: network is unreachable
++	// Example case: force use HTTP_PROXY / HTTPS_PROXY in device without default route / internet route.
++	_, err := netmon.DefaultRouteInterface()
++	if err != nil {
++		return nil
++	}
+ 	if err := unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK, tsconst.LinuxBypassMarkNum); err != nil {
+ 		return fmt.Errorf("setting SO_MARK bypass: %w", err)
+ 	}
+diff --git a/paths/paths.go b/paths/paths.go
+index 77605a1..9078742 100644
+--- a/paths/paths.go
++++ b/paths/paths.go
+@@ -53,6 +53,9 @@ func WindowsDevTailscaledSocket() string {
+ // DefaultTailscaledSocket returns the path to the tailscaled Unix socket
+ // or the empty string if there's no reasonable default.
+ func DefaultTailscaledSocket() string {
++	if runtime.GOOS == "android" {
++		return "/data/adb/tailscale/tailscaled.sock"
++	}
+ 	if runtime.GOOS == "windows" {
+ 		return WindowsProtectedPipePrefix + `Tailscale\tailscaled`
+ 	}
+@@ -131,7 +134,7 @@ func DefaultTailscaledStateDir() string {
+ // when it's absent.
+ func MakeAutomaticStateDir() bool {
+ 	switch runtime.GOOS {
+-	case "plan9":
++	case "plan9", "android":
+ 		return true
+ 	case "linux":
+ 		if distro.Get() == distro.JetKVM {
+diff --git a/paths/paths_unix.go b/paths/paths_unix.go
+index b1556b2..2291247 100644
+--- a/paths/paths_unix.go
++++ b/paths/paths_unix.go
+@@ -33,6 +33,8 @@ func statePath() string {
+ 		return "/Library/Tailscale/tailscaled.state"
+ 	case "aix":
+ 		return "/var/tailscale/tailscaled.state"
++	case "android":
++		return "/data/adb/tailscale/tailscaled.state"
+ 	default:
+ 		return ""
+ 	}
+diff --git a/ssh/tailssh/incubator.go b/ssh/tailssh/incubator.go
+index 69bb81a..e35251b 100644
+--- a/ssh/tailssh/incubator.go
++++ b/ssh/tailssh/incubator.go
+@@ -7,7 +7,7 @@
+ // and groups to the specified `--uid`, `--gid` and `--groups`, and
+ // then launches the requested `--cmd`.
+ 
+-//go:build (linux && !android) || (darwin && !ios) || freebsd || openbsd
++//go:build (linux && !android) || android || (darwin && !ios) || freebsd || openbsd
+ 
+ package tailssh
+ 
+@@ -47,6 +47,7 @@
+ 
+ const (
+ 	linux   = "linux"
++	android = "android"
+ 	darwin  = "darwin"
+ 	freebsd = "freebsd"
+ 	openbsd = "openbsd"
+@@ -835,6 +836,13 @@ func doDropPrivileges(dlogf logger.Logf, wantUid, wantGid int, supplementaryGrou
+ // via an inherited file instead (see forwardedEnvFile).
+ func (ss *sshSession) incubatorEnv() []string {
+ 	env := envForUser(ss.conn.localUser)
++	if runtime.GOOS == "android" {
++		for _, kv := range os.Environ() {
++			if !strings.HasPrefix(kv, "TS_") {
++				env = append(env, kv)
++			}
++		}
++	}
+ 	for _, kv := range ss.Environ() {
+ 		if acceptEnvPair(kv) {
+ 			env = append(env, kv)
+@@ -969,6 +969,11 @@ func (ss *sshSession) launchProcess() error {
+ 
+ 	cmd := ss.cmd
+ 	cmd.Env = ss.incubatorEnv()
++	if runtime.GOOS == "android" {
++		if home, exists := os.LookupEnv("HOME"); exists {
++			cmd.Dir = home
++		}
++	}
+ 
+ 	// Pass default TERM and locale variables through the environment pipe.
+ 	// Policy-forwarded values take precedence over these defaults.
+@@ -1187,6 +1200,8 @@ func (ia *incubatorArgs) loginArgs(loginCmdPath string) []string {
+ 			return []string{loginCmdPath, "-f", ia.localUser, "-p"}
+ 		}
+ 		return []string{loginCmdPath, "-f", ia.localUser, "-h", ia.remoteIP, "-p"}
++	case android:
++		return []string{loginCmdPath}
+ 	case freebsd, openbsd:
+ 		return []string{loginCmdPath, "-fp", "-h", ia.remoteIP, ia.localUser}
+ 	}
+diff --git a/tsconst/linuxfw.go b/tsconst/linuxfw.go
+index 3a7a4cf..7e29ea5 100644
+--- a/tsconst/linuxfw.go
++++ b/tsconst/linuxfw.go
+@@ -13,31 +13,31 @@
+ // that sysadmins would use those. Kubernetes uses a few bits in the
+ // second byte, so we steer clear of that too.
+ //
+-// Empirically, most of the documentation on packet marks on the
+-// internet gives the impression that the marks are 16 bits
+-// wide. Based on this, we theorize that the upper two bytes are
+-// relatively unused in the wild, and so we consume bits 16:23 (the
+-// third byte).
++// Ref: https://www.kxxt.dev/blog/full-tailscale-on-android-and-remote-unlocking/
++// AOSP's code for Fwmark allocation is
++// https://android.googlesource.com/platform/system/netd/+/master/include/Fwmark.h
++//
++// The lower 0-20 bits are already allocated by Android.
++// Bit 21-28 is currently unused.
++// Tailscale uses bits 25-28 and also sets bit 17 (ProtectedFromVPN).
+ //
+ // The constants are in the iptables/iproute2 string format for
+ // matching and setting the bits, so they can be directly embedded in
+ // commands.
+ const (
+ 	// The mask for reading/writing the 'firewall mask' bits on a packet.
+-	// See the comment on the const block on why we only use the third byte.
+-	//
+-	// We claim bits 16:23 entirely. For now we only use the lower four
+-	// bits, leaving the higher 4 bits for future use.
+-	LinuxFwmarkMask    = "0xff0000"
+-	LinuxFwmarkMaskNum = 0xff0000
++	// We claim bits 25:28 entirely.
++	LinuxFwmarkMask    = "0x1e000000"
++	LinuxFwmarkMaskNum = 0x1e000000
+ 
+ 	// Packet is from Tailscale and to a subnet route destination, so
+ 	// is allowed to be routed through this machine.
+-	LinuxSubnetRouteMark    = "0x40000"
+-	LinuxSubnetRouteMarkNum = 0x40000
++	LinuxSubnetRouteMark    = "0x8000000"
++	LinuxSubnetRouteMarkNum = 0x8000000
+ 
+ 	// Packet was originated by tailscaled itself, and must not be
+ 	// routed over the Tailscale network.
+-	LinuxBypassMark    = "0x80000"
+-	LinuxBypassMarkNum = 0x80000
++	// Includes bit 17 (0x20000) ProtectedFromVPN to bypass Android VPN routing.
++	LinuxBypassMark    = "0x10020000"
++	LinuxBypassMarkNum = 0x10020000
+ )
+diff --git a/tsweb/tsweb.go b/tsweb/tsweb.go
+index b5bda2a..0d6ba83 100644
+--- a/tsweb/tsweb.go
++++ b/tsweb/tsweb.go
+@@ -42,6 +42,9 @@
+ var DevMode bool
+ 
+ func DefaultCertDir(leafDir string) string {
++	if runtime.GOOS == "android" {
++		return "/data/adb/tailscale/certs"
++	}
+ 	cacheDir, err := os.UserCacheDir()
+ 	if err == nil {
+ 		return filepath.Join(cacheDir, "tailscale", leafDir)
+diff --git a/util/linuxfw/iptables.go b/util/linuxfw/iptables.go
+index 3bd2c28..cd48b39 100644
+--- a/util/linuxfw/iptables.go
++++ b/util/linuxfw/iptables.go
+@@ -214,6 +214,9 @@ func clearRules(proto iptables.Protocol, logf logger.Logf) error {
+ 	if err := delTSHook(ipt, "filter", "FORWARD", logf); err != nil {
+ 		errs = append(errs, err)
+ 	}
++	if err := delTSHook(ipt, "mangle", "PREROUTING", logf); err != nil {
++		errs = append(errs, err)
++	}
+ 	if err := delTSHook(ipt, "nat", "POSTROUTING", logf); err != nil {
+ 		errs = append(errs, err)
+ 	}
+@@ -224,6 +227,9 @@ func clearRules(proto iptables.Protocol, logf logger.Logf) error {
+ 	if err := delChain(ipt, "filter", "ts-forward"); err != nil {
+ 		errs = append(errs, err)
+ 	}
++	if err := delChain(ipt, "mangle", "ts-prerouting"); err != nil {
++		errs = append(errs, err)
++	}
+ 
+ 	if err := delChain(ipt, "nat", "ts-postrouting"); err != nil {
+ 		errs = append(errs, err)
+diff --git a/util/linuxfw/iptables_runner.go b/util/linuxfw/iptables_runner.go
+index ad983fb..87b875b 100644
+--- a/util/linuxfw/iptables_runner.go
++++ b/util/linuxfw/iptables_runner.go
+@@ -164,6 +164,9 @@ func (i *iptablesRunner) AddHooks() error {
+ 		if err := divert(ipt, "filter", "FORWARD"); err != nil {
+ 			return err
+ 		}
++		if err := divert(ipt, "mangle", "PREROUTING"); err != nil {
++			return err
++		}
+ 	}
+ 
+ 	for _, ipt := range i.getNATTables() {
+@@ -198,6 +201,9 @@ func (i *iptablesRunner) AddChains() error {
+ 		if err := create(ipt, "filter", "ts-forward"); err != nil {
+ 			return err
+ 		}
++		if err := create(ipt, "mangle", "ts-prerouting"); err != nil {
++			return err
++		}
+ 	}
+ 
+ 	for _, ipt := range i.getNATTables() {
+@@ -260,6 +266,30 @@ func (i *iptablesRunner) addBase4(tunname string) error {
+ 		return fmt.Errorf("adding %v in v4/filter/ts-forward: %w", args, err)
+ 	}
+ 
++	// For Android: mark in PREROUTING so routing decision can use the mark
++	args = []string{"-i", tunname, "-j", "MARK", "--set-mark", subnetRouteMark + "/" + fwmarkMask}
++	if err := i.ipt4.Append("mangle", "ts-prerouting", args...); err != nil {
++		return fmt.Errorf("adding %v in v4/mangle/ts-prerouting: %w", args, err)
++	}
++
++	// MASQUERADE exit node traffic going to physical interfaces
++	args = []string{"-i", tunname, "!", "-o", tunname, "-j", "MASQUERADE"}
++	if err := i.ipt4.Append("nat", "ts-postrouting", args...); err != nil {
++		return fmt.Errorf("adding %v in v4/nat/ts-postrouting: %w", args, err)
++	}
++
++	// Allow hotspot clients to access Tailscale network
++	args = []string{"-o", tunname, "-j", "MASQUERADE"}
++	if err := i.ipt4.Append("nat", "ts-postrouting", args...); err != nil {
++		return fmt.Errorf("adding %v in v4/nat/ts-postrouting: %w", args, err)
++	}
++
++	// Clamp MSS for forwarded TCP to avoid TLS failures with double-VPN/low MTU tunnels
++	args = []string{"-p", "tcp", "--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS", "--set-mss", "1200"}
++	if err := i.ipt4.Append("mangle", "ts-prerouting", args...); err != nil {
++		return fmt.Errorf("adding %v in v4/mangle/ts-prerouting: %w", args, err)
++	}
++
+ 	return nil
+ }
+ 
+@@ -373,6 +403,34 @@ func (i *iptablesRunner) addBase6(tunname string) error {
+ 		return fmt.Errorf("adding %v in v6/filter/ts-forward: %w", args, err)
+ 	}
+ 
++	// Mark packets from subnetRouter, need enable IP6 NAT zcat /proc/config.gz | grep IP6_NF_NAT 2>/dev/null
++	args = []string{"-i", tunname, "-j", "MARK", "--set-mark", subnetRouteMark + "/" + fwmarkMask}
++	if err := i.ipt6.Append("mangle", "ts-prerouting", args...); err != nil {
++		return fmt.Errorf("adding %v in v6/mangle/ts-prerouting: %w", args, err)
++	}
++
++	// MASQUERADE exit node traffic going to physical interfaces
++	if i.v6NATAvailable {
++		args = []string{"-i", tunname, "!", "-o", tunname, "-j", "MASQUERADE"}
++		if err := i.ipt6.Append("nat", "ts-postrouting", args...); err != nil {
++			return fmt.Errorf("adding %v in v6/nat/ts-postrouting: %w", args, err)
++		}
++	}
++
++	// Allow hotspot clients to access Tailscale network
++	if i.v6NATAvailable {
++		args = []string{"-o", tunname, "-j", "MASQUERADE"}
++		if err := i.ipt6.Append("nat", "ts-postrouting", args...); err != nil {
++			return fmt.Errorf("adding %v in v6/nat/ts-postrouting: %w", args, err)
++		}
++	}
++
++	// Clamp MSS for forwarded TCP to avoid TLS failures with double-VPN/low MTU tunnels
++	args = []string{"-p", "tcp", "--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS", "--set-mss", "1200"}
++	if err := i.ipt6.Append("mangle", "ts-prerouting", args...); err != nil {
++		return fmt.Errorf("adding %v in v6/mangle/ts-prerouting: %w", args, err)
++	}
++
+ 	return nil
+ }
+ 
+@@ -385,6 +443,9 @@ func (i *iptablesRunner) DelChains() error {
+ 		if err := delChain(ipt, "filter", "ts-forward"); err != nil {
+ 			return err
+ 		}
++		if err := delChain(ipt, "mangle", "ts-prerouting"); err != nil {
++			return err
++		}
+ 	}
+ 
+ 	for _, ipt := range i.getNATTables() {
+@@ -418,6 +479,9 @@ func (i *iptablesRunner) DelBase() error {
+ 		if err := del(ipt, "filter", "ts-forward"); err != nil {
+ 			return err
+ 		}
++		if err := del(ipt, "mangle", "ts-prerouting"); err != nil {
++			return err
++		}
+ 	}
+ 	for _, ipt := range i.getNATTables() {
+ 		if err := del(ipt, "nat", "ts-postrouting"); err != nil {
+@@ -438,6 +502,9 @@ func (i *iptablesRunner) DelHooks(logf logger.Logf) error {
+ 		if err := delTSHook(ipt, "filter", "FORWARD", logf); err != nil {
+ 			return err
+ 		}
++		if err := delTSHook(ipt, "mangle", "PREROUTING", logf); err != nil {
++			return err
++		}
+ 	}
+ 	for _, ipt := range i.getNATTables() {
+ 		if err := delTSHook(ipt, "nat", "POSTROUTING", logf); err != nil {
+diff --git a/util/osuser/group_ids.go b/util/osuser/group_ids.go
+index 34d15c9..f59faa7 100644
+--- a/util/osuser/group_ids.go
++++ b/util/osuser/group_ids.go
+@@ -19,6 +19,19 @@
+ // an error. It will first try to use the 'id' command to get the group IDs,
+ // and if that fails, it will fall back to the user.GroupIds method.
+ func GetGroupIds(user *user.User) ([]string, error) {
++	if runtime.GOOS == "android" {
++		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
++		defer cancel()
++		if !checkGetentInput(user.Uid) {
++			return nil, errors.New("invalid Android UID")
++		}
++		out, err := execId(ctx, "-G", user.Uid)
++		if err != nil || len(parseGroupIds(out)) == 0 {
++			return nil, errors.New("cannot resolve Android groups")
++		}
++		return parseGroupIds(out), nil
++	}
++
+ 	if runtime.GOOS == "plan9" {
+ 		return nil, nil
+ 	}
+diff --git a/util/osuser/user.go b/util/osuser/user.go
+index 3fdbfbb..ecfd005 100644
+--- a/util/osuser/user.go
++++ b/util/osuser/user.go
+@@ -22,6 +22,9 @@
+ 	"tailscale.com/version/distro"
+ )
+ 
++// overrideLookupFunc is set by custom platform-specific implementations.
++var overrideLookupFunc func(string, bool) (*user.User, string, error)
++
+ // LookupByUIDWithShell is like os/user.LookupId but handles a few edge cases
+ // like gokrazy and non-cgo lookups, and returns the user shell. The user shell
+ // lookup is best-effort and may be empty.
+@@ -77,6 +80,11 @@ func lookup(usernameOrUID string, std lookupStd, wantShell bool) (*user.User, st
+ 		return u, shell, err
+ 	}
+ 
++	// Android-specific lookup
++	if runtime.GOOS == "android" && overrideLookupFunc != nil {
++		return overrideLookupFunc(usernameOrUID, wantShell)
++	}
++
+ 	// No getent on Gokrazy. So hard-code the login shell.
+ 	if distro.Get() == distro.Gokrazy {
+ 		var shell string
+diff --git a/util/osuser/user_android.go b/util/osuser/user_android.go
+new file mode 100644
+index 0000000..6fbc91d
+--- /dev/null
++++ b/util/osuser/user_android.go
+@@ -0,0 +1,90 @@
++//go:build android
++
++package osuser
++
++import (
++	"context"
++	"os"
++	"os/exec"
++	"os/user"
++	"strconv"
++	"strings"
++	"time"
++)
++
++func init() {
++	overrideLookupFunc = androidLookup
++}
++
++// androidLookup handles user lookup on Android systems.
++// On Android, there's no getent command, so we use shell commands (id, etc).
++// androidLookup implements user lookup for Android systems
++func androidLookup(usernameOrUID string, wantShell bool) (*user.User, string, error) {
++	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
++	defer cancel()
++
++	var shell string
++	if wantShell {
++		if out, err := exec.LookPath("bash"); err == nil {
++			shell = out
++		} else if out, err := exec.LookPath("sh"); err == nil {
++			shell = out
++		} else {
++			shell = "/system/bin/sh"
++		}
++	}
++
++	if usernameOrUID == "" || strings.HasPrefix(usernameOrUID, "-") {
++		return nil, "", user.UnknownUserError(usernameOrUID)
++	}
++	uid := getAndroidCommandOutput(ctx, "id", "-u", usernameOrUID, "")
++	gid := getAndroidCommandOutput(ctx, "id", "-g", usernameOrUID, "")
++	username := getAndroidCommandOutput(ctx, "id", "-un", usernameOrUID, "")
++	for _, id := range []string{uid, gid} {
++		n, err := strconv.ParseUint(id, 10, 32)
++		if err != nil || n == 0xffffffff || strconv.FormatUint(n, 10) != id {
++			return nil, "", user.UnknownUserError(usernameOrUID)
++		}
++	}
++	if username == "" || (usernameOrUID != username && usernameOrUID != uid) ||
++		(uid == "0" && usernameOrUID != "root" && usernameOrUID != "0") {
++		return nil, "", user.UnknownUserError(usernameOrUID)
++	}
++	homeDir := getAndroidHomeDir("/")
++
++	return &user.User{
++		Uid:      uid,
++		Gid:      gid,
++		Username: username,
++		Name:     "Android",
++		HomeDir:  homeDir,
++	}, shell, nil
++}
++
++// getAndroidCommandOutput executes a command and returns trimmed output,
++// or returns the default value (last arg) if the command fails.
++func getAndroidCommandOutput(ctx context.Context, cmd string, args ...string) string {
++	if len(args) == 0 {
++		return ""
++	}
++
++	// Last argument is the default value
++	defaultValue := args[len(args)-1]
++	cmdArgs := args[:len(args)-1]
++
++	out, err := exec.CommandContext(ctx, cmd, cmdArgs...).Output()
++	if err != nil {
++		return defaultValue
++	}
++
++	return strings.TrimSpace(string(out))
++}
++
++// getAndroidHomeDir returns the home directory on Android.
++// Falls back to defaultDir if unable to determine.
++func getAndroidHomeDir(defaultDir string) string {
++	if home, err := os.UserHomeDir(); err == nil {
++		return strings.TrimSpace(home)
++	}
++	return defaultDir
++}
+diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter/router_linux.go
+index c8b31d0..91ce90f 100644
+--- a/wgengine/router/osrouter/router_linux.go
++++ b/wgengine/router/osrouter/router_linux.go
+@@ -1,7 +1,7 @@
+ // Copyright (c) Tailscale Inc & contributors
+ // SPDX-License-Identifier: BSD-3-Clause
+ 
+-//go:build !android
++//go:build linux
+ 
+ package osrouter
+ 
+@@ -16,6 +16,7 @@
+ 	"os"
+ 	"os/exec"
+ 	"path/filepath"
++	"runtime"
+ 	"slices"
+ 	"strconv"
+ 	"strings"
+@@ -587,7 +588,9 @@ func (r *linuxRouter) Set(cfg *router.Config) error {
+ 	}
+ 
+ 	// Issue 11405: enable IP forwarding on gokrazy.
++
++	// Also enable IP forwarding on Android.
+ 	advertisingRoutes := len(cfg.SubnetRoutes) > 0
+-	if getDistroFunc() == distro.Gokrazy && advertisingRoutes {
++	if (getDistroFunc() == distro.Gokrazy || runtime.GOOS == "android") && advertisingRoutes {
+ 		r.enableIPForwarding()
+ 	}

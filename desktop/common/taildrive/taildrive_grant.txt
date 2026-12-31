@@ -1,0 +1,9 @@
+{
+  "src": ["*"],
+  "dst": ["*"],
+  "app": {
+    "tailscale.com/cap/drive": [
+      {"shares": ["*"], "access": "rw"}
+    ]
+  }
+}

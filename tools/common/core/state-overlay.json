@@ -1,0 +1,213 @@
+{
+  "feature/taildrop/localapi.go": [
+    [
+      "\"tailscale.com/tailcfg\"",
+      "\"tailscale.com/tailcfg\"\n\t\"tailscale.com/tnstate\"",
+      1
+    ],
+    [
+      "\tfts, err := ext.FileTargets()\n\tif err != nil {\n\t\thttp.Error(w, err.Error(), http.StatusInternalServerError)",
+      " boundAccount,boundTarget,boundSession:=r.Header.Get(\"X-TailNova-Account\"),r.Header.Get(\"X-TailNova-Target\"),r.Header.Get(\"X-TailNova-Session\")\n bound:=boundAccount!=\"\"||boundTarget!=\"\"||boundSession!=\"\"\n select{case tailnovaOutgoingSlots<-struct{}{}:defer func(){<-tailnovaOutgoingSlots}();default:http.Error(w,\"file transfer busy\",503);return}\n var fts []*apitype.FileTarget\n var err error\n if bound {\n  if boundTarget==\"\"{http.Error(w,\"TailNova target missing\",400);return}\n ctx,stop,err:=h.LocalBackend().TailNovaRequestContext(r.Context(),boundAccount,boundSession,true);if err!=nil{http.Error(w,\"TailNova account changed\",409);return}\n defer stop();r=r.WithContext(ctx)\n }else{fts,err=ext.FileTargets()}\n if err != nil {\n  http.Error(w, err.Error(), http.StatusInternalServerError)",
+      1
+    ],
+    [
+      "\tif ft == nil {\n\t\thttp.Error(w, \"node not found\", http.StatusNotFound)\n\t\treturn\n\t}\n\tdstURL, err := url.Parse(ft.PeerAPIURL)",
+      " if bound {\n  ft,err=ext.tailnovaTarget(boundAccount,boundTarget,peerID)\n  if err!=nil||!h.LocalBackend().TailNovaSessionMatches(boundAccount,boundSession,true){http.Error(w,\"TailNova account or target changed\",http.StatusConflict);return}\n }\n if ft == nil {\n  http.Error(w,\"node not found\",http.StatusNotFound)\n  return\n }\n dstURL,err:=url.Parse(ft.PeerAPIURL)",
+      1
+    ],
+    [
+      "\tvar manifest []ipn.OutgoingFile\n\t\t\terr := json.NewDecoder(part).Decode(&manifest)",
+      "\tvar manifest []ipn.OutgoingFile\n dec:=json.NewDecoder(io.LimitReader(part,2<<20));err:=dec.Decode(&manifest);if err==nil&&dec.Decode(new(any))!=io.EOF{err=fmt.Errorf(\"invalid manifest\")}",
+      1
+    ],
+    [
+      "\t\t\tfor _, file := range manifest {\n\t\t\t\toutgoingFilesByName[file.Name] = file",
+      "   if len(manifest)==0||len(manifest)>2048{http.Error(ww,\"invalid manifest count\",400);return}\n   ids:=make(map[string]bool,len(manifest))\n   for _,file:=range manifest{\n    decoded,decodeErr:=url.PathUnescape(file.Name)\n if decodeErr!=nil||!tailnovaName(decoded)||!tnstate.ValidNodeID(file.ID)||ids[file.ID]||file.PeerID!=peerID||file.Name==\"\"||len(file.Name)>1024||file.DeclaredSize < -1||file.DeclaredSize > 1<<50{http.Error(ww,\"invalid manifest item\",400);return}\n    if _,ok:=outgoingFilesByName[file.Name];ok{http.Error(ww,\"duplicate file\",400);return}\n    ids[file.ID]=true\n    outgoingFilesByName[file.Name]=file",
+      1
+    ],
+    [
+      "\t\tif !singleFilePut(h, r.Context(), progress, ww, part, dstURL, outgoingFilesByName[part.FileName()]) {",
+      "  item,ok:=outgoingFilesByName[part.FileName()];if !ok{http.Error(ww,\"file not in manifest\",400);return};delete(outgoingFilesByName,part.FileName())\n  if !singleFilePut(h,r.Context(),progress,ww,part,dstURL,item){",
+      1
+    ],
+    [
+      "\t\t\t// No more parts.\n\t\t\treturn",
+      "\t\t\t// No more parts.\n if first||len(outgoingFilesByName)!=0{http.Error(ww,\"incomplete file manifest\",400)}\n\t\t\treturn",
+      1
+    ],
+    [
+      "\text            *Extension\n\tnotifyInterval time.Duration",
+      "\text *Extension\n epoch uint64\n notifyInterval time.Duration",
+      1
+    ],
+    [
+      "func newOutgoingProgress(ext *Extension) *outgoingProgress {\n\treturn &outgoingProgress{",
+      "func newOutgoingProgress(ext *Extension) *outgoingProgress {\n ext.mu.Lock();epoch:=ext.tailnovaOutgoingEpoch;ext.mu.Unlock()\n return &outgoingProgress{\n epoch:epoch,",
+      1
+    ],
+    [
+      "p.ext.updateOutgoingFiles(updates)",
+      "p.ext.updateOutgoingFiles(updates,p.epoch)",
+      2
+    ],
+    [
+      "\t\t\t\tprogress.update(file)",
+      "// Announce only actual active transfers, not all unstarted manifest entries.",
+      1
+    ]
+  ],
+  "feature/taildrop/ext.go": [
+    [
+      "\"tailscale.com/ipn/ipnstate\"",
+      "\"tailscale.com/ipn/ipnstate\"\n\t\"tailscale.com/tnstate\"",
+      1
+    ],
+    [
+      "\tselfUID        tailcfg.UserID",
+      "\tselfUID        tailcfg.UserID\n\ttailnovaInboxAccount string // protected by e.mu with the active manager\n tailnovaInboxScope string\n tailnovaOutgoingEpoch uint64\n tailnovaInboxSeen int64",
+      1
+    ],
+    [
+      "\tif old := e.mgr.Swap(mgr); old != nil {\n\t\told.Shutdown()\n\t}",
+      "\tif old := e.mgr.Swap(mgr); old != nil {\n\t\told.Shutdown()\n\t}\n\t// Wake a long wait pinned to the old inbox when profile ownership changes.\n\tfor _, wake := range e.fileWaiters { wake() }\n e.tailnovaInboxSeen=-1",
+      1
+    ],
+    [
+      "\tuid := profile.UserProfile().ID()\n\tactiveLogin := profile.UserProfile().LoginName()",
+      "\tuid := profile.UserProfile().ID()\n account:=tnstate.PeerKey(uid,profile.NodeID())\n scope:=string(profile.ID())+\"|\"+account\n sameScope:=e.tailnovaInboxScope==scope\n if !sameScope { e.tailnovaOutgoingEpoch++ }\n e.tailnovaInboxAccount,e.tailnovaInboxScope=account,scope\n activeLogin:=profile.UserProfile().LoginName()",
+      1
+    ],
+    [
+      "\tif uid == 0 {",
+      "\tif uid == 0 || account==\"\" || profile.ID()==\"\" {",
+      1
+    ],
+    [
+      "\tif sameNode && e.manager() != nil {",
+      "\tif sameNode && sameScope && e.manager() != nil {",
+      1
+    ],
+    [
+      "\tfops := e.fileOps\n\tisDirectFileMode := fops != nil\n\tif fops == nil {\n\t\tvar fileRoot string\n\t\tif fileRoot, isDirectFileMode = e.fileRoot(uid, activeLogin); fileRoot == \"\" {",
+      " fops:=FileOps(nil)\n isDirectFileMode:=false\n if fops==nil{\n  var fileRoot string\n  _=activeLogin\n  if root:=e.sb.TailscaleVarRoot();root!=\"\"{fileRoot=tailnovaProfileRoot(root,string(profile.ID()),account)}\n  if fileRoot==\"\"{",
+      1
+    ],
+    [
+      "\t\tDirectFileMode: isDirectFileMode,",
+      "\t\tDirectFileMode: isDirectFileMode,\n TailNovaScope:scope,",
+      1
+    ],
+    [
+      "func (e *Extension) updateOutgoingFiles(updates map[string]ipn.OutgoingFile) {\n\te.mu.Lock()",
+      "func (e *Extension) updateOutgoingFiles(updates map[string]ipn.OutgoingFile,epoch uint64) {\n e.mu.Lock();if e.tailnovaOutgoingEpoch!=epoch{e.mu.Unlock();return}",
+      1
+    ],
+    [
+      "\tn.IncomingFiles = mgr.IncomingFiles()\n\te.mu.Unlock()",
+      "\tn.IncomingFiles = mgr.IncomingFiles()\n if total:=mgr.totalReceived.Load();total!=e.tailnovaInboxSeen{e.tailnovaInboxSeen=total;n.TailNovaInboxChanged=true}\n\te.mu.Unlock()",
+      1
+    ],
+    [
+      "\t// outgoingFiles keeps track of Taildrop outgoing files keyed to their OutgoingFile.ID\n\toutgoingFiles map[string]*ipn.OutgoingFile\n",
+      "",
+      1
+    ],
+    [
+      "\t\te.outgoingFiles = nil\n",
+      "",
+      1
+    ],
+    [
+      "\tif e.outgoingFiles == nil {\n\t\te.outgoingFiles = make(map[string]*ipn.OutgoingFile, len(updates))\n\t}\n\tfor id, f := range updates {\n\t\te.outgoingFiles[id] = &f\n\t}\n\toutgoingFiles := make([]*ipn.OutgoingFile, 0, len(e.outgoingFiles))\n\tfor _, file := range e.outgoingFiles {\n\t\toutgoingFiles = append(outgoingFiles, file)\n\t}",
+      " outgoingFiles:=make([]*ipn.OutgoingFile,0,len(updates))\n for _,file:=range updates{outgoingFiles=append(outgoingFiles,&file)}",
+      1
+    ]
+  ],
+  "feature/taildrop/taildrop.go": [
+    [
+      "type managerOptions struct {",
+      "type managerOptions struct {\n TailNovaScope string",
+      1
+    ],
+    [
+      "type manager struct {",
+      "type manager struct {\n tailnovaItems map[string]tailnovaItem // tailnovaInboxMu\n tailnovaSorted []string\n tailnovaRevision uint64\n tailnovaGeneration uint64\n tailnovaFaults map[string]bool",
+      1
+    ]
+  ],
+  "feature/taildrop/send.go": [
+    [
+      "\"io\"",
+      "\"io\"\n \"os\"",
+      1
+    ],
+    [
+      "\tif err := validateBaseName(baseName); err != nil {\n\t\treturn 0, err\n\t}",
+      " if m.opts.TailNovaScope!=\"\"{if !tailnovaName(baseName){return 0,ErrInvalidFileName}}else if err:=validateBaseName(baseName);err!=nil{return 0,err}",
+      1
+    ],
+    [
+      "\t// and make sure we don't delete it while uploading:\n\tm.deleter.Remove(baseName)\n\n\t// Create (if not already) the partial file with read-write permissions.\n\tpartialName := baseName + id.partialSuffix()\n\twc, partialPath, err := m.opts.fileOps.OpenWriter(partialName, offset, 0o666)\n\tif err != nil {\n\t\treturn 0, m.redactAndLogError(\"Create\", err)\n\t}\n\tdefer func() {\n\t\twc.Close()\n\t\tif err != nil {\n\t\t\tm.deleter.Insert(partialName) // mark partial file for eventual deletion\n\t\t}\n\t}()\n\n\t// Check whether there is an in-progress transfer for the file.\n\tinFileKey := incomingFileKey{id, baseName}\n\tinFile, loaded := m.incomingFiles.LoadOrInit(inFileKey, func() *incomingFile {\n\t\tinFile := &incomingFile{\n\t\t\tclock:          m.opts.Clock,\n\t\t\tstarted:        m.opts.Clock.Now(),\n\t\t\tsize:           length,\n\t\t\tsendFileNotify: m.opts.SendFileNotify,\n\t\t}\n\t\tif m.opts.DirectFileMode {\n\t\t\tinFile.partialPath = partialPath\n\t\t}\n\t\treturn inFile\n\t})\n\n\tinFile.w = wc\n\n\tif loaded {\n\t\treturn 0, ErrFileExists\n\t}\n\tdefer m.incomingFiles.Delete(inFileKey)\n",
+      " // Reserve the incoming identity before opening a partial file. Concurrent\n // duplicate requests must not truncate or replace the active writer, even\n // across a manager turnover of the same private profile.\n partialName:=m.tailnovaPartialName(id,baseName)\n if m.opts.TailNovaScope!=\"\"{\n  slot:=m.opts.TailNovaScope+\"\\x00\"+partialName\n  if _,loaded:=tailnovaIncoming.LoadOrStore(slot,true);loaded{return 0,ErrFileExists}\n  defer tailnovaIncoming.Delete(slot)\n }\n inFileKey:=incomingFileKey{id,baseName}\n inFile,loaded:=m.incomingFiles.LoadOrInit(inFileKey,func()*incomingFile{\n  return &incomingFile{clock:m.opts.Clock,started:m.opts.Clock.Now(),size:length,sendFileNotify:m.opts.SendFileNotify}\n })\n if loaded{return 0,ErrFileExists}\n defer m.incomingFiles.Delete(inFileKey)\n m.deleter.Remove(baseName)\n m.deleter.Remove(partialName)\n wc,partialPath,err:=m.opts.fileOps.OpenWriter(partialName,offset,0o600)\n if err!=nil{return 0,m.redactAndLogError(\"Create\",err)}\n defer func(){wc.Close();if err!=nil{m.deleter.Insert(partialName)}}()\n inFile.mu.Lock()\n if m.opts.DirectFileMode{inFile.partialPath=partialPath}\n inFile.w=wc\n inFile.mu.Unlock()\n",
+      1
+    ],
+    [
+      "\tif err := wc.Close(); err != nil {",
+      "\tif m.opts.TailNovaScope!=\"\"{if f,ok:=wc.(*os.File);ok{if err:=f.Sync();err!=nil{return 0,err}}}\n\tif err := wc.Close(); err != nil {",
+      1
+    ],
+    [
+      "m.opts.fileOps.Rename(partialPath, baseName)",
+      "m.tailnovaPublish(partialPath,baseName)",
+      1
+    ]
+  ],
+  "feature/taildrop/retrieve.go": [
+    [
+      "func (m *manager) DeleteFile(baseName string) error {",
+      "func (m *manager) DeleteFile(baseName string) error {\n if m!=nil&&m.opts.TailNovaScope!=\"\"{return m.tailnovaDeleteName(baseName)}",
+      1
+    ]
+  ],
+  "feature/taildrop/fileops_fs.go": [
+    [
+      "\tfi, err := root.OpenFile(filepath.Base(path), os.O_CREATE|os.O_RDWR, perm)",
+      "\tflags:=os.O_CREATE|os.O_RDWR\n if offset==0{flags|=os.O_TRUNC}\n fi,err:=root.OpenFile(filepath.Base(path),flags,perm)",
+      1
+    ]
+  ],
+  "feature/taildrop/resume.go": [
+    [
+      "f, err := m.opts.fileOps.OpenReader(baseName + id.partialSuffix())",
+      "if m.opts.TailNovaScope!=\"\"&&!tailnovaName(baseName){return nil,nil,ErrInvalidFileName}\n f,err:=m.opts.fileOps.OpenReader(m.tailnovaPartialName(id,baseName))",
+      1
+    ]
+  ],
+  "feature/taildrop/delete.go": [
+    [
+      "shutdown    context.CancelFunc",
+      "shutdown    context.CancelFunc\n tailnovaScope string",
+      1
+    ],
+    [
+      "d.emptySignal = make(chan struct{})",
+      "d.emptySignal=make(chan struct{},1)\n d.tailnovaScope=m.opts.TailNovaScope",
+      1
+    ],
+    [
+      "// Only enqueue the file for deletion if there is no active put.",
+      "if d.tailnovaScope!=\"\"{\n if _,active:=tailnovaIncoming.Load(d.tailnovaScope+\"\\x00\"+filename);!active{d.Insert(filename)}\n continue\n }\n // Only enqueue the file for deletion if there is no active put.",
+      1
+    ],
+    [
+      "// Delete the expired file.",
+      "if d.tailnovaScope!=\"\"{if _,active:=tailnovaIncoming.Load(d.tailnovaScope+\"\\x00\"+file.name);active{failed=append(failed,elem);continue}}\n // Delete the expired file.",
+      1
+    ],
+    [
+      "case d.emptySignal <- struct{}{}:",
+      "case d.emptySignal <- struct{}{}:\n default:",
+      1
+    ]
+  ]
+}

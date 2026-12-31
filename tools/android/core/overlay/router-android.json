@@ -1,0 +1,44 @@
+{
+  "wgengine/router/osrouter/router_linux.go": [
+    [
+      "unregNetMon   func()",
+      "unregNetMon   func()\n tailnovaAndroidRouteErr error",
+      1
+    ],
+    [
+      "func (r *linuxRouter) justAddIPRules() error {\n\tif !r.ipRuleAvailable {\n\t\treturn nil\n\t}",
+      "func (r *linuxRouter) justAddIPRules() error {\n\tif !r.ipRuleAvailable {\n\t\treturn nil\n\t}\n if runtime.GOOS==\"android\" {return r.tailnovaAndroidRules(true)}",
+      1
+    ],
+    [
+      "func (r *linuxRouter) addIPRules() error {\n\tif !r.ipRuleAvailable {\n\t\treturn nil\n\t}",
+      "func (r *linuxRouter) addIPRules() error {\n\tif !r.ipRuleAvailable {\n\t\treturn nil\n\t}\n if runtime.GOOS==\"android\" {return r.tailnovaAndroidRules(true)}",
+      1
+    ],
+    [
+      "func (r *linuxRouter) delIPRules() error {\n\tif !r.ipRuleAvailable {\n\t\treturn nil\n\t}",
+      "func (r *linuxRouter) delIPRules() error {\n\tif !r.ipRuleAvailable {\n\t\treturn nil\n\t}\n if runtime.GOOS==\"android\" {return r.tailnovaAndroidRules(false)}",
+      1
+    ],
+    [
+      "func (r *linuxRouter) onIPRuleDeleted(table uint8, priority uint32) {",
+      "func (r *linuxRouter) onIPRuleDeleted(table uint8, priority uint32) {\n if runtime.GOOS==\"android\"{return}",
+      1
+    ],
+    [
+      "\tif err := r.upInterface(); err != nil {\n\t\treturn fmt.Errorf(\"bringing interface up: %w\", err)\n\t}\n\n\treturn nil\n}",
+      "\tif err := r.upInterface(); err != nil {\n\t\treturn fmt.Errorf(\"bringing interface up: %w\", err)\n\t}\n if runtime.GOOS==\"android\"&&r.ipRuleAvailable {\n  if r.netMon!=nil{r.unregNetMon=r.netMon.RegisterTailNovaRouteCallback(r.tailnovaAndroidRouteChanged)}\n  if err:=r.tailnovaAndroidRules(true);err!=nil{return err}\n }\n\treturn nil\n}",
+      1
+    ],
+    [
+      "func (r *linuxRouter) Close() error {\n\tr.mu.Lock()\n\tdefer r.mu.Unlock()\n\tr.closed.Store(true)",
+      "func (r *linuxRouter) Close() (err error) {\n\tr.mu.Lock()\n\tdefer r.mu.Unlock()\n\tr.closed.Store(true)\n if runtime.GOOS==\"android\"&&r.ipRuleAvailable{defer func(){err=errors.Join(err,r.tailnovaAndroidRules(false))}()}",
+      1
+    ],
+    [
+      "\tif err := r.downInterface(); err != nil {\n\t\treturn err\n\t}\n\tif err := r.delIPRules(); err != nil {\n\t\treturn err\n\t}",
+      "\tif err := r.downInterface(); err != nil {\n\t\treturn err\n\t}\n if runtime.GOOS!=\"android\"{if err:=r.delIPRules();err!=nil{return err}}",
+      1
+    ]
+  ]
+}

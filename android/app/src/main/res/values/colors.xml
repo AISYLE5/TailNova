@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<color name="bg">#FF000000</color>
+
+	<color name="hairline">#14FFFFFF</color>
+
+	<color name="text">#FFF5F5F5</color>
+	<color name="text2">#FFBDBDBD</color>
+	<color name="hint">#FFB0B0B0</color>
+
+	<color name="accent">#FFFFFFFF</color>
+
+</resources>

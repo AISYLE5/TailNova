@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+case "$1" in
+    remove|purge)
+        root=${DPKG_ROOT:-}
+        deb-systemd-helper purge tailnova-core.service >/dev/null || true
+        if [ -z "$root" ] && [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
+        ;;
+esac

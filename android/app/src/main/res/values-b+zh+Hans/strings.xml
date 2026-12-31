@@ -1,0 +1,325 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="app_name">TailNova</string>
+	<string name="loading">正在启动…</string>
+	<string name="refresh">刷新</string>
+	<string name="copy">复制</string>
+	<string name="checking">正在检查…</string>
+	<string name="working">正在处理…</string>
+	<string name="done">完成</string>
+	<string name="failed">操作失败：%1$s</string>
+	<string name="copied">已复制 %1$s</string>
+
+	<string name="nav_send">发送</string>
+	<string name="nav_network">网络</string>
+	<string name="network_subnet_routes">子网路由</string>
+	<string name="network_dns_security">DNS 与安全</string>
+	<string name="network_choose_exit">选择出口节点</string>
+	<string name="network_no_exit">不使用出口节点</string>
+	<string name="network_exit_lan">出口节点局域网访问</string>
+	<string name="network_exit_lan_sub">使用出口节点时仍可直接访问本地网络</string>
+	<string name="network_accept_dns">接受 Tailscale DNS</string>
+	<string name="network_accept_dns_sub">使用 Tailnet 中配置的 DNS 设置</string>
+	<string name="network_advertise_routes">发布子网路由</string>
+	<string name="network_no_routes">未发布子网路由</string>
+	<string name="network_advertise_exit">将本机设为出口节点</string>
+	<string name="network_advertise_exit_sub">允许其他设备使用本机访问互联网</string>
+	<string name="network_approval">子网路由和出口节点需经 Tailscale 管理控制台批准后方可使用。</string>
+	<string name="network_unavailable">网络设置暂不可用，请先启动或重新连接守护进程。</string>
+	<string name="network_exit_auto">自动（%1$s）</string>
+	<string name="network_exit_unavailable">出口节点不可用（%1$s）</string>
+	<string name="network_routes_help">输入 IPv4 或 IPv6 CIDR 网段，多个网段用逗号分隔。留空停止发布子网；默认路由请通过单独的出口节点开关设置。</string>
+	<string name="network_pref_saved">已保存%1$s</string>
+	<string name="network_routes_invalid">请输入有效的子网 CIDR 网段，多个网段用逗号分隔；默认路由请通过单独的出口节点开关设置。</string>
+	<string name="network_exit_invalid">该出口节点已不可用，请刷新后重新选择。</string>
+	<string name="network_exit_conflict">本机不能同时使用其他出口节点并作为出口节点提供服务，请先关闭另一项。</string>
+	<string name="nav_settings">设置</string>
+	<string name="nav_system">系统</string>
+
+	<string name="connected">已连接</string>
+	<string name="stopped">已停止</string>
+	<string name="connecting">正在连接…</string>
+	<string name="sign_in_card_body">登录后即可查看设备并向其发送文件。</string>
+	<string name="sign_in_needs_daemon">请先在下方的“守护进程”中启动 tailscaled。</string>
+
+	<!-- send -->
+	<string name="send_files">选择文件</string>
+	<string name="send_to">发送到 %1$s</string>
+	<string name="send_to_n">发送到 %1$d 台设备</string>
+	<string name="send">发送</string>
+	<string name="send_content">发送内容</string>
+	<string name="choose_devices">发送到</string>
+	<string name="pick_a_device">请先选择设备</string>
+	<string name="nothing_picked">未选择文件</string>
+	<string name="pending_ready">已准备好 %1$d 个文件</string>
+	<string name="pending_hint">选择设备后即可发送。</string>
+	<string name="clear">清空</string>
+	<string name="no_peers_short">没有在线设备</string>
+	<string name="send_progress_title">正在发送</string>
+	<string name="send_cancel">取消发送</string>
+	<string name="send_cancelling">正在取消…</string>
+	<string name="send_cancelled">已停止发送</string>
+	<string name="send_confirming">等待确认…</string>
+	<string name="send_progress_target">%1$s → %2$s</string>
+	<string name="send_progress_counts">文件 %1$d/%2$d · 已确认 %3$d/%4$d</string>
+	<string name="send_progress_bytes">%1$s / %2$s · %3$d%%</string>
+	<string name="send_result_counts">已确认 %1$d/%2$d · 失败 %3$d\n未确认 %4$d · 未发送 %5$d</string>
+	<string name="send_uncertain_hint">未确认的内容可能已经送达。请先检查接收端，再决定是否重新发送。</string>
+	<string name="send_speed">%1$s/s</string>
+	<string name="send_enable_notifications">开启通知以查看进度和取消发送</string>
+	<string name="send_notification_channel">发送进度</string>
+	<string name="send_notification_desc">显示发送进度、取消操作和发送结果</string>
+	<string name="send_background_unavailable">无法启动后台发送，请在 TailNova 打开时重试。</string>
+	<string name="send_done">已发送</string>
+	<string name="send_progress_staging">正在准备…</string>
+
+	<string name="send_fail_title">发送失败</string>
+
+	<string name="send_no_files">无法读取文件，请重新选择。</string>
+	<string name="no_picker">找不到文件选择器</string>
+
+	<!-- home -->
+	<string name="device_info">设备信息</string>
+	<string name="device_name">设备名称</string>
+	<string name="this_device">本机</string>
+	<string name="ipv4">IPv4 地址</string>
+	<string name="ipv6">IPv6 地址</string>
+	<string name="console">打开管理控制台</string>
+	<string name="no_browser">找不到浏览器</string>
+
+	<!-- devices -->
+
+	<!-- settings -->
+	<string name="connectivity">连接</string>
+	<string name="tailnet">Tailscale 网络</string>
+	<string name="services">服务</string>
+	<string name="t_accept_routes">接受子网路由</string>
+	<string name="t_shields_up">阻止入站连接</string>
+	<string name="t_ssh">Tailscale SSH</string>
+	<string name="daemon_stopped_note">请先在“系统”页启动守护进程，再修改这些设置。</string>
+
+	<!-- system -->
+	<string name="restart">重启服务</string>
+	<string name="service">Tailscale 服务</string>
+	<string name="service_sub">启动或停止 Tailscale 服务</string>
+	<string name="sign_in">登录</string>
+	<string name="already_signed_in">已登录</string>
+	<string name="account">账号</string>
+	<string name="not_signed_in">未登录</string>
+	<string name="daemon_stopped_card">守护进程已停止</string>
+	<string name="daemon_stopped_card_body">守护进程停止时无法访问 Tailscale 网络。请先启动守护进程再登录。</string>
+	<string name="start_daemon">启动守护进程</string>
+	<string name="sign_out">退出登录</string>
+	<string name="sign_out_confirm">确定要退出此 Tailscale 网络吗？再次登录需要使用浏览器。</string>
+	<string name="signed_out">已退出登录</string>
+	<string name="sign_in_opened">请在浏览器中完成登录，然后返回此处。</string>
+	<string name="no_login_url">无法获取登录链接</string>
+
+	<string name="software">软件</string>
+	<string name="tailscaled_version">tailscaled</string>
+	<string name="module_version">模块</string>
+	<string name="check_updates">检查更新</string>
+	<string name="install_update">更新至 %1$s</string>
+	<string name="update_available">发现新版本 %1$s</string>
+	<string name="update_check_hint">检查 tailscaled 是否有新版本</string>
+	<string name="update_done">已从 %1$s 更新至 %2$s</string>
+	<string name="update_unchanged">当前已是 %1$s，无需更新。</string>
+
+	<string name="github_link">GitHub 项目主页</string>
+
+	<!-- root -->
+	<string name="need_root_short">需要 Root 权限</string>
+	<string name="grant_root">授予 Root 权限</string>
+	<string name="grant_root_title">授予 Root 权限</string>
+	<string name="grant_root_body">TailNova 需要与 tailscaled 守护进程通信，其所在目录仅限 Root 用户访问。请在 Root 管理器中授权本应用。</string>
+	<string name="grant_root_back">授权后请返回此处，TailNova 会自动重新检查。</string>
+	<string name="open_root_manager">打开 Root 管理器</string>
+	<string name="taildrop_channel">Taildrop</string>
+	<string name="taildrop_channel_desc">从 Tailscale 网络收到的文件</string>
+	<string name="taildrop_title">收到新文件</string>
+	<string name="peer_online">在线</string>
+	<string name="peer_offline">离线</string>
+	<string name="peer_offline_label">离线</string>
+	<string name="state_no_internet">无互联网连接</string>
+	<string name="send_no_online">没有在线设备</string>
+	<string name="send_need_signin">登录后发送</string>
+	<string name="time_now">刚刚</string>
+	<string name="time_min">分钟前</string>
+	<string name="time_hour">小时前</string>
+	<string name="time_day">天前</string>
+	<string name="module_broken_short">模块异常</string>
+	<string name="module_broken_title">模块无响应</string>
+	<string name="module_broken_body">已获得 Root 权限，但 Tailscale 模块无响应。模块可能仍在启动，或缺少必要文件。如果问题持续出现，请重新刷入模块 ZIP 包。</string>
+	<string name="daemon_slow_short">守护进程响应较慢</string>
+	<string name="daemon_slow_title">守护进程响应较慢</string>
+	<string name="daemon_slow_body">命令已发送，但守护进程未能及时完成操作。启动或传输文件时可能需要较长时间。请点按“重试”。</string>
+	<string name="retry">重试</string>
+	<string name="taildrop_folder_sub">来自 Tailscale 网络的文件</string>
+	<string name="taildrop_group">Taildrop</string>
+	<string name="receive_folder">接收文件夹</string>
+	<string name="receive_folder_sub">%1$s</string>
+	<string name="receive_folder_title">将文件保存到哪里？</string>
+	<string name="receive_folder_body">TailNova 会在需要时创建所选的接收文件夹，重启后仍使用此位置。</string>
+	<string name="receive_folder_choose">选择文件夹</string>
+	<string name="receive_folder_reset">使用 Download/TailNova</string>
+	<string name="receive_folder_changed">收到的文件将保存到 %1$s</string>
+	<string name="receive_folder_reset_done">已恢复保存到 Download/TailNova</string>
+	<string name="receive_folder_bad">该文件夹不在本机存储空间内</string>
+	<string name="receive_folder_failed">无法保存接收文件夹：%1$s</string>
+	<string name="folder_open_with">打开方式</string>
+	<string name="folder_system">系统文件管理器</string>
+	<string name="folder_unavailable">所选应用不可用，请重新选择打开方式</string>
+	<string name="folder_picker">%1$s</string>
+	<string name="receive_open">打开接收文件夹</string>
+	<string name="wireless_adb_switch">无线调试</string>
+	<string name="wireless_adb_on_toast">已开启无线调试</string>
+	<string name="wireless_adb_off_toast">已关闭无线调试</string>
+
+	<!-- ── appearance ──────────────────────────────────────────── -->
+	<string name="appearance">外观</string>
+	<string name="theme_mode">主题</string>
+	<string name="theme_system">跟随系统</string>
+	<string name="theme_light">浅色</string>
+	<string name="theme_dark">深色</string>
+	<string name="amoled">纯黑模式</string>
+	<string name="amoled_sub">在 OLED 屏幕上使用纯黑背景</string>
+	<string name="amoled_needs_dark">仅在深色主题下可用</string>
+
+	<!-- ── send ────────────────────────────────────────────────── -->
+	<string name="no_peers_body">请将其他设备加入此 Tailscale 网络，或检查设备是否处于唤醒状态。只有在线设备才能接收文件。</string>
+
+	<string name="t_accept_routes_sub">访问其他设备发布的子网</string>
+	<string name="t_shields_up_sub">阻止所有传入连接</string>
+	<string name="t_ssh_sub">允许通过 Tailscale SSH 连接本机</string>
+
+	<!-- ── expressive chrome ─────────────────────────────────────── -->
+	<string name="system_exit_node">出口节点</string>
+	<string name="system_copy_address">复制%1$s</string>
+	<string name="needs_daemon">请先启动守护进程</string>
+	<string name="unsupported_core">当前核心不支持此功能</string>
+
+	<string name="turned_on">已开启%1$s</string>
+	<string name="turned_off">已关闭%1$s</string>
+
+	<!-- ── DNS ─────────────────────────────────────────────────── -->
+	<string name="dns_open_console">打开DNS控制台</string>
+
+	<!-- ── subnet router &amp; services ───────────────────────────── -->
+	<string name="t_webclient">Web 客户端</string>
+	<string name="t_webclient_sub">通过本机的 5252 端口提供 Web 界面</string>
+
+	<string name="sd_card">SD 卡</string>
+	<string name="unknown_error">未知错误</string>
+	<string name="err_limit">请求过于频繁，请稍后重试</string>
+	<string name="err_timeout">命令执行超时，请重试</string>
+	<string name="err_logout">退出登录失败</string>
+	<string name="err_update">更新程序未返回结果</string>
+	<string name="err_file">文件不存在或无法读取</string>
+	<string name="err_peer">对端设备无效</string>
+	<string name="err_root">未获得 Root 权限</string>
+	<string name="err_name">设备名称无效</string>
+
+	<string name="clip_hint">输入或粘贴多行文本</string>
+	<string name="clip_send">发送文本</string>
+	<string name="clip_paste">粘贴</string>
+	<string name="clip_empty">剪贴板中没有可读取的内容</string>
+	<string name="clip_progress_counts">设备 %1$d/%2$d · 已确认 %3$d/%4$d</string>
+	<string name="clip_peer_unavailable">设备已离线或不支持接收文本</string>
+	<string name="clip_peer_rejected">发送请求被拒绝</string>
+	<string name="clip_peer_unconfirmed">未确认接收</string>
+	<string name="clip_peer_not_sent">未发送</string>
+	<string name="clip_choose">请至少选择一台同账号的在线 Android、Windows 或 Linux 设备</string>
+
+	<string name="clip_busy">文本发送队列已满，请稍后再试。</string>
+	<string name="clip_failed">未确认接收，请检查对方剪贴板和 Tailscale TCP 43821 连接</string>
+	<string name="clip_size">请输入 1 至 262144 字节的 UTF-8 文本，不能含空字符</string>
+
+	<string name="bypass_activation">生效条件</string>
+	<string name="bypass_active">已生效</string>
+	<string name="bypass_add">添加规则</string>
+	<string name="bypass_all">全部流量</string>
+	<string name="bypass_ambiguous">存在多个可用出口，请指定接口</string>
+	<string name="bypass_auto">自动选择</string>
+	<string name="bypass_back">返回</string>
+	<string name="bypass_bad_destination">请输入 IPv4/IPv6 地址或主机位为零的 CIDR 网段。</string>
+	<string name="bypass_bad_device">请输入接口名称（例如 wlan0），或 system。</string>
+	<string name="bypass_bad_name">规则名称最多 32 个字符</string>
+	<string name="bypass_bad_ports">请输入最多 32 个端口值或范围（例如 80,443,8000-8100），或 * 表示所有端口。</string>
+	<string name="bypass_bad_scope">请输入主机位为零的本机 IPv4/IPv6 网段，或留空。</string>
+	<string name="bypass_changed">规则已变化，请返回后重新打开。</string>
+	<string name="bypass_confirm">删除这条绕行规则？</string>
+	<string name="bypass_conflict">与第 %1$s 条规则冲突</string>
+	<string name="bypass_current">使用当前网段</string>
+	<string name="bypass_delete">删除</string>
+	<string name="bypass_delete_rule">删除此规则</string>
+	<string name="bypass_dest">目标 IPv4/IPv6 地址或网段</string>
+	<string name="bypass_device">出口接口</string>
+	<string name="bypass_discard">放弃修改？</string>
+	<string name="bypass_edit_title">编辑绕行规则</string>
+	<string name="bypass_editor_protocol">协议</string>
+	<string name="bypass_empty">添加规则后，匹配的流量会通过所选接口发送。</string>
+	<string name="bypass_empty_title">暂无绕行规则</string>
+	<string name="bypass_enabled">启用此规则</string>
+	<string name="bypass_failed">规则未保存</string>
+	<string name="bypass_fix">修正为 %1$s</string>
+	<string name="bypass_interface">等待接口</string>
+	<string name="bypass_invalid">请检查目标地址、接口、网段、协议和端口格式</string>
+	<string name="bypass_leave">放弃</string>
+	<string name="bypass_limit">已达到规则或匹配条件上限</string>
+	<string name="bypass_loading">正在读取本机绕行规则…</string>
+	<string name="bypass_managed">管理员策略限制</string>
+	<string name="bypass_name">规则名称（可选）</string>
+	<string name="bypass_network">等待网络</string>
+	<string name="bypass_off">已关闭</string>
+	<string name="bypass_ports">目标端口（*、单个或范围）</string>
+	<string name="bypass_protected">与受保护路由冲突</string>
+	<string name="bypass_read_failed">无法读取绕行规则</string>
+	<string name="bypass_route">等待路由</string>
+	<string name="bypass_rule_invalid">需检查</string>
+	<string name="bypass_save">保存并应用</string>
+	<string name="bypass_saved">规则已保存</string>
+	<string name="bypass_scope">本机网络条件（可选）</string>
+	<string name="bypass_select_interface">从当前接口选择</string>
+	<string name="bypass_status">生效 %1$d · 等待 %2$d · 关闭 %3$d</string>
+	<string name="bypass_stopped">等待核心启动</string>
+	<string name="bypass_summary">管理本地直连的目标地址和出口</string>
+	<string name="bypass_system">系统路由</string>
+	<string name="bypass_title">绕行规则</string>
+	<string name="bypass_unknown">尚未确认</string>
+	<string name="bypass_wait_exit">等待出口节点</string>
+	<string name="bypass_when_core">核心运行时</string>
+	<string name="bypass_when_exit">使用出口节点时</string>
+	<string name="app_language">语言</string>
+	<string name="app_language_system">跟随系统</string>
+	<string name="p1_unpublished">尚未发布守护进程版本</string>
+	<string name="p1_feed_invalid">发布清单无效</string>
+	<string name="p1_feed_unreachable">无法访问发布清单</string>
+	<string name="p1_download_failed">下载失败</string>
+	<string name="p1_checksum_failed">校验失败，已保留原版本</string>
+	<string name="p1_update_busy">另一个更新任务正在运行</string>
+	<string name="p1_rollback_failed">自动恢复旧版本失败，请检查服务状态</string>
+	<string name="p1_rolled_back">新版核心启动失败，已恢复旧版</string>
+	<string name="p1_failed_update">更新失败，请检查服务状态</string>
+    <string name="taildrive_group">Taildrive</string>
+    <string name="drive_copy_link">复制 WebDAV 链接</string>
+    <string name="drive_material_files">使用 Material Files 等 WebDAV 客户端访问共享文件夹。</string>
+	<string name="update_waiting">%1$s 可于 %2$s 安装</string>
+	<string name="update_installing">正在安装…</string>
+	<string name="update_confirm">将核心从 %1$s 更新至 %2$s？服务将重启，连接可能暂时中断。</string>
+	<string name="taildrop_review">收件未完成，请核对目录及已保存的文件后再重试</string>
+	<string name="send_queued_files">%1$d 个文件 · %2$s</string>
+	<string name="send_queued">已加入队列</string>
+	<string name="send_queue_full">传输队列已满或无法开始发送。</string>
+	<string name="send_skipped_targets">已跳过 %1$d 台不支持本次传输的所选设备。</string>
+	<string name="send_no_eligible_file">所选设备当前均无法接收文件</string>
+	<string name="send_no_eligible_text">所选设备当前均无法接收文本</string>
+	<string name="send_account_changed">账号已切换，请重新选择接收设备。</string>
+	<string name="peer_selection_limit">最多选择 32 台设备。</string>
+	<string name="peer_missing_count">%1$d 台已保存设备未显示</string>
+	<string name="peer_remove_missing">取消未显示设备的选择</string>
+	<string name="peer_remove_missing_body">仅取消未出现在当前设备列表中的已保存设备？</string>
+	<string name="bypass_profile_needed">请先登录或选择配置档案，再编辑规则。</string>
+	<string name="bypass_read_only">上次选中的配置档案 · 核心停止时仅可读取。</string>
+	<string name="bypass_profile_changed">配置档案已切换，请返回规则列表重新打开。</string>
+	<string name="send_file_limit">每个任务最多选择 2048 个文件（URI 授权元数据上限：512 KiB）。请分批发送。</string>
+</resources>

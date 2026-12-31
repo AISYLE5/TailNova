@@ -1,0 +1,7 @@
+META-INF/com/google/android/update-binary
+META-INF/com/google/android/updater-script
+customize.sh
+module.prop
+service.sh
+tailscale/scripts/release.sh
+uninstall.sh

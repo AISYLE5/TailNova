@@ -1,0 +1,36 @@
+{
+  "cmd/tailscale/cli/cli.go": [
+    [
+      "rootfs := newFlagSet(\"tailscale\")",
+      "rootfs := newFlagSet(\"tailnova\")",
+      1
+    ],
+    [
+      "Name:       \"tailscale\",",
+      "Name:       \"tailnova\",",
+      1
+    ],
+    [
+      "\"tailscale: unknown subcommand: %s\"",
+      "\"tailnova: unknown subcommand: %s\"",
+      1
+    ],
+    [
+      "if w.UsageFunc == nil {",
+      "// Keep upstream argument parsing intact. Only rebrand command examples.\n\t\tw.ShortUsage = strings.ReplaceAll(w.ShortUsage, \"tailscale \", \"tailnova \")\n\t\tw.LongHelp = strings.ReplaceAll(w.LongHelp, \"tailscale \", \"tailnova \")\n\t\tif w.UsageFunc == nil {",
+      1
+    ],
+    [
+      "func RunWithContext(ctx context.Context, args []string) (err error) {",
+      "func RunWithContext(ctx context.Context, args []string) (err error) {\n\tif len(args)==2 && args[0]==\"--tailnova-gui-account\" && args[1]==\"login\" { os.Exit(tnAccount(ctx)) }\n if len(args)>0&&args[0]==\"tailnova-pref\"{return tnPref(ctx,args[1:])}\n if len(args)>0&&args[0]==\"tailnova-logout\"{return tnLogout(ctx,args[1:])}",
+      1
+    ]
+  ],
+  "cmd/tailscale/cli/up.go": [
+    [
+      "\"\\ttailscale up\"",
+      "\"\\ttailnova up\"",
+      1
+    ]
+  ]
+}
